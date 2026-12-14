@@ -23,6 +23,7 @@ use crate::client::pairing::{self, ActivePairing, ConnectedServer, PairingPollRe
 use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
+use crate::theme::TypeScale as _;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
@@ -611,8 +612,7 @@ impl Render for ServerConnectView {
                             )
                             .child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
-                                    .line_height(px(18.0))
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text_subtle)
                                     .child(
                                         "Paste a connect code from your server, or connect to one running on this computer.",
@@ -762,7 +762,7 @@ fn render_form_panel(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(if with_code {
                             SharedString::from(format!(
@@ -823,7 +823,7 @@ fn render_discovery(
 ) -> Option<gpui::AnyElement> {
     let note = |text: String, color| {
         div()
-            .text_size(TYPE_MICRO)
+            .type_size(TYPE_MICRO)
             .text_color(color)
             .child(text)
             .into_any_element()
@@ -859,7 +859,7 @@ fn render_discovery(
                         }))
                         .child(
                             div()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text)
                                 .child(server.name.clone()),
                         )
@@ -869,7 +869,7 @@ fn render_discovery(
                                 .min_w_0()
                                 .truncate()
                                 .font_family(MONO_FONT_FAMILY)
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(server.url.clone()),
                         )
@@ -908,7 +908,7 @@ fn render_waiting_panel(
                         .child(Spinner::new().small().color(rush.accent))
                         .child(
                             div()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rush.text)
                                 .child("Approve this device on the server"),
@@ -916,7 +916,7 @@ fn render_waiting_panel(
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(format!("{remaining_secs}s left")),
                 ),
@@ -933,7 +933,7 @@ fn render_waiting_panel(
                 .child(
                     div()
                         .font_family(MONO_FONT_FAMILY)
-                        .text_size(TYPE_TITLE)
+                        .type_size(TYPE_TITLE)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(code.to_owned()),
@@ -941,7 +941,7 @@ fn render_waiting_panel(
                 .child(
                     div()
                         .font_family(MONO_FONT_FAMILY)
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(base_url.to_owned()),
                 ),
@@ -952,20 +952,20 @@ fn render_waiting_panel(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child("Run on your server:"),
                 )
                 .child(
                     div()
                         .font_family(MONO_FONT_FAMILY)
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text)
                         .child(approve_cmd),
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child("Or approve it in Settings › Server on a desktop that is already connected."),
                 ),
@@ -1049,14 +1049,14 @@ fn render_saved_group(
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text)
                                     .truncate()
                                     .child(profile.name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .truncate()
                                     .child(subtitle),
@@ -1068,7 +1068,7 @@ fn render_saved_group(
         if is_active {
             actions = actions.child(
                 div()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.success)
                     .child("Connected"),
             );
@@ -1154,13 +1154,13 @@ fn render_local_group(
                 .gap_0p5()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child("Local server"),
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(subtitle),
                 ),

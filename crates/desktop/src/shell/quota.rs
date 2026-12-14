@@ -22,6 +22,7 @@ use std::rc::Rc;
 use crate::brand_logos::render_provider_logo;
 use crate::models::{AgentSummary, QuotaWindow, SubscriptionMetrics};
 use crate::state::{AppState, SettingsSectionKind};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
 };
@@ -291,7 +292,7 @@ fn render_subscription_ring(
     let center_mark =
         render_provider_logo(&sub.provider, QUOTA_MARK_SIZE, cx).unwrap_or_else(|| {
             div()
-                .text_size(px(9.0))
+                .type_size(px(9.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(look.inner_fg)
                 .child(look.label)
@@ -394,8 +395,7 @@ fn quota_card(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .type_size(TYPE_SECONDARY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
                 .child(sub.profile_name.clone()),
@@ -418,8 +418,7 @@ fn quota_card(
                     .justify_between()
                     .gap_4()
                     .mt(px(-6.0))
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(if using_credits {
                         rush.attention
                     } else {
@@ -451,8 +450,7 @@ fn quota_card(
             .when_some(group.name, |this, name| {
                 this.child(
                     div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text_subtle)
                         .child(name.to_owned()),
@@ -477,8 +475,7 @@ fn quota_card(
     if sub.windows.is_empty() {
         card = card.child(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child("Quota unavailable"),
         );
@@ -528,8 +525,7 @@ fn quota_window_row(
                 .items_center()
                 .justify_between()
                 .gap_4()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .child(div().text_color(rush.text).child(label))
                 .child(
                     div()
@@ -561,8 +557,7 @@ fn quota_window_row(
         .when_some(run_out, |this, out| {
             this.child(
                 div()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.attention)
                     .child(format!(
                         "At this pace, runs out around {}",
@@ -575,8 +570,7 @@ fn quota_window_row(
             |this, reset| {
                 this.child(
                     div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(reset),
                 )

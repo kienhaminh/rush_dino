@@ -21,6 +21,7 @@ use super::SettingsView;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, status_line,
 };
+use crate::theme::TypeScale as _;
 
 /// How this desktop reaches a server elsewhere: its tailnet name, or HTTPS at its own address,
 /// `pinned` when the server serves a certificate it made itself (`client::tls`).
@@ -255,7 +256,7 @@ fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::D
     } else {
         div()
             .py_3()
-            .text_size(TYPE_MICRO)
+            .type_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
             .child(if view.loading_data {
                 "Loading server configuration…"

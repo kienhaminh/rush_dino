@@ -19,6 +19,7 @@ use crate::models::{
     turn_senders,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     ghost_button,
@@ -895,8 +896,7 @@ pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyEle
         .pb_1()
         .child(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(label),
         )
@@ -1211,12 +1211,12 @@ pub fn render_transcript_area(
                                     .active(|s| s.bg(rush.selection))
                                     .child(
                                         Icon::new(IconName::ArrowDown)
-                                            .size(px(14.0))
+                                            .size(crate::theme::ICON_MD)
                                             .text_color(rush.icon),
                                     )
                                     .child(
                                         div()
-                                            .text_size(TYPE_SECONDARY)
+                                            .type_size(TYPE_SECONDARY)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rush.text)
                                             .child("Jump to latest"),
@@ -1387,8 +1387,7 @@ fn render_transcript_header(
                             .when(waiting, |row| {
                                 row.child(
                                     div()
-                                        .text_size(TYPE_SECONDARY)
-                                        .line_height(px(20.0))
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_subtle)
                                         .child("Waiting on you"),
                                 )
@@ -1404,7 +1403,7 @@ fn render_transcript_header(
                             .group_hover("chat-header-bot", |s| s.w(px(16.0)).ml_1())
                             .child(
                                 Icon::new(IconName::ChevronRight)
-                                    .size(px(16.0))
+                                    .size(crate::theme::ICON_LG)
                                     .text_color(rush.icon),
                             ),
                     )

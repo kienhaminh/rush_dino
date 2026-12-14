@@ -59,6 +59,7 @@ use self::model::{
     SERVER_NOT_READY, compact, duration, label, latency_tooltip, metrics_path, money, nice_max,
     number, percent, token_stack, token_tooltip, tz_offset_minutes,
 };
+use crate::theme::TypeScale as _;
 
 const CHART_HEIGHT: f32 = 132.0;
 const SPARK_HEIGHT: f32 = 22.0;
@@ -263,7 +264,7 @@ fn heading(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
 
 fn muted(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
     div()
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_muted)
         .child(text.into())
         .into_any_element()
@@ -317,7 +318,7 @@ fn kpi_card(kpi: &Kpi, rush: &RushTheme) -> AnyElement {
         .child(muted(kpi.name, rush))
         .child(
             div()
-                .text_size(TYPE_TITLE)
+                .type_size(TYPE_TITLE)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rush.text)
                 .child(kpi.value.clone()),
@@ -326,8 +327,7 @@ fn kpi_card(kpi: &Kpi, rush: &RushTheme) -> AnyElement {
         .child(
             div()
                 .h(px(16.0))
-                .line_height(px(16.0))
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_muted)
                 .truncate()
                 .child(kpi.detail.clone().unwrap_or_default()),
@@ -347,7 +347,12 @@ fn legend(items: &[(&str, Hsla)], rush: &RushTheme) -> AnyElement {
             h_flex()
                 .gap_1()
                 .items_center()
-                .child(div().size(px(8.0)).rounded(px(2.0)).bg(*color))
+                .child(
+                    div()
+                        .size(px(8.0))
+                        .rounded(crate::theme::RADIUS_MARK)
+                        .bg(*color),
+                )
                 .child(muted(name.to_string(), rush))
         }))
         .into_any_element()
@@ -634,7 +639,7 @@ fn bot_usage(
             .w(px(94.))
             .flex_shrink_0()
             .text_right()
-            .text_size(if header { TYPE_MICRO } else { TYPE_BODY })
+            .type_size(if header { TYPE_MICRO } else { TYPE_BODY })
             .text_color(if header { rush.text_muted } else { rush.text })
             .truncate()
             .child(text)
@@ -705,7 +710,7 @@ fn bot_usage(
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(TYPE_BODY)
+                                        .type_size(TYPE_BODY)
                                         .text_color(rush.text)
                                         .child(name.to_owned()),
                                 ),
@@ -735,7 +740,7 @@ fn bot_usage(
                             |row| {
                                 row.child(
                                     gpui_component::Icon::new(KitIcon::ChevronRight)
-                                        .size(px(14.))
+                                        .size(crate::theme::ICON_MD)
                                         .text_color(rush.icon),
                                 )
                             },
@@ -829,7 +834,7 @@ fn overview(
                             .child(muted(name, rush))
                             .child(
                                 div()
-                                    .text_size(TYPE_BODY)
+                                    .type_size(TYPE_BODY)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rush.text)
                                     .child(value),
@@ -864,7 +869,7 @@ fn overview(
                                             div()
                                                 .w(px(120.0))
                                                 .truncate()
-                                                .text_size(TYPE_MICRO)
+                                                .type_size(TYPE_MICRO)
                                                 .text_color(rush.text)
                                                 .child(m.model.clone()),
                                         )
@@ -885,7 +890,7 @@ fn overview(
                                         .child(
                                             div()
                                                 .w(px(44.0))
-                                                .text_size(TYPE_MICRO)
+                                                .type_size(TYPE_MICRO)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rush.text)
                                                 .child(compact(Some(m.total_tokens))),
@@ -913,7 +918,7 @@ fn overview(
                                                 .child(muted(label(&item.label), rush))
                                                 .child(
                                                     div()
-                                                        .text_size(TYPE_MICRO)
+                                                        .type_size(TYPE_MICRO)
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(rush.text)
                                                         .child(number(Some(item.count))),

@@ -4,14 +4,16 @@
 //! action.
 
 use gpui::{
-    App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
+    AnyElement, App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
+use super::TypeScale as _;
 use super::{
-    ActiveRushTheme as _, RushTheme, TYPE_SECONDARY, destructive_button, dialog_entrance,
-    dialog_surface, ghost_button, primary_button, section_heading, toolbar_title,
+    ActiveRushTheme as _, CONTROL_HEIGHT, FIELD_INSET, RADIUS_MD, RushTheme, TYPE_MICRO,
+    TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, ghost_button,
+    primary_button, section_heading, toolbar_title,
 };
 
 /// A confirmation or a one-field form.
@@ -42,9 +44,12 @@ impl DialogWidth {
 }
 
 /// Frames a shared `Dialog` the one way: centred in the window, at `width`, 20px side and 16px
-/// top/bottom padding, on `raised`, entering with [`dialog_entrance`].
+/// top/bottom padding, on `raised`, entering with [`dialog_entrance`]. Return never closes it
+/// on its own (that would drop what was typed); a form that saves on Return sets `on_ok` after
+/// this, returning `false`.
 pub fn dialog_frame(dialog: Dialog, width: DialogWidth, cx: &App) -> Dialog {
     dialog
+        .on_ok(|_, _, _| false)
         .w(width.px())
         .centered()
         .px_5()
@@ -76,6 +81,72 @@ pub fn form_field(
         .gap_1p5()
         .child(form_label(label, rush))
         .child(control)
+}
+
+/// A grid of picks in a form (a bot's shape, its skin colour): `columns` equal cells to a row,
+/// 4px apart, spanning the field's full width so its edges line up with the fields above and
+/// the footer below. Each cell fills its slot (`.w_full()`); a short last row keeps the columns.
+pub fn choice_grid(columns: usize, cells: impl IntoIterator<Item = AnyElement>) -> Div {
+    let mut cells = cells.into_iter().map(Some).collect::<Vec<_>>();
+    let mut grid = v_flex().w_full().gap_1();
+    for row in choice_grid_rows(cells.len(), columns) {
+        grid = grid.child(
+            h_flex()
+                .w_full()
+                .gap_1()
+                .children(row.into_iter().map(|slot| {
+                    let cell = div().flex_1().min_w_0();
+                    match slot.and_then(|index| cells[index].take()) {
+                        Some(element) => cell.child(element),
+                        None => cell,
+                    }
+                })),
+        );
+    }
+    grid
+}
+
+/// Which cell sits in each slot of a [`choice_grid`]: rows of `columns` slots, the last one
+/// padded with empty slots so every column keeps its width.
+pub(crate) fn choice_grid_rows(count: usize, columns: usize) -> Vec<Vec<Option<usize>>> {
+    let columns = columns.max(1);
+    (0..count.div_ceil(columns))
+        .map(|row| {
+            (0..columns)
+                .map(|column| Some(row * columns + column).filter(|&index| index < count))
+                .collect()
+        })
+        .collect()
+}
+
+/// A command to copy and run in a terminal (an install or a sign-in): read-only mono text in a
+/// field's frame, wrapping when long, with `copy` (an `action_icon`) at its end.
+pub fn command_field(
+    command: impl Into<SharedString>,
+    copy: impl IntoElement,
+    rush: &RushTheme,
+) -> Div {
+    h_flex()
+        .w_full()
+        .min_h(CONTROL_HEIGHT)
+        .py_1()
+        .pl(FIELD_INSET)
+        .pr_1()
+        .gap_2()
+        .items_center()
+        .rounded(RADIUS_MD)
+        .border_1()
+        .border_color(rush.border)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_family(crate::fonts::MONO_FONT_FAMILY)
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text)
+                .child(command.into()),
+        )
+        .child(copy)
 }
 
 /// A form field's label alone (13/18 medium, `text`), for a field that keeps an action on the
@@ -116,12 +187,7 @@ pub fn confirm_dialog(
             DialogWidth::Medium,
             cx,
         )
-        .child(
-            div()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(20.0))
-                .child(confirm.body.clone()),
-        )
+        .child(div().prose_size(TYPE_SECONDARY).child(confirm.body.clone()))
         .footer(
             dialog_footer()
                 .child(

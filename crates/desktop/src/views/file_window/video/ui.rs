@@ -28,6 +28,7 @@ use super::{
     time,
 };
 use crate::fonts::MONO_FONT_FAMILY;
+use crate::theme::TypeScale as _;
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control_sm, ghost_button,
     primary_button, secondary_button, section_heading,
@@ -147,7 +148,7 @@ impl FileWindow {
             );
         v_flex()
             .size_full()
-            .text_size(TYPE_MICRO)
+            .type_size(TYPE_MICRO)
             .child(toolbar)
             .child(
                 h_flex()
@@ -301,7 +302,11 @@ impl FileWindow {
                     .overflow_hidden()
                     .when(image.is_none(), |col| {
                         col.when(empty, |col| {
-                            col.child(Icon::new(KitIcon::Play).size(px(28.)).text_color(rush.icon))
+                            col.child(
+                                Icon::new(KitIcon::Play)
+                                    .size(crate::theme::ICON_TILE)
+                                    .text_color(rush.icon),
+                            )
                         })
                         .child(toolbar_title(div()).child(if empty {
                             "Start your video"

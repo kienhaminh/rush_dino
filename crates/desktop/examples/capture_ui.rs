@@ -30,9 +30,10 @@ use rushdino_desktop::models::brain::{
 };
 use rushdino_desktop::models::{
     AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole,
-    CliModelEntry, CliProviderStatus, ConversationRun, ConversationState, ConversationSummary,
-    HealthResponse, InputRequest, LocalCliSummary, ProviderProfileSummary, QuotaCredits,
-    QuotaWindow, SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, ToolCall,
+    CliModelEntry, CliProviderStatus, CliSignInSession, ConversationRun, ConversationState,
+    ConversationSummary, HealthResponse, InputRequest, LocalCliSummary, ProviderProfileSummary,
+    QuotaCredits, QuotaWindow, SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage,
+    ToolCall,
 };
 use rushdino_desktop::shell::RootShell;
 use rushdino_desktop::state::{
@@ -251,7 +252,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
         scene("home_needs_provider", setup_home_needs_provider, false),
-        scene("server_connect", setup_server_connect, false),
+        scene("server_connect", setup_server_connect, true),
         scene(
             "server_connect_from_settings",
             |state| {
@@ -324,13 +325,21 @@ fn scenes() -> Vec<Scene> {
         click_scene("home_search", setup_home, |_, _| (SIDEBAR_SEARCH, 23.0)),
         // Sidebar "+" opens the new-bot editor overlay.
         // The Bots section's "+" button.
-        click_scene("home_bot_editor", setup_home, |_, _| (236.0, 228.0)),
+        click_scene("home_bot_editor", setup_home, NEW_BOT),
+        // Create bot with no name: the Name field's red edge and the error under the form.
+        steps_scene(
+            "home_bot_editor_invalid",
+            setup_home,
+            Some(NEW_BOT),
+            &[],
+            Some("enter"),
+        ),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work row opens that task's drawer on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 386.0)),
+        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 425.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 747.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 772.0)),
         // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
@@ -525,6 +534,7 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         scene("brain_loading", setup_brain_loading, false),
+        scene("brain_empty", setup_brain_empty, false),
         scene("brain_error", setup_brain_error, false),
         steps_scene(
             "brain_keyboard_tab",
@@ -654,6 +664,7 @@ fn scenes() -> Vec<Scene> {
         }),
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
+        scene("spaces_loading", setup_spaces_loading, false),
         Scene {
             small: true,
             ..click_scene("spaces_home_new", setup_personal, |w, _| (w - 52.0, 23.0))
@@ -693,14 +704,12 @@ fn scenes() -> Vec<Scene> {
             setup_telegram_disconnected,
             TELEGRAM_CONNECT,
         ),
-        Scene {
-            small: true,
-            ..click_scene(
-                "telegram_dialog_enable",
-                setup_telegram_disabled,
-                TELEGRAM_CONNECT,
-            )
-        },
+        // Not at the small size: there the inspector's Connect row sits below the fold.
+        click_scene(
+            "telegram_dialog_enable",
+            setup_telegram_disabled,
+            TELEGRAM_CONNECT,
+        ),
         click_scene(
             "telegram_dialog_pairing",
             setup_telegram_pairing,
@@ -780,14 +789,6 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("enter"),
         ),
-        Scene {
-            small: true,
-            ..click_scene(
-                "telegram_dialog_pairing_small",
-                setup_telegram_pairing,
-                TELEGRAM_CONNECT,
-            )
-        },
         // Enter right after opening, empty field: validates in place, dialog stays open.
         steps_scene(
             "telegram_dialog_enter_empty",
@@ -1007,6 +1008,61 @@ fn scenes() -> Vec<Scene> {
             setup_settings_providers_signing_in,
             false,
         ),
+        // Before the CLI check answers, and when it fails.
+        scene(
+            "settings_providers_loading",
+            setup_settings_providers_loading,
+            false,
+        ),
+        scene(
+            "settings_providers_error",
+            setup_settings_providers_error,
+            false,
+        ),
+        // Every supported CLI shows: two not installed yet, with Install and the command.
+        scene(
+            "settings_providers_not_installed",
+            setup_settings_providers_not_installed,
+            false,
+        ),
+        // Install… asks first; Sign in… shows the command to run.
+        scene(
+            "settings_providers_install_confirm",
+            setup_settings_providers_install_confirm,
+            false,
+        ),
+        scene(
+            "settings_providers_cli_sign_in",
+            setup_settings_providers_cli_sign_in,
+            false,
+        ),
+        // Codex and Claude Code sign in from the app: before it starts, Codex's code to type,
+        // and the field for Claude Code's code.
+        scene(
+            "settings_providers_cli_app_sign_in",
+            setup_settings_providers_cli_app_sign_in,
+            false,
+        ),
+        scene(
+            "settings_providers_cli_device_code",
+            setup_settings_providers_cli_device_code,
+            false,
+        ),
+        scene(
+            "settings_providers_cli_paste_code",
+            setup_settings_providers_cli_paste_code,
+            false,
+        ),
+        scene(
+            "settings_providers_installing",
+            setup_settings_providers_installing,
+            false,
+        ),
+        scene(
+            "settings_providers_install_failed",
+            setup_settings_providers_install_failed,
+            false,
+        ),
         scene(
             "settings_server_devmode",
             setup_settings_server_devmode,
@@ -1065,6 +1121,16 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_error,
             false,
         ),
+        scene(
+            "settings_connectors_loading",
+            setup_settings_connectors_loading,
+            false,
+        ),
+        scene(
+            "settings_mcp_servers_loading",
+            setup_settings_mcp_servers_loading,
+            false,
+        ),
         scene("settings_mcp_servers", setup_settings_mcp_servers, true),
         scene("settings_sandbox", setup_settings_sandbox, true),
         scene(
@@ -1117,10 +1183,15 @@ fn scenes() -> Vec<Scene> {
         scene("settings_usage_dreaming", setup_usage_dreaming, true),
         scene("settings_usage_tasks", setup_usage_tasks, true),
         click_scene("settings_usage_tasks_trace", setup_usage_tasks, |_, _| {
-            (1024.0, 317.0)
+            (1024.0, 304.0)
         }),
         scene("settings_usage_sparse", setup_metrics_sparse, false),
         scene("settings_usage_empty", setup_metrics_empty, false),
+        scene(
+            "settings_usage_loading",
+            |state| setup_metrics_with(state, json!({ "loading": true })),
+            false,
+        ),
         scene("settings_usage_error", setup_metrics_error, false),
         scene(
             "settings_usage_refresh_error",
@@ -2799,6 +2870,12 @@ fn setup_personal(state: &mut AppState) {
     state.spaces.trees.insert(root.id.clone(), tree);
 }
 
+/// The Space list still on its way.
+fn setup_spaces_loading(state: &mut AppState) {
+    state.active_section = NavSection::Spaces;
+    state.spaces = Default::default();
+}
+
 fn setup_spaces_empty(state: &mut AppState) {
     state.active_section = NavSection::Spaces;
     state.spaces = Default::default();
@@ -2873,6 +2950,25 @@ fn setup_hosted_providers(state: &mut AppState) {
     setup_hosted_server(state);
     state.subscriptions.clear();
     state.active_settings_section = SettingsSectionKind::Providers;
+    // The server's machine has only Codex, signed in.
+    let clis = clis_not_installed()
+        .into_iter()
+        .map(|mut cli| {
+            if cli.id == "antigravity" {
+                cli.installed = false;
+                cli.path = None;
+                cli.version = None;
+                cli.auth_state = "not_installed".to_owned();
+                cli.install_command =
+                    Some("curl -fsSL https://antigravity.google/cli/install.sh | bash".to_owned());
+            }
+            cli
+        })
+        .collect();
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis)),
+        ..Default::default()
+    }));
 }
 
 fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
@@ -3065,7 +3161,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
         id: id.to_owned(),
         label: None,
     };
-    vec![
+    let mut clis = vec![
         CliProviderStatus {
             id: "codex".to_owned(),
             name: "OpenAI Codex".to_owned(),
@@ -3078,6 +3174,9 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: Some("ChatGPT".to_owned()),
             plan: None,
             login_command: "codex login".to_owned(),
+            install_command: None,
+            install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: vec![model("gpt-6.2-sol"), model("gpt-6.2-astra")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3094,6 +3193,9 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: Some("operator@example.com".to_owned()),
             plan: Some("Max (5x)".to_owned()),
             login_command: "claude auth login".to_owned(),
+            install_command: None,
+            install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: vec![model("claude-opus-5-5")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3110,6 +3212,9 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: None,
             plan: None,
             login_command: "agy".to_owned(),
+            install_command: None,
+            install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: (0..20)
                 .map(|i| model(&format!("gemini-model-{i}")))
@@ -3128,11 +3233,26 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             account: None,
             plan: None,
             login_command: "opencode auth login".to_owned(),
+            install_command: None,
+            install_guide: None,
+            sign_in_from_app: false,
             note: None,
             models: Vec::new(),
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
         },
-    ]
+    ];
+    for cli in &mut clis {
+        cli.install_guide = Some(
+            match cli.id.as_str() {
+                "codex" => "https://developers.openai.com/codex/cli",
+                "claude" => "https://code.claude.com/docs/en/setup",
+                "antigravity" => "https://antigravity.google/docs/cli/install",
+                _ => "https://opencode.ai/docs/",
+            }
+            .to_owned(),
+        );
+    }
+    clis
 }
 
 fn setup_settings_providers(state: &mut AppState) {
@@ -3171,8 +3291,10 @@ fn setup_settings_providers(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 665.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 582.0);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 691.0);
+/// The + beside "Bots" in the app sidebar.
+const NEW_BOT: ClickAt = |_, _| (236.0, 228.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 610.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -3827,6 +3949,169 @@ fn setup_settings_providers_local_sign_in(state: &mut AppState) {
 }
 
 /// Settings › Providers on this computer, ChatGPT's sign-in waiting in the browser.
+/// No subscription, and the CLI check still running.
+fn setup_settings_providers_loading(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Providers;
+    settings_snapshot::set(Some(SettingsFixture::default()));
+}
+
+/// The CLI check failed on the server.
+fn setup_settings_providers_error(state: &mut AppState) {
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Providers;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Err("Server returned HTTP 502".to_owned())),
+        ..Default::default()
+    }));
+}
+
+/// The CLI fixture with Claude Code and OpenCode not installed yet.
+fn clis_not_installed() -> Vec<CliProviderStatus> {
+    cli_providers_fixture()
+        .into_iter()
+        .map(|mut cli| {
+            let script = match cli.id.as_str() {
+                "claude" => Some("curl -fsSL https://claude.ai/install.sh | bash"),
+                "opencode" => Some("curl -fsSL https://opencode.ai/install | bash"),
+                _ => None,
+            };
+            if let Some(script) = script {
+                cli.installed = false;
+                cli.path = None;
+                cli.version = None;
+                cli.account = None;
+                cli.plan = None;
+                cli.auth_state = "not_installed".to_owned();
+                cli.install_command = Some(script.to_owned());
+            }
+            cli
+        })
+        .collect()
+}
+
+fn setup_settings_providers_not_installed(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_install_confirm(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        cli_dialog: Some(("claude", true)),
+        ..Default::default()
+    }));
+}
+
+/// Codex and Claude Code signed out; the server runs their sign-ins itself.
+fn clis_signed_out() -> Vec<CliProviderStatus> {
+    cli_providers_fixture()
+        .into_iter()
+        .map(|mut cli| {
+            if matches!(cli.id.as_str(), "codex" | "claude") {
+                cli.auth_state = "needs_login".to_owned();
+                cli.account = None;
+                cli.plan = None;
+                cli.sign_in_from_app = true;
+                cli.install_guide = Some(
+                    if cli.id == "codex" {
+                        "https://developers.openai.com/codex/cli"
+                    } else {
+                        "https://code.claude.com/docs/en/setup"
+                    }
+                    .to_owned(),
+                );
+            }
+            cli
+        })
+        .collect()
+}
+
+fn cli_sign_in_session(cli: &str) -> CliSignInSession {
+    CliSignInSession {
+        id: format!("{cli}-sign-in"),
+        cli: cli.to_owned(),
+        state: "waiting".to_owned(),
+        url: None,
+        code: None,
+        asks_for_code: false,
+        message: None,
+    }
+}
+
+/// Sign in to Claude Code, before it starts: what it does, and the command to run by hand.
+fn setup_settings_providers_cli_app_sign_in(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_signed_out())),
+        cli_dialog: Some(("claude", false)),
+        ..Default::default()
+    }));
+}
+
+/// Codex's sign-in waiting: the page to open and the code to type there.
+fn setup_settings_providers_cli_device_code(state: &mut AppState) {
+    setup_settings_providers(state);
+    let mut session = cli_sign_in_session("codex");
+    session.url = Some("https://auth.openai.com/codex/device".to_owned());
+    session.code = Some("WXYZ-1234".to_owned());
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_signed_out())),
+        cli_dialog: Some(("codex", false)),
+        cli_sign_in: Some(session),
+        ..Default::default()
+    }));
+}
+
+/// Claude Code's sign-in waiting for the code its page gives back.
+fn setup_settings_providers_cli_paste_code(state: &mut AppState) {
+    setup_settings_providers(state);
+    let mut session = cli_sign_in_session("claude");
+    session.url = Some("https://claude.ai/oauth/authorize?code=true".to_owned());
+    session.asks_for_code = true;
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_signed_out())),
+        cli_dialog: Some(("claude", false)),
+        cli_sign_in: Some(session),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_cli_sign_in(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        cli_dialog: Some(("opencode", false)),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_installing(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        cli_install: Some(("claude", "running", "Running the installer")),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_install_failed(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        cli_install: Some((
+            "opencode",
+            "failed",
+            "The installer stopped: curl: (6) Could not resolve host: opencode.ai",
+        )),
+        ..Default::default()
+    }));
+}
+
 fn setup_settings_providers_signing_in(state: &mut AppState) {
     setup_settings_providers_local_sign_in(state);
     settings_snapshot::set(Some(SettingsFixture {
@@ -4204,6 +4489,27 @@ fn setup_settings_mcp_servers_remove(state: &mut AppState) {
             ..Default::default()
         },
     );
+}
+
+/// The connector list not answered yet.
+fn setup_settings_connectors_loading(state: &mut AppState) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::Connectors;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_mcp_servers_loading(state: &mut AppState) {
+    setup_settings_server(state);
+    state.active_settings_section = SettingsSectionKind::McpServers;
+    settings_snapshot::set(Some(SettingsFixture {
+        config: Some(settings_config_fixture()),
+        connector_presets: Some(connector_presets_fixture()),
+        ..Default::default()
+    }));
 }
 
 fn setup_settings_connectors_error(state: &mut AppState) {
@@ -4831,6 +5137,16 @@ fn setup_brain_undo_failed(state: &mut AppState) {
         "chg-guid".to_owned(),
         UndoState::Failed("Can't undo this: the record changed since".to_owned()),
     );
+}
+
+/// Memory loaded with nothing in it yet.
+fn setup_brain_empty(state: &mut AppState) {
+    state.active_section = NavSection::Brain;
+    let mut data = brain_fixture();
+    data.records = BrainLoad::Ready(Vec::new());
+    data.pins = BrainLoad::Ready(Vec::new());
+    data.changes = BrainLoad::Ready(Vec::new());
+    state.brain = data;
 }
 
 fn setup_brain_loading(state: &mut AppState) {

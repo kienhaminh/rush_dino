@@ -40,8 +40,9 @@ use crate::shell::{
     window_drag_tracker,
 };
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_CONTROL_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
     action_icon,
 };
 use crate::views::chat::avatar::render_bot_avatar;
@@ -973,14 +974,14 @@ impl FileWindow {
                                 .min_w_0()
                                 .when(self.kind == FileKind::Canvas, |name| name.max_w(px(160.0)))
                                 .truncate()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text_subtle)
                                 .child(space_name),
                         )
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text_subtle)
                                 .child("/"),
                         )
@@ -991,7 +992,7 @@ impl FileWindow {
                             .flex_shrink_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child(file_name(&self.path).to_owned()),
@@ -1003,9 +1004,9 @@ impl FileWindow {
                                 .h(px(20.0))
                                 .px(px(7.0))
                                 .items_center()
-                                .rounded(RADIUS_CONTROL_SM)
+                                .rounded(RADIUS_SM)
                                 .bg(rush.item)
-                                .text_size(TYPE_EYEBROW)
+                                .type_size(TYPE_EYEBROW)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rush.text_muted)
                                 .child(self.kind.label()),
@@ -1167,7 +1168,7 @@ impl FileWindow {
                     .border_color(rush.hair)
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child("Team"),
@@ -1177,7 +1178,7 @@ impl FileWindow {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_subtle)
                             .child(format!("· {}", file_name(&self.path))),
                     )
@@ -1196,7 +1197,7 @@ impl FileWindow {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .child(check.label()),
                             )
@@ -1239,7 +1240,7 @@ impl FileWindow {
                         this.child(
                             div()
                                 .px_1()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.danger)
                                 .child(error),
                         )

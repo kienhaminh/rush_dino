@@ -1,35 +1,44 @@
 export const REPO_URL = "https://github.com/kienhaminh/rush_dino";
 export const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
+export const RELEASES_URL = `${REPO_URL}/releases`;
 
-export function GitHubIcon({ className }: { className?: string }) {
+/** GitHub's mark (Primer Octicons mark-github-24, MIT). */
+export function GitHubMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" fill="currentColor" className={className} aria-hidden>
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943" />
     </svg>
   );
 }
 
-export function DownloadIcon({ className }: { className?: string }) {
+/** The page's one primary action (indigo, as in the app): the source on GitHub. */
+export function GitHubButton({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-      <path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" />
-    </svg>
-  );
-}
-
-export function DownloadSoon({ size = "lg" }: { size?: "lg" | "md" }) {
-  return (
-    <button
-      type="button"
-      aria-disabled
-      title="The Mac download is coming soon"
-      className={`inline-flex cursor-not-allowed items-center gap-2.5 rounded-xl border border-line-strong bg-surface font-semibold text-fg-muted ${
-        size === "lg" ? "h-12 pr-2 pl-4" : "h-10 pr-1.5 pl-3.5 text-sm"
-      }`}
+    <a
+      href={REPO_URL}
+      className={`inline-flex h-11 items-center gap-2.5 rounded-[10px] bg-accent px-5 text-[15px] font-semibold text-on-accent transition-colors duration-150 hover:bg-accent-hover ${className ?? ""}`}
     >
-      <DownloadIcon className="size-[18px]" />
+      <GitHubMark className="size-[18px]" />
+      View on GitHub
+    </a>
+  );
+}
+
+/** The Mac download isn't published yet, so the control says so and does nothing. `dark` sits on the closing band. */
+export function DownloadSoon({ tone }: { tone?: "dark" }) {
+  const dark = tone === "dark";
+  return (
+    <span
+      aria-disabled
+      title="The Mac app isn't released yet"
+      className={`inline-flex h-11 cursor-default items-center gap-2.5 rounded-[10px] pr-2 pl-4 text-[15px] font-semibold ${dark ? "bg-white/10 text-white/75" : "bg-tonal text-fg-muted"}`}
+    >
       Download for Mac
-      <span className="rounded-lg bg-accent-surface px-2 py-1 text-[12px] font-semibold text-accent-text">Coming soon</span>
-    </button>
+      <span
+        className={`rounded-[6px] px-2 py-1 text-[12px] font-semibold ${dark ? "bg-[#5B5BD6]/30 text-[#C3C8FF]" : "bg-accent-surface text-accent-text"}`}
+      >
+        Coming soon
+      </span>
+    </span>
   );
 }

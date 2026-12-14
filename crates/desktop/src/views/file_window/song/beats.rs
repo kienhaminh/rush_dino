@@ -1,5 +1,6 @@
 //! Repeating one-bar drum sequencer.
 use super::*;
+use crate::theme::TypeScale as _;
 use gpui_component::button::ButtonVariants as _;
 
 impl FileWindow {
@@ -27,13 +28,13 @@ impl FileWindow {
                 .p_3()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child("Add drums to start a beat"),
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child("A one-bar pattern repeats throughout the song."),
                 )
@@ -95,7 +96,7 @@ impl FileWindow {
                             div()
                                 .w(px(25.0))
                                 .h(px(19.0))
-                                .rounded(RADIUS_XS)
+                                .rounded(RADIUS_SM)
                                 .bg(if active {
                                     rush.series.amber
                                 } else if step / 4 % 2 == 0 {
@@ -141,7 +142,7 @@ impl FileWindow {
                         div()
                             .w(px(64.0))
                             .flex_shrink_0()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(label),
                     )
@@ -156,7 +157,7 @@ impl FileWindow {
                 } else {
                     h_flex().h(px(32.0)).items_center().child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child("Drum pattern"),
@@ -165,7 +166,7 @@ impl FileWindow {
             ))
             .child(
                 div()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child("Repeats each bar"),
             )
@@ -188,7 +189,7 @@ impl FileWindow {
                                             .w(px(30.0))
                                             .flex_shrink_0()
                                             .text_center()
-                                            .text_size(TYPE_MICRO)
+                                            .type_size(TYPE_MICRO)
                                             .text_color(rush.text_subtle)
                                             .when(step % 4 == 0, |d| {
                                                 d.child((step + 1).to_string())

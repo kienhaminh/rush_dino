@@ -39,9 +39,10 @@ use crate::client::dictation::{
 };
 use crate::models::spaces::FileKind;
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_PILL, RADIUS_TRACK,
-    RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
@@ -958,7 +959,12 @@ impl Composer {
                     gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
                 })
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Stop)))
-                .child(div().size(px(9.0)).rounded(px(2.0)).bg(rush.on_primary))
+                .child(
+                    div()
+                        .size(px(9.0))
+                        .rounded(crate::theme::RADIUS_MARK)
+                        .bg(rush.on_primary),
+                )
                 .into_any_element();
         }
         let busy = matches!(
@@ -1010,7 +1016,11 @@ impl Composer {
                                     })
                                     .on_click(dictate)
                             })
-                            .child(Icon::new(KitIcon::Mic).size(px(15.0)).opacity(opacity));
+                            .child(
+                                Icon::new(KitIcon::Mic)
+                                    .size(crate::theme::ICON_MD)
+                                    .opacity(opacity),
+                            );
                     }
                     let progress = (phase - MIC_PHASE) / (1.0 - MIC_PHASE);
                     let scale = 0.4 + 0.6 * progress;
@@ -1026,7 +1036,9 @@ impl Composer {
                             .text_color(rush.on_primary)
                             .group_hover("composer-send", |s| s.bg(rush.primary_hover))
                             .opacity(progress.min(1.0))
-                            .child(Icon::new(IconName::ArrowUp).size(px(15.0 * scale))),
+                            .child(
+                                Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD * scale),
+                            ),
                     )
                 },
             )
@@ -1049,7 +1061,7 @@ impl Composer {
                 gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx)
             })
             .on_click(cx.listener(|this, _, window, cx| this.attach_with_picker(window, cx)))
-            .child(Icon::new(IconName::Plus).size(px(15.0)))
+            .child(Icon::new(IconName::Plus).size(crate::theme::ICON_MD))
             .into_any_element()
     }
 
@@ -1067,7 +1079,7 @@ impl Composer {
             .relative()
             .flex_1()
             .min_w_0()
-            .text_size(TYPE_BODY)
+            .type_size(TYPE_BODY)
             .text_color(rush.text)
             .child(width_probe)
             .child(
@@ -1098,11 +1110,15 @@ impl Composer {
                 .pr(px(6.0))
                 .gap_1p5()
                 .items_center()
-                .rounded(RADIUS_TRACK)
+                .rounded(RADIUS_SM)
                 .bg(rush.item)
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text)
-                .child(Icon::new(icon).size(px(14.0)).text_color(rush.icon))
+                .child(
+                    Icon::new(icon)
+                        .size(crate::theme::ICON_MD)
+                        .text_color(rush.icon),
+                )
                 .child(div().max_w(px(180.0)).truncate().child(if a.is_dir {
                     format!("{}/", a.name)
                 } else {
@@ -1115,7 +1131,7 @@ impl Composer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(RADIUS_XS)
+                        .rounded(RADIUS_SM)
                         .cursor_pointer()
                         .text_color(rush.icon)
                         .hover(|s| s.bg(rush.fill).text_color(rush.text))
@@ -1138,7 +1154,7 @@ impl Composer {
                                 cx.notify();
                             }
                         }))
-                        .child(Icon::new(IconName::Close).size(px(11.0))),
+                        .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM)),
                 )
         });
         h_flex()
@@ -1157,7 +1173,7 @@ impl Composer {
                     .h(px(30.0))
                     .px_3()
                     .gap_1()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .border_b_1()
                     .border_color(rush.hair)
@@ -1173,7 +1189,7 @@ impl Composer {
                     .px_3()
                     .pt_2()
                     .pb_1()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(
                         if matches!(mention.list.items.first(), Some(MentionItem::Bot { .. })) {
@@ -1196,7 +1212,7 @@ impl Composer {
                         .px_3()
                         .pt_2()
                         .pb_1()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child("Files · recent first")
                         .into_any_element(),
@@ -1212,7 +1228,7 @@ impl Composer {
                         .px_3()
                         .pt_2()
                         .pb_1()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child("Spaces")
                         .into_any_element(),
@@ -1236,7 +1252,7 @@ impl Composer {
                 crate::views::chat::avatar::render_bot_avatar(agent, id, 20., cx)
             } else {
                 Icon::new(icon)
-                    .size(px(14.0))
+                    .size(crate::theme::ICON_MD)
                     .text_color(rush.icon)
                     .into_any_element()
             };
@@ -1249,7 +1265,7 @@ impl Composer {
                     .px_2()
                     .gap_2()
                     .items_center()
-                    .rounded(px(6.0))
+                    .rounded(crate::theme::RADIUS_SM)
                     .cursor_pointer()
                     .when(selected, |s| s.bg(rush.fill))
                     .hover(|s| s.bg(rush.fill))
@@ -1262,13 +1278,13 @@ impl Composer {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(name),
                     )
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(item_place(item)),
                     )
@@ -1280,7 +1296,7 @@ impl Composer {
                 div()
                     .px_3()
                     .py_2()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
                     .child(if self.group_members.is_empty() {
                         "No files match"
@@ -1319,7 +1335,7 @@ impl Composer {
                 div()
                     .w(px(2.0))
                     .h(px(base))
-                    .rounded(px(1.0))
+                    .rounded(crate::theme::RADIUS_MARK)
                     .bg(rush.accent)
                     .with_animation(
                         SharedString::from(format!("{}-wave-{i}", self.id)),
@@ -1344,7 +1360,7 @@ impl Composer {
                 gpui_component::tooltip::Tooltip::new("Cancel dictation").build(window, cx)
             })
             .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)))
-            .child(Icon::new(IconName::Close).size(px(14.0)));
+            .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD));
         let done = div()
             .id(SharedString::from(format!("{}-dictation-done", self.id)))
             .size(px(ROUND))
@@ -1360,7 +1376,7 @@ impl Composer {
                 gpui_component::tooltip::Tooltip::new("Finish dictation").build(window, cx)
             })
             .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
-            .child(Icon::new(IconName::Check).size(px(14.0)));
+            .child(Icon::new(IconName::Check).size(crate::theme::ICON_MD));
         let meta = h_flex()
             .gap_2()
             .items_center()
@@ -1368,7 +1384,7 @@ impl Composer {
             .child(bars)
             .child(
                 div()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
                     .child(timer),
             );
@@ -1550,9 +1566,9 @@ impl Render for Composer {
                         .justify_center()
                         .rounded(if tall { RADIUS_LG } else { RADIUS_PILL })
                         .bg(rush.accent_surface)
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.accent_text)
-                        .child(Icon::new(KitIcon::Upload).size(px(16.0)))
+                        .child(Icon::new(KitIcon::Upload).size(crate::theme::ICON_LG))
                         .child(match drag_count {
                             1 => "Drop to attach 1 file".to_owned(),
                             n if n > 1 => format!("Drop to attach {n} files"),
@@ -1566,7 +1582,7 @@ impl Render for Composer {
             .w_full()
             .gap_1p5()
             .when(self.legacy_note_draft, |this| {
-                this.child(div().px_1().text_size(TYPE_MICRO).text_color(rush.text_muted)
+                this.child(div().px_1().type_size(TYPE_MICRO).text_color(rush.text_muted)
                     .child("This draft was saved as a note. Sending it may now notify group members."))
             })
             .when_some(self.draft_error.clone(), |this, message| {
@@ -1575,9 +1591,9 @@ impl Render for Composer {
                         .gap_2()
                         .px_1()
                         .items_center()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
-                        .child(Icon::new(IconName::CircleAlert).size(px(13.0)))
+                        .child(Icon::new(IconName::CircleAlert).size(crate::theme::ICON_MD))
                         .child(div().flex_1().min_w_0().child(message)),
                 )
             })
@@ -1587,9 +1603,9 @@ impl Render for Composer {
                         .gap_2()
                         .px_1()
                         .items_center()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
-                        .child(Icon::new(IconName::CircleAlert).size(px(13.0)))
+                        .child(Icon::new(IconName::CircleAlert).size(crate::theme::ICON_MD))
                         .child(div().flex_1().min_w_0().child(message))
                         .child(
                             div()
@@ -1599,7 +1615,7 @@ impl Render for Composer {
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.dismiss_dictation_error(cx)),
                                 )
-                                .child(Icon::new(IconName::Close).size(px(12.0))),
+                                .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM)),
                         ),
                 )
             })
@@ -1611,7 +1627,7 @@ impl Render for Composer {
                             .px_1()
                             .gap_1p5()
                             .items_center()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
                             .child(label),
@@ -1626,11 +1642,11 @@ impl Render for Composer {
                             .px_2()
                             .gap_1p5()
                             .items_center()
-                            .rounded(RADIUS_CONTROL_SM)
+                            .rounded(RADIUS_SM)
                             .bg(rush.item)
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
-                            .child(Icon::new(KitIcon::MousePointer2).size(px(12.0)))
+                            .child(Icon::new(KitIcon::MousePointer2).size(crate::theme::ICON_SM))
                             .child(selection),
                     ),
                 )

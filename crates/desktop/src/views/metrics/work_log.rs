@@ -1,5 +1,6 @@
 //! Read the selected bot's task history on demand. Each request opens its original trace.
 use super::*;
+use crate::theme::TypeScale as _;
 use crate::views::chat::dev::{model::local_time, open_trace};
 use serde::Deserialize;
 
@@ -235,7 +236,7 @@ impl MetricsPanel {
                                 } else {
                                     KitIcon::ChevronRight
                                 })
-                                .size(px(14.))
+                                .size(crate::theme::ICON_MD)
                                 .text_color(rush.icon),
                             )
                             .child(
@@ -246,7 +247,7 @@ impl MetricsPanel {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(TYPE_BODY)
+                                            .type_size(TYPE_BODY)
                                             .text_color(rush.text)
                                             .child(title),
                                     )
@@ -259,7 +260,7 @@ impl MetricsPanel {
                                 v_flex()
                                     .items_end()
                                     .gap_1()
-                                    .child(div().text_size(TYPE_BODY).text_color(rush.text).child(
+                                    .child(div().type_size(TYPE_BODY).text_color(rush.text).child(
                                         format!(
                                             "{} tokens · {}",
                                             compact(task.total_tokens),
@@ -321,7 +322,7 @@ impl MetricsPanel {
                                                 Tooltip::new(tooltip.clone()).build(window, cx)
                                             })
                                             .truncate()
-                                            .text_size(TYPE_MICRO)
+                                            .type_size(TYPE_MICRO)
                                             .text_color(rush.text)
                                             .child(title),
                                     )

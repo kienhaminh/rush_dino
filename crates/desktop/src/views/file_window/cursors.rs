@@ -21,6 +21,7 @@ use crate::models::canvas_cursors::{
     CURSOR_POLL, ChangeVerb, CursorAction, CursorStatus, FrameChange, Glide, Spot, describe_change,
     frame_spot, layer_label, parked_spot, step_label, target_name,
 };
+use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::presence::{BotPresence, Work, render_presence_avatar};
@@ -362,7 +363,7 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
                     .items_center()
                     .rounded(RADIUS_PILL)
                     .bg(accent.fill)
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(accent.on_fill)
                     .whitespace_nowrap()
                     .child(

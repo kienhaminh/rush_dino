@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::TypeScale as _;
 
 impl FileWindow {
     pub(super) fn video_library(
@@ -154,7 +155,7 @@ impl FileWindow {
                                                 } else {
                                                     KitIcon::File
                                                 })
-                                                .size(px(15.))
+                                                .size(crate::theme::ICON_MD)
                                                 .text_color(rush.icon)
                                                 .into_any_element()
                                             },
@@ -167,7 +168,7 @@ impl FileWindow {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_size(TYPE_SECONDARY)
+                                                .type_size(TYPE_SECONDARY)
                                                 .child(e.name().to_owned()),
                                         )
                                         .child(div().truncate().text_color(rush.text_muted).child(

@@ -17,6 +17,7 @@ use crate::shell::{
 };
 use crate::shell::{app_sidebar, notch, status};
 use crate::state::{AppState, NavSection, ServerStatus};
+use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
 use crate::views::{
     BoardView, BrainView, ChannelsView, ChatView, GroupsView, ServerConnectView, SettingsView,
@@ -304,7 +305,7 @@ impl Render for RootShell {
             .bg(rush.chrome_frame())
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
-            .text_size(TYPE_BODY)
+            .type_size(TYPE_BODY)
             // No window header row: pages run to the top and their own header rows (which
             // drag the window) share the traffic lights' centre line.
             .child(

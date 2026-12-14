@@ -9,6 +9,7 @@ use crate::models::{QuotaCredits, QuotaWindow, SubscriptionMetrics};
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 
 use super::components::{DotTone, status_line};
+use crate::theme::TypeScale as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaTone {
@@ -318,8 +319,7 @@ pub(crate) fn quota_meter(
         .flex_shrink_0()
         .items_center()
         .gap_2()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .child(div().w(px(METER_BAR_WIDTH)).child(quota_bar(
             (remaining as f32 / 100.0).clamp(0.0, 1.0),
             tone.color(rush),
@@ -368,8 +368,7 @@ pub(crate) fn render_quota_details(
             body = body.child(
                 div()
                     .when(gix > 0, |this| this.pt_1())
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rush.text_subtle)
                     .child(name.to_owned()),
@@ -425,8 +424,7 @@ fn quota_line(label: gpui::Div, bar: Option<AnyElement>, value: gpui::Div) -> An
         .h(px(22.0))
         .items_center()
         .gap_3()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .child(label.w(px(QUOTA_LABEL_WIDTH)).flex_shrink_0().truncate())
         .child(div().flex_1().min_w_0().children(bar))
         .child(

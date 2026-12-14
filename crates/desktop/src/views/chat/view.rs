@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
+use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
@@ -821,15 +822,14 @@ fn render_connect_provider(app_state: Entity<AppState>, cx: &mut Context<ChatVie
                 .gap_0p5()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child("Connect a model to chat"),
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child(
                             "Sign in to OpenAI or Anthropic, or to a coding CLI like Claude Code or Codex.",

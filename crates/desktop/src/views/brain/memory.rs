@@ -30,6 +30,7 @@ use crate::views::chat::avatar::render_bot_avatar;
 
 use super::parts::{self, TrailStep};
 use super::{BrainContext, BrainView, Selected};
+use crate::theme::TypeScale as _;
 
 pub(super) fn render(
     view: &mut BrainView,
@@ -139,13 +140,13 @@ fn render_header(
                 .text_color(rush.text)
                 .child(
                     Icon::new(KitIcon::ListFilter)
-                        .size(px(14.0))
+                        .size(crate::theme::ICON_MD)
                         .text_color(rush.icon),
                 )
                 .children(label)
                 .child(
                     Icon::new(IconName::ChevronDown)
-                        .size(px(12.0))
+                        .size(crate::theme::ICON_SM)
                         .text_color(rush.icon),
                 ),
         )
@@ -271,7 +272,7 @@ fn scope_picker(
                 .child(div().child(current_label))
                 .child(
                     Icon::new(IconName::ChevronDown)
-                        .size(px(12.0))
+                        .size(crate::theme::ICON_SM)
                         .text_color(rush.icon),
                 ),
         )
@@ -446,8 +447,7 @@ fn memory_row(
             .gap_1p5()
             .overflow_hidden()
             .whitespace_nowrap()
-            .text_size(TYPE_MICRO)
-            .line_height(px(16.0))
+            .type_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
             .children(dotted(meta, rush)),
     )
@@ -539,7 +539,7 @@ fn undo_control(
             .flex()
             .items_center()
             .px(px(UNDO_LABEL_PAD))
-            .text_size(TYPE_MICRO)
+            .type_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
             .child(text)
             .into_any_element()
@@ -602,7 +602,7 @@ fn history_row(
             div()
                 .w(px(56.0))
                 .flex_shrink_0()
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rush.text_muted)
                 .child(action_label(&change.action).to_owned()),
@@ -612,14 +612,14 @@ fn history_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text)
                 .child(text),
         )
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(format!(
                     "{} · {}",

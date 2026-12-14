@@ -26,6 +26,7 @@ use markdown_editor::{
 
 use super::{FileWindow, spawn_api};
 use crate::models::spaces::{FileKind, ago};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     EmbeddedField, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control,
     ghost_button,
@@ -431,7 +432,7 @@ impl FileWindow {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(status),
                     )
@@ -510,7 +511,7 @@ impl FileWindow {
                     div()
                         .px_4()
                         .pt_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child(note),
                 )
@@ -520,7 +521,7 @@ impl FileWindow {
                     div()
                         .px_4()
                         .pt_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child(note),
                 )
@@ -530,7 +531,7 @@ impl FileWindow {
                     div()
                         .px_4()
                         .pt_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(error),
                 )
@@ -573,9 +574,8 @@ impl FileWindow {
                                 .mx_auto()
                                 .px_6()
                                 .py_4()
-                                .text_size(TYPE_BODY)
+                                .prose_size(TYPE_BODY)
                                 .text_color(rush.text)
-                                .line_height(relative(1.5))
                                 .child(
                                     TextView::markdown(
                                         "file-markdown",
@@ -654,7 +654,7 @@ impl FileWindow {
                                         .max_w(px(820.0))
                                         .min_h_full()
                                         .mx_auto()
-                                        .text_size(TYPE_BODY)
+                                        .type_size(TYPE_BODY)
                                         .text_color(rush.text)
                                         .child(BlockEditor::new(&rich).min_h_full().px_6().py_4()),
                                 ),
@@ -671,7 +671,7 @@ impl FileWindow {
                         .mx_auto()
                         .px_6()
                         .py_4()
-                        .text_size(TYPE_BODY)
+                        .type_size(TYPE_BODY)
                         .when(!is_doc, |this| {
                             this.font_family(crate::fonts::MONO_FONT_FAMILY)
                         })

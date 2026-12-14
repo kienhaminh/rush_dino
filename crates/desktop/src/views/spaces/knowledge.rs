@@ -9,6 +9,7 @@ use crate::models::spaces::{
     KnowledgePage, PROMOTION_REASONS, ShareState, TreeEntry, applied_promotion, evidence_source,
     pending_promotions, share_state,
 };
+use crate::theme::TypeScale as _;
 
 /// What a file row knows when its file is a Knowledge page.
 #[derive(Clone)]
@@ -173,7 +174,7 @@ impl SpacesView {
                     div()
                         .px(padding)
                         .pb_3()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(error),
                 )
@@ -225,7 +226,7 @@ impl SpacesView {
                 .child(
                     div().pt(px(1.0)).child(
                         Icon::new(KitIcon::Sparkles)
-                            .size(px(16.0))
+                            .size(crate::theme::ICON_LG)
                             .text_color(rush.icon),
                     ),
                 )
@@ -236,15 +237,14 @@ impl SpacesView {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_size(TYPE_BODY)
-                                .line_height(px(20.0))
+                                .type_size(TYPE_BODY)
                                 .text_color(rush.text)
                                 .child(item.text.clone()),
                         )
                         .children(item.evidence.iter().map(|evidence| {
                             div()
                                 .truncate()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(format!(
                                     "{}: {}",
@@ -255,7 +255,7 @@ impl SpacesView {
                         .when(item.evidence.is_empty(), |text| {
                             text.child(
                                 div()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .child("Its evidence is gone, so it can only be rejected."),
                             )

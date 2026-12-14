@@ -13,6 +13,7 @@ use gpui_component::{Disableable as _, h_flex, v_flex};
 use crate::client::computer::{self, ClientTask};
 use crate::models::InputRequest;
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_LG, RushTheme, TYPE_BODY, TYPE_SECONDARY, ghost_button};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, request_action_button};
 
@@ -98,7 +99,7 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
         .bg(rush.item)
         .child(
             div()
-                .text_size(TYPE_BODY)
+                .type_size(TYPE_BODY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
                 .child(title),
@@ -111,15 +112,14 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
                 )))
                 .max_h(px(220.0))
                 .overflow_y_scroll()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(detail),
         )
         .when(has_output && !busy, |card| {
             card.child(
                 div()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text)
                     .child("Sending failed. Retry sending the saved result."),
             )
@@ -127,7 +127,7 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
         .when(busy, |card| {
             card.child(
                 div()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
                     .child("Working…"),
             )

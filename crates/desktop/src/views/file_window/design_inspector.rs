@@ -15,6 +15,7 @@ use super::FileWindow;
 use crate::models::canvas::edit::{self, Property};
 use crate::models::canvas::{FrameContent, FrameKind, frame_key};
 use crate::models::spaces::FileKind;
+use crate::theme::TypeScale as _;
 use crate::theme::{
     RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control_sm, secondary_button,
     section_heading,
@@ -187,7 +188,7 @@ impl FileWindow {
                 )
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child(status),
                 )
@@ -251,7 +252,7 @@ impl FileWindow {
             None => {
                 panel = panel.child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child("Select a frame or layer."),
                 );
@@ -285,13 +286,13 @@ impl FileWindow {
                     panel = panel
                         .child(
                             div()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text)
                                 .child(name),
                         )
                         .child(
                             div()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_muted)
                                 .child(summary),
                         );
@@ -300,7 +301,7 @@ impl FileWindow {
                         panel = panel
                             .child(
                                 div()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.danger)
                                     .child("This file changed while you were editing."),
                             )
@@ -346,14 +347,14 @@ impl FileWindow {
                                         .w(px(48.0))
                                         .gap_1()
                                         .flex_shrink_0()
-                                        .text_size(TYPE_MICRO)
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text_muted)
                                         .child(label)
                                         .when_some(swatch, |row, color| {
                                             row.child(
                                                 div()
                                                     .size(px(12.0))
-                                                    .rounded(crate::theme::RADIUS_XS)
+                                                    .rounded(crate::theme::RADIUS_SM)
                                                     .border_1()
                                                     .border_color(rush.hair)
                                                     .bg(color),
@@ -369,7 +370,7 @@ impl FileWindow {
         if let Some(error) = self.inspector.error.clone() {
             panel = panel.child(
                 div()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.danger)
                     .child(error),
             );
