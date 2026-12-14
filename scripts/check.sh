@@ -3,6 +3,12 @@
 #
 #   scripts/check.sh [fast|full] [--base <ref>]
 #
+#   scripts/check.sh focus <crate-directory> [--lib] [test-substring]
+#   scripts/check.sh focus scripts [test_module]
+# focus: run fmt and Clippy before tests for one package, or check scripts.
+#   Example: scripts/check.sh focus server --lib bot_tasks (skip integration binaries and CLI)
+#   Script checks use isolated fixtures and can run while a gate is busy.
+#
 # fast (default, a few minutes on the Mac with a warm target/):
 #   rustfmt check (workspace and desktop), workspace clippy with -D warnings, repo_rules,
 #   then tests for what changed since the merge base with --base (default origin/dev):
@@ -11,17 +17,33 @@
 # full (nightly or on demand): everything in fast, plus every workspace test, desktop clippy
 #   and tests, script tests and syntax, whatever changed, and a dead code report (never fails).
 #
-# Every step runs even after one fails; the summary lists what failed and the exit code is
+# In fast/full every step runs even after one fails; the summary lists what failed and the exit code is
 # non-zero. Tests get a disposable RUSHDINO_HOME, so nothing here reads or writes ~/.rushdino.
 set -uo pipefail
 
 original_args=("$@")
-level=fast base=""
+level=fast base="" focus="" filter="" lib=""
+if [[ "${1:-}" == focus ]]; then
+  level=focus
+  focus="${2:-}"
+  shift 2 2>/dev/null || { echo "check: focus needs a target" >&2; exit 2; }
+  if [[ "${1:-}" == --lib ]]; then
+    lib=--lib
+    shift
+  fi
+  filter="${1:-}"
+  if (( $# > 1 )) || [[ ! "$focus" =~ ^[a-z][a-z0-9_-]*$ || "$focus" == workspace-hack ||
+      "$filter" == -* || ( "$focus" == scripts && -n "$lib" ) ]]; then
+    echo 'usage: scripts/check.sh focus <crate-directory|desktop|scripts> [--lib] [test-substring]' >&2
+    exit 2
+  fi
+  shift "$#"
+fi
 while (($#)); do
   case "$1" in
     fast | full) level="$1"; shift ;;
     --base) base="${2:?--base needs a ref}"; shift 2 ;;
-    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,/^set -/ { /^#/p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) printf 'check: unexpected argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -29,9 +51,14 @@ done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root" || exit 2
 
+if [[ "$level" == focus && "$focus" != scripts && ! -f "crates/$focus/Cargo.toml" ]]; then
+  echo "check: unknown crate: $focus" >&2
+  exit 2
+fi
+
 # Serialize gates in linked worktrees: separate Cargo target directories otherwise allow each
 # check to consume its full CPU and RAM budget. The supervising process holds the lock.
-if [[ -z "${RUSHDINO_CHECK_LOCKED:-}" ]]; then
+if [[ "$focus" != scripts && -z "${RUSHDINO_CHECK_LOCKED:-}" ]]; then
   common_dir="$(git rev-parse --git-common-dir)" || exit 2
   common_dir="$(cd "$common_dir" && pwd -P)" || exit 2
   export RUSHDINO_CHECK_LOCKED=1
@@ -44,7 +71,10 @@ try:
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
     print("check: waiting for other checks in this repository", flush=True)
+    import time
+    queued = time.monotonic()
     fcntl.flock(fd, fcntl.LOCK_EX)
+    print(f"check: waited {time.monotonic() - queued:.1f}s for repository lock", flush=True)
 child = subprocess.Popen(["bash"] + sys.argv[2:], start_new_session=True)
 def forward(signum, frame):
     try:
@@ -63,6 +93,29 @@ unset RUSHDINO_CHECK_LOCKED
 check_home="$(mktemp -d "${TMPDIR:-/tmp}/rushdino-check-home.XXXXXX")"
 trap 'rm -rf "$check_home"' EXIT
 export RUSHDINO_HOME="$check_home"
+
+script_syntax() {
+  local file ok=0
+  for file in scripts/*.sh scripts/*/*.sh deploy/railway/entrypoint.sh; do
+    bash -n "$file" || ok=1
+  done
+  return "$ok"
+}
+
+if [[ "$focus" == scripts ]]; then
+  script_syntax || exit 1
+  if [[ -n "$filter" ]]; then
+    if [[ ! "$filter" =~ ^test_[a-z0-9_]+$ || ! -f "scripts/tests/$filter.py" ]]; then
+      echo "check: unknown script test module: $filter" >&2
+      exit 2
+    fi
+    python3 -m unittest discover -s scripts/tests -p "$filter.py"
+    exit $?
+  fi
+  export RUSHDINO_SCRIPT_TEST_JOBS="${RUSHDINO_SCRIPT_TEST_JOBS:-${RUSHDINO_CHECK_JOBS:-}}"
+  python3 scripts/run_script_tests.py
+  exit $?
+fi
 
 # Also cover plain git worktrees and retry snapshots skipped during a busy main build.
 if [[ -f .git && -x .rushdino/hooks/worktree-setup ]]; then
@@ -91,9 +144,9 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$check_jobs}"
 
 run_rust_tests() {
   if command -v cargo-nextest >/dev/null && [[ -z "${RUSHDINO_NO_NEXTEST:-}" ]]; then
-    cargo nextest run --locked --no-fail-fast -j "$check_jobs" "$@"
+    cargo nextest run --locked --no-fail-fast -j "$check_jobs" "$@" ${filter:+"$filter"}
   else
-    cargo test --locked --no-fail-fast "$@" -- --test-threads="$check_jobs"
+    cargo test --locked --no-fail-fast "$@" ${filter:+"$filter"} -- --test-threads="$check_jobs"
   fi
 }
 
@@ -119,6 +172,30 @@ skip() {
 in_desktop() {
   (cd crates/desktop && "$@")
 }
+
+# Server integration tests start the shipped server through target/debug/rushdino; build it
+# first so they never run an older binary left in target/.
+build_cli() {
+  cargo build --locked -p rushdino-cli --bin rushdino
+}
+
+if [[ "$level" == focus ]]; then
+  lint_target=--all-targets
+  if [[ -n "$lib" ]]; then lint_target=--lib; fi
+  echo "check: focused checks for $focus ${lib:-all targets}${filter:+ (tests matching $filter)}"
+  if [[ "$focus" == desktop ]]; then
+    in_desktop cargo fmt -- --check &&
+      in_desktop cargo clippy --locked "$lint_target" -- -D warnings &&
+      in_desktop run_rust_tests ${lib:+"$lib"}
+  else
+    package="rushdino-$focus"
+    cargo fmt -p "$package" -- --check &&
+      cargo clippy --locked "$lint_target" -p "$package" -- -D warnings &&
+      { [[ "$focus" != server || -n "$lib" ]] || build_cli; } &&
+      run_rust_tests -p "$package" ${lib:+"$lib"}
+  fi
+  exit $?
+fi
 
 # --- What changed --------------------------------------------------------------------------
 
@@ -187,13 +264,12 @@ fi
 step "rustfmt (workspace)" cargo fmt --all -- --check
 step "rustfmt (desktop)" in_desktop cargo fmt -- --check
 step "clippy (workspace)" cargo clippy --workspace --all-targets --locked -- -D warnings
-step "repo rules" cargo test --locked -p rushdino-common --test repo_rules
-
-# Server integration tests start the shipped server through target/debug/rushdino; build it
-# first so they never run an older binary left in target/.
-build_cli() {
-  cargo build --locked -p rushdino-cli --bin rushdino
-}
+# Both nextest and cargo test include the repo_rules integration target in common.
+if (( ! all_workspace )) && [[ "$crate_dirs" != *" common "* ]]; then
+  step "repo rules" cargo test --locked -p rushdino-common --test repo_rules
+else
+  printf 'check: repo rules included in workspace tests (rushdino-common)\n'
+fi
 
 script_pid="" script_log="" script_t0=0
 if ((scripts)) && { ((all_workspace)) || [[ -n "$packages" ]] || ((desktop)); }; then
@@ -220,14 +296,6 @@ if ((desktop)); then
 else
   skip "desktop clippy and tests" "crates/desktop did not change"
 fi
-
-script_syntax() {
-  local file ok=0
-  for file in scripts/*.sh scripts/*/*.sh deploy/railway/entrypoint.sh; do
-    bash -n "$file" || ok=1
-  done
-  return "$ok"
-}
 
 if ((scripts)); then
   if [[ -n "$script_pid" ]]; then

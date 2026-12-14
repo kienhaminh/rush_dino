@@ -30,6 +30,7 @@ class CheckJobs(unittest.TestCase):
   'rev-parse --git-common-dir') echo "$COMMON" ;;
   'rev-parse --path-format=absolute') echo "$COMMON" ;;
   'merge-base HEAD') echo base ;;
+  'diff --name-only') echo "$CHANGED" ;;
   '--version ') echo 'git version 2.44.0' ;;
 esac
 """,
@@ -37,6 +38,7 @@ esac
         self.stub(
             "cargo",
             """echo "$RUN_ID $* jobs=$CARGO_BUILD_JOBS wrapper=${RUSTC_WRAPPER-unset}" >> "$LOG"
+if [[ "$1" == "${FAIL_STEP:-}" ]]; then exit 1; fi
 if [[ -n "${BLOCK_FILE:-}" && "$1" == fmt && ! -e "$BLOCK_FILE" ]]; then
   while [[ ! -e "$BLOCK_FILE" ]]; do /bin/sleep 0.05; done
 fi
@@ -75,22 +77,56 @@ fi
     def checkout(self, name):
         root = self.root / name
         (root / "scripts").mkdir(parents=True)
-        (root / "crates" / "desktop").mkdir(parents=True)
+        for crate in ("common", "server", "desktop"):
+            manifest = root / "crates" / crate / "Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(f'[package]\nname = "rushdino-{crate}"\n')
         shutil.copy(CHECK, root / "scripts" / "check.sh")
         return root / "scripts" / "check.sh"
 
-    def run_check(self, **env):
+    def run_check(self, *args, **env):
         return subprocess.run(
-            ["bash", str(self.checkout("checkout"))],
+            ["bash", str(self.checkout("checkout")), *args],
             env={**self.env, **env},
             text=True,
             capture_output=True,
             timeout=15,
         )
 
+    def test_focus_server_builds_cli_before_filtered_nextest(self):
+        self.stub("cargo-nextest", "exit 0")
+        result = self.run_check("focus", "server", "group_chat", RUN_ID="focus", RUSHDINO_NO_NEXTEST="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([line.split()[1] for line in lines], ["fmt", "clippy", "build", "nextest"])
+        self.assertIn("-p rushdino-server group_chat", lines[-1])
+        self.assertIn("-p rushdino-cli --bin rushdino", lines[-2])
+
+    def test_focus_desktop_stops_on_lint_failure(self):
+        result = self.run_check("focus", "desktop", FAIL_STEP="clippy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("clippy", self.log.read_text())
+        self.assertNotIn("test ", self.log.read_text())
+
+    def test_focus_filter_with_cargo_test(self):
+        result = self.run_check("focus", "server", "--lib", "migration", RUSHDINO_NO_NEXTEST="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertNotIn("build ", log)
+        self.assertIn("clippy --locked --lib", log)
+        self.assertIn("-p rushdino-server --lib migration -- --test-threads=3", log)
+
+    def test_default_runs_repo_rules_once(self):
+        result = self.run_check(CHANGED="crates/common/src/lib.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text()
+        self.assertNotIn("--test repo_rules", log)
+        self.assertIn("-p rushdino-common --", log)
+
     def test_overrides_and_shared_cache_stats(self):
         result = self.run_check(RUN_ID="one")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--test repo_rules", self.log.read_text())
         self.assertIn("jobs=3", result.stdout)
         self.assertIn("jobs=7 wrapper=sccache", self.log.read_text())
         self.assertIn("Cache hits 12 (shared total)", result.stdout)
