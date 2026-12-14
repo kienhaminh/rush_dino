@@ -5,7 +5,7 @@ title: "Architecture"
 RushDino is a single-operator place to chat with a team of bots: the operator talks
 to Main (Dino) or directly to any teammate, and the team carries out the work on the host where the server runs — either the operator's own machine or a self-hosted remote host reached over HTTPS or Tailscale.
 RushDino provides the local environment, tools, and safety boundary so Main and peer bots operate and self-manage autonomously without risking host integrity.
-The core is chat with a team. [Spaces](features/spaces.md) organize files and preserve the team's deliverables on the server host.
+The core is chat with a team. [Space](features/spaces.md) stores the team’s files on the desktop.
 [The glossary](glossary.md) defines the vocabulary; the
 feature pages record each rule and why it exists. The code is the
 implementation reference, so this file keeps only the shape and the rules.
@@ -26,7 +26,7 @@ flowchart TD
 | --- | --- |
 | Video timeline (`crates/video/`) | Shared project model, validation, caption timing and transactional edits for the server and desktop. The desktop stages Space assets and uses FFmpeg for local preview and export. |
 | Desktop app (`crates/desktop/`) | GPUI client for saved local and remote servers. The Mac app discovers a running CLI server over loopback and asks the operator to connect. The CLI owns its process and service. On supported non-Mac platforms, Desktop can also launch an app-bound server whose lifeline closes when Desktop exits. Remote connections use HTTPS, a saved device credential and a one-time connect code or tailnet pairing |
-| Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Spaces (named storage or linked folders, one team chat per opened file), platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
+| Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Space catalog and file chats, platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, unified 4-layer tools with output secret redaction, team messaging, conversation completion, queues, cancellation, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; independent of Auth, with Claude and OpenAI OAuth resolving the pinned connection's current token through `TokenProvider` before each request |
 | Auth | Provider subscription sign-in (OAuth), token refresh, and `CachedTokenSource` validated against `credentials.toml` `mtime` and size |
@@ -56,9 +56,9 @@ request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
 Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/desktop-app.md#tracing).
 
-A Space folder owns working documents. SQLite retains immutable source bytes, Result receipts, Knowledge revisions, access decisions and handoffs. A real trigger freezes the recipient’s applicable policies, Knowledge release and handoff revisions before the first model call. Publishing context for another bot writes these records without starting a turn. [Context Hub](features/spaces.md#context-hub)
+The desktop owns working files. SQLite stores team conversations, grants, job receipts and catalog metadata. Explicit chat sources have a separate lifecycle.
 
-A Space can mount one desktop-owned folder as `@local`. The server indexes relative metadata and binds device jobs to a grant and file revision. Both sides validate the active link for text reads and local video renders. Only the requesting bot and chat can retrieve their results through the tool. The desktop owns the folder identity, access token and byte operations. The server mission remains rooted in its server folder. See [Files on this computer](features/spaces.md#files-on-this-computer).
+My Space is the single desktop folder at `~/.rushdino/space/`. The desktop resolves paths and performs I/O. The server coordinates device jobs against relative catalog entries. See [Files on this computer](features/spaces.md#files-on-this-computer).
 
 ### Models
 
@@ -107,7 +107,7 @@ Rules: [Live deterministic system prompt](features/context.md#live-deterministic
 
 ### Runtime guardrails
 
-Bots run routine commands autonomously. On supported hosts, Seatbelt on macOS and Landlock on Linux restrict writes by bot shells and protect private runtime state. The server checks outbound proxy traffic against known and granted hosts, reviews requests to widen access, and brokers Git and GitHub commands. Pinned Space missions keep their own stricter write scope. See [Safety](features/safety.md) for platform limits and exceptions.
+Bots run routine commands autonomously. On supported hosts, Seatbelt on macOS and Landlock on Linux restrict writes by bot shells and protect private runtime state. The server checks outbound proxy traffic against known and granted hosts, reviews requests to widen access, and brokers Git and GitHub commands. Space file missions use desktop jobs for file changes. See [Safety](features/safety.md) for platform limits and exceptions.
 
 - **Execution boundaries**: In-process domain tools enforce their domain and path rules directly in Rust (`ToolExecutionContext`, Space safe file readers). When a mission is workspace-fenced, shell execution binds `cwd` inside the mission workspace and `mission_folders::until_retired` cancels active runs and stops registered background processes when a mission is deleted.
 - **Data & secret hygiene**: Prompt-injection scanning and request size/rate/HMAC limits guard inbound entrypoints; `SecretRedactor` and `PatternRegistry` scrub credentials from trace excerpts and command outputs before persistence or display.
@@ -149,8 +149,7 @@ Windows: [Windows](features/operations.md#windows).
 
 ## Direction
 
-The desktop app and local server come first. The core is chat with a team and nothing else; Spaces are
-named places to keep the team's work. Chat must feel immediate, and
+The desktop app and local server come first. The core is chat with a team. My Space keeps the team’s files on the desktop. Chat must feel immediate, and
 background work must not slow it.
 
 ### The core
@@ -161,7 +160,7 @@ background work must not slow it.
 - **One install-wide scope.** Memory, Dreaming and runtime guardrails belong to the core and have one scope for the install. Every Space and every teammate shares them; no Space has its own.
 - **Safety is owned by the core.** One safety authority serves chat, team messaging work and background work, and a Space cannot replace or narrow it. Refreshing a provider does not end the lifetime of Background processes. Stopping work: [Runaway work](features/safety.md#runaway-work).
 - **Building the core does not start background work.** Recovering state and making chat ready is separate from dispatching inbox work and scheduling Dreaming; only the serving entry point starts those.
-- **Spaces own the team's deliverables.** Each Space has a stable ID and either a server-managed storage directory or an existing folder the operator links. Coding and research produce files in the chosen Space, with file kinds and viewers provided by the server and desktop. See [Spaces](features/spaces.md).
+- **The desktop owns Space files.** One stable ID links the local folder to backend conversations and Results. See [Space](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
 - **Single-operator runtime, local or self-hosted.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes through the server's remote port, which admits only the operator's registered desktops (one-time connect code, a key per desktop, the certificate pinned by the code), or over the operator's private Tailscale tailnet; never a shared multi-tenant hosted loop.
 - **Bot identity.** SQLite stores one immutable UUID per bot in `bots.id`. A short `slug` addresses the bot. UUIDs are unique across bot lifetimes. See [Team](features/team.md#definitions-rules-and-sessions).
