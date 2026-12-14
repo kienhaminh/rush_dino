@@ -1,68 +1,78 @@
-/** The sample teammates used across the page: each is a dinosaur with one job, its own colour and monogram. A fresh install has Main alone; the operator creates the rest. */
-export const TEAM = {
-  ptera: { name: "Ptera", species: "Pterodactyl", role: "research", mark: "Pt", color: "var(--teal)", foot: "claw" },
-  para: { name: "Para", species: "Parasaurolophus", role: "writing", mark: "Pa", color: "var(--rose)", foot: "round" },
-  bronto: { name: "Bronto", species: "Brontosaurus", role: "planning", mark: "Br", color: "var(--sky)", foot: "broad" },
-  anky: { name: "Anky", species: "Ankylosaurus", role: "code", mark: "An", color: "var(--accent)", foot: "broad" },
-} as const;
+/* The sample team shown across the page. Portraits in public/bots/ are rendered by the desktop app's own
+   avatar renderer (crates/desktop/dino), one file per presence: rest, thinking, reading, writing, focused, done. */
 
-export type TeamName = keyof typeof TEAM;
-export type AgentStatus = "idle" | "running" | "waiting";
+export type BotId = "dino" | "anky" | "cera" | "para" | "steg";
+export type Presence = "rest" | "thinking" | "reading" | "writing" | "focused" | "done";
+/** Where a bot's model comes from: a subscription sign-in (ChatGPT, Claude) or a coding CLI signed in on the server. */
+export type Harness = "chatgpt" | "claudeai" | "claude" | "codex" | "opencode" | "antigravity";
 
-export const teamLabel = (name: TeamName) => `${TEAM[name].name}, ${TEAM[name].role}`;
+export const HARNESS: Record<Harness, { name: string; logo: string; plan: string; invert?: boolean }> = {
+  chatgpt: { name: "ChatGPT", logo: "/logos/openai.svg", plan: "ChatGPT sign-in", invert: true },
+  claudeai: { name: "Claude", logo: "/logos/claude-color.svg", plan: "Claude sign-in" },
+  claude: { name: "Claude Code", logo: "/logos/claude-color.svg", plan: "Your Claude plan" },
+  codex: { name: "Codex", logo: "/logos/openai.svg", plan: "Your ChatGPT plan", invert: true },
+  opencode: { name: "OpenCode", logo: "/logos/opencode.svg", plan: "Any model OpenCode reaches", invert: true },
+  antigravity: { name: "Antigravity", logo: "/logos/antigravity-color.svg", plan: "Your Google sign-in" },
+};
 
-export function Mark({ name, size = 22, className }: { name: TeamName; size?: number; className?: string }) {
-  const { mark, color } = TEAM[name];
+export const BOTS: Record<BotId, { name: string; about: string; harness: Harness; color: string }> = {
+  dino: { name: "Dino", about: "Leads", harness: "chatgpt", color: "#6584FF" },
+  anky: { name: "Anky", about: "Writes", harness: "claudeai", color: "#FF896E" },
+  cera: { name: "Cera", about: "Checks", harness: "codex", color: "#5DC18C" },
+  para: { name: "Para", about: "Researches", harness: "antigravity", color: "#AC7BE8" },
+  steg: { name: "Steg", about: "Telegram", harness: "opencode", color: "#F9BB39" },
+};
+
+export const ROSTER: BotId[] = ["dino", "anky", "cera", "para", "steg"];
+
+type AvatarProps = {
+  bot: BotId;
+  presence?: Presence;
+  size?: number;
+  waiting?: boolean;
+  className?: string;
+};
+
+/** A bot's portrait. `waiting` adds the app's amber "waiting on you" badge. */
+export function BotAvatar({ bot, presence = "rest", size = 34, waiting, className }: AvatarProps) {
   return (
-    <span
-      aria-hidden
-      className={`inline-flex shrink-0 items-center justify-center rounded-[28%] font-semibold text-canvas ${className ?? ""}`}
-      style={{
-        width: size,
-        height: size,
-        fontSize: size * 0.42,
-        background: `linear-gradient(160deg, color-mix(in srgb, ${color} 80%, white), ${color})`,
-        boxShadow: `inset 0 -1px 0 color-mix(in srgb, ${color} 60%, black), 0 2px 6px -2px color-mix(in srgb, ${color} 70%, transparent)`,
-      }}
-    >
-      {mark}
+    <span className={`relative inline-flex shrink-0 ${className ?? ""}`} style={{ width: size, height: size }}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- small static portraits; next/image adds nothing here */}
+      <img
+        src={`/bots/${bot}-${presence}.webp`}
+        alt=""
+        width={size}
+        height={size}
+        draggable={false}
+        className="size-full select-none object-contain"
+      />
+      {waiting && (
+        <span
+          aria-hidden
+          className="absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-[var(--badge-ring,var(--chrome))] bg-attention"
+          style={{ width: Math.max(10, size * 0.32), height: Math.max(10, size * 0.32) }}
+        />
+      )}
     </span>
   );
 }
 
-export function AgentMark({ name, size = 22, status }: { name: TeamName; size?: number; status: AgentStatus }) {
+/** A service's own mark. Black marks turn light in dark appearance, as in the app. */
+export function Logo({ src, size = 16, invert, className }: { src: string; size?: number; invert?: boolean; className?: string }) {
   return (
-    <span className="relative inline-flex shrink-0">
-      <Mark name={name} size={size} />
-      <Badge status={status} size={size} />
-    </span>
+    // eslint-disable-next-line @next/next/no-img-element -- tiny SVG marks
+    <img
+      src={src}
+      alt=""
+      width={size}
+      height={size}
+      className={`shrink-0 select-none ${invert ? "dark:invert" : ""} ${className ?? ""}`}
+      draggable={false}
+    />
   );
 }
 
-const RING_PAD = 4;
-
-function Badge({ status, size }: { status: AgentStatus; size: number }) {
-  if (status === "running") {
-    const box = size + RING_PAD * 2;
-    const ring = {
-      x: 1,
-      y: 1,
-      width: box - 2,
-      height: box - 2,
-      rx: size * 0.28 + RING_PAD - 1,
-      fill: "none",
-      strokeWidth: 2,
-    };
-    return (
-      <svg aria-hidden width={box} height={box} className="absolute -top-1 -left-1 overflow-visible">
-        <rect {...ring} stroke="var(--accent)" strokeOpacity={0.18} />
-        <rect {...ring} stroke="var(--accent)" strokeLinecap="round" pathLength={100} className="trace" />
-      </svg>
-    );
-  }
-  if (status === "waiting")
-    return (
-      <span className="live-dot absolute -top-1 -right-1 size-2.5 rounded-full bg-attention-fill text-attention-fill" />
-    );
-  return null;
+export function HarnessLogo({ harness, size = 16, className }: { harness: Harness; size?: number; className?: string }) {
+  const h = HARNESS[harness];
+  return <Logo src={h.logo} size={size} invert={h.invert} className={className} />;
 }

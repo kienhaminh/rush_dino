@@ -1,81 +1,44 @@
-"use client";
-
-import { motion } from "motion/react";
 import Image from "next/image";
-import { GitHubIcon, REPO_URL } from "./links";
-import { slideIndex } from "./slides";
-import { goToSlide, useActiveSlide } from "./story-store";
+import { GitHubMark, REPO_URL } from "./links";
 import { ThemeToggle } from "./theme";
 
 const LINKS = [
-  { id: "agents", label: "Agents" },
-  { id: "memory", label: "Memory" },
-  { id: "models", label: "Models" },
-  { id: "safety", label: "Safety" },
+  { href: "#why", label: "Why RushDino" },
+  { href: "#features", label: "Features" },
+  { href: "#how", label: "How it works" },
 ];
 
+/** The top bar: the name, the section anchors, appearance and the source. */
 export function Nav() {
-  const active = useActiveSlide();
-  const index = slideIndex(active);
-
   return (
-    <header
-      className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color] duration-300 ${
-        index > 0 ? "border-b border-line bg-canvas/75 backdrop-blur-xl" : "border-b border-transparent"
-      }`}
-    >
-      <nav className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-5 sm:px-6" aria-label="Main">
-        <a
-          href="#top"
-          onClick={(e) => {
-            e.preventDefault();
-            goToSlide("top");
-          }}
-          className="flex items-center gap-2 text-[17px] font-semibold tracking-[-0.02em] text-fg"
-        >
-          <Image src="/app-icon.png" alt="" width={28} height={28} priority className="size-7" />
-          RushDino
+    <header className="sticky top-0 z-40 border-b border-hair bg-[color-mix(in_srgb,var(--canvas)_82%,transparent)] backdrop-blur-xl backdrop-saturate-150">
+      <div className="mx-auto flex h-16 max-w-[1160px] items-center gap-2 px-5 sm:px-8">
+        <a href="#top" className="flex items-center gap-2.5 rounded-[8px] py-1 pr-2">
+          <Image src="/app-icon.png" alt="" width={28} height={28} className="size-7" priority />
+          <span className="text-[16px] font-semibold tracking-[-0.01em]">RushDino</span>
         </a>
-        <ul className="hidden items-center gap-1 lg:flex">
-          {LINKS.map((link) => {
-            const current = link.id === active;
-            return (
-              <li key={link.id}>
-                <a
-                  href={`#${link.id}`}
-                  aria-current={current ? "true" : undefined}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    goToSlide(link.id);
-                  }}
-                  className={`relative rounded-[var(--radius-md)] px-3 py-2 text-sm transition-colors hover:bg-fill hover:text-fg ${
-                    current ? "text-fg" : "text-fg-muted"
-                  }`}
-                >
-                  {link.label}
-                  {current && (
-                    <motion.span
-                      layoutId="nav-current"
-                      className="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-accent"
-                      transition={{ type: "spring", stiffness: 420, damping: 36 }}
-                    />
-                  )}
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-        <div className="flex items-center gap-2">
-          <ThemeToggle />
-          <a
-            href={REPO_URL}
-            className="inline-flex h-9 items-center gap-2 rounded-[var(--radius-md)] border border-line-strong bg-surface-raised px-3.5 text-sm font-medium text-fg transition-colors hover:bg-fill"
-          >
-            <GitHubIcon className="size-4" />
-            GitHub
-          </a>
-        </div>
-      </nav>
+        <nav aria-label="Sections" className="mx-auto hidden items-center gap-1 md:flex">
+          {LINKS.map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              className="rounded-[8px] px-3 py-1.5 text-[14px] text-fg-muted transition-colors hover:bg-tonal hover:text-fg"
+            >
+              {link.label}
+            </a>
+          ))}
+        </nav>
+        <span className="flex-1 md:hidden" />
+        <ThemeToggle />
+        <a
+          href={REPO_URL}
+          className="flex h-9 items-center gap-2 rounded-[10px] border border-hair2 px-3 text-[14px] font-medium transition-colors hover:bg-tonal"
+        >
+          <GitHubMark className="size-4" />
+          <span className="hidden sm:inline">GitHub</span>
+          <span className="sr-only sm:hidden">RushDino on GitHub</span>
+        </a>
+      </div>
     </header>
   );
 }
