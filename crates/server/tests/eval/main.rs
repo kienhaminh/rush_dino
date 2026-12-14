@@ -46,6 +46,7 @@ mod impact;
 mod judge;
 mod knowledge_retrieval;
 mod oauth;
+mod prompt_behavior;
 mod scenarios;
 mod skill_ablation;
 mod telegram;
@@ -73,9 +74,7 @@ fn trial_timeout(level: Level) -> Duration {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "runs a real model; set RUSHDINO_EVAL_HOME"]
-async fn main_agent() {
+fn eval_source() -> PathBuf {
     let source = PathBuf::from(
         std::env::var("RUSHDINO_EVAL_HOME")
             .expect("RUSHDINO_EVAL_HOME must name a home with config.toml and credentials.toml"),
@@ -85,6 +84,13 @@ async fn main_agent() {
         real_home.and_then(|home| home.canonicalize().ok()) != source.canonicalize().ok(),
         "RUSHDINO_EVAL_HOME must be a copy, never ~/.rushdino"
     );
+    source
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs a real model; set RUSHDINO_EVAL_HOME"]
+async fn main_agent() {
+    let source = eval_source();
     let number = |name: &str, default: usize| {
         std::env::var(name)
             .ok()
