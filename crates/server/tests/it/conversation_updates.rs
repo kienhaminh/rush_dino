@@ -969,11 +969,15 @@ async fn events_stream_ephemeral_deltas_replay_on_reconnect_and_clear_on_complet
 async fn desktop_computer_request_round_trips_through_the_chat_feed() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let ask = h.tool(
-        "desktop",
-        "bash",
-        json!({"target":"client","command":"capabilities"}),
-    );
+    let denied = h
+        .tool(
+            "desktop",
+            "bash",
+            json!({"target":"client","command":"capabilities"}),
+        )
+        .await;
+    assert!(denied.contains("explicitly request"), "{denied}");
+    let ask = h.text_turn("desktop", "Check Codex CLI");
     let desktop = async {
         let opened = crate::support::eventually(
             || snapshot(&h),
@@ -1009,7 +1013,13 @@ async fn desktop_computer_request_round_trips_through_the_chat_feed() {
         );
     };
     let (result, ()) = tokio::join!(ask, desktop);
-    assert!(result.contains("codex available"), "{result}");
+    assert!(
+        result["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("codex available"),
+        "{result}"
+    );
     assert_eq!(
         snapshot(&h).await["state"]["pendingInputRequests"],
         json!([])
@@ -1033,8 +1043,7 @@ async fn peer_desktop_computer_request_round_trips_in_its_own_chat() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{bot}");
-    let message =
-        json!({"tool":"bash","args":{"target":"client","command":"capabilities"}}).to_string();
+    let message = "Check Codex CLI";
     let (status, assigned) = h
         .api
         .call(
