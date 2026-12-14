@@ -2614,7 +2614,6 @@ mod tests {
                     make_request("other", "reviewer", "desktop-peer:builder"),
                     make_request("main", "builder", "desktop"),
                 ],
-                latest_metrics: None,
                 epoch_id: None,
             }),
             ..Default::default()
@@ -2644,7 +2643,6 @@ mod tests {
             state: Some(ConversationState {
                 active_run: Some(test_run("r1", "running")),
                 pending_input_requests: Vec::new(),
-                latest_metrics: None,
                 epoch_id: None,
             }),
             live_draft: None,
@@ -2666,7 +2664,6 @@ mod tests {
             state: Some(ConversationState {
                 active_run: Some(test_run("r1", "completed")),
                 pending_input_requests: Vec::new(),
-                latest_metrics: None,
                 epoch_id: None,
             }),
             live_draft: None,
@@ -2686,7 +2683,6 @@ mod tests {
             state: Some(ConversationState {
                 active_run: Some(test_run("r2", "running")),
                 pending_input_requests: Vec::new(),
-                latest_metrics: None,
                 epoch_id: None,
             }),
             live_draft: None,

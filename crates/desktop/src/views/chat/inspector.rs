@@ -1,7 +1,6 @@
 use gpui::{
     Anchor, AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, h_flex, popover::Popover,
@@ -10,7 +9,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{
-    AgentSummary, ConversationRun, WorkMark, task_status_label, telegram_summary, work_items,
+    AgentSummary, ConversationRun, WorkMark, effort_label, effort_options, selected_effort_index,
+    task_status_label, telegram_summary, work_items,
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -26,18 +26,13 @@ use crate::views::inspector_box::{
 };
 
 /// Bot info column with avatar and name, Work, Suggested, Communication and Setup.
-pub fn render_inspector(
-    view: &ChatView,
-    _window: &mut Window,
-    cx: &mut Context<ChatView>,
-) -> Option<AnyElement> {
+pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<AnyElement> {
     if !view.inspector_open() {
         return None;
     }
 
     let rush = *cx.rush_theme();
     let app_state = view.app_state().read(cx);
-    let developer_mode = app_state.developer_mode;
     let active_bot_id = app_state
         .active_bot_id
         .as_deref()
@@ -182,6 +177,7 @@ pub fn render_inspector(
                             "Personality",
                             list_surface(h_flex(), &rush)
                                 .id("inspector-personality")
+                                .group("inspector-personality")
                                 .w_full()
                                 .px(px(INSPECTOR_ROW_PAD_X))
                                 .py(px(10.0))
@@ -206,11 +202,11 @@ pub fn render_inspector(
                                         .text_color(rush.text_muted)
                                         .child(summary),
                                 )
-                                .child(
-                                    Icon::new(KitIcon::Pencil)
-                                        .size(crate::theme::ICON_LG)
-                                        .text_color(rush.icon),
-                                ),
+                                .child(super::main_name::hover_pencil(
+                                    "inspector-personality",
+                                    crate::theme::ICON_LG,
+                                    rush,
+                                )),
                             rush,
                         ))
                     })
@@ -315,14 +311,6 @@ pub fn render_inspector(
                         this.child(inspector_section(
                             "Setup",
                             grouped_list(setup_rows, &rush),
-                            rush,
-                        ))
-                    })
-                    // Developer mode, Dino only (web `BotPanelDeveloper`).
-                    .when(developer_mode && is_main_id(&active_bot_id), |this| {
-                        this.child(inspector_section(
-                            "Developer",
-                            view.dev_panel().clone(),
                             rush,
                         ))
                     }),
@@ -467,24 +455,27 @@ fn setup_rows(
     let active_profile = non_empty(&agent.profile_id)
         .filter(|id| profiles.iter().any(|p| &p.id == id))
         .or_else(|| profiles.first().map(|p| p.id.clone()));
-    let model = non_empty(&agent.model);
-    let resolved = non_empty(&agent.resolved_model);
+    let model = non_empty(&agent.model).or_else(|| non_empty(&agent.resolved_model));
     let catalog = active_profile
         .as_ref()
-        .and_then(|id| state.provider_models.get(id));
-    let model_label = match &model {
-        Some(id) => catalog
-            .and_then(|models| models.iter().find(|m| &m.id == id))
-            .map(|m| m.label().to_owned())
-            .unwrap_or_else(|| id.clone()),
-        None => match &resolved {
-            Some(r) => catalog
-                .and_then(|models| models.iter().find(|m| &m.id == r))
-                .map(|m| m.label().to_owned())
-                .unwrap_or_else(|| r.clone()),
-            None => "Default model".to_owned(),
+        .and_then(|id| state.provider_models.get(id))
+        .map(Vec::as_slice);
+    let model_label = model.as_deref().map_or_else(
+        || "Default model".to_owned(),
+        |id| {
+            catalog
+                .and_then(|models| models.iter().find(|m| m.id == id))
+                .map(|m| m.label())
+                .unwrap_or_else(|| id.to_owned())
         },
-    };
+    );
+    let effort = model.as_deref().and_then(|id| {
+        let saved = agent.effort.as_deref();
+        let (options, _) = effort_options(catalog, Some(id), saved);
+        options
+            .get(selected_effort_index(&options, saved))
+            .map(|e| effort_label(e))
+    });
     // A save in flight does not lock Setup: locking would close the open model picker (where
     // effort is picked too) for a moment, a flicker on every pick.
     let locked = agent_id == "main"
@@ -511,6 +502,7 @@ fn setup_rows(
             .trigger(setup_select(
                 "inspector-setup-model",
                 model_label,
+                effort,
                 locked,
                 rush,
             ))
@@ -524,17 +516,26 @@ fn setup_rows(
 fn setup_select(
     id: &'static str,
     value: String,
+    effort: Option<&'static str>,
     disabled: bool,
     rush: RushTheme,
 ) -> gpui_component::button::Button {
     ghost_button(id).disabled(disabled).child(
         h_flex()
-            .max_w(px(176.0))
+            .max_w(px(196.0))
             .gap_1()
             .items_center()
-            .text_color(rush.text_muted)
+            .text_color(rush.text)
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
             .child(div().min_w_0().truncate().child(value))
+            .when_some(effort, |row, label| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rush.text_muted)
+                        .child(label),
+                )
+            })
             .child(
                 Icon::new(IconName::ChevronDown)
                     .size(crate::theme::ICON_SM)
@@ -543,7 +544,7 @@ fn setup_select(
     )
 }
 
-/// Label/value row: label `text`, value `textMuted`, 13px.
+/// Setup label and control, 13px.
 fn setup_row(label: &'static str, value: impl IntoElement, rush: RushTheme) -> Div {
     h_flex()
         .w_full()
@@ -636,8 +637,4 @@ fn work_mark(mark: WorkMark, rush: RushTheme) -> AnyElement {
             .border_color(rush.border_strong)
             .into_any_element(),
     }
-}
-
-fn is_main_id(id: &str) -> bool {
-    id == "main"
 }

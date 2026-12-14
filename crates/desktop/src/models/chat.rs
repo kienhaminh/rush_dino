@@ -294,57 +294,6 @@ impl ServerHost {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConversationMetrics {
-    #[serde(default)]
-    pub compacted_at: Option<String>,
-    #[serde(default)]
-    pub provider: Option<String>,
-    pub model: String,
-    pub prompt_tokens: i64,
-    pub completion_tokens: i64,
-    #[serde(default)]
-    pub total_tokens: Option<i64>,
-    #[serde(default)]
-    pub cache_read_tokens: Option<i64>,
-    #[serde(default)]
-    pub cache_write_tokens: Option<i64>,
-    #[serde(default)]
-    pub context_tokens: Option<i64>,
-    #[serde(default)]
-    pub limit_tokens: Option<i64>,
-    #[serde(default)]
-    pub input_cost: Option<f64>,
-    #[serde(default)]
-    pub output_cost: Option<f64>,
-    #[serde(default)]
-    pub total_cost: Option<f64>,
-    #[serde(default)]
-    pub response_time_ms: Option<i64>,
-    #[serde(default)]
-    pub measured_at: Option<String>,
-}
-
-impl ConversationMetrics {
-    pub fn cache_hit_ratio(&self) -> Option<f64> {
-        let cache_read = self.cache_read_tokens?;
-        if self.prompt_tokens <= 0 {
-            return None;
-        }
-        Some(cache_read as f64 / self.prompt_tokens as f64)
-    }
-
-    pub fn context_fraction(&self) -> Option<f64> {
-        let context = self.context_tokens?;
-        let limit = self.limit_tokens?;
-        if limit <= 0 {
-            return None;
-        }
-        Some((context as f64 / limit as f64).min(1.0))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ConversationRun {
     pub id: String,
     pub state: String,
@@ -558,8 +507,6 @@ pub struct ConversationState {
     #[serde(default)]
     pub pending_input_requests: Vec<InputRequest>,
     #[serde(default)]
-    pub latest_metrics: Option<ConversationMetrics>,
-    #[serde(default)]
     pub epoch_id: Option<String>,
 }
 
@@ -654,12 +601,6 @@ pub struct CreateConversationRequest {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompactConversationResponse {
-    pub status: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

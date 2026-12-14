@@ -316,8 +316,7 @@ pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> 
     trace_button_id(SharedString::from(format!("trace-{key}")), trace_id, cx)
 }
 
-/// A run still going (or waiting on the operator), told by the bot's avatar: its face and
-/// motion show the state, the status line names the plan step it is on, a hover names the tool.
+/// The status line names the current plan step, and hovering reveals the tool.
 pub fn render_active_run_bubble(
     run: &ConversationRun,
     has_live_text: bool,

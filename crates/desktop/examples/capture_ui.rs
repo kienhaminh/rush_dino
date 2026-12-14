@@ -57,7 +57,6 @@ mod design;
 mod song;
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
-const TALL: (f32, f32) = (1240.0, 1200.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
 
 /// A click point in window coordinates, given the window's width and height, so
@@ -129,8 +128,6 @@ struct Scene {
     more_clicks: &'static [ClickAt],
     /// Keystrokes sent last (`simulate_keystrokes` syntax, e.g. `"escape"`).
     keys: Option<&'static str>,
-    /// Taller window than [`LARGE`], for a panel whose end is below the usual fold.
-    tall: bool,
 }
 
 const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Scene {
@@ -143,7 +140,6 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         click: None,
         more_clicks: &[],
         keys: None,
-        tall: false,
     }
 }
 
@@ -157,7 +153,6 @@ const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickA
         click: Some(click),
         more_clicks: &[],
         keys: None,
-        tall: false,
     }
 }
 
@@ -178,7 +173,6 @@ const fn steps_scene(
         click,
         more_clicks,
         keys,
-        tall: false,
     }
 }
 
@@ -276,33 +270,9 @@ fn scenes() -> Vec<Scene> {
             },
             false,
         ),
-        // Developer mode: trace button, Developer section, trace browser, context details.
+        // Developer mode shows trace buttons and the trace browser.
         scene("home_dev", setup_home_dev, false),
         scene("home_dev_running", setup_home_dev_running, false),
-        Scene {
-            tall: true,
-            ..scene("home_dev_context", setup_home_dev_context, true)
-        },
-        Scene {
-            tall: true,
-            ..scene("home_dev_activity", setup_home_dev_activity, false)
-        },
-        Scene {
-            tall: true,
-            ..scene(
-                "home_dev_context_unmeasured",
-                setup_home_dev_unmeasured,
-                false,
-            )
-        },
-        Scene {
-            tall: true,
-            ..scene(
-                "home_dev_activity_error",
-                setup_home_dev_activity_error,
-                false,
-            )
-        },
         scene("home_dev_trace", setup_home_dev_trace, true),
         scene(
             "home_dev_trace_failures",
@@ -310,17 +280,6 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("home_dev_trace_error", setup_home_dev_trace_error, false),
-        scene(
-            "home_dev_context_details",
-            setup_home_dev_context_details,
-            false,
-        ),
-        scene("home_dev_context_raw", setup_home_dev_context_raw, false),
-        scene(
-            "home_dev_context_missing",
-            setup_home_dev_context_missing,
-            false,
-        ),
         // Sidebar search toggle (magnifier, left of "+").
         click_scene("home_search", setup_home, |_, _| (SIDEBAR_SEARCH, 23.0)),
         // Sidebar "+" opens the new-bot editor overlay.
@@ -339,7 +298,7 @@ fn scenes() -> Vec<Scene> {
         // Inspector Work row opens that task's drawer on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 425.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 772.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 670.0)),
         // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
@@ -1300,7 +1259,7 @@ fn main() {
             {
                 continue;
             }
-            let mut sizes = vec![(if scene.tall { TALL } else { LARGE }, "")];
+            let mut sizes = vec![(LARGE, "")];
             if scene.small {
                 sizes.push((SMALL, "_small"));
             }
@@ -1395,6 +1354,13 @@ fn capture_scene(
         cx.advance_clock(std::time::Duration::from_millis(550));
         cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
             .expect("finish notification entrance");
+        if let Some(id) = dev_snapshot::initial_trace() {
+            cx.update_window(window, |_, window, app| {
+                rushdino_desktop::views::chat::dev::open_trace(app_state.clone(), id, window, app);
+            })
+            .expect("open trace browser");
+            settle(cx);
+        }
         settle(cx);
     }
     let mut effective = true;
@@ -2015,22 +1981,11 @@ fn dev_trace() -> serde_json::Value {
 
 fn setup_home_dev_with(state: &mut AppState, fixture: serde_json::Value) {
     state.developer_mode = true;
-    // An empty Work list keeps the Developer section on screen.
-    if fixture.get("expand").is_some() {
-        state.bot_tasks.clear();
-        state.attention_items.clear();
-    }
     for m in Arc::make_mut(&mut state.messages)
         .iter_mut()
         .filter(|m| m.role == ChatRole::Assistant)
     {
         m.trace_id = Some("trace-7f3a9c2e41".to_owned());
-    }
-    if let Some(cs) = state.conversation_state.as_mut() {
-        cs.latest_metrics = serde_json::from_value(json!({ "provider": "openai", "model": "gpt-6.2-sol",
-            "promptTokens": 182_400, "completionTokens": 1_240, "cacheReadTokens": 120_000, "contextTokens": 183_640, "limitTokens": 222_000,
-            "inputCost": 0.04, "outputCost": 0.001, "totalCost": 0.041, "measuredAt": "2026-11-29T18:02:30Z" }))
-        .ok();
     }
     let mut f = json!({ "trace": dev_trace(), "traces": { "total": 3, "items": [
         { "traceId": "trace-7f3a9c2e41", "kind": "turn", "name": "chat turn", "status": "error", "failureClass": "tool_failed",
@@ -2068,40 +2023,6 @@ fn setup_home_dev_running(state: &mut AppState) {
     );
 }
 
-fn setup_home_dev_context(state: &mut AppState) {
-    setup_home_dev_with(
-        state,
-        json!({ "expand": ["context"], "host": { "cpuUsagePercent": 23.4,
-        "memoryUsedBytes": 13_421_772_800u64, "memoryTotalBytes": 34_359_738_368u64, "swapUsedBytes": 1_073_741_824u64,
-        "swapTotalBytes": 4_294_967_296u64, "uptimeSecs": 302_460 } }),
-    );
-}
-
-/// No metrics yet, and Activity Monitor's first read failed.
-fn setup_home_dev_unmeasured(state: &mut AppState) {
-    setup_home_dev_with(state, json!({ "expand": ["context"] }));
-    if let Some(cs) = state.conversation_state.as_mut() {
-        cs.latest_metrics = None;
-    }
-}
-
-fn setup_home_dev_activity(state: &mut AppState) {
-    setup_home_dev_with(
-        state,
-        json!({ "expand": ["activity"], "host": { "cpuUsagePercent": 23.4,
-        "memoryUsedBytes": 13_421_772_800u64, "memoryTotalBytes": 34_359_738_368u64, "swapUsedBytes": 1_073_741_824u64,
-        "swapTotalBytes": 4_294_967_296u64, "uptimeSecs": 302_460 } }),
-    );
-}
-
-fn setup_home_dev_activity_error(state: &mut AppState) {
-    setup_home_dev_with(
-        state,
-        json!({ "expand": ["activity"], "hostError": "HTTP 503",
-        "host": { "cpuUsagePercent": 12.0, "memoryUsedBytes": 8_589_934_592u64, "memoryTotalBytes": 17_179_869_184u64, "uptimeSecs": 4_000 } }),
-    );
-}
-
 fn setup_home_dev_trace(state: &mut AppState) {
     setup_home_dev_with(state, json!({ "openTrace": "trace-7f3a9c2e41" }));
 }
@@ -2117,35 +2038,6 @@ fn setup_home_dev_trace_error(state: &mut AppState) {
     setup_home_dev_with(
         state,
         json!({ "openTrace": "x", "trace": null, "traceError": "Server returned HTTP 404: trace x not found" }),
-    );
-}
-
-fn context_snapshot() -> serde_json::Value {
-    json!({ "sections": [
-        { "label": "System prompt", "content": "You are Dino, the lead of a small team of bots.\n\nKeep replies short.", "truncated": false },
-        { "label": "Messages", "content": "User\n\nkhông cần care đâu, cứ dọn đi\n\nAssistant\n\nXóa được rồi anh.\n{\"tool\":\"shell\",\"ok\":true}\n\nUser\n\nthử kiểm tra lại xem", "truncated": true }
-    ] })
-}
-
-fn setup_home_dev_context_details(state: &mut AppState) {
-    setup_home_dev_with(
-        state,
-        json!({ "expand": ["context"], "openContext": true, "snapshot": context_snapshot(), "contextSection": 4 }),
-    );
-}
-
-fn setup_home_dev_context_raw(state: &mut AppState) {
-    setup_home_dev_with(
-        state,
-        json!({ "expand": ["context"], "openContext": true, "snapshot": context_snapshot(),
-        "contextSection": 4, "contextRaw": true }),
-    );
-}
-
-fn setup_home_dev_context_missing(state: &mut AppState) {
-    setup_home_dev_with(
-        state,
-        json!({ "expand": ["context"], "openContext": true, "snapshot": null }),
     );
 }
 
@@ -5427,7 +5319,6 @@ fn apply_base_fixture(state: &mut AppState) {
     state.conversation_state = Some(ConversationState {
         active_run: None,
         pending_input_requests: Vec::new(),
-        latest_metrics: None,
         epoch_id: None,
     });
 

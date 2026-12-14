@@ -270,11 +270,6 @@ fn muted(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// Chart palette by 1-based index (1–8), shared with the chat Context view.
-pub(crate) fn series(rush: &RushTheme, index: usize) -> Hsla {
-    series_color(rush, index)
-}
-
 fn series_color(rush: &RushTheme, index: usize) -> Hsla {
     match index {
         1 => rush.series.slate,

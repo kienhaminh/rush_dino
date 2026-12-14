@@ -48,7 +48,7 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
-use crate::views::team_feed::{FeedData, FeedHost, FeedState, render_feed};
+use crate::views::team_feed::{FeedData, FeedHost, FeedState, TEAM_INSET, render_feed};
 
 /// How often an open file rereads its team thread and its contents.
 const POLL: Duration = Duration::from_secs(2);
@@ -1100,7 +1100,7 @@ impl FileWindow {
                 h_flex()
                     .h(px(44.0))
                     .flex_shrink_0()
-                    .px(px(14.0))
+                    .px(TEAM_INSET)
                     .gap_1p5()
                     .items_center()
                     .border_b_1()
@@ -1128,7 +1128,7 @@ impl FileWindow {
                 |panel, check| {
                     panel.child(
                         h_flex()
-                            .px_3()
+                            .px(TEAM_INSET)
                             .gap_1()
                             .items_center()
                             .child(
@@ -1171,9 +1171,9 @@ impl FileWindow {
             .child(
                 v_flex()
                     .flex_shrink_0()
-                    .px_3()
+                    .px(TEAM_INSET)
                     .pt_2()
-                    .pb_3()
+                    .pb(TEAM_INSET)
                     .gap_1p5()
                     .when_some(self.error.clone(), |this, error| {
                         this.child(

@@ -194,14 +194,7 @@ fn conversation_updates_and_input_requests_deserialize() {
         "state": {
             "activeRun": null,
             "pendingInputRequests": [],
-            "latestMetrics": {
-                "model": "claude-sonnet-4-6",
-                "promptTokens": 100,
-                "completionTokens": 50,
-                "cacheReadTokens": 25,
-                "contextTokens": 500,
-                "limitTokens": 1000
-            }
+            "epochId": "epoch-1"
         }
     }"#;
 
@@ -216,9 +209,7 @@ fn conversation_updates_and_input_requests_deserialize() {
             assert_eq!(cursor, "cur-1");
             assert_eq!(messages.len(), 1);
             assert_eq!(messages[0].order.row_id(), 42);
-            let metrics = state.unwrap().latest_metrics.unwrap();
-            assert_eq!(metrics.cache_hit_ratio(), Some(0.25));
-            assert_eq!(metrics.context_fraction(), Some(0.5));
+            assert_eq!(state.unwrap().epoch_id.as_deref(), Some("epoch-1"));
         }
         ConversationUpdates::Delta { .. } => panic!("expected snapshot"),
     }

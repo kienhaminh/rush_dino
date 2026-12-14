@@ -30,6 +30,7 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
+pub(crate) const TEAM_INSET: gpui::Pixels = px(14.0);
 const THREAD_MAX_WIDTH: f32 = 660.0;
 
 /// What a view keeps for its feed between frames.
@@ -152,7 +153,6 @@ pub(crate) fn render_feed<V: FeedHost>(
     if rows.is_empty() {
         rows.push(
             div()
-                .py_8()
                 .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(if loaded {
@@ -174,7 +174,7 @@ pub(crate) fn render_feed<V: FeedHost>(
                 .w_full()
                 .max_w(px(THREAD_MAX_WIDTH))
                 .mx_auto()
-                .p(px(14.0))
+                .p(TEAM_INSET)
                 .gap_2p5()
                 .children(rows),
         )

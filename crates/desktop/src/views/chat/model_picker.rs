@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
-    uniform_list,
+    Animation, AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
@@ -21,8 +21,8 @@ use gpui_component::{
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{
-    AgentSetupPatch, AvailableModel, DEFAULT_EFFORT, ProviderProfileSummary, effort_label,
-    effort_options, saved_effort,
+    AgentSetupPatch, AvailableModel, ProviderProfileSummary, effort_label, effort_options,
+    saved_effort, selected_effort_index,
 };
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
@@ -33,10 +33,8 @@ use crate::theme::{
 
 /// Compact width: the 48px rail plus the list column.
 const PICKER_WIDTH: f32 = 340.0;
-/// About six model rows before the list scrolls.
-const LIST_HEIGHT: f32 = 216.0;
-/// Row height (`36px`) plus bottom gap (`2px`).
-const MODEL_ROW_STRIDE: f32 = 38.0;
+/// Keep search and footer steady while the catalog, filter or effort controls change.
+const PICKER_HEIGHT: f32 = 408.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IndexedModel {
@@ -76,6 +74,7 @@ pub(crate) fn filter_indexed_models(models: &[IndexedModel], query_lower: &str) 
 pub struct ModelPicker {
     app_state: Entity<AppState>,
     open: bool,
+    open_generation: usize,
     /// Provider shown on the right; defaults to the chosen one, then the first.
     browsing: Option<String>,
     search: Entity<InputState>,
@@ -104,6 +103,7 @@ impl ModelPicker {
         Self {
             app_state,
             open: false,
+            open_generation: 0,
             browsing: None,
             search,
             list_scroll: UniformListScrollHandle::new(),
@@ -120,6 +120,9 @@ impl ModelPicker {
     }
 
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if open && !self.open {
+            self.open_generation += 1;
+        }
         self.open = open;
         if open {
             self.browsing = None;
@@ -254,6 +257,8 @@ impl Render for ModelPicker {
 
         // Left rail (mock `.mp-rail`): one logo tab per provider profile on the `item` shell.
         let mut rail = v_flex()
+            .id("model-picker-rail")
+            .overflow_y_scroll()
             .flex_shrink_0()
             .w(px(48.0))
             .py_2()
@@ -285,7 +290,6 @@ impl Render for ModelPicker {
         // Right: search, the browsed provider's name, then the filtered model list.
         let body = profile.map(|profile| {
             let shown = self.cached_filtered.len();
-            let list_height = ((shown as f32) * MODEL_ROW_STRIDE).min(LIST_HEIGHT);
             let list_content = if shown > 0 {
                 let indexed_models = Arc::clone(&self.cached_models);
                 let filtered_indices = Arc::clone(&self.cached_filtered);
@@ -295,7 +299,7 @@ impl Render for ModelPicker {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(list_height))
+                    .h_full()
                     .child(
                         uniform_list(
                             "model-picker-list",
@@ -331,7 +335,7 @@ impl Render for ModelPicker {
                             }),
                         )
                         .track_scroll(&self.list_scroll)
-                        .h(px(list_height))
+                        .h_full()
                         .w_full(),
                     )
                     .vertical_scrollbar(&self.list_scroll)
@@ -348,6 +352,8 @@ impl Render for ModelPicker {
             };
             v_flex()
                 .w_full()
+                .flex_1()
+                .min_h_0()
                 .child(EmbeddedField::new(
                     embedded_search(&self.search, &rush)
                         .bg(rush.canvas)
@@ -368,7 +374,8 @@ impl Render for ModelPicker {
                 .child(
                     div()
                         .w_full()
-                        .max_h(px(LIST_HEIGHT))
+                        .flex_1()
+                        .min_h_0()
                         .child(list_content)
                         .when_some(status, |this, text| {
                             this.child(
@@ -385,8 +392,10 @@ impl Render for ModelPicker {
         // Two layers (mock `.mp`): the rail sits on the `item` shell, and search, list, effort
         // and "Manage providers" sit on a `raised` panel inset into it.
         let has_effort = effort_row.is_some();
-        h_flex()
+        let panel = h_flex()
             .w(px(PICKER_WIDTH))
+            .h(px(PICKER_HEIGHT))
+            .flex_shrink_0()
             .items_stretch()
             .rounded(RADIUS_LG)
             .bg(rush.item)
@@ -400,6 +409,7 @@ impl Render for ModelPicker {
                     .p_2()
                     .rounded(crate::theme::RADIUS_MD)
                     .bg(rush.raised)
+                    .justify_end()
                     .children(body)
                     .children(effort_row)
                     .child(
@@ -430,7 +440,18 @@ impl Render for ModelPicker {
                             )
                             .child("Manage providers"),
                     ),
+            );
+
+        if !crate::theme::motion_allowed(cx) {
+            return panel.into_any_element();
+        }
+        panel
+            .with_animation(
+                ("model-picker-enter", self.open_generation),
+                Animation::new(crate::theme::MOTION_FAST).with_easing(gpui::ease_out_quint()),
+                |panel, t| panel.relative().top(px(-6.0 * (1.0 - t))).opacity(t),
             )
+            .into_any_element()
     }
 }
 
@@ -444,6 +465,7 @@ fn rail_tab(
     div()
         .id(id)
         .relative()
+        .flex_shrink_0()
         .size(px(32.0))
         .flex()
         .items_center()
@@ -495,8 +517,7 @@ fn free_tag(rush: RushTheme) -> impl IntoElement {
 }
 
 /// Reasoning effort for the chosen model, under the model list (mock `.mp-ef`): a label naming
-/// the model, then one segment per effort it offers; hidden when it offers none. Saves on pick,
-/// like the Setup Effort row.
+/// the model, then one segment per effort it offers; hidden when it offers none. Saves on pick.
 fn effort_row(
     app_state: &Entity<AppState>,
     agent_id: String,
@@ -515,8 +536,7 @@ fn effort_row(
     if unsupported {
         return None;
     }
-    let current = saved_effort(saved.as_deref()).unwrap_or(DEFAULT_EFFORT);
-    let selected = efforts.iter().position(|e| e == current).unwrap_or(0);
+    let selected = selected_effort_index(&efforts, saved.as_deref());
     let options: Vec<(usize, &'static str)> = efforts
         .iter()
         .enumerate()

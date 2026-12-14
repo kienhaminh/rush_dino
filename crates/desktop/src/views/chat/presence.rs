@@ -1,16 +1,13 @@
-//! Bot presence: what a bot is doing, told by its avatar instead of a separate indicator.
-//!
-//! Six states, the same set for every surface (roster, chat header, transcript): the avatar's
-//! face and motion reassure first; hovering reveals the current step in words.
+//! Bot status and activity. Only the inspector animates the bot's work.
+//! Other views show a still portrait and retain attention badges.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, HighlightStyle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -23,7 +20,7 @@ use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, Con
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY};
 use crate::views::chat::avatar::{AvatarPose, BotAvatarExpression};
-pub use transition::render_presence_avatar;
+pub(super) use transition::{render_presence_avatar, static_presence_avatar};
 
 /// Main waits on the operator only for its own questions. A teammate's question shows up in the
 /// same chat but comes from the teammate's run; that teammate is the one waiting.
@@ -423,18 +420,7 @@ pub fn rest_pose(bot_id: &str) -> AvatarPose {
     }
 }
 
-/// How lit (`0.0..=1.0`) character `index` of `len` is as the shimmer band passes at `phase`.
-pub fn shimmer_level(phase: f32, index: usize, len: usize) -> f32 {
-    const WIDTH: f32 = 4.0;
-    let center = phase * (len as f32 + 2.0 * WIDTH) - WIDTH;
-    (1.0 - (index as f32 - center).abs() / WIDTH).max(0.0)
-}
-
-/// The transcript's "bot is on it" row: the bot's avatar in motion and a short status line
-/// naming the plan step it is on. While the bot works, a band of light runs across the words
-/// instead of a spinner; when it needs the operator, the line is set in the attention color.
-/// The row keeps one height for the whole run, and the band keeps its pace when the words
-/// change.
+/// The current step stays visible while the bot works, with tool details on hover.
 pub fn render_presence_row(
     element_id: impl Into<SharedString>,
     agent: Option<&AgentSummary>,
@@ -450,60 +436,15 @@ pub fn render_presence_row(
     let (presence, _) = settle_presence(&element_id, presence);
     let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
     let status = SharedString::from(presence.status_line(step));
-    let avatar = render_presence_avatar(
-        SharedString::from(format!("{element_id}-avatar")),
-        agent,
-        id_hint,
-        36.0,
-        presence,
-        work,
-        false,
-    );
-
-    let line = if presence.needs_you() {
-        div()
-            .type_size(TYPE_SECONDARY)
-            .text_color(rush.attention)
-            .child(status)
-            .into_any_element()
-    } else {
-        let base = rush.text_subtle;
-        let lit = rush.text;
-        let text = status.clone();
-        div()
-            .id(SharedString::from(format!("{element_id}-status")))
-            .type_size(TYPE_SECONDARY)
-            .text_color(base)
-            .with_animation(
-                SharedString::from(format!("{element_id}-shimmer")),
-                Animation::new(Duration::from_millis(1800)).repeat(),
-                move |this, phase| {
-                    let len = text.chars().count();
-                    let highlights =
-                        text.char_indices()
-                            .enumerate()
-                            .filter_map(|(ix, (at, ch))| {
-                                let level = shimmer_level(phase, ix, len);
-                                (level > 0.0).then(|| {
-                                    (
-                                        at..at + ch.len_utf8(),
-                                        HighlightStyle {
-                                            color: Some(base.blend(lit.opacity(level))),
-                                            ..Default::default()
-                                        },
-                                    )
-                                })
-                            });
-                    this.child(
-                        StyledText::new(text.clone())
-                            .with_highlights(highlights.collect::<Vec<_>>()),
-                    )
-                },
-            )
-            .into_any_element()
-    };
-
-    let tip = hover_line.clone();
+    let avatar = static_presence_avatar(agent, id_hint, 36.0, presence, cx);
+    let line = div()
+        .type_size(TYPE_SECONDARY)
+        .text_color(if presence.needs_you() {
+            rush.attention
+        } else {
+            rush.text_subtle
+        })
+        .child(status);
     div()
         .w_full()
         .child(
@@ -513,7 +454,7 @@ pub fn render_presence_row(
                 .items_center()
                 .gap_2()
                 .cursor_default()
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
                 .child(avatar)
                 .when(presence != BotPresence::Idle, |this| this.child(line)),
         )
@@ -866,21 +807,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn the_shimmer_band_crosses_the_whole_line() {
-        let len = 12;
-        assert!(
-            (0..len).all(|i| shimmer_level(0.0, i, len) < 0.01),
-            "starts off the left edge"
-        );
-        assert!(
-            (0..len).all(|i| shimmer_level(1.0, i, len) < 0.01),
-            "ends off the right edge"
-        );
-        let mid: Vec<f32> = (0..len).map(|i| shimmer_level(0.5, i, len)).collect();
-        assert!(mid[len / 2] > 0.7 && mid[0] < 0.01);
     }
 
     #[test]

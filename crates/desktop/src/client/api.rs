@@ -11,12 +11,12 @@ use tokio::sync::mpsc;
 use crate::client::credential::Credential;
 use crate::models::{
     AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
-    BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus,
-    CompactConversationResponse, ConversationHistory, ConversationListResponse, ConversationRun,
-    ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
-    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
-    ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
-    TeamActivityPage, UpdateMode, UpdateStatusSnapshot,
+    BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus, ConversationHistory,
+    ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
+    DictationCapabilities, HealthResponse, InputRequestDecision, InputRequestResponse,
+    InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse,
+    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode,
+    UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -471,18 +471,6 @@ impl ApiClient {
         self.get(&format!(
             "/api/conversations/{seg}/messages?before={before_seg}"
         ))
-        .await
-    }
-
-    pub async fn compact_conversation(
-        &self,
-        conversation_id: &str,
-    ) -> Result<CompactConversationResponse, ApiError> {
-        let seg = Self::path_segment(conversation_id);
-        self.post_json(
-            &format!("/api/conversations/{seg}/compact"),
-            Some(&json!({})),
-        )
         .await
     }
 
