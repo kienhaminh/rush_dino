@@ -2,7 +2,8 @@
 use super::*;
 use crate::shell::{stops_window_drag, window_drag};
 use crate::theme::{
-    RADIUS_PILL, TYPE_HEADLINE, TYPE_MICRO, grouped_list, icon_button, toolbar_title,
+    ICON_LG, ICON_MD, ICON_TILE, RADIUS_PILL, TYPE_HEADLINE, TYPE_MICRO, TypeScale as _,
+    grouped_list, icon_button, toolbar_title,
 };
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 use gpui::{App, relative};
@@ -83,7 +84,7 @@ impl GroupsView {
                     )
                     .child(
                         Icon::new(KitIcon::ChevronRight)
-                            .size(px(14.))
+                            .size(ICON_MD)
                             .ml_1()
                             .text_color(rush.text_muted),
                     ),
@@ -118,13 +119,13 @@ impl GroupsView {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(TYPE_BODY)
+                            .type_size(TYPE_BODY)
                             .child(name),
                     )
                     .when(member.id == group.lead, |v| {
                         v.child(
                             div()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_muted)
                                 .child("Lead"),
                         )
@@ -132,7 +133,7 @@ impl GroupsView {
                     .when_some(agent, |v, a| {
                         v.child(
                             div()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .truncate()
                                 .child(format!("@{}", a.slug)),
@@ -148,8 +149,8 @@ impl GroupsView {
                 .h(px(INSPECTOR_ROW_HEIGHT + 6.))
                 .px(px(INSPECTOR_ROW_PAD_X))
                 .gap_2()
-                .child(Icon::new(KitIcon::User).size(px(28.)))
-                .child(div().flex_1().text_size(TYPE_BODY).child("You"))
+                .child(Icon::new(KitIcon::User).size(ICON_TILE))
+                .child(div().flex_1().type_size(TYPE_BODY).child("You"))
                 .into_any_element(),
         );
         let mut links = vec![
@@ -161,11 +162,11 @@ impl GroupsView {
                 .px(px(INSPECTOR_ROW_PAD_X))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rush.fill))
-                .child(Icon::new(KitIcon::Columns3).size(px(16.)))
-                .child(div().flex_1().text_size(TYPE_BODY).child("Board"))
+                .child(Icon::new(KitIcon::Columns3).size(ICON_LG))
+                .child(div().flex_1().type_size(TYPE_BODY).child("Board"))
                 .child(
                     Icon::new(KitIcon::ChevronRight)
-                        .size(px(14.))
+                        .size(ICON_MD)
                         .text_color(rush.text_muted),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -194,11 +195,11 @@ impl GroupsView {
                     .px(px(INSPECTOR_ROW_PAD_X))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rush.fill))
-                    .child(Icon::new(KitIcon::Folder).size(px(16.)))
-                    .child(div().flex_1().truncate().text_size(TYPE_BODY).child(label))
+                    .child(Icon::new(KitIcon::Folder).size(ICON_LG))
+                    .child(div().flex_1().truncate().type_size(TYPE_BODY).child(label))
                     .child(
                         Icon::new(KitIcon::ChevronRight)
-                            .size(px(14.))
+                            .size(ICON_MD)
                             .text_color(rush.text_muted),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -247,7 +248,7 @@ impl GroupsView {
                             .child(self.portraits(&group, 72., cx))
                             .child(
                                 div()
-                                    .text_size(TYPE_HEADLINE)
+                                    .type_size(TYPE_HEADLINE)
                                     .max_w_full()
                                     .truncate()
                                     .child(group.title.clone()),
@@ -269,7 +270,6 @@ impl GroupsView {
                 div().absolute().top(px(18.)).right(px(18.)).child(
                     icon_button("group-inspector-close")
                         .icon(IconName::Close)
-                        .size(px(28.))
                         .rounded(RADIUS_PILL)
                         .bg(rush.canvas)
                         .border_1()

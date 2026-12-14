@@ -21,7 +21,7 @@ use crate::{
     state::AppState,
     theme::{
         ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-        field_area, ghost_button, secondary_button,
+        TypeScale as _, field_area, ghost_button, secondary_button,
     },
     views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
 };
@@ -499,7 +499,7 @@ impl GroupFeed {
                         .min_w_0()
                         .gap_1p5()
                         .items_center()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .when(is_user, |v| v.justify_end().pl_8())
                         .when(!is_user, |v| {
@@ -547,7 +547,7 @@ impl GroupFeed {
                 v.child(
                     h_flex().when(is_user, |v| v.justify_end()).child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.danger)
                             .child(format!(
                                 "{} could not receive this{}",
@@ -569,12 +569,9 @@ impl GroupFeed {
                     .invisible()
                     .group_hover("group-message", |s| s.visible())
                     .child(
-                        crate::theme::icon_button(SharedString::from(format!("reply-{}", m.id)))
+                        crate::theme::icon_button_xs(SharedString::from(format!("reply-{}", m.id)))
                             .icon(gpui_kit_assets::IconName::Reply)
                             .tooltip("Reply")
-                            .w(px(24.))
-                            .h(px(24.))
-                            .p_0()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.reply = Some(reply_id.clone());
                                 let focus = this.composer.read(cx).focus_handle(cx);
@@ -601,14 +598,14 @@ impl GroupFeed {
                             .bg(rush.item)
                             .child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text)
                                     .child(task.title.clone()),
                             )
                             .when_some(task.assigned_agent.as_ref(), |v, id| {
                                 v.child(
                                     div()
-                                        .text_size(TYPE_MICRO)
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text_muted)
                                         .child(self.name(id)),
                                 )
@@ -622,7 +619,7 @@ impl GroupFeed {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child(format!("{}  {}", column.label, rows.len())),
@@ -740,7 +737,7 @@ impl Render for GroupFeed {
                     h_flex()
                         .px_4()
                         .gap_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(format!("Could not refresh group: {error}"))
                         .child(
@@ -754,7 +751,7 @@ impl Render for GroupFeed {
                 v.child(
                     div()
                         .px_4()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(error),
                 )
@@ -820,7 +817,7 @@ impl Render for GroupFeed {
                             v.child(
                                 h_flex()
                                     .gap_2()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_muted)
                                     .min_w_0()
                                     .child(div().flex_1().min_w_0().truncate().child(label))

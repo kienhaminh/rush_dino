@@ -5,8 +5,8 @@ pub mod feed;
 use crate::client::ApiError;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    self, ActiveRushTheme as _, TYPE_BODY, TYPE_SECONDARY, field_control, form_field, ghost_button,
-    primary_button, secondary_button,
+    self, ActiveRushTheme as _, ICON_TILE, RADIUS_MD, TYPE_BODY, TYPE_SECONDARY, TypeScale as _,
+    field_control, form_field, ghost_button, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::{
     STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
@@ -302,12 +302,9 @@ impl GroupsView {
                     .justify_between()
                     .child(theme::section_label("Groups", &rush))
                     .child(
-                        theme::icon_button("group-new")
-                            .w(px(24.))
-                            .h(px(24.))
-                            .p_0()
+                        theme::icon_button_xs("group-new")
                             .tooltip("New group")
-                            .child(Icon::new(IconName::Plus).size(px(14.)))
+                            .icon(IconName::Plus)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.saving {
                                     return;
@@ -352,9 +349,9 @@ impl GroupsView {
                             .id(format!("group-row-{}", g.id))
                             .h(px(30.))
                             .px_2()
-                            .rounded(px(6.))
+                            .rounded(RADIUS_MD)
                             .cursor_pointer()
-                            .text_size(TYPE_BODY)
+                            .type_size(TYPE_BODY)
                             .text_color(rush.text)
                             .when(selected, |row| row.bg(rush.selection))
                             .when(!selected, |row| row.hover(move |s| s.bg(rush.fill)))
@@ -402,7 +399,7 @@ impl GroupsView {
             .child(theme::section_heading(div().child("Members")))
             .child(
                 div()
-                    .text_size(TYPE_SECONDARY)
+                    .prose_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
                     .child("Mentions take priority; otherwise, replies address the original author. Other messages invite up to four relevant bots."),
             )
@@ -410,9 +407,9 @@ impl GroupsView {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(Icon::new(gpui_kit_assets::IconName::User).size(px(24.)))
+                    .child(Icon::new(gpui_kit_assets::IconName::User).size(ICON_TILE))
                     .child(div().flex_1().child("You"))
-                    .child(div().text_size(TYPE_SECONDARY).text_color(rush.text_muted).child("Member")),
+                    .child(div().type_size(TYPE_SECONDARY).text_color(rush.text_muted).child("Member")),
             )
             .children(agents.into_iter().map(|agent| {
                 let id = agent.id.clone();
@@ -452,7 +449,7 @@ impl GroupsView {
                         )
                     })
             }))
-            .child(div().text_size(TYPE_SECONDARY).child("Space (optional)"))
+            .child(div().type_size(TYPE_SECONDARY).child("Space (optional)"))
             .child(
                 secondary_button("group-space-none")
                     .label(if self.space.is_none() {
