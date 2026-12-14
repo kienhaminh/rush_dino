@@ -497,7 +497,7 @@ impl SpacesView {
         &mut self,
         space: &FolderSpace,
         padding: gpui::Pixels,
-        layout: SpaceLayout,
+        work: f32,
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -506,6 +506,19 @@ impl SpacesView {
         let tree = spaces.trees.get(&space.id);
 
         let action_error = spaces.action_error.clone();
+        let panel = self.render_presence(space, rush, cx);
+        let (side, stacked) = if work >= super::panel::PANEL_DOCK_MIN {
+            (panel.map(|section| self.render_panel(section, rush)), None)
+        } else {
+            (None, panel)
+        };
+        let file_width = work
+            - 2.0 * f32::from(padding)
+            - if side.is_some() {
+                super::panel::PANEL_WIDTH
+            } else {
+                0.0
+            };
 
         let mount_available = self.target_available(&space.id, cx);
         let mut parent = self.target_folder.clone();
@@ -555,7 +568,10 @@ impl SpacesView {
                         &parent,
                         &contents,
                         tree.truncated,
-                        layout.columns,
+                        Columns {
+                            who: file_width >= WHO_COLUMN_MIN,
+                            size: file_width >= SIZE_COLUMN_MIN,
+                        },
                         rush,
                         cx,
                     ))
@@ -575,12 +591,6 @@ impl SpacesView {
             _ => crate::theme::loading_line("Reading the folder…", &rush)
                 .py_2()
                 .into_any_element(),
-        };
-        let panel = self.panel_sections(space, rush, cx);
-        let (side, stacked) = if layout.docked && !panel.is_empty() {
-            (Some(self.render_panel(panel, rush)), Vec::new())
-        } else {
-            (None, panel)
         };
         let id = space.id.clone();
         let files =
@@ -654,35 +664,6 @@ const WHO_COLUMN_MIN: f32 = 440.0;
 pub(super) struct Columns {
     who: bool,
     size: bool,
-}
-
-/// How the open Space fits the window: the side panel docked or stacked under the files,
-/// and the file rows' trailing columns.
-#[derive(Clone, Copy)]
-pub(super) struct SpaceLayout {
-    pub docked: bool,
-    columns: Columns,
-}
-
-impl SpaceLayout {
-    /// `work` is the page's width beside the app sidebar.
-    pub(super) fn for_width(work: f32, padding: f32) -> Self {
-        let docked = work >= super::panel::PANEL_DOCK_MIN;
-        let files = work
-            - 2.0 * padding
-            - if docked {
-                super::panel::PANEL_WIDTH
-            } else {
-                0.0
-            };
-        Self {
-            docked,
-            columns: Columns {
-                who: files >= WHO_COLUMN_MIN,
-                size: files >= SIZE_COLUMN_MIN,
-            },
-        }
-    }
 }
 
 /// A right-aligned trailing column of a file row.

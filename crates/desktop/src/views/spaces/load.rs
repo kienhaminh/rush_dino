@@ -1,5 +1,5 @@
 //! The Spaces section's reads and actions on [`AppState`]: the Space list, each Space's tree,
-//! results and presence, and the tree edits the Space screen makes.
+//! presence, and the tree edits the Space screen makes.
 
 use gpui::Context;
 
@@ -29,7 +29,7 @@ fn finish_tree_read(load: &mut Load<SpaceTree, TreeError>, result: Result<SpaceT
 }
 
 impl AppState {
-    /// Resolve My Space before reading its tree, Results, and presence.
+    /// Resolve My Space before reading its tree and presence.
     pub fn refresh_spaces(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
@@ -89,7 +89,7 @@ impl AppState {
         );
     }
 
-    /// Rereads the open Space's results and who is present; failures keep what was shown.
+    /// Refreshes the active bots in the open Space; failures keep what was shown.
     pub fn refresh_space_activity(&mut self, cx: &mut Context<Self>) {
         let (Some(api), Some(id)) = (
             self.api.clone(),
@@ -97,29 +97,13 @@ impl AppState {
         ) else {
             return;
         };
-        if !self.spaces.results.contains_key(&id) {
-            self.spaces.results.insert(id.clone(), Load::Loading);
-        }
         self.spawn_tokio(
             cx,
             {
                 let id = id.clone();
-                async move { tokio::join!(api.space_results(&id), api.space_presence(&id)) }
+                async move { api.space_presence(&id).await }
             },
-            move |state, (results, presence), _| {
-                match results {
-                    Ok(items) => {
-                        state.spaces.results.insert(id.clone(), Load::Ready(items));
-                    }
-                    Err(err) => {
-                        if !matches!(state.spaces.results.get(&id), Some(Load::Ready(_))) {
-                            state
-                                .spaces
-                                .results
-                                .insert(id.clone(), Load::Failed(message(err)));
-                        }
-                    }
-                }
+            move |state, presence, _| {
                 if let Ok(items) = presence {
                     state.spaces.presence.insert(id, items);
                 }

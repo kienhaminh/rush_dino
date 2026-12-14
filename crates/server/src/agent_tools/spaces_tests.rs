@@ -29,9 +29,6 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
         parent: None,
         name: None,
         kind: None,
-        title: None,
-        summary: None,
-        url: None,
         operation_id: None,
     }
 }

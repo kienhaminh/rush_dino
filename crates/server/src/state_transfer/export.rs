@@ -410,7 +410,6 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("channels", "channels"),
     ("routines", "agent_loops"),
     ("contextSources", "context_hub_sources"),
-    ("deliveredResults", "context_result_receipts"),
     ("knowledgeRevisions", "knowledge_revisions"),
     ("knowledgeReleases", "knowledge_releases"),
     ("handoffRevisions", "context_handoff_revisions"),

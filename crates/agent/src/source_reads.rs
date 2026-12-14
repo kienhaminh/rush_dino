@@ -1,7 +1,6 @@
 //! Source revisions successfully read by this run, shared with its in-process and CLI tools, and
 //! the tools that brought content written outside the workspace into it.
 use rushdino_common::{rich_content, RichContent, RichContentBlock, TextFormat};
-use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, LazyLock, Mutex},
@@ -30,33 +29,8 @@ pub struct SourceReads(Arc<Mutex<Reads>>);
 #[derive(Default)]
 struct Reads {
     sources: BTreeMap<String, String>,
-    delivered: BTreeMap<String, String>,
-    pages: BTreeMap<String, KnowledgeRead>,
-    skills: BTreeMap<(String, String), SkillRead>,
+    pages: BTreeMap<String, String>,
     outside: BTreeSet<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct KnowledgeRead {
-    pub space_id: String,
-    pub path: String,
-    pub revision: String,
-    pub url: String,
-    pub title: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SkillRead {
-    pub name: String,
-    pub revision: String,
-}
-
-#[derive(Clone, Default)]
-pub struct RunEvidence {
-    pub sources: Vec<String>,
-    pub knowledge_reads: Vec<KnowledgeRead>,
-    pub skill_reads: Vec<SkillRead>,
 }
 
 impl SourceReads {
@@ -73,16 +47,6 @@ impl SourceReads {
         reads
     }
 
-    /// Capture the evidence available at delivery, excluding earlier outputs of the same run.
-    pub fn snapshot(&self) -> RunEvidence {
-        let reads = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        RunEvidence {
-            sources: reads.sources.keys().cloned().collect(),
-            knowledge_reads: reads.pages.values().cloned().collect(),
-            skill_reads: reads.skills.values().cloned().collect(),
-        }
-    }
-
     pub fn record(&self, id: &str, name: &str) {
         self.0
             .lock()
@@ -92,50 +56,12 @@ impl SourceReads {
             .or_insert_with(|| name.to_owned());
     }
 
-    pub fn record_delivered(&self, id: &str, name: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .delivered
-            .insert(id.into(), name.into());
-    }
-
-    pub fn record_knowledge(
-        &self,
-        space_id: &str,
-        path: &str,
-        revision: &str,
-        url: &str,
-        title: &str,
-    ) {
+    pub fn record_knowledge(&self, url: &str, title: &str) {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pages
-            .insert(
-                url.to_owned(),
-                KnowledgeRead {
-                    space_id: space_id.into(),
-                    path: path.into(),
-                    revision: revision.into(),
-                    url: url.into(),
-                    title: title.into(),
-                },
-            );
-    }
-
-    pub fn record_skill(&self, name: &str, revision: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .skills
-            .insert(
-                (name.into(), revision.into()),
-                SkillRead {
-                    name: name.into(),
-                    revision: revision.into(),
-                },
-            );
+            .insert(url.to_owned(), title.to_owned());
     }
 
     /// Notes that content written outside the workspace reached this run through `source` (a
@@ -163,7 +89,7 @@ impl SourceReads {
     /// Append links as a separate block so a code fence or JSON answer keeps its contents.
     pub(crate) fn cite(&self, reply: &mut RichContent) -> Option<String> {
         let sources = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if (sources.sources.is_empty() && sources.pages.is_empty() && sources.delivered.is_empty())
+        if (sources.sources.is_empty() && sources.pages.is_empty())
             || crate::channel_turn::is_no_reply(&reply.fallback_text)
         {
             return None;
@@ -172,18 +98,12 @@ impl SourceReads {
         for (url, name) in sources
             .sources
             .iter()
-            .chain(
-                sources
-                    .delivered
-                    .iter()
-                    .filter(|(k, _)| !sources.sources.contains_key(*k)),
-            )
             .map(|(id, name)| (format!("rushdino://source/{id}"), name))
             .chain(
                 sources
                     .pages
-                    .values()
-                    .map(|page| (page.url.clone(), &page.title)),
+                    .iter()
+                    .map(|(url, title)| (url.clone(), title)),
             )
         {
             let linked = reply.blocks.iter().any(|block| match block {

@@ -936,7 +936,6 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
         .expect("GET files/detail");
     assert_eq!(detail.file.id, opened.file.id);
 
-    api.space_results(&space.id).await.expect("GET results");
     api.space_presence(&space.id).await.expect("GET presence");
     api.space_delete_entry(&space.id, "@local/notes/Plan.md")
         .await
@@ -947,9 +946,6 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
         .await
         .expect_err("folder moved after registration");
     assert!(!folder.exists());
-    api.space_results(&space.id)
-        .await
-        .expect("saved results remain available");
     assert!(moved.join("Theme.song").is_file());
     assert!(
         !home.join("space-files").exists(),

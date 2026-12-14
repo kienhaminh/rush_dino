@@ -30,18 +30,13 @@ fn step(tool: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
-async fn a_bot_publishes_a_catalogued_file_without_copying_bytes() {
+async fn a_bot_queues_a_write_without_a_server_folder() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let id = crate::personal_space::local_space(
-        &h.api,
-        &[("brief.txt", "text"), ("findings.md", "doc")],
-    )
-    .await;
+    let id = crate::personal_space::local_space(&h.api, &[("brief.txt", "text")]).await;
     let route = format!("/api/spaces/{id}");
     let task = json!({"steps": [
         step("space", json!({"action":"write_file", "path":"offline.md","content":"queued"})),
-        step("space", json!({"action":"save_result","path":"findings.md","title":"Research findings"})),
     ]});
     let sent = h
         .api
@@ -55,17 +50,6 @@ async fn a_bot_publishes_a_catalogued_file_without_copying_bytes() {
         .wait_terminal(sent["run"]["id"].as_str().unwrap())
         .await;
     assert_eq!(finished["state"], "completed", "{finished}");
-    let results = h.api.get(&format!("{route}/results")).await;
-    let result = &results[0];
-    assert_eq!(result["title"], "Research findings", "{results}");
-    assert_eq!(
-        result["botId"],
-        rushdino_common::bot_identity::main_id(&h.state.pool())
-            .await
-            .unwrap()
-    );
-    assert_eq!(result["path"], "@local/findings.md");
-    assert_eq!(result["manifest"], json!([]));
     let job: String = sqlx::query_scalar(
         "SELECT state FROM space_local_jobs WHERE space_id=? AND path='@local/offline.md'",
     )

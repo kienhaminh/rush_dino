@@ -1,4 +1,4 @@
-//! Local My Space files and their server-backed chats, results and references.
+//! Local My Space files and their server-backed chats and references.
 
 use super::{local_disk, local_spaces::local};
 use serde::Deserialize;
@@ -9,7 +9,7 @@ use crate::models::canvas::CanvasDetail;
 use crate::models::canvas_cursors::FileCursor;
 use crate::models::spaces::{
     FileContent, FileDetail, FileMessageRequest, FolderSpace, KnowledgePage, NewFileKind,
-    SpacePresence, SpaceResult, SpaceTree,
+    SpacePresence, SpaceTree,
 };
 
 #[derive(Deserialize)]
@@ -48,13 +48,6 @@ impl ApiClient {
 
     pub async fn space_tree(&self, id: &str) -> Result<SpaceTree, ApiError> {
         self.local_tree(id).await
-    }
-
-    pub async fn space_results(&self, id: &str) -> Result<Vec<SpaceResult>, ApiError> {
-        Ok(self
-            .get::<ListOf<SpaceResult>>(&format!("/api/spaces/{}/results", seg(id)))
-            .await?
-            .into_vec())
     }
 
     pub async fn open_knowledge(

@@ -40,8 +40,6 @@ pub enum CursorAction {
     Reply,
     /// Asks the operator.
     Ask,
-    /// Lists a Result.
-    Save,
     Other,
 }
 
@@ -199,8 +197,7 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
                 .and_then(|k| serde_json::from_value::<NewFileKind>(k.into()).ok());
             (CursorAction::Create, path(created(call, kind).as_deref()))
         }
-        "save_result" => (CursorAction::Save, path(call.arg("path"))),
-        "list_files" | "list_spaces" | "list_results" => (CursorAction::Search, None),
+        "list_files" | "list_spaces" => (CursorAction::Search, None),
         _ => (CursorAction::Other, None),
     }
 }

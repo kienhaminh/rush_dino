@@ -1,8 +1,8 @@
 # expected_tool	task_query
 space	List the files in my named design project and open the selected canvas frame.
-space	Save this draft as a text document in the named project and add it to Results.
+space	Save this draft as a text document in the named project.
 space	List the files in my design project and open the selected frame.
-space	Save the draft as a document in my project and add it to Results.
+space	Save the draft as a document in my project.
 request_user_input	Ask me which of these three deployment regions I prefer, then continue after I answer.
 request_user_input	Pause and collect the missing project name and deadline in a form.
 request_user_input	Ask me to choose one of three deployment regions and continue after my answer.

@@ -627,9 +627,6 @@ api_routes! {
     "/api/spaces/:id/files/messages" {
         POST routes::spaces::send_message [body crate::spaces::FileMessageRequest] => "Send or steer a message to Main on one file of a Space",
     }
-    "/api/spaces/:id/results" {
-        GET routes::spaces::results => "List what the bots made for a Space",
-    }
     "/api/spaces/:id/presence" {
         GET routes::spaces::presence => "List the bots working on a Space's files now",
     }

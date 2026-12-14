@@ -121,22 +121,6 @@ async fn local_files_have_chat_but_no_server_bytes() {
     let prompt = file_prompt(&space, &first, "Question");
     assert!(prompt.contains(path));
     assert!(!prompt.contains("Folder:"));
-    let publish = |path: &str| {
-        let input = NewResult {
-            title: "Interview".into(),
-            path: Some(path.into()),
-            url: None,
-            summary: String::new(),
-            bot_id: None,
-            conversation_id: Some(first.conversation_id.clone()),
-        };
-        store.publish_result(id, input, "publish", Some("run"), Default::default())
-    };
-    assert!(publish("Interview.mov").await.is_err());
-    assert!(publish("@local/missing.mov").await.is_err());
-    let saved = publish(path).await.unwrap();
-    assert_eq!(saved.path.as_deref(), Some(path));
-    assert!(saved.manifest.unwrap().is_empty());
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM context_hub_sources")
             .fetch_one(&*pool)
@@ -157,11 +141,6 @@ async fn local_files_have_chat_but_no_server_bytes() {
         .await
         .unwrap();
     assert!(store.read(id, "Script.md").await.is_err());
-    assert_eq!(publish(path).await.unwrap().id, saved.id);
-    assert_eq!(
-        store.results(id).await.unwrap()[0].path.as_deref(),
-        Some(renamed)
-    );
     assert_eq!(
         store.tree(id).await.unwrap()["entries"][0]["needsRelink"],
         true
@@ -170,19 +149,4 @@ async fn local_files_have_chat_but_no_server_bytes() {
         store.open(&rt, id, renamed).await.unwrap().file.id,
         first.id
     );
-
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,title,provider,model,reason,created_at,updated_at) VALUES ('run','chat','failed','Interview','test','test',?,?,?)")
-        .bind(rushdino_agent::runtime::RESTART_INTERRUPTED_REASON).bind(now_iso()).bind(now_iso())
-        .execute(&*pool).await.unwrap();
-    for _ in 0..2 {
-        crate::spaces::delivery_recovery::run(&pool).await.unwrap();
-    }
-    let messages: Vec<String> =
-        sqlx::query_scalar("SELECT content FROM messages WHERE conversation_id=?")
-            .bind(first.conversation_id)
-            .fetch_all(&*pool)
-            .await
-            .unwrap();
-    assert_eq!(messages.len(), 1);
-    assert!(messages[0].contains(&format!("rushdino://space/{id}/%40local%2FFinal%20cut.mov")));
 }

@@ -24,11 +24,6 @@ pub enum SpaceAction {
         #[arg(long)]
         json: bool,
     },
-    /// List what the bots made for a Space
-    Results {
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 pub async fn run(args: SpaceArgs) -> Result<()> {
@@ -62,27 +57,6 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
                 return print_json(&data);
             }
             print_tree(&data);
-        }
-        SpaceAction::Results { json } => {
-            let data = client
-                .get(&format!("/api/spaces/{}/results", segment(id)))
-                .await?;
-            if json {
-                return print_json(&data);
-            }
-            for item in data.as_array().cloned().unwrap_or_default() {
-                let place = item["path"]
-                    .as_str()
-                    .or_else(|| item["url"].as_str())
-                    .unwrap_or("chat");
-                println!(
-                    "  {} [{}] {} {}",
-                    item["title"].as_str().unwrap_or("-").bold(),
-                    item["kind"].as_str().unwrap_or("-"),
-                    place.dimmed(),
-                    item["createdAt"].as_str().unwrap_or("").dimmed()
-                );
-            }
         }
     }
     Ok(())

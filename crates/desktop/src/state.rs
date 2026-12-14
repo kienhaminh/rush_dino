@@ -269,7 +269,7 @@ pub struct AppState {
     pub active_conversation_id: String,
     pub active_bot_id: Option<String>,
     pub agents: Vec<AgentSummary>,
-    /// Folder Spaces: the list, the open one, and each read Space's tree, results and
+    /// Folder Spaces: the list, the open one, and each read Space's tree and
     /// presence (`views::spaces` loads it).
     pub spaces: crate::models::spaces::SpacesData,
     pub subscriptions: Vec<SubscriptionMetrics>,
@@ -1921,7 +1921,7 @@ impl AppState {
     }
 
     /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
-    /// Space's tree, results and presence while Spaces is, presence for open file windows, and
+    /// Space's tree and presence while Spaces is, presence for open file windows, and
     /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {

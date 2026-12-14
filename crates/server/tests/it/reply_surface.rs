@@ -64,7 +64,7 @@ async fn main_runs_shape_replies_for_the_surface_they_land_on() {
 
     let desktop = turn(&h, "desktop", "how did p95 latency move this week").await;
     assert_eq!(desktop.matches(WIDE_CHAT_HINT).count(), 1);
-    for action in ["default_space", "save_result"] {
+    for action in ["default_space", "write_file"] {
         assert!(
             !desktop.contains(action),
             "tool details leaked into the prompt"

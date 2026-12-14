@@ -8,7 +8,7 @@ use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, T
 use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
-use crate::spaces::{kinds::NewFileKind, ResultRequest, SpaceStore};
+use crate::spaces::{kinds::NewFileKind, SpaceStore};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -37,10 +37,6 @@ pub enum SpaceAction {
     CreateFolder,
     /// Make an empty named file or initialize a canvas, svg_frame, song or doc from its template.
     CreateFile,
-    /// List a file of the Space (or a link) in its Results, so the operator finds what you made.
-    SaveResult,
-    /// The Space's Results, newest first.
-    ListResults,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -68,13 +64,7 @@ pub struct SpaceArgs {
     pub name: Option<String>,
     /// file (exact filename), canvas, svg_frame (inside a canvas or page), song, video or doc (create_file)
     pub kind: Option<NewFileKind>,
-    /// Result title (save_result)
-    pub title: Option<String>,
-    /// One or two sentences on what the Result is (save_result)
-    pub summary: Option<String>,
-    /// An http(s) link, for a Result that is not a file (save_result)
-    pub url: Option<String>,
-    /// Stable unique ID for retrying the same publication or device job. Generated for local creation if omitted.
+    /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
 }
 
@@ -106,7 +96,7 @@ impl TypedTool for SpaceTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        // Spaces, entries and Results are the HTTP records, serialized in camelCase.
+        // Spaces and entries are HTTP records, serialized in camelCase.
         self.run(ctx, args).await.map(snake_case_keys)
     }
 }
@@ -287,26 +277,6 @@ impl SpaceTool {
                 .await?;
                 job["operationId"] = json!(operation);
                 Ok(job)
-            }
-            SpaceAction::ListResults => {
-                Ok(json!({"items": self.store.results_for_turn(ctx, &id).await?}))
-            }
-            SpaceAction::SaveResult => {
-                let result = self
-                    .store
-                    .save_result_for_turn(
-                        ctx,
-                        &id,
-                        ResultRequest {
-                            title: args.title,
-                            path: args.path,
-                            url: args.url,
-                            summary: args.summary,
-                            operation_id: args.operation_id,
-                        },
-                    )
-                    .await?;
-                Ok(json!({ "result": result }))
             }
         }
     }

@@ -19,8 +19,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::spaces::{
-    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
-    presence_line, valid_entry_name,
+    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, TreeError, presence_line,
+    valid_entry_name,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
@@ -55,8 +55,6 @@ pub struct SpacesView {
     new_entry: Option<NewEntryDraft>,
     folder_scroll: gpui::ScrollHandle,
     panel_scroll: gpui::ScrollHandle,
-    /// The side panel lists every Result, not just the newest few.
-    results_expanded: bool,
     folder_limit: usize,
     file_limit: usize,
     focus_handle: FocusHandle,
@@ -85,7 +83,6 @@ impl SpacesView {
             new_entry: None,
             folder_scroll: gpui::ScrollHandle::new(),
             panel_scroll: gpui::ScrollHandle::new(),
-            results_expanded: false,
             folder_limit: folder_browser::FOLDER_PAGE,
             file_limit: folder_browser::FILE_PAGE,
             focus_handle: cx.focus_handle(),
@@ -391,7 +388,7 @@ impl SpacesView {
             .into_any_element()
     }
 
-    /// The Library search: matching files and Results of the open Space.
+    /// The Library search: matching files and folders of the open Space.
     fn render_library_search(
         &self,
         space: &FolderSpace,
@@ -472,14 +469,6 @@ impl SpacesView {
                     .into_any_element()
             })
             .collect();
-        let results = self.render_results(space, &query, rush, cx);
-        let nothing = rows.is_empty() && results.is_none();
-        let section = |label: &'static str, body: AnyElement| {
-            v_flex()
-                .gap(px(SECTION_GAP))
-                .child(crate::theme::section_label(label, &rush).px(px(2.0)))
-                .child(body)
-        };
         div()
             .id("library-search-results")
             .size_full()
@@ -504,19 +493,23 @@ impl SpacesView {
                             rush.text_subtle,
                         ))
                     })
-                    .when(nothing && !matches.partial, |v| {
+                    .when(rows.is_empty() && !matches.partial, |v| {
                         v.child(note(
                             "Nothing in this Space matches. Try another word.",
                             rush.text_subtle,
                         ))
                     })
                     .when(!rows.is_empty(), |v| {
-                        v.child(section(
-                            "Files and folders",
-                            crate::theme::grouped_list(rows, &rush).into_any_element(),
-                        ))
-                    })
-                    .when_some(results, |v, results| v.child(section("Results", results))),
+                        v.child(
+                            v_flex()
+                                .gap(px(SECTION_GAP))
+                                .child(
+                                    crate::theme::section_label("Files and folders", &rush)
+                                        .px(px(2.0)),
+                                )
+                                .child(crate::theme::grouped_list(rows, &rush)),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -631,12 +624,11 @@ impl Render for SpacesView {
         let space = self.selected(cx);
         let work = f32::from(window.viewport_size().width)
             - f32::from(crate::shell::app_sidebar_width(state));
-        let layout = folder_browser::SpaceLayout::for_width(work, f32::from(padding));
         let body = match space.as_ref() {
             Some(space) if !self.library_search.read(cx).value().trim().is_empty() => {
                 self.render_library_search(space, padding, rush, cx)
             }
-            Some(space) => self.render_folder(space, padding, layout, rush, cx),
+            Some(space) => self.render_folder(space, padding, work, rush, cx),
             None => match &state.spaces.list_error {
                 Some(err) => crate::theme::notice("Couldn't open My Space", err, None, &rush)
                     .into_any_element(),

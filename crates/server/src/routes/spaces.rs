@@ -1,4 +1,4 @@
-//! My Space catalog, file chats and Results. File contents stay on the desktop.
+//! My Space catalog and file chats. File contents stay on the desktop.
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use rushdino_common::Result;
 
-use crate::spaces::{FileDetail, FileMessageRequest, Presence, Space, SpaceResult, SpaceStore};
+use crate::spaces::{FileDetail, FileMessageRequest, Presence, Space, SpaceStore};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -83,13 +83,6 @@ pub async fn send_message(
             .send_message(&state.runtime, &state.operator.principal().id, &id, payload)
             .await?,
     ))
-}
-
-pub async fn results(
-    AxumPath(id): AxumPath<String>,
-    State(state): State<AppState>,
-) -> Result<Json<Vec<SpaceResult>>> {
-    Ok(Json(store(&state).results(&id).await?))
 }
 
 pub async fn presence(

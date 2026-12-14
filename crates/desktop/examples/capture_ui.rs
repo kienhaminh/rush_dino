@@ -549,8 +549,7 @@ fn scenes() -> Vec<Scene> {
             &[|w, _| (sub_x(w, 2), 66.0), |_, _| (536.0, 164.0)],
             None,
         ),
-        // Spaces: My Space's overview lists every folder; the open Space's files, and beside them who works
-        // there, Results and this computer's folder.
+        // My Space shows the files and the bots working on them.
         Scene {
             small: true,
             ..click_scene("spaces", setup_spaces, |w, _| {
@@ -614,7 +613,7 @@ fn scenes() -> Vec<Scene> {
             (w - 52.0, 68.0)
         }),
         scene("spaces_missing_folder", setup_spaces_missing_folder, true),
-        // The Library search lists the open Space's matching files and Results.
+        // The Library search lists the open Space's matching files and folders.
         steps_scene(
             "spaces_library_search",
             setup_spaces,
@@ -2611,7 +2610,7 @@ fn personal_tree(
 }
 
 fn setup_spaces(state: &mut AppState) {
-    use rushdino_desktop::models::spaces::{Load, SpacePresence, SpaceResult, SpaceTree};
+    use rushdino_desktop::models::spaces::{Load, SpacePresence, SpaceTree};
     state.active_section = NavSection::Spaces;
     state.spaces.list = vec![rushdino_desktop::models::spaces::FolderSpace {
         id: PERSONAL_ID.into(),
@@ -2639,15 +2638,6 @@ fn setup_spaces(state: &mut AppState) {
         .spaces
         .trees
         .insert(PERSONAL_ID.to_owned(), Load::Ready(personal_tree(tree)));
-    let results: Vec<SpaceResult> = serde_json::from_value(json!([
-        { "id": "r1", "title": "Onboarding review", "path": "@local/notes/Release plan.md", "kind": "doc", "summary": "Three fixes before the release.", "botId": "reviewer", "botName": "Reviewer", "createdAt": "2026-12-06T08:00:00Z" },
-        { "id": "r2", "title": "Pick a folder, step 2", "path": "@local/design/App.canvas", "kind": "canvas", "summary": "Recent folders first.", "botId": "architect", "botName": "Architect", "createdAt": "2026-12-05T18:00:00Z" }
-    ]))
-    .expect("valid results");
-    state
-        .spaces
-        .results
-        .insert(PERSONAL_ID.to_owned(), Load::Ready(results));
     let presence: Vec<SpacePresence> = serde_json::from_value(json!([
         { "botId": "architect", "botName": "Architect", "path": "@local/design/App.canvas", "state": "running" }
     ]))
@@ -2687,10 +2677,6 @@ fn setup_spaces_empty_folder(state: &mut AppState) {
         PERSONAL_ID.into(),
         Load::Ready(personal_tree(SpaceTree::default())),
     );
-    state
-        .spaces
-        .results
-        .insert(PERSONAL_ID.into(), Load::Ready(vec![]));
     state.spaces.presence.clear();
 }
 

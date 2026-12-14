@@ -25,7 +25,7 @@ Dino can hand the draft to the reviewer. You can open it in a **Space** and ask 
 ## How the team works
 
 - **Give each bot a role.** Write its instructions in plain language, choose a model, and decide which tools it can use. Bots can work together or take requests from you directly.
-- **Keep the work with your files.** Start in **My Space** or link an existing folder. Each file has its own team chat. Open **Results** to find what the bots saved.
+- **Keep the work with your files.** Start in **My Space** or link an existing folder. Each file has its own team chat.
 - **Let work continue between chats.** Bots can remember preferences, run recurring tasks, and respond to events while the server is running. You can also reach them through Telegram.
 - **Decide when to step in.** Bots choose how to carry out routine work within their permissions. The runtime reviews requests for more access and can ask you to decide in chat.
 
@@ -80,7 +80,7 @@ In **My Space**, choose **+ New → Upload files** and select a short text file.
 
 > Turn these notes into a checklist. Save it as `checklist.md` in this Space and leave the original untouched.
 
-Open **Results** to review the checklist alongside the original notes.
+Open `checklist.md` in **My Space** to review it alongside the original notes.
 
 ## Remote setup
 

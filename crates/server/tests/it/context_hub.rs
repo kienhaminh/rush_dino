@@ -609,7 +609,7 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
 }
 
 #[tokio::test]
-async fn crash_after_result_commit_recovers_one_visible_delivery_without_waking_the_bot() {
+async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
     let home = tempfile::tempdir().unwrap();
     let (llm, mut provider) = support::tool_llm::serve_llm().await;
@@ -632,7 +632,7 @@ async fn crash_after_result_commit_recovers_one_visible_delivery_without_waking_
     config.chat_model_choice = Some(support::chat_on("recorded", "gpt-6.2-sol"));
     config.agent.acknowledge_tool_work = false;
     config.save_to_path(&path).unwrap();
-    let secret = "delivery-recovery-fixture";
+    let secret = "check-recovery-fixture";
     let mut creds = CredentialsConfig {
         api_secret: Some(secret.into()),
         ..Default::default()
@@ -654,43 +654,32 @@ async fn crash_after_result_commit_recovers_one_visible_delivery_without_waking_
     )
     .await;
     let url = format!("/api/spaces/{space}/files/messages");
-    let task = json!({"tool":"space","args":{"action":"save_result","path":"take.wav","title":"Take one","operation_id":"take-one"}});
+    let task = json!({"tool":"space","args":{"action":"enqueue_local_check","path":"take.wav","operation_id":"take-one"}});
     let request =
-        json!({"path":"@local/brief.md","message":task.to_string(),"requestId":"delivery-test-1"});
+        json!({"path":"@local/brief.md","message":task.to_string(),"requestId":"check-test-1"});
     let sent = server.api.post(&url, request.clone()).await;
     let chat = sent["file"]["conversationId"].as_str().unwrap();
     final_request.wait_for_request().await;
-    let results_url = format!("/api/spaces/{space}/results");
-    let results = server.api.get(&results_url).await;
-    assert_eq!(results[0]["path"], "@local/take.wav");
-    assert_eq!(results[0]["manifest"], json!([]));
+    let tree = format!("/api/spaces/{space}/tree");
+    let before = server.api.get(&tree).await;
+    let pending = &before["entries"][0]["pendingCheck"];
+    assert_eq!(pending["path"], "@local/take.wav");
     server.crash().await;
     final_request.release();
-    let mut server = support::server::start_server(home.path(), port, secret).await;
+    let server = support::server::start_server(home.path(), port, secret).await;
     let repeat = server.api.post(&url, request).await;
     assert_eq!(repeat["run"]["id"], sent["run"]["id"]);
-    server.crash().await;
-    let server = support::server::start_server(home.path(), port, secret).await;
+    assert_eq!(
+        &server.api.get(&tree).await["entries"][0]["pendingCheck"],
+        pending
+    );
     let history = server.api.get(&format!("/api/conversations/{chat}")).await;
     let messages = history["messages"].as_array().unwrap();
-    let replies: Vec<_> = messages
-        .iter()
-        .filter(|v| v["role"] == "assistant")
-        .collect();
-    assert_eq!(replies.len(), 1);
-    assert!(replies[0]["content"]
-        .as_str()
-        .unwrap()
-        .contains(&format!("rushdino://space/{space}/%40local%2Ftake.wav")));
     assert_eq!(messages.iter().filter(|v| v["role"] == "user").count(), 1);
-    assert_eq!(
-        server.api.get(&results_url).await.as_array().unwrap().len(),
-        1
-    );
     let queries = llm.requests.lock().unwrap().len();
     assert_eq!(
         queries, 2,
-        "first call published the result and the final call was interrupted"
+        "first call queued the check and the final call was interrupted"
     );
     server.kill().await;
     provider.stop().await;

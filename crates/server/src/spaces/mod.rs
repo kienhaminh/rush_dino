@@ -1,7 +1,6 @@
-//! My Space indexes a desktop catalog and owns file chats and Results.
+//! My Space indexes a desktop catalog and owns file chats.
 mod bot_access;
 pub(crate) mod cursors;
-pub(crate) mod delivery_recovery;
 mod files;
 pub(crate) mod hybrid;
 pub(crate) mod kinds;
@@ -15,11 +14,10 @@ use std::collections::HashMap;
 use chrono::{SecondsFormat, Utc};
 use rushdino_agent::{AgentRuntime, RunListFilter, RunState};
 
-pub(crate) use bot_access::ResultRequest;
 pub(crate) use files::{clean_path, free_name};
 pub(crate) use store::{
-    require_personal, FileDetail, FileMessageRequest, NewResult, Presence, Space, SpaceResult,
-    SpaceStore, PERSONAL_SPACE_ID,
+    require_personal, FileDetail, FileMessageRequest, Presence, Space, SpaceStore,
+    PERSONAL_SPACE_ID,
 };
 
 pub(crate) fn now_iso() -> String {

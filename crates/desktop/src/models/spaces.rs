@@ -1,5 +1,5 @@
 //! Folder Spaces (`/api/spaces/*`): a Space is a real folder on disk holding files of many
-//! kinds. Its screen lists the folder tree, the results bots saved there and who is present;
+//! kinds. Its screen lists the folder tree and who is present;
 //! each file opens its own window with a team chat.
 
 use serde::{Deserialize, Serialize};
@@ -285,44 +285,6 @@ pub struct SpaceTree {
     pub entries: Vec<TreeEntry>,
     #[serde(default)]
     pub truncated: bool,
-}
-
-/// Something a bot made and saved into the Space: a report, a doc, an artifact.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpaceResult {
-    pub id: String,
-    pub title: String,
-    #[serde(default)]
-    pub path: Option<String>,
-    #[serde(default)]
-    pub url: Option<String>,
-    /// Immutable delivered bytes, when the result was published with a snapshot.
-    #[serde(default)]
-    pub source_id: Option<String>,
-    #[serde(default)]
-    pub manifest: Option<Vec<ResultFile>>,
-    #[serde(default)]
-    pub kind: FileKind,
-    #[serde(default)]
-    pub summary: String,
-    #[serde(default)]
-    pub bot_id: Option<String>,
-    #[serde(default)]
-    pub bot_name: Option<String>,
-    #[serde(default)]
-    pub conversation_id: Option<String>,
-    #[serde(default)]
-    pub conversation_title: Option<String>,
-    #[serde(default)]
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ResultFile {
-    pub path: String,
-    pub source_id: String,
 }
 
 /// An OKF page indexed from a Space. The revision identifies the indexed bytes.
@@ -725,7 +687,7 @@ pub enum TreeError {
 }
 
 /// What the Spaces section holds while the app runs: the Spaces, the open one, and each read
-/// Space's tree, results and presence.
+/// Space's tree and presence.
 #[derive(Debug, Clone, Default)]
 pub struct SpacesData {
     pub list: Vec<FolderSpace>,
@@ -733,7 +695,6 @@ pub struct SpacesData {
     pub loaded: bool,
     pub list_error: Option<String>,
     pub trees: std::collections::HashMap<String, Load<SpaceTree, TreeError>>,
-    pub results: std::collections::HashMap<String, Load<Vec<SpaceResult>>>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,

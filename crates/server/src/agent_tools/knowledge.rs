@@ -197,13 +197,7 @@ impl TypedTool for KnowledgeTool {
                     return Err(AppError::Validation("Invalid page range".into()));
                 }
                 page.content = page.content.chars().skip(offset).take(limit).collect();
-                ctx.source_reads.record_knowledge(
-                    &page.space_id,
-                    &page.path,
-                    &page.revision,
-                    &page.url,
-                    &page.title,
-                );
+                ctx.source_reads.record_knowledge(&page.url, &page.title);
                 let mut result = json!(page);
                 result["releaseId"] = json!(selected.as_ref().and_then(|(id, pages)| pages
                     .get(path)

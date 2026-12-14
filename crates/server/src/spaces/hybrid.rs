@@ -187,7 +187,6 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
     // Load historical names once, even for a folder with thousands of assets.
     let history: HashSet<String> = sqlx::query_scalar::<_, String>(
         "SELECT path FROM space_files WHERE space_id=?1 AND path LIKE '@local/%'
-         UNION SELECT path FROM space_results WHERE space_id=?1 AND path LIKE '@local/%'
          UNION SELECT path FROM space_edits WHERE space_id=?1 AND path LIKE '@local/%'",
     )
     .bind(space_id)
@@ -222,7 +221,7 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
     for e in &req.entries {
         if let Some(old_path) = old_by_id.get(&e.id).filter(|p| *p != &e.path) {
             let temporary = format!("@local/.rushdino-rename-{}", uuid::Uuid::new_v4());
-            for table in ["space_files", "space_results", "space_edits"] {
+            for table in ["space_files", "space_edits"] {
                 sqlx::query(&format!(
                     "UPDATE {table} SET path=? WHERE space_id=? AND path=?"
                 ))
@@ -236,7 +235,7 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
         }
     }
     for (temporary, new_path) in renamed {
-        for table in ["space_files", "space_results", "space_edits"] {
+        for table in ["space_files", "space_edits"] {
             sqlx::query(&format!(
                 "UPDATE {table} SET path=? WHERE space_id=? AND path=?"
             ))
@@ -405,8 +404,6 @@ mod tests {
         sqlx::raw_sql(&format!(
             "INSERT INTO space_files(id,space_id,path,conversation_id,mission_id)
                 VALUES ('file','{ID}','@local/a.md','desktop','mission');
-             INSERT INTO space_results(id,space_id,path,title)
-                VALUES ('result','{ID}','@local/a.md','Report');
              INSERT INTO space_edits(space_id,path,editor,edited_at)
                 VALUES ('{ID}','@local/a.md','operator','2026-01-01');",
         ))
@@ -430,7 +427,7 @@ mod tests {
         )
         .await
         .unwrap();
-        for table in ["space_files", "space_results", "space_edits"] {
+        for table in ["space_files", "space_edits"] {
             let path: String = sqlx::query_scalar(&format!("SELECT path FROM {table}"))
                 .fetch_one(&pool)
                 .await
