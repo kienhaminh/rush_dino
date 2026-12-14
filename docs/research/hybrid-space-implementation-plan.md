@@ -86,7 +86,7 @@ Mỗi mốc là một nhóm thay đổi có thể kiểm thử độc lập. B�
 ### Mốc 4 · Bot thao tác đúng thiết bị
 
 - Dùng `space` cho cây và thao tác theo ID, `read` để lấy nội dung được phép, `bash` cho lệnh có máy đích rõ ràng. Server phân giải ID trước khi chọn nơi chạy. Không phân tích chuỗi shell để đoán máy từ tên file. Gặp đầu vào ở hai nơi, tách công việc và chỉ chuyển phần đã được phép.
-- [ClientTask](../../crates/agent/src/tools/computer.rs) hiện có các yêu cầu tương tác giới hạn. Mở rộng bằng hành động cụ thể như đọc đoạn, kiểm tra media, dựng preview, render và Codex trong thư mục đã cấp. [Cầu nối Codex hiện tại](../../crates/desktop/src/client/space_mcp.rs) chỉ đọc Space server. Giữ nguyên giới hạn này. Không mở shell tùy ý trên máy người dùng.
+- [Desktop](../../crates/desktop/src/client/local_spaces.rs) xử lý tài liệu trong Space. Bot gửi yêu cầu đọc, lưu và render qua [hàng đợi tác vụ](../../crates/server/src/spaces/local_jobs.rs). Chat của tài liệu không chạy Codex CLI hoặc shell.
 - Kiểm tra quyền ở cả server và desktop theo máy, Space, thư mục, hành động, nguồn yêu cầu và thời hạn. Bot được giao lại không có thêm quyền. Giữ giới hạn hiện có đối với channel và tác vụ nền. Phân biệt quyền xử lý tại chỗ với quyền gửi kết quả ra ngoài.
 
 **Nghiệm thu** — bot đọc brief trên server, xử lý video trên máy và trả trạng thái cùng tham chiếu kết quả. Từ chối sai thiết bị, quyền đã thu hồi, đường dẫn vượt thư mục, lệnh ngoài danh sách và yêu cầu từ channel chưa được phép.

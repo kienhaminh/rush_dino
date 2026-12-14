@@ -609,8 +609,6 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             &["name", "description", "instructions", "tools"],
             &["name", "description", "instructions"],
         ),
-        ("POST", "/api/spaces", &["path", "name"], &[]),
-        ("PATCH", "/api/spaces/:id", &["name"], &["name"]),
     ];
 
     for &(method, path, expected_props, expected_required) in contracts {
@@ -651,5 +649,17 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
                 "route {method} {path} schema missing required field `{req}`; got {required:?}"
             );
         }
+    }
+}
+
+#[test]
+fn space_catalog_does_not_accept_server_folder_management() {
+    for (method, path) in [
+        ("POST", "/api/spaces"),
+        ("PATCH", "/api/spaces/:id"),
+        ("DELETE", "/api/spaces/:id"),
+        ("PUT", "/api/spaces/:id/file"),
+    ] {
+        assert!(!ROUTES.iter().any(|r| r.method == method && r.path == path));
     }
 }
