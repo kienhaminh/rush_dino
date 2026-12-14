@@ -65,7 +65,7 @@ export function Closing() {
           Host your own AI team.
         </h2>
         <p data-reveal className="mx-auto mt-5 max-w-[32rem] text-[1.0625rem] leading-[1.6] text-white/65" style={{ "--delay": "80ms" } as CSSProperties}>
-          RushDino is free and open source. Download the Mac app from GitHub Releases or self-host the server on your own machine.
+          RushDino is free and open source. The Mac app is coming soon; follow along on GitHub to hear when it&apos;s out.
         </p>
         <div data-reveal className="mt-9 flex flex-wrap items-center justify-center gap-3" style={{ "--delay": "160ms" } as CSSProperties}>
           <GitHubButton />

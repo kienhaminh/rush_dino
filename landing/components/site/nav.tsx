@@ -1,4 +1,7 @@
+"use client";
+
 import Image from "next/image";
+import { useSyncExternalStore } from "react";
 import { DOCS_URL, ExternalArrow, GitHubMark, REPO_URL } from "./links";
 import { ThemeToggle } from "./theme";
 
@@ -8,10 +11,25 @@ const LINKS = [
   { href: "#how", label: "How it works" },
 ];
 
-/** The top bar: the name, the section anchors, appearance and the source. */
+function subscribeScroll(listener: () => void) {
+  window.addEventListener("scroll", listener, { passive: true });
+  return () => window.removeEventListener("scroll", listener);
+}
+
+const isScrolled = () => window.scrollY > 12;
+
+/** The top bar: transparent at the top of the page, subtle glass blur once scrolled. */
 export function Nav() {
+  const scrolled = useSyncExternalStore(subscribeScroll, isScrolled, () => false);
+
   return (
-    <header className="sticky top-0 z-40 border-b border-hair bg-[color-mix(in_srgb,var(--canvas)_82%,transparent)] backdrop-blur-xl backdrop-saturate-150">
+    <header
+      className={`sticky top-0 z-40 border-b transition-[background-color,border-color,backdrop-filter] duration-200 ${
+        scrolled
+          ? "border-hair bg-[color-mix(in_srgb,var(--canvas)_75%,transparent)] backdrop-blur-md backdrop-saturate-150"
+          : "border-transparent bg-transparent"
+      }`}
+    >
       <div className="mx-auto flex h-16 max-w-[1160px] items-center gap-2 px-5 sm:px-8">
         <a href="#top" className="flex items-center gap-2.5 rounded-[8px] py-1 pr-2">
           <Image src="/app-icon.png" alt="" width={28} height={28} className="size-7" priority />
