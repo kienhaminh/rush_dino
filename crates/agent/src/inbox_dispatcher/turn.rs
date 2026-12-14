@@ -200,7 +200,13 @@ impl InboxDispatcher {
                     Audience::Personal
                 },
             },
-            source: paired_dm.then_some(rushdino_common::models::TELEGRAM_DM_SOURCE),
+            source: if paired_dm {
+                Some(rushdino_common::models::TELEGRAM_DM_SOURCE)
+            } else if desktop_turn {
+                Some("desktop_peer")
+            } else {
+                None
+            },
             selected: &[],
             project: workspace_fenced.then_some(agent_workspace.as_path()),
         }

@@ -51,6 +51,24 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
     }
 }
 
+fn default_space() -> SpaceArgs {
+    serde_json::from_value(json!({"action": "default_space"})).unwrap()
+}
+
+#[tokio::test]
+async fn a_chat_without_a_destination_uses_the_personal_space_by_identity() {
+    let (tool, _, _, _home) = tool_with_two_spaces().await;
+    let other = tool.store.create("My Space").await.unwrap();
+    let ctx = ToolContext::default();
+    let first = tool.call(&ctx, default_space()).await.unwrap();
+    let id = first["space"]["id"].as_str().unwrap();
+    assert_ne!(id, other.id);
+    tool.store.rename(id, "Private").await.unwrap();
+    let again = tool.call(&ctx, default_space()).await.unwrap();
+    assert_eq!(again["space"]["id"], id);
+    assert_eq!(again["space"]["name"], "Private");
+}
+
 #[tokio::test]
 async fn a_home_chat_can_publish_generated_bytes_to_a_chosen_space() {
     let (tool, _, _, home) = tool_with_two_spaces().await;
@@ -170,6 +188,10 @@ async fn a_turn_fenced_to_one_space_cannot_write_in_another() {
         content: Some("x".into()),
         ..args(SpaceAction::WriteFile, space)
     };
+    assert_eq!(
+        tool.call(&ctx, default_space()).await.unwrap()["space"]["id"],
+        album
+    );
     assert!(tool.call(&ctx, write(&album)).await.is_ok());
     assert!(tool.call(&ctx, write(&thesis)).await.is_err());
     assert!(!home.path().join("Thesis/notes.md").exists());
@@ -199,6 +221,7 @@ async fn a_background_session_only_reads_spaces() {
         content: Some("x".into()),
         ..args(SpaceAction::WriteFile, &album)
     };
+    assert!(tool.call(&ctx, default_space()).await.is_err());
     assert!(tool.call(&ctx, write).await.is_err());
     assert!(!home.path().join("Album/notes.md").exists());
     assert!(tool

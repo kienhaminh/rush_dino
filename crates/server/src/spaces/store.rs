@@ -25,7 +25,7 @@ use crate::runtime_state::RuntimeState;
 
 /// The editor recorded for writes the operator makes.
 pub const OPERATOR_EDITOR: &str = "operator";
-const PERSONAL_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
+pub(super) const PERSONAL_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
