@@ -37,7 +37,7 @@ Mỗi mục có một nơi lưu chính. Server giữ cây thư mục logic, chat
 
 ## 2. Thiết kế cần chốt trước khi viết code
 
-[SpaceStore](../../crates/server/src/spaces/store.rs) đang kiểm tra file trên đĩa server khi mở. [Schema hiện tại](../../crates/common/migrations/20261206150000_folder_spaces.sql) gắn `space_files` với conversation và mission. [Luồng chạy bot](../../crates/server/src/spaces/turns.rs) ghim mission vào thư mục server. Vì vậy, tạo danh mục riêng cho các mục trong cây và chỉ tạo chat khi người dùng mở file.
+[SpaceStore](../../crates/server/src/spaces/store.rs) đang kiểm tra file trên đĩa server khi mở. [Schema hiện tại](../../crates/common/migrations/20261216000000_initial.sql) gắn `space_files` với conversation và mission. [Luồng chạy bot](../../crates/server/src/spaces/turns.rs) ghim mission vào thư mục server. Vì vậy, tạo danh mục riêng cho các mục trong cây và chỉ tạo chat khi người dùng mở file.
 
 | Thành phần đề xuất | Trách nhiệm |
 | --- | --- |

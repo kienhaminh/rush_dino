@@ -108,8 +108,6 @@ pub(super) struct Plan {
     retry_deletes: Vec<String>,
     batch_upserts: Vec<(String, String)>,
     batch_deletes: Vec<String>,
-    team_recheck_deletes: Vec<String>,
-    team_recheck_deferrals: Vec<(String, String)>,
 }
 
 #[derive(Clone, Deserialize, Serialize, Default)]
@@ -157,7 +155,6 @@ impl Consolidator<'_> {
     pub async fn run(&self, after: i64) -> Result<Consolidated> {
         let store = ObservationStore::new(self.pool.clone());
         let mut operations = self.retry_pending().await?;
-        operations += self.retry_team_candidates(operations).await?;
         operations += self.retry_batches(operations).await?;
         let mut after = after;
         loop {
@@ -165,7 +162,7 @@ impl Consolidator<'_> {
                 return Ok(Consolidated::OverBudget);
             }
             if operations >= self.max_operations {
-                let pending: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries WHERE stage IN ('consolidate','consolidate_batch','team_recheck'))")
+                let pending: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries WHERE stage IN ('consolidate','consolidate_batch'))")
                     .fetch_one(&**self.pool).await?;
                 return Ok(
                     if pending != 0 || !store.list_since(after, 1).await?.is_empty() {
@@ -703,24 +700,6 @@ impl Consolidator<'_> {
         }
 
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for key in &plan.team_recheck_deletes {
-            sqlx::query(
-                "DELETE FROM dream_judge_retries WHERE stage='team_recheck' AND item_key=?1",
-            )
-            .bind(key)
-            .execute(&mut *tx)
-            .await?;
-        }
-        for (key, payload) in &plan.team_recheck_deferrals {
-            sqlx::query(
-                "DELETE FROM dream_judge_retries WHERE stage='team_recheck' AND item_key=?1",
-            )
-            .bind(key)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query("INSERT INTO dream_judge_retries(stage,item_key,payload,last_dream) VALUES('team_recheck',?1,?2,?3)")
-                .bind(key).bind(payload).bind(self.dream_id).execute(&mut *tx).await?;
-        }
         for (key, payload) in &plan.batch_upserts {
             sqlx::query("INSERT OR IGNORE INTO dream_judge_retries(stage,item_key,payload,last_dream) VALUES('consolidate_batch',?1,?2,'')")
                 .bind(key).bind(payload).execute(&mut *tx).await?;

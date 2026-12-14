@@ -66,7 +66,7 @@ Ví dụ, với yêu cầu “chỉ báo nếu lúc 12:10 ticket #42 vẫn chưa
 
 ## Trạng thái tối thiểu và tính nhất quán
 
-Các tên sau mô tả lược đồ đề xuất. SQLite là nguồn sự thật cho vòng đời. Memory và Dreaming có thể giúp agent hiểu sở thích của operator; chỉ thao tác quản lý mục tiêu có thẩm quyền mới được sửa hạn, quyền và trạng thái. Board task hoặc Team room có thể được liên kết như công việc con. Việc một task con được đánh dấu xong cung cấp một bằng chứng cho mục tiêu cha. [Lược đồ routine, inbox và task hiện có](../../crates/common/migrations/20261205090000_initial.sql) · [Quy tắc Team](../features/team.md)
+Các tên sau mô tả lược đồ đề xuất. SQLite là nguồn sự thật cho vòng đời. Memory và Dreaming có thể giúp agent hiểu sở thích của operator; chỉ thao tác quản lý mục tiêu có thẩm quyền mới được sửa hạn, quyền và trạng thái. Board task hoặc Team room có thể được liên kết như công việc con. Việc một task con được đánh dấu xong cung cấp một bằng chứng cho mục tiêu cha. [Lược đồ routine, inbox và task hiện có](../../crates/common/migrations/20261216000000_initial.sql) · [Quy tắc Team](../features/team.md)
 
 | Bản ghi | Dữ liệu và ràng buộc chính |
 | --- | --- |

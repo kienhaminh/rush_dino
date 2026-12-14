@@ -3,7 +3,6 @@
 use rushdino_workspace_hack as _;
 
 pub mod asset_sync;
-pub mod bot_files;
 pub mod bot_identity;
 pub mod bot_service_identity;
 pub mod config;

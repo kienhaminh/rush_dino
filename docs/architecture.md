@@ -163,8 +163,8 @@ background work must not slow it.
 - **Spaces own the team's deliverables.** Each Space has a stable ID and either a server-managed storage directory or an existing folder the operator links. Coding and research produce files in the chosen Space, with file kinds and viewers provided by the server and desktop. See [Spaces](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
 - **Single-operator runtime, local or self-hosted.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes through the server's remote port, which admits only the operator's registered desktops (one-time connect code, a key per desktop, the certificate pinned by the code), or over the operator's private Tailscale tailnet; never a shared multi-tenant hosted loop.
-- **Bot identity.** SQLite stores one immutable UUID per bot in `bots.id`. The upgrade reuses each former `account_id`, preserves its short address as `slug` and rekeys structured references in one transaction. UUIDs are unique across bot lifetimes. On startup the server completes pending workspace and credential moves before starting workers. See [Team](features/team.md#definitions-rules-and-sessions).
-- **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.
+- **Bot identity.** SQLite stores one immutable UUID per bot in `bots.id`. A short `slug` addresses the bot. UUIDs are unique across bot lifetimes. See [Team](features/team.md#definitions-rules-and-sessions).
+- **Database compatibility.** The first release starts a new [SQLite migration history](features/operations.md#sqlite-pool). Later releases append migrations to that history.
 
 Why: the operator wants one product that is as quick to talk to as a thin chat client. A module that does not serve that chat makes it slower and harder to reason about. A small core is built and made fast first.
 

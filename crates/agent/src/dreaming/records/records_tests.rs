@@ -504,53 +504,6 @@ async fn stale_regressions_detects_active_guidance_tested_under_other_model() {
 }
 
 #[tokio::test]
-async fn legacy_peer_regression_cases_remain_unknown_until_retested() {
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    sqlx::raw_sql(
-        "CREATE TABLE derived_records (id TEXT PRIMARY KEY, target TEXT);
-         CREATE TABLE dream_regression_cases (record_id TEXT, episode TEXT, model TEXT);
-         INSERT INTO derived_records VALUES ('main', 'main'), ('peer', 'agent:writer'), ('team', 'team');
-         INSERT INTO dream_regression_cases VALUES
-           ('main', 'main episode', 'old'), ('peer', 'private episode', 'old'), ('team', 'team episode', 'old');",
-    ).execute(&pool).await.unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../../../common/migrations/20261211010000_dream_regression_bot.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT record_id, episode, model, bot_id FROM dream_regression_cases ORDER BY record_id",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        rows,
-        vec![
-            (
-                "main".into(),
-                "main episode".into(),
-                "old".into(),
-                "main".into()
-            ),
-            (
-                "peer".into(),
-                "private episode".into(),
-                "old".into(),
-                "".into()
-            ),
-            (
-                "team".into(),
-                "team episode".into(),
-                "old".into(),
-                "".into()
-            ),
-        ]
-    );
-}
-
-#[tokio::test]
 async fn guidance_search_respects_recipient_scope_and_delivery() {
     let home = tempfile::tempdir().unwrap();
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))

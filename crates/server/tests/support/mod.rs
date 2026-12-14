@@ -110,7 +110,7 @@ pub async fn build_test_app_with_state(
 }
 
 /// Fresh homes get independent copies of a fully migrated empty database snapshot.
-/// Existing homes and every copied migration history still pass the production migrator.
+/// Existing homes still pass the production migrator.
 async fn test_pool(home: &Path) -> sqlx::SqlitePool {
     rushdino_common::test_db::file_pool(&home.join("data.db"))
         .await
