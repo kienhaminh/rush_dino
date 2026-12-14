@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::model::{
     MetricsRange, Overview, PRICE_UNAVAILABLE, UNAVAILABLE, compact, duration, label, metrics_path,
-    money, number, percent, priced_cost, read_is_current, token_stack, tz_offset_minutes,
+    money, number, percent, priced_cost, token_stack, tz_offset_minutes,
 };
 
 fn overview(value: serde_json::Value) -> Overview {
@@ -111,6 +111,43 @@ fn headline_figures_follow_the_web() {
 }
 
 #[test]
+fn usage_weights_by_turn_and_keeps_service_cost_out_of_bot_rows() {
+    let data = overview(json!({
+        "totals": {"totalTokens": 1600, "estimatedCostUsd": 2.8, "serviceCostUsd": 0.3},
+        "bots": [
+            {"agentId": "a", "totalTokens": 400, "turns": 1, "costUsd": 1.5},
+            {"agentId": "b", "totalTokens": 1200, "turns": 6, "costUsd": 1.0}
+        ]
+    }));
+    let rows = data.by_consumption();
+    assert_eq!(rows[0].agent_id, "b");
+    assert_eq!(rows[0].tokens_per_turn(), Some(200.0));
+    assert_eq!(rows[0].cost_usd, Some(1.0));
+    let figures = data.plain_kpis();
+    assert_eq!(
+        figures.iter().map(|k| k.value.as_str()).collect::<Vec<_>>(),
+        ["1.6K", "228.6", "$2.80"]
+    );
+    assert_eq!(figures[2].detail.as_deref(), Some("Includes tools"));
+}
+
+#[test]
+fn missing_bot_coverage_never_becomes_free_usage_or_a_partial_average() {
+    let legacy = full();
+    assert_eq!(legacy.plain_kpis()[1].value, UNAVAILABLE);
+    for turns in [None, Some(0)] {
+        let data = overview(json!({
+            "totals": {"totalTokens": 100, "estimatedCostUsd": 0},
+            "bots": [{"agentId": "", "totalTokens": 100, "turns": turns, "costUsd": null}]
+        }));
+        assert_eq!(data.bots[0].tokens_per_turn(), None);
+        let figures = data.plain_kpis();
+        assert_eq!(figures[1].value, UNAVAILABLE);
+        assert_eq!(figures[2].value, UNAVAILABLE);
+    }
+}
+
+#[test]
 fn sections_show_only_what_was_measured() {
     let data = full();
     assert!(data.has_token_timeline() && data.has_latency_timeline());
@@ -154,12 +191,6 @@ fn the_route_carries_range_and_minutes_east() {
         metrics_path(MetricsRange::Day, 420),
         "/api/metrics?range=24h&tzOffsetMinutes=420"
     );
-}
-
-#[test]
-fn an_older_read_is_dropped() {
-    assert!(read_is_current(3, 3));
-    assert!(!read_is_current(2, 3));
 }
 
 #[test]

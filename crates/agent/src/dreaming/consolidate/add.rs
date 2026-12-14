@@ -98,10 +98,10 @@ impl Consolidator<'_> {
                     || record
                         .target
                         .as_deref()
-                        .unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+                        .unwrap_or(crate::agent_manager::MAIN_BOT_SLUG)
                         == target
                             .as_deref()
-                            .unwrap_or(crate::agent_manager::MAIN_BOT_ID))
+                            .unwrap_or(crate::agent_manager::MAIN_BOT_SLUG))
         }) {
             // A record saved before its attribute's alias was registered keeps the alias.
             let recorded = self.registered(claim_of_record(record)).await?;
@@ -146,13 +146,37 @@ impl Consolidator<'_> {
                 .await?;
             let target_scope = target
                 .as_deref()
-                .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+                .unwrap_or(crate::agent_manager::MAIN_BOT_SLUG);
             let edit_diff = format!("add: {text}");
             if crate::dreaming::sim::recent_failed_diff(self.pool, issue, target_scope, &edit_diff)
                 .await?
             {
                 return Err(Stop::Drop(format!(
                     "SIM recorded this exact failed diff for \"{issue}\""
+                )));
+            }
+            let route = self
+                .routes
+                .get(self.scope_bot)
+                .map_err(|error| Stop::Defer(error.to_string()))?;
+            let key = json!([
+                route.choice.provider_name,
+                route.choice.profile_id,
+                route.choice.model
+            ])
+            .to_string();
+            let calibration = crate::dreaming::calibration::check(
+                self.pool,
+                &key,
+                &route.judge,
+                self.dream_id,
+                self.token_budget,
+            )
+            .await?;
+            if !calibration.admission_allowed {
+                return Err(Stop::Defer(format!(
+                    "judge calibration {}: Guidance admission paused",
+                    calibration.status
                 )));
             }
             if let Some(retired) = records::retired_of_issue(self.pool, issue, target_scope).await?
@@ -169,7 +193,7 @@ impl Consolidator<'_> {
         };
         if kind == "memory"
             && memory_scope == crate::memory_scope::GENERAL
-            && self.scope_bot != crate::agent_manager::MAIN_BOT_ID
+            && self.scope_bot != self.routes.main_id()
         {
             memory_scope = crate::memory_scope::bot_scope(self.scope_bot);
         }
@@ -413,19 +437,17 @@ impl Consolidator<'_> {
             .any(|case| !case.passed))
     }
 
-    /// Refuses a new Guidance item for `issue` on `target` while another of that Issue and
-    /// target is new in this batch, waits for a test, or is active but not yet carried by
-    /// the target's prompt: at most one new item per Issue enters each prompt, so its effect
-    /// stays attributable.
+    /// Only one new item per Issue and target can be pending at a time.
     async fn one_new_per_issue(
         &self,
         issue: &str,
         target: Option<&str>,
         plan: &Plan,
     ) -> Checked<()> {
-        let target_key = target.unwrap_or(crate::agent_manager::MAIN_BOT_ID);
-        let same_target =
-            |other: Option<&str>| other.unwrap_or(crate::agent_manager::MAIN_BOT_ID) == target_key;
+        let target_key = target.unwrap_or(crate::agent_manager::MAIN_BOT_SLUG);
+        let same_target = |other: Option<&str>| {
+            other.unwrap_or(crate::agent_manager::MAIN_BOT_SLUG) == target_key
+        };
         let same = |other: Option<&str>| {
             other.is_some_and(|other| checks::normalize(other) == checks::normalize(issue))
         };
@@ -451,11 +473,6 @@ impl Consolidator<'_> {
         }) {
             return refused();
         }
-        let carried = if let Some(bot_id) = checks::guidance_agent_id(Some(target_key)) {
-            records::agent_guidance_section(self.pool, bot_id, false).await?
-        } else {
-            records::global_guidance_section(self.pool, target_key).await?
-        };
         for record in records::current(self.pool).await? {
             if record.kind != "guidance"
                 || !same_target(record.target.as_deref())
@@ -463,8 +480,7 @@ impl Consolidator<'_> {
             {
                 continue;
             }
-            let shown = format!("- {}", record.text);
-            if record.status != "active" || !carried.lines().any(|line| line.trim() == shown) {
+            if record.status != "active" {
                 return refused();
             }
         }
@@ -527,7 +543,7 @@ pub(in crate::dreaming) async fn team_source(
         if let Some((kind, source, owner, parent)) = row {
             if owner == "local" && kind == "user" && parent.is_none() {
                 if (source == "desktop" && id == "desktop") || source == "session" {
-                    attributed = Some(crate::agent_manager::MAIN_BOT_ID.to_owned());
+                    attributed = Some(rushdino_common::bot_identity::main_id(pool).await?);
                 } else if source == "desktop_peer" {
                     attributed = id
                         .strip_prefix("desktop-peer:")
@@ -630,6 +646,7 @@ pub(crate) async fn infer_memory_scope(
         }
     }
 
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let mut bot_ids = HashSet::new();
     let mut all_same_peer_bot = true;
     for observation in evidence {
@@ -637,14 +654,14 @@ pub(crate) async fn infer_memory_scope(
             .evidence
             .agent_id
             .as_deref()
-            .filter(|id| !id.trim().is_empty() && *id != crate::agent_manager::MAIN_BOT_ID)
+            .filter(|id| !id.trim().is_empty() && *id != main_id)
             .or_else(|| {
                 observation
                     .evidence
                     .conversation_id
                     .as_deref()
                     .and_then(idle_gate::inbox_bot_id)
-                    .filter(|id| *id != crate::agent_manager::MAIN_BOT_ID)
+                    .filter(|id| *id != main_id)
             });
         let Some(bot_id) = candidate else {
             all_same_peer_bot = false;

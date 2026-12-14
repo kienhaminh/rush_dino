@@ -11,7 +11,7 @@ use super::api::{ApiClient, ApiError};
 
 /// Caps checked before anything is sent; the server checks them again.
 const MAX_FILES: usize = 10_000;
-const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub(super) const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
 const MAX_CHUNK: usize = 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);

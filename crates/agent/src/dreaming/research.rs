@@ -22,13 +22,7 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
 use super::{runs, skill_proposals};
-use crate::{
-    observations::Observation,
-    safety::Safety,
-    tool_contract::ToolContext,
-    tool_registry::ToolRegistry,
-    tracing::{traced, Purpose},
-};
+use crate::{safety::Safety, tool_contract::ToolContext, tool_registry::ToolRegistry};
 
 const MAX_QUEUED_AGENDA: i64 = 50;
 const MAX_SKILL_BYTES: usize = 32_768;
@@ -262,6 +256,7 @@ pub async fn mine_learning_gaps(pool: &SqlitePool) -> Result<usize> {
         obs_ids: Vec<String>,
     }
 
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let mut clusters: BTreeMap<String, Cluster> = BTreeMap::new();
     for row in rows {
         let id: String = row.try_get("id")?;
@@ -274,7 +269,7 @@ pub async fn mine_learning_gaps(pool: &SqlitePool) -> Result<usize> {
             .agent_id
             .as_deref()
             .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != "main")
+            .filter(|id| !id.is_empty() && *id != main_id)
             .map(|id| format!("agent:{id}"))
             .unwrap_or_else(|| "main".to_owned());
 
@@ -583,7 +578,7 @@ impl Researcher<'_> {
                 .strip_prefix("bot:")
                 .or_else(|| item.target_scope.strip_prefix("agent:"))
                 .map(str::trim)
-                .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+                .unwrap_or(crate::agent_manager::MAIN_BOT_SLUG);
             let route = match self.routes.get(owner) {
                 Ok(route) => route,
                 Err(err) => {
@@ -687,7 +682,8 @@ impl Researcher<'_> {
             cli_sandbox: Default::default(),
         };
         let response =
-            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
+            crate::dreaming::telemetry::chat(&route.choice.provider, request, "research", None)
+                .await?;
         let tokens = super::gather::tokens_of(&response, &[sys_prompt.to_owned(), user_prompt]);
         *remaining_tokens = remaining_tokens.saturating_sub(tokens);
 
@@ -876,10 +872,6 @@ fn map_brief(row: SqliteRow) -> Result<ResearchBrief> {
         created_at: row.try_get("created_at")?,
     })
 }
-
-/// Convenience helper for tests/tooling to construct an `Observation` reference type cleanly.
-#[allow(dead_code)]
-fn _obs_marker(_obs: &Observation) {}
 
 #[cfg(test)]
 #[path = "research_tests.rs"]

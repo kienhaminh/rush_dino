@@ -25,8 +25,8 @@ async fn fresh_installation_has_heartbeat_enabled_without_idle_model_calls() {
         .await
         .unwrap();
     assert!(enabled);
-    // Cover startup and the next real dispatcher tick before any operator chat exists.
-    tokio::time::sleep(std::time::Duration::from_secs(16)).await;
+    // Cover startup and real dispatcher ticks before any operator chat exists.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     assert!(harness.requests.lock().unwrap().is_empty());
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM heartbeat_checks")
         .fetch_one(pool.as_ref())

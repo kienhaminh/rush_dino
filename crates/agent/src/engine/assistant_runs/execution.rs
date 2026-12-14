@@ -2,10 +2,15 @@ use std::sync::Arc;
 
 use rushdino_common::timing::{self, Stage};
 
-use super::PendingMainRecovery;
+use super::{HeldRun, PendingMainRecovery};
 use crate::engine::{AgentEngine, AssistantRunJob, AssistantRunOutput};
 
 impl AgentEngine {
+    /// Runs `job` on its own task.
+    pub(crate) fn spawn_assistant_run(self: Arc<Self>, job: AssistantRunJob) {
+        tokio::spawn(async move { self.execute_assistant_run(job).await });
+    }
+
     pub(crate) async fn execute_assistant_run(self: Arc<Self>, mut job: AssistantRunJob) {
         loop {
             let run_id = job.run_id.clone();
@@ -173,7 +178,16 @@ impl AgentEngine {
                     .next_job(&self.runtime, Some(next_run_id))
                     .await
                 {
-                    Some(next_job) => job = next_job,
+                    // The engine was rebuilt while this run went on: the next run belongs
+                    // to the engine that admitted it.
+                    Some(HeldRun {
+                        job: next_job,
+                        engine: Some(engine),
+                    }) if !Arc::ptr_eq(&engine, &self) => {
+                        engine.spawn_assistant_run(next_job);
+                        return;
+                    }
+                    Some(held) => job = held.job,
                     None => return,
                 },
                 Err(err) => {

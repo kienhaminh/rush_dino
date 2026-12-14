@@ -197,3 +197,83 @@ async fn memory_search_returns_records_and_unconsolidated_observations() {
     );
     assert_eq!(found["memory"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn search_isolates_source_failures_and_hides_private_state_in_channels() {
+    use crate::agent_task_memory::{AgentTaskMemory, TaskEntry};
+    use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    record(
+        &pool,
+        "private-memory",
+        "general",
+        "deploy workspace secret",
+    )
+    .await;
+    let task_memory = AgentTaskMemory::new(pool.clone());
+    task_memory
+        .save_bot_memory("main", "deploy private note", "self")
+        .await
+        .unwrap();
+    task_memory
+        .append_task(
+            "main",
+            TaskEntry {
+                mission_id: None,
+                space_id: None,
+                task: "deploy task",
+                outcome: "done",
+            },
+        )
+        .await
+        .unwrap();
+    PinnedInstructions::new(pool.clone(), 2000)
+        .create_scoped(
+            NewPin {
+                text: "deploy private pin".into(),
+                ..Default::default()
+            },
+            TrustedPinSource {
+                bot_id: "main".into(),
+                message_id: "request".into(),
+                conversation_id: "chat".into(),
+            },
+            PinScope::Personal("main".into()),
+        )
+        .await
+        .unwrap();
+    sqlx::query("DROP TABLE bot_self_rules")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let recall = MemoryRecall::new(ObservationStore::new(pool));
+    let home = ToolExecutionContext {
+        actor_id: "main".into(),
+        ..Default::default()
+    };
+    let result: Value =
+        serde_json::from_str(&recall.run(&home, json!({"query":"deploy"})).await.unwrap()).unwrap();
+    assert_eq!(result["self"]["notes"]["text"], "deploy private note");
+    assert_eq!(result["tasks"][0]["task"], "deploy task");
+    assert_eq!(result["instructions"][0]["text"], "deploy private pin");
+    assert!(result["errors"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("self_rules")));
+    let channel = ToolExecutionContext {
+        conversation_id: Some("channel-public".into()),
+        ..home
+    };
+    let result: Value = serde_json::from_str(
+        &recall
+            .run(&channel, json!({"query":"deploy"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(result["self"].is_null());
+    assert!(result["tasks"].as_array().unwrap().is_empty());
+    assert!(result["instructions"].as_array().unwrap().is_empty());
+    assert!(result["memory"].as_array().unwrap().is_empty());
+}

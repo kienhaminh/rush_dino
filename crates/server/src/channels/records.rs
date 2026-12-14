@@ -32,11 +32,9 @@ pub struct ChannelView {
     pub seats: Vec<ChannelSeatView>,
     pub last_message_at: Option<String>,
     pub message_count: i64,
-    /// The lead's one-line headline, untrusted outside text; empty until the lead writes one.
+    /// The one-line headline the chat's speaking bots keep in its memory, untrusted outside
+    /// text; empty until one writes it.
     pub headline: String,
-    /// The lead's short summary, untrusted outside text; empty until the lead writes one.
-    pub summary: String,
-    pub summary_updated_at: Option<String>,
     /// Incoming messages kept without a turn (docs/features/channels.md#review).
     pub held_count: i64,
 }
@@ -96,6 +94,7 @@ pub(super) struct ChannelRow {
 pub(super) struct SeatAccount {
     pub bot_id: String,
     pub bot_name: String,
+    pub slug: String,
     pub role: String,
     pub username: Option<String>,
 }
@@ -161,8 +160,8 @@ pub(super) async fn record_inbound(
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO channel_messages \
          (id, channel_id, direction, platform_message_id, sender_user_id, sender_name, \
-          reply_to_platform_message_id, text, state, created_at, updated_at, error, per_account_turns) \
-         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)",
+          reply_to_platform_message_id, text, state, created_at, updated_at, error, per_account_turns, indirect) \
+         VALUES (?1, ?2, 'in', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12)",
     )
     .bind(&message_row_id)
     .bind(channel_id)
@@ -175,6 +174,7 @@ pub(super) async fn record_inbound(
     .bind(&now)
     .bind(hold_reason)
     .bind(per_account)
+    .bind(inbound.indirect)
     .execute(pool)
     .await?
     .rows_affected();
@@ -250,7 +250,7 @@ pub(super) async fn seats_with_accounts(
     platform_id: &str,
 ) -> Result<Vec<SeatAccount>> {
     let rows = sqlx::query(
-        "SELECT s.bot_id, s.role, b.display_name \
+        "SELECT s.bot_id, s.role, b.display_name, b.slug \
          FROM channel_seats s JOIN bots b ON b.id = s.bot_id \
          WHERE s.channel_id = ?1 \
          ORDER BY CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at, s.bot_id",
@@ -276,6 +276,7 @@ pub(super) async fn seats_with_accounts(
                     name
                 },
                 bot_id,
+                slug: row.get("slug"),
                 role: row.get("role"),
                 username,
             }
@@ -300,8 +301,6 @@ fn view_from_row(row: &sqlx::sqlite::SqliteRow) -> ChannelView {
         last_message_at: row.get("last_message_at"),
         message_count: row.get("message_count"),
         headline: row.get("headline"),
-        summary: row.get("summary"),
-        summary_updated_at: row.get("summary_updated_at"),
         held_count: row.get("held_count"),
     }
 }

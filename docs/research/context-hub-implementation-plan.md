@@ -61,7 +61,7 @@ Sau M1 có thể triển khai song song Library, API Knowledge và bàn giao im 
 3. **Mở lại.** Chat và Library/Results dùng chung đường mở bản đã giao. Có thao tác riêng để mở file đang làm. Result cũ chỉ biết path/URL giữ rõ trạng thái đó. Ghi nguồn theo lượt thực tế, không tin danh sách nguồn tự khai từ nội dung model.
 4. **Đạt khi** giao A, sửa cả báo cáo và CSV thành B, giao B rồi mở lại được bốn digest đúng. Cắt kết nối ngay sau commit, dừng server hoặc desktop rồi retry: một lần công bố có một Result, một tin giao hiển thị. Từ chat ngoài phạm vi không thấy cả tên, snippet, nội dung và danh sách nguồn.
 
-**Nơi thay đổi:** [migration và kho phiên bản hiện tại](../../crates/common/migrations/20261210190000_context_hub.sql), [Space tool](../../crates/server/src/agent_tools/spaces.rs), [store](../../crates/server/src/spaces/store.rs), [nguồn đã đọc](../../crates/server/src/agent_tools/context_source.rs), [desktop links](../../crates/desktop/src/views/links.rs).
+**Nơi thay đổi:** [migration và kho phiên bản hiện tại](../../crates/common/migrations/20261216000000_initial.sql), [Space tool](../../crates/server/src/agent_tools/spaces.rs), [store](../../crates/server/src/spaces/store.rs), [nguồn đã đọc](../../crates/server/src/agent_tools/context_source.rs), [desktop links](../../crates/desktop/src/views/links.rs).
 
 ### M2 · Library cho file và sản phẩm sáng tạo
 

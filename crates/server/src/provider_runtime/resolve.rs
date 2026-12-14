@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
+    config::{AuthMethod, Provider, ProviderProfile, RemoteMode},
     AppConfig, AppError, CredentialsConfig, Result,
 };
 
@@ -61,6 +61,9 @@ pub(crate) async fn resolve_default_provider_with_deps(
     match select_subscription(config, credentials, credentials_path, deps, true).await {
         Ok(resolved) => Ok(resolved),
         Err(no_subscription) => {
+            if config.remote.mode != RemoteMode::Off {
+                return Err(no_subscription);
+            }
             // A locally configured OpenCode CLI can still bootstrap the foreground engine.
             crate::cli_providers::resolve_cli_provider(
                 config,
@@ -109,7 +112,11 @@ async fn select_subscription(
         .filter(|p| p.provider_kind == Provider::OpenAI)
         .chain(oauth.filter(|p| p.provider_kind == Provider::Anthropic))
         .map(|p| p.id.as_str())
-        .chain(SUBSCRIPTION_CLIS)
+        .chain(
+            SUBSCRIPTION_CLIS
+                .into_iter()
+                .filter(|_| config.remote.mode == RemoteMode::Off),
+        )
         .filter(|id| Some(*id) != saved);
     let mut bootstrap = None;
     for profile_id in saved.into_iter().chain(candidates) {
@@ -133,7 +140,7 @@ async fn select_subscription(
             Err(error) => tracing::debug!(profile_id, %error, "subscription unavailable"),
         }
     }
-    bootstrap.ok_or_else(|| AppError::Provider("Connect an OpenAI provider, an Anthropic subscription or a signed-in local CLI to use an available model".into()))
+    bootstrap.ok_or_else(|| AppError::Provider("Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server.".into()))
 }
 
 enum ProfileChoice {
@@ -244,6 +251,7 @@ async fn discover_profile(
             *model = preferred
                 .into_iter()
                 .chain(config.chat_model_for(profile_id))
+                .chain((profile.provider_kind == Provider::OpenAI).then_some(DEFAULT_MAIN_MODEL))
                 .find_map(|id| models.iter().find(|m| *m == id))
                 .or_else(|| models.first())
                 .ok_or_else(|| {
@@ -376,6 +384,11 @@ pub(crate) fn profile_model<'a>(
 ) -> Result<&'a str> {
     config
         .chat_model_for(&profile.id)
+        .filter(|id| {
+            profile.provider_kind != Provider::OpenAI
+                || profile.is_test_mock()
+                || rushdino_providers::catalog::is_choosable(&Provider::OpenAI, id)
+        })
         .or(match profile.provider_kind {
             Provider::OpenAI => Some(DEFAULT_MAIN_MODEL),
             Provider::Anthropic => Some(DEFAULT_ANTHROPIC_MODEL),

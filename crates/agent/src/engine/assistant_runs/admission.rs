@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -18,8 +17,7 @@ use crate::{
         AssistantRunOverrides,
     },
     runtime::{
-        AgentRuntime, AssistantRunParams, RunCounts, RunDetail, RunListFilter, RunOriginMetadata,
-        RunSnapshot,
+        AgentRuntime, AssistantRunParams, RunDetail, RunListFilter, RunOriginMetadata, RunSnapshot,
     },
 };
 
@@ -68,7 +66,11 @@ impl AgentEngine {
                 ));
             }
         }
-        if !accepts_new_work(&conversation.source, &conversation.id, session_id, false) {
+        if !accepts_new_work(
+            &conversation.source,
+            &conversation.id,
+            &self.agent_manager.get_main().id,
+        ) {
             return Err(AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
             ));
@@ -194,43 +196,6 @@ impl AgentEngine {
         .await
     }
 
-    /// The harness default provider and model for an unattended run.
-    pub async fn background_overrides(&self) -> AssistantRunOverrides {
-        let choice = self.background.runtime().await;
-        AssistantRunOverrides {
-            provider: Some(choice.provider),
-            provider_name: Some(choice.provider_name),
-            model: Some(choice.model),
-            profile_id: choice.profile_id,
-            thinking_level: None,
-            selected_skills: Vec::new(),
-            mission_id: None,
-            operator_source: None,
-            recovery_attempt: 0,
-            outside_sources: Vec::new(),
-        }
-    }
-
-    pub(crate) async fn submit_background_run(
-        self: &Arc<Self>,
-        session_id: &str,
-        conversation_id: &str,
-        user_input: &str,
-    ) -> Result<(
-        RunSnapshot,
-        oneshot::Receiver<std::result::Result<AssistantRunOutput, String>>,
-    )> {
-        let overrides = self.background_overrides().await;
-        self.submit_http_run_selected(
-            session_id,
-            conversation_id,
-            user_input,
-            AdmissionOrigin::Background,
-            overrides,
-        )
-        .await
-    }
-
     pub async fn submit_http_run_with_overrides(
         self: &Arc<Self>,
         session_id: &str,
@@ -251,50 +216,6 @@ impl AgentEngine {
         .await
     }
 
-    /// Starts a turn in the conversation's lane, retaining the caller's authority.
-    pub async fn start_run(
-        self: &Arc<Self>,
-        caller: Option<&Caller>,
-        start: RunStart<'_>,
-    ) -> Result<RunSnapshot> {
-        let RunStart {
-            session_id,
-            conversation_id,
-            message,
-            mut overrides,
-        } = start;
-        if let Some(caller) = caller {
-            // A turn started from a Space file's pinned turn stays on its mission, and so in
-            // its Space folder.
-            if caller.workspace_fenced {
-                let mission = caller.mission_id.clone().ok_or_else(|| {
-                    rushdino_common::AppError::Validation(
-                        "a fenced turn without a mission cannot start another turn".into(),
-                    )
-                })?;
-                overrides.mission_id = Some(mission);
-            }
-        }
-        self.conversation
-            .get_owned_conversation(LOCAL_CONVERSATION_OWNER_ID, conversation_id)
-            .await?;
-        caller::may_start_turn(caller)?;
-        let input = caller::turn_input(caller, message);
-        self.submit_http_run_selected(
-            session_id,
-            conversation_id,
-            &input,
-            if caller.is_none() {
-                AdmissionOrigin::DirectOperator
-            } else {
-                AdmissionOrigin::Untrusted
-            },
-            overrides,
-        )
-        .await
-        .map(|(run, _)| run)
-    }
-
     /// Coalesced entry point that wakes Main once for one or more peer messages in the same
     /// queue/mission batch.
     pub(crate) async fn wake_main_from_inbox_batch(
@@ -309,7 +230,21 @@ impl AgentEngine {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DESKTOP_CONVERSATION_ID);
-        let routine_conversation = if message.loop_id.is_some() {
+        let group_input = if crate::groups::wakes::is_group_sender(&message.from_agent) {
+            Some(
+                crate::groups::wakes::turn_input(&self.pool, &message.id)
+                    .await?
+                    .ok_or_else(|| AppError::Agent("group wake is no longer available".into()))?,
+            )
+        } else {
+            None
+        };
+        let routine_conversation = if let Some((id, _)) = &group_input {
+            self.conversation
+                .create_agent_conversation_with_id(id, "Group turn")
+                .await?;
+            Some(id.clone())
+        } else if message.loop_id.is_some() {
             let id = format!("routine:{}", message.id);
             self.conversation
                 .create_agent_conversation_with_id(&id, "Routine run")
@@ -319,6 +254,13 @@ impl AgentEngine {
             None
         };
         let conversation_id = routine_conversation.as_deref().unwrap_or(destination_id);
+        if group_input.is_none()
+            && crate::groups::wakes::group_of_conversation(conversation_id).is_some()
+        {
+            self.conversation
+                .create_agent_conversation_with_id(conversation_id, "Group work")
+                .await?;
+        }
         let main_bot = self.agent_manager.get_main();
         let wake_caller = Caller {
             actor: if messages.len() > 1 {
@@ -382,7 +324,9 @@ impl AgentEngine {
             if let Some(note) = outside_note(message) {
                 details.push(note);
             }
-            if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
+            if let Some((_, input)) = &group_input {
+                input.clone()
+            } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
                 crate::agent_message_store::telegram_card_input(&message.content)
             } else if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
                 crate::channel_turn::channel_turn_input(
@@ -396,15 +340,6 @@ impl AgentEngine {
                 )
             } else if crate::process_wake::is_process_sender(&message.from_agent) {
                 crate::process_wake::turn_input(&message.content)
-            } else if crate::team_room::is_room_sender(&message.from_agent) {
-                match crate::team_room::turn_input(&self.pool, &message.id).await {
-                    Ok(Some(input)) => input,
-                    Ok(None) => message.content.clone(),
-                    Err(error) => {
-                        tracing::warn!(message_id = %message.id, %error, "could not build the room turn input");
-                        message.content.clone()
-                    }
-                }
             } else if message.from_agent == "loop" {
                 format!("Scheduled routine for Dino.\n\n{}", message.content)
             } else {
@@ -420,6 +355,10 @@ impl AgentEngine {
                 )
             }
         };
+        let mut body = body;
+        let group_task = messages.len() == 1
+            && group_input.is_none()
+            && crate::group_work::attach_discussion(&self.pool, message, &mut body).await?;
         let input = caller::turn_input(Some(&wake_caller), &body);
         let mut outside_sources: Vec<String> = Vec::new();
         for item in messages {
@@ -506,12 +445,23 @@ impl AgentEngine {
             && message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER
         {
             AdmissionOrigin::TelegramCardSelection
+        } else if group_task {
+            Uuid::parse_str(&message.id)
+                .map(AdmissionOrigin::GroupTask)
+                .unwrap_or(AdmissionOrigin::Untrusted)
         } else {
             AdmissionOrigin::Untrusted
         };
-        let (_snapshot, rx) = self
+        let (snapshot, rx) = self
             .admit_assistant_run(conversation_id, conversation_id, &input, origin, overrides)
             .await?;
+        if group_input.is_some() {
+            sqlx::query("INSERT OR REPLACE INTO peer_inbox_runs(message_id,run_id) VALUES(?,?)")
+                .bind(&message.id)
+                .bind(&snapshot.id)
+                .execute(self.pool.as_ref())
+                .await?;
+        }
         match rx.await {
             Ok(Ok(out)) => Ok((out.response.content, provisional)),
             Ok(Err(err)) => Err(AppError::Agent(err)),
@@ -552,19 +502,26 @@ impl AgentEngine {
         self.safety.check_spend_budget().await?;
         let (completion_tx, result_rx) = oneshot::channel();
         let mission_id = overrides.mission_id.clone();
-        let background = matches!(origin, AdmissionOrigin::Background);
-        let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) {
+        let group_conversation =
+            crate::groups::wakes::group_of_conversation(conversation_id).is_some();
+        let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) || group_conversation {
             let record = self
                 .conversation
                 .get_conversation_record(conversation_id)
                 .await?;
-            if !conversation_id.starts_with("routine:")
+            if !(conversation_id.starts_with("routine:")
+                && matches!(origin, AdmissionOrigin::Routine(_))
+                || group_conversation
+                    && matches!(
+                        origin,
+                        AdmissionOrigin::Untrusted | AdmissionOrigin::GroupTask(_)
+                    ))
                 || record.conversation.owner_id != "local"
                 || record.conversation.source != "agent"
                 || record.conversation.kind != rushdino_common::models::ConversationKind::Agent
             {
                 return Err(AppError::Validation(
-                    "invalid routine execution conversation".into(),
+                    "invalid internal execution conversation".into(),
                 ));
             }
             record.conversation
@@ -576,8 +533,7 @@ impl AgentEngine {
         if !accepts_new_work(
             &conversation.source,
             &conversation.id,
-            session_id,
-            background,
+            &self.agent_manager.get_main().id,
         ) {
             return Err(rushdino_common::AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
@@ -595,8 +551,6 @@ impl AgentEngine {
         let thinking_level_override = overrides.thinking_level;
         let source: Option<String> = if matches!(origin, AdmissionOrigin::Routine(_)) {
             Some("routine".into())
-        } else if background {
-            Some("ui_action".into())
         } else if overrides.recovery_attempt > 0 {
             Some("recovery".into())
         } else {
@@ -616,11 +570,8 @@ impl AgentEngine {
                     return Err(error.into());
                 }
             };
-            let title = if background {
-                conversation.title.as_str()
-            } else {
-                title_from(caller::agent_turn(user_input).map_or(user_input, |(_, words)| words))
-            };
+            let title =
+                title_from(caller::agent_turn(user_input).map_or(user_input, |(_, words)| words));
             let params = AssistantRunParams {
                 session_id,
                 conversation_id,
@@ -733,7 +684,9 @@ impl AgentEngine {
             return Err(error.into());
         }
 
-        self.pending_assistant_runs.hold(job).await;
+        self.pending_assistant_runs
+            .hold(job, Some(self.clone()))
+            .await;
         let (snapshot, start_now) = match self
             .runtime
             .enqueue_committed_run_under_guard(&conversation_id, &run_id, &mut guard)
@@ -760,8 +713,7 @@ impl AgentEngine {
     /// Spawns a held run; a run its lane has already taken is left alone.
     pub(crate) async fn launch_held_run(self: &Arc<Self>, run_id: &str) {
         if let Some(job) = self.pending_assistant_runs.take(run_id).await {
-            let engine = self.clone();
-            tokio::spawn(async move { engine.execute_assistant_run(job).await });
+            self.clone().spawn_assistant_run(job);
         }
     }
 
@@ -791,20 +743,6 @@ impl AgentEngine {
         self.runtime.get_run(run_id).await
     }
 
-    /// Waits for a run to change or finish; a run `caller` does not see is not found.
-    pub async fn wait_for_run(
-        &self,
-        run_id: &str,
-        timeout: Duration,
-        require_terminal: bool,
-        caller: Option<&Caller>,
-    ) -> Result<RunSnapshot> {
-        self.ensure_sees_run(run_id, caller).await?;
-        self.runtime
-            .wait_for_run(run_id, timeout, require_terminal)
-            .await
-    }
-
     pub async fn abort_run(&self, run_id: &str) -> Result<RunSnapshot> {
         let outcome = self.runtime.abort_run(run_id).await?;
         if outcome.removed_from_queue {
@@ -823,10 +761,6 @@ impl AgentEngine {
         limit: i64,
     ) -> Result<Vec<RunSnapshot>> {
         self.runtime.list_session_runs(conversation_id, limit).await
-    }
-
-    pub async fn run_counts(&self) -> Result<RunCounts> {
-        self.runtime.counts().await
     }
 }
 

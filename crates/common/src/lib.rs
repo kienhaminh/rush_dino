@@ -3,6 +3,7 @@
 use rushdino_workspace_hack as _;
 
 pub mod asset_sync;
+pub mod bot_identity;
 pub mod bot_service_identity;
 pub mod config;
 pub mod connect_code;
@@ -15,6 +16,8 @@ pub mod models;
 pub mod pricing;
 pub mod provider_failure;
 pub mod rich_content;
+pub mod run_checkpoints;
+pub mod sandbox_grants;
 pub mod security_log;
 pub mod server_lifetime;
 pub mod service_usage;

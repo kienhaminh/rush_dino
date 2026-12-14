@@ -1,21 +1,25 @@
 use serde_json::json;
 
 use crate::models::{
-    CliModelEntry, CliProviderStatus, QuotaCredits, QuotaWindow, SubscriptionMetrics,
+    CliModelEntry, CliProviderStatus, HealthResponse, QuotaCredits, QuotaWindow,
+    SubscriptionMetrics,
 };
+use crate::state::ServerStatus;
 
 use super::components::DotTone;
 use super::count_noun;
-use super::general::{extract_port_from_url, network_label};
 use super::profile_key_provider;
 use super::providers::{
-    cli_provider_status_copy, credential_is_set, oauth_status_label, profile_api_key_set,
+    Account, account_status, accounts, chat_blocker_copy, credential_is_set, missing_subscriptions,
+    oauth_status_label, profile_api_key_set,
 };
+use super::server::{connection_line, network_label};
 use super::should_reload_on_settings_observe;
 use super::usage::{
-    QuotaTone, format_credits_summary, format_remaining_percent, format_remaining_whole,
-    format_reset_relative, format_reset_timestamp, group_quota_windows, is_using_credits_active,
-    quota_bar_tone, quota_window_label, remaining_credit_label,
+    QuotaTone, awaiting_usage, format_credits_summary, format_remaining_percent,
+    format_remaining_whole, format_reset_relative, format_reset_timestamp, group_quota_windows,
+    headline_window, is_using_credits_active, plan_label, quota_bar_tone, quota_window_label,
+    remaining_credit_label,
 };
 
 fn make_window(
@@ -48,6 +52,17 @@ fn make_subscription(
         error: None,
         windows,
         credits,
+    }
+}
+
+#[test]
+fn new_sign_in_waits_for_usage_without_masking_errors_or_disconnection() {
+    let mut sub = make_subscription("unavailable", vec![], None);
+    assert!(awaiting_usage(&sub));
+    sub.error = Some("Quota lookup failed".into());
+    assert!(!awaiting_usage(&sub));
+    for status in ["disconnected", "available", "stale"] {
+        assert!(!awaiting_usage(&make_subscription(status, vec![], None)));
     }
 }
 
@@ -239,80 +254,246 @@ fn reset_timestamp_and_credential_helpers_handle_valid_and_empty_inputs() {
     assert!(!credential_is_set(Some(&creds), "gemini_api_key"));
     assert!(profile_api_key_set(Some(&creds), "p-or"));
     assert!(!profile_api_key_set(Some(&creds), "p-oauth"));
-
-    assert_eq!(extract_port_from_url("http://127.0.0.1:28847"), Some(28847));
-    assert_eq!(extract_port_from_url("http://localhost"), None);
 }
 
 #[test]
-fn cli_provider_status_copy_covers_all_auth_states() {
-    let base = |id: &str, binary: &str, auth_state: &str, login_command: &str| CliProviderStatus {
+fn connection_line_says_whether_the_server_answers_and_can_chat() {
+    let health: HealthResponse = serde_json::from_value(json!({ "status": "ok" })).unwrap();
+    let ready = ServerStatus::Ready(health);
+    let (tone, label, detail) = connection_line(&ready, Some(true));
+    assert_eq!((tone, label), (DotTone::Ok, "Connected"));
+    assert_eq!(detail.as_deref(), Some("Chat ready"));
+
+    let (_, _, detail) = connection_line(&ready, Some(false));
+    assert_eq!(detail.as_deref(), Some("Chat needs a model"));
+
+    let error = ServerStatus::Error("connection refused".to_owned());
+    let (tone, label, detail) = connection_line(&error, Some(true));
+    assert_eq!((tone, label), (DotTone::Bad, "Can't connect"));
+    assert_eq!(detail.as_deref(), Some("connection refused"));
+
+    let (tone, label, detail) = connection_line(&ServerStatus::Unconfigured, None);
+    assert_eq!((tone, label), (DotTone::Idle, "Not connected"));
+    assert_eq!(detail, None);
+}
+
+fn cli(id: &str, auth_state: &str, plan: Option<&str>) -> CliProviderStatus {
+    CliProviderStatus {
         id: id.to_owned(),
-        name: id.to_owned(),
-        binary: binary.to_owned(),
+        name: format!("{id} CLI"),
+        binary: id.to_owned(),
         installed: auth_state != "not_installed",
-        path: Some(format!("/usr/local/bin/{binary}")),
+        path: Some(format!("/usr/local/bin/{id}")),
         version: Some("1.0.0".to_owned()),
         auth_state: auth_state.to_owned(),
         auth_method: None,
         account: Some("op@example.com".to_owned()),
-        plan: Some("Max (5x)".to_owned()),
-        login_command: login_command.to_owned(),
+        plan: plan.map(str::to_owned),
+        login_command: format!("{id} login"),
+        install_command: None,
+        install_guide: None,
+        sign_in_from_app: false,
         note: None,
         models: vec![CliModelEntry {
             id: "m1".to_owned(),
             label: None,
         }],
         observed_at: "2026-12-03T06:00:00Z".to_owned(),
-    };
+    }
+}
 
-    let (tone, label, detail) = cli_provider_status_copy(
-        &base("claude", "claude", "ready", "claude auth login"),
-        false,
-    );
-    assert!(matches!(tone, DotTone::Ok));
-    assert_eq!(label, "Connected");
-    assert_eq!(detail.as_deref(), Some("Max (5x) · 1.0.0"));
+fn plan(profile_id: &str, provider: &str, status: &str) -> SubscriptionMetrics {
+    SubscriptionMetrics {
+        profile_id: profile_id.to_owned(),
+        profile_name: format!("{provider} plan"),
+        provider: provider.to_owned(),
+        plan_type: Some("prolite".to_owned()),
+        status: status.to_owned(),
+        observed_at: Some("2026-12-03T06:00:00Z".to_owned()),
+        error: None,
+        windows: Vec::new(),
+        credits: None,
+    }
+}
 
-    let opencode = base("opencode", "opencode", "needs_login", "opencode auth login");
-    let (tone, label, detail) = cli_provider_status_copy(&opencode, false);
-    assert!(matches!(tone, DotTone::Live));
-    assert_eq!(label, "Sign in required");
+// Failure case: a coding CLI is folded into the subscription of the same provider (Codex into
+// ChatGPT, Claude Code into Claude), so a CLI found on the machine reads as an account RushDino
+// signed in to.
+#[test]
+fn subscriptions_and_clis_stay_apart() {
+    let subs = [
+        plan("cli:antigravity", "antigravity", "available"),
+        plan("codex-oauth", "openai", "available"),
+    ];
+    let clis = [
+        cli("codex", "ready", None),
+        cli("antigravity", "ready", None),
+        cli("opencode", "needs_login", None),
+        cli("claude", "not_installed", None),
+    ];
+    let rows = accounts(&subs, &clis, &["openrouter_api_key"]);
+    let names =
+        |rows: &[Account]| -> Vec<String> { rows.iter().map(|row| row.name.clone()).collect() };
+    // Only the sign-in RushDino holds is a subscription, named for the account.
+    assert_eq!(names(&rows.subscriptions), ["ChatGPT"]);
+    assert!(rows.subscriptions[0].cli.is_none());
+    // Every supported CLI is its own row under its own name, with only its own reading,
+    // installed or not.
     assert_eq!(
-        detail.as_deref(),
-        Some("Run `opencode auth login` in your terminal")
+        names(&rows.clis),
+        ["codex CLI", "antigravity CLI", "opencode CLI", "claude CLI"]
     );
-
-    let (tone, label, detail) = cli_provider_status_copy(
-        &base("codex", "codex", "not_installed", "codex login"),
-        false,
+    assert!(
+        rows.clis[0].sub.is_none(),
+        "Codex never takes ChatGPT's usage"
     );
-    assert!(matches!(tone, DotTone::Idle));
-    assert_eq!(label, "Not installed");
-    assert_eq!(detail.as_deref(), Some("codex not found on PATH"));
-
-    // On a server elsewhere the terminal is the server's, and Codex and Claude Code sign in
-    // through the row's button instead.
-    let (_, _, detail) = cli_provider_status_copy(&opencode, true);
     assert_eq!(
-        detail.as_deref(),
-        Some("Run `opencode auth login` in a terminal on the server")
+        rows.clis[1].sub.map(|s| s.profile_id.as_str()),
+        Some("cli:antigravity")
     );
-    let (_, label, detail) =
-        cli_provider_status_copy(&base("codex", "codex", "needs_login", "codex login"), true);
-    assert_eq!((label, detail), ("Sign in required", None));
-    let (_, _, detail) = cli_provider_status_copy(
-        &base("codex", "codex", "not_installed", "codex login"),
-        true,
-    );
-    assert_eq!(detail.as_deref(), Some("codex is not on the server"));
+    assert_eq!(names(&rows.keys), ["OpenRouter"]);
 
-    let mut failed = base("antigravity", "agy", "unknown", "agy");
+    // A CLI's reading whose CLI was not listed (the server's own) is still a CLI.
+    let subs = [plan("cli:codex", "openai", "available")];
+    let rows = accounts(&subs, &[], &[]);
+    assert!(rows.subscriptions.is_empty());
+    assert_eq!(rows.clis[0].key, "cli:codex");
+    assert_eq!(rows.clis[0].logo, "codex");
+
+    // Two subscriptions of one provider keep their own names.
+    let subs = [
+        plan("a", "anthropic", "available"),
+        plan("b", "anthropic", "available"),
+    ];
+    let rows = accounts(&subs, &[], &[]);
+    assert_eq!(rows.subscriptions[0].name, "anthropic plan");
+}
+
+// Failure case: Codex CLI's usage reading counts as a ChatGPT subscription, so Add hides
+// ChatGPT's sign-in and the server never gets a session of its own.
+#[test]
+fn add_offers_each_subscription_the_server_has_no_sign_in_for() {
+    assert_eq!(
+        missing_subscriptions(&[plan("cli:codex", "openai", "available")]),
+        [("openai", "ChatGPT"), ("anthropic", "Claude")]
+    );
+    assert_eq!(
+        missing_subscriptions(&[plan("codex-oauth", "openai", "disconnected")]),
+        [("anthropic", "Claude")]
+    );
+}
+
+#[test]
+fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
+    let subs = [plan("cli:claude", "anthropic", "available")];
+    let clis = [cli("claude", "ready", Some("Max (5x)"))];
+    let rows = accounts(&subs, &clis, &[]);
+    // The CLI's own plan name reads better than the plan's code.
+    assert_eq!(
+        account_status(&rows.clis[0], false, false),
+        (DotTone::Ok, "Ready", Some("Max (5x)".to_owned()))
+    );
+    // The CLI's version is a Developer mode detail.
+    assert_eq!(
+        account_status(&rows.clis[0], true, false).2.as_deref(),
+        Some("Max (5x) · 1.0.0")
+    );
+
+    let subs = [plan("codex", "openai", "stale")];
+    let rows = accounts(&subs, &[], &[]);
+    assert_eq!(
+        account_status(&rows.subscriptions[0], false, false),
+        (
+            DotTone::Ok,
+            "Ready",
+            Some("Pro Lite · Usage out of date".to_owned())
+        )
+    );
+
+    // A subscription without its sign-in needs RushDino's, while a CLI beside it stays ready.
+    let subs = [plan("codex", "openai", "disconnected")];
+    let clis = [cli("codex", "ready", None)];
+    let rows = accounts(&subs, &clis, &[]);
+    assert_eq!(
+        account_status(&rows.subscriptions[0], false, false),
+        (DotTone::Attention, "Sign in required", None)
+    );
+    assert_eq!(account_status(&rows.clis[0], false, false).1, "Ready");
+
+    let clis = [cli("opencode", "needs_login", None)];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, false),
+        (
+            DotTone::Attention,
+            "Sign in required",
+            Some("Run `opencode login` in your terminal".to_owned())
+        )
+    );
+
+    let mut failed = cli("antigravity", "unknown", None);
     failed.note = Some("CLI timed out".to_owned());
-    let (tone, label, detail) = cli_provider_status_copy(&failed, false);
-    assert!(matches!(tone, DotTone::Bad));
-    assert_eq!(label, "Check failed");
-    assert_eq!(detail.as_deref(), Some("CLI timed out"));
+    let clis = [failed];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, false),
+        (
+            DotTone::Bad,
+            "Check failed",
+            Some("CLI timed out".to_owned())
+        )
+    );
+
+    // Not installed: Install and its command carry the how-to; without a command (a Windows
+    // server) the row says where to install it.
+    let mut missing = cli("claude", "not_installed", None);
+    missing.install_command = Some("curl -fsSL https://claude.ai/install.sh | bash".to_owned());
+    let clis = [missing.clone()];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, false),
+        (DotTone::Idle, "Not installed", None)
+    );
+    missing.install_command = None;
+    let clis = [missing];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, true).2.as_deref(),
+        Some("Install `claude` in a terminal on the server")
+    );
+    let clis = [cli("codex", "needs_login", None)];
+    let rows = accounts(&[], &clis, &[]);
+    assert_eq!(
+        account_status(&rows.clis[0], false, true).2.as_deref(),
+        Some("Run `codex login` in a terminal on the server")
+    );
+
+    let rows = accounts(&[], &[], &["vercel_api_key"]);
+    assert_eq!(rows.keys[0].name, "Vercel AI Gateway");
+    assert_eq!(
+        account_status(&rows.keys[0], false, false),
+        (DotTone::Ok, "Ready", Some("API key".to_owned()))
+    );
+}
+
+#[test]
+fn a_row_shows_the_quota_closest_to_running_out_and_reads_plans_aloud() {
+    let mut sub = plan("claude-max", "anthropic", "available");
+    sub.windows = vec![
+        make_window("anthropic.five_hour", "Current session", 10.0, Some(300)),
+        make_window("anthropic.seven_day", "Weekly", 65.0, Some(10080)),
+    ];
+    assert_eq!(
+        headline_window(&sub).map(|w| w.label.as_str()),
+        Some("Weekly")
+    );
+    sub.status = "disconnected".to_owned();
+    assert_eq!(headline_window(&sub), None);
+
+    assert_eq!(plan_label("prolite").as_deref(), Some("Pro Lite"));
+    assert_eq!(plan_label("max_5x").as_deref(), Some("Max 5x"));
+    assert_eq!(plan_label("plus").as_deref(), Some("Plus"));
+    assert_eq!(plan_label("  "), None);
 }
 
 #[test]
@@ -409,6 +590,37 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
         format_reset_relative(Some("soon"), now).unwrap(),
         "Resets soon"
     );
+}
+
+#[test]
+fn models_refreshes_once_per_visit_and_on_server_switch() {
+    use super::entered_models;
+    use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
+    let mut visit = None;
+    let mut state = AppState::new_idle();
+    state.active_section = NavSection::Settings;
+    state.active_settings_section = SettingsSectionKind::Providers;
+    assert!(!entered_models(&mut visit, &state));
+    state.api = Some(
+        crate::client::ApiClient::new("http://127.0.0.1:28847", "0011223344556677")
+            .unwrap()
+            .into(),
+    );
+    assert!(!entered_models(&mut visit, &state));
+    state.server_status =
+        ServerStatus::Ready(serde_json::from_value(json!({"status": "ok"})).unwrap());
+    assert!(entered_models(&mut visit, &state));
+    assert!(!entered_models(&mut visit, &state));
+    state.connection_generation += 1;
+    assert!(entered_models(&mut visit, &state));
+    state.active_settings_section = SettingsSectionKind::Server;
+    assert!(!entered_models(&mut visit, &state));
+    state.active_settings_section = SettingsSectionKind::Providers;
+    assert!(entered_models(&mut visit, &state));
+    state.active_section = NavSection::Chat;
+    assert!(!entered_models(&mut visit, &state));
+    state.active_section = NavSection::Settings;
+    assert!(entered_models(&mut visit, &state));
 }
 
 #[test]
@@ -530,5 +742,235 @@ fn a_code_made_here_carries_an_address_another_computer_can_use() {
     assert_eq!(
         code_address("http://127.0.0.1:28847", &json!({ "token": "t" })),
         (None, None)
+    );
+}
+
+#[test]
+fn chat_blocker_reads_the_usual_reason_in_plain_words() {
+    let plain = "Chat needs a model. Sign in to ChatGPT or Claude, or add an OpenRouter key.";
+    assert_eq!(chat_blocker_copy(None), plain);
+    assert_eq!(
+        chat_blocker_copy(Some(
+            "Connect your ChatGPT or Claude subscription in Settings → Providers to enable chat on this server."
+        )),
+        plain
+    );
+    assert_eq!(
+        chat_blocker_copy(Some("model gpt-x is not available")),
+        "Chat can't start: model gpt-x is not available"
+    );
+}
+
+#[test]
+fn a_client_request_wins_over_the_open_panel_and_no_state_means_no_dialog() {
+    use super::connectors::{ClientForm, Panel};
+    use super::dialogs::{SettingsDialog, wanted_dialog};
+
+    assert_eq!(wanted_dialog(None, None), None);
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Key("gemini_api_key")), None),
+        Some(SettingsDialog::Key("gemini_api_key"))
+    );
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Package("gmail".to_owned())), None),
+        Some(SettingsDialog::Package("gmail".to_owned()))
+    );
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Edit("wiki".to_owned())), None),
+        Some(SettingsDialog::Edit("wiki".to_owned()))
+    );
+    let client = ClientForm {
+        connector: "github".to_owned(),
+        setup_url: None,
+        issuer: None,
+    };
+    assert_eq!(
+        wanted_dialog(Some(&Panel::Custom), Some(&client)),
+        Some(SettingsDialog::Client {
+            connector: "github".to_owned(),
+            setup_url: None,
+            issuer: None,
+        })
+    );
+}
+
+#[test]
+fn a_key_dialog_names_what_the_key_does_and_says_when_it_replaces_one() {
+    use super::dialogs::key_text;
+
+    let (title, label, note) = key_text("gemini_api_key", false);
+    assert_eq!(title, "Add Image generation");
+    assert_eq!(label, "Gemini API key");
+    assert_eq!(note, "Bots use it to make and edit images.");
+    let (title, label, note) = key_text("openrouter_api_key", true);
+    assert_eq!(title, "Replace OpenRouter key");
+    assert_eq!(label, "New OpenRouter API key");
+    assert_eq!(note, "It replaces the saved key.");
+}
+
+#[test]
+fn package_options_read_full_access_or_what_their_label_adds() {
+    use super::dialogs::option_title;
+
+    assert_eq!(option_title("Gmail", "Gmail"), "Full access");
+    assert_eq!(option_title("Gmail", "Gmail (read only)"), "Read only");
+    assert_eq!(
+        option_title("GitHub", "Read-only GitHub"),
+        "Read-only GitHub"
+    );
+}
+
+#[test]
+fn an_install_speaks_for_its_row_until_the_cli_is_found() {
+    use super::cli_install::{CliInstall, install_status};
+    let install = |state: &str, message: Option<&str>| CliInstall {
+        id: "setup-1".to_owned(),
+        cli: "claude".to_owned(),
+        state: state.to_owned(),
+        message: message.map(str::to_owned),
+    };
+    assert_eq!(
+        install_status(&install("running", Some("Running the installer"))),
+        Some((
+            DotTone::Live,
+            "Installing",
+            Some("Running the installer".to_owned())
+        ))
+    );
+    // Done waits for the next look at the CLIs instead of flashing "Not installed".
+    assert_eq!(
+        install_status(&install("done", None)).map(|(tone, label, _)| (tone, label)),
+        Some((DotTone::Live, "Installing"))
+    );
+    assert!(install("done", None).busy());
+    let failed = install_status(&install(
+        "failed",
+        Some("Could not download the installer from https://claude.ai/install.sh: timed out"),
+    ))
+    .expect("a failure shows");
+    assert_eq!((failed.0, failed.1), (DotTone::Bad, "Install failed"));
+    assert!(
+        !failed.2.unwrap_or_default().contains("https://"),
+        "the reason reads without the address"
+    );
+    assert_eq!(install_status(&install("cancelled", None)), None);
+}
+
+#[test]
+fn the_install_dialog_names_the_site_its_script_comes_from() {
+    use super::cli_install::script_host;
+    assert_eq!(
+        script_host("curl -fsSL https://claude.ai/install.sh | bash"),
+        Some("claude.ai")
+    );
+    assert_eq!(
+        script_host("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+        Some("antigravity.google")
+    );
+    assert_eq!(script_host("codex login"), None);
+}
+
+fn sign_in(state: &str, message: Option<&str>) -> crate::models::CliSignInSession {
+    crate::models::CliSignInSession {
+        id: "s1".to_owned(),
+        cli: "claude".to_owned(),
+        state: state.to_owned(),
+        url: None,
+        code: None,
+        asks_for_code: false,
+        message: message.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_cli_sign_in_opens_only_https_pages_and_says_why_it_ended() {
+    use super::cli_install::{openable_page, page_host, sign_in_failure};
+    assert!(openable_page("https://auth.openai.com/codex/device"));
+    assert!(!openable_page("http://auth.openai.com/codex/device"));
+    assert!(!openable_page("file:///etc/passwd"));
+    assert!(!openable_page("javascript:alert(1)"));
+    assert_eq!(
+        page_host("https://claude.ai/oauth/authorize?code=true").as_deref(),
+        Some("claude.ai")
+    );
+
+    assert_eq!(sign_in_failure(&sign_in("waiting", None)), None);
+    assert_eq!(sign_in_failure(&sign_in("done", None)), None);
+    assert_eq!(
+        sign_in_failure(&sign_in("failed", None)).as_deref(),
+        Some("Sign-in did not finish.")
+    );
+    assert!(sign_in_failure(&sign_in("failed", Some("The code was not accepted"))).is_some());
+    assert_eq!(
+        sign_in_failure(&sign_in("cancelled", None)).as_deref(),
+        Some("Sign-in was stopped.")
+    );
+    assert!(!sign_in("waiting", None).finished());
+    assert!(sign_in("failed", None).finished());
+}
+
+#[test]
+fn a_cli_sign_in_reads_the_servers_setup_view() {
+    let session: crate::models::CliSignInSession = serde_json::from_value(json!({
+        "id": "abc",
+        "cli": "claude",
+        "kind": "sign_in",
+        "state": "waiting",
+        "url": "https://claude.ai/oauth/authorize?code=true",
+        "code": null,
+        "asksForCode": true,
+        "message": null,
+    }))
+    .expect("the server's SetupView");
+    assert_eq!(session.state, "waiting");
+    assert!(session.asks_for_code);
+    assert_eq!(session.code, None);
+    assert!(!session.finished());
+
+    let cli: crate::models::CliProviderStatus = serde_json::from_value(json!({
+        "id": "codex", "name": "OpenAI Codex", "binary": "codex", "installed": true,
+        "authState": "needs_login", "loginCommand": "codex login", "signInFromApp": true,
+        "observedAt": "2026-12-14T00:00:00Z",
+    }))
+    .expect("a CLI status");
+    assert!(cli.sign_in_from_app);
+}
+
+#[test]
+fn the_sign_in_button_follows_the_run() {
+    use super::cli_install::SignInStep;
+    assert_eq!(SignInStep::of(None, false), SignInStep::Start);
+    assert_eq!(SignInStep::Start.label(), "Sign in");
+    assert!(SignInStep::Start.enabled());
+
+    // Starting, then Codex waiting on its page: nothing to press.
+    assert_eq!(
+        SignInStep::of_run(true, None, true, false),
+        SignInStep::Waiting
+    );
+    let mut codex = sign_in("waiting", None);
+    codex.cli = "codex".to_owned();
+    codex.code = Some("WXYZ-1234".to_owned());
+    let step = SignInStep::of_run(true, Some(&codex), false, false);
+    assert_eq!(
+        (step, step.label(), step.enabled()),
+        (SignInStep::Waiting, "Signing in…", false)
+    );
+
+    // Claude Code waiting for the page's code: Finish sign-in once one is typed and not sent.
+    let mut claude = sign_in("waiting", None);
+    claude.asks_for_code = true;
+    let empty = SignInStep::of_run(true, Some(&claude), false, false);
+    assert_eq!(empty.label(), "Finish sign-in");
+    assert!(!empty.enabled());
+    assert!(SignInStep::of_run(true, Some(&claude), false, true).enabled());
+    assert!(!SignInStep::of_run(true, Some(&claude), true, true).enabled());
+
+    // Ended without a sign-in, or could not start: Try again.
+    let failed = SignInStep::of_run(false, Some(&sign_in("failed", None)), false, false);
+    assert_eq!((failed.label(), failed.enabled()), ("Try again", true));
+    assert_eq!(
+        SignInStep::of_run(false, None, false, false),
+        SignInStep::Retry
     );
 }

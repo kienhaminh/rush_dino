@@ -30,6 +30,15 @@ async fn a_connect_code_registers_one_device_once() {
 
     let device = registry.redeem(&token, "MacBook", &key(1)).await.unwrap();
     assert_eq!(registry.key_of(&device.id), Some(key(1)));
+    // A lost response can be retried only by the key that used the code.
+    assert_eq!(
+        registry
+            .redeem(&token, "MacBook", &key(1))
+            .await
+            .unwrap()
+            .id,
+        device.id
+    );
     assert_eq!(
         refusal_code(registry.redeem(&token, "Thief", &key(2)).await.unwrap_err()),
         "connect_code_invalid"
@@ -44,6 +53,16 @@ async fn a_connect_code_registers_one_device_once() {
         "connect_code_invalid"
     );
     assert_eq!(registry.list().await.unwrap().len(), 1);
+    registry.revoke(&device.id).await.unwrap();
+    assert_eq!(
+        refusal_code(
+            registry
+                .redeem(&token, "MacBook", &key(1))
+                .await
+                .unwrap_err()
+        ),
+        "connect_code_invalid"
+    );
 }
 
 #[tokio::test]
@@ -64,6 +83,44 @@ async fn a_new_code_retires_the_unused_one_but_not_the_setup_code() {
         .redeem("railway-setup-code-0123456789", "C", &key(3))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn railway_startup_retires_only_unused_persistent_setup_codes() {
+    let registry = registry().await;
+    let old = "legacy-setup-code-0123456789";
+    let used = "used-setup-code-012345678901";
+    let offered = "new-setup-code-0123456789012";
+    registry
+        .configure_setup_code(false, Some(old))
+        .await
+        .unwrap();
+    registry
+        .configure_setup_code(false, Some(used))
+        .await
+        .unwrap();
+    registry.redeem(used, "Used", &key(1)).await.unwrap();
+    let (transient, _) = registry.create_code(CodeSource::Cli).await.unwrap();
+    registry
+        .configure_setup_code(true, Some(offered))
+        .await
+        .unwrap();
+    assert!(registry.redeem(old, "Old", &key(2)).await.is_err());
+    assert!(registry.redeem(offered, "Offered", &key(2)).await.is_err());
+    registry
+        .redeem(&transient, "Transient", &key(2))
+        .await
+        .unwrap();
+    registry
+        .configure_setup_code(false, Some(used))
+        .await
+        .unwrap();
+    assert!(registry.redeem(used, "Replay", &key(3)).await.is_err());
+    registry
+        .configure_setup_code(false, Some(offered))
+        .await
+        .unwrap();
+    registry.redeem(offered, "Docker", &key(3)).await.unwrap();
 }
 
 #[tokio::test]
@@ -97,6 +154,21 @@ async fn an_expired_code_is_refused() {
 }
 
 #[tokio::test]
+async fn a_used_code_cannot_recover_a_registration_after_expiry() {
+    let registry = registry().await;
+    let (token, _) = registry.create_code(CodeSource::Cli).await.unwrap();
+    registry.redeem(&token, "Mac", &key(1)).await.unwrap();
+    sqlx::query("UPDATE operator_connect_codes SET expires_at = 1")
+        .execute(registry.pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(
+        refusal_code(registry.redeem(&token, "Mac", &key(1)).await.unwrap_err()),
+        "connect_code_invalid"
+    );
+}
+
+#[tokio::test]
 async fn revoking_stops_the_key_and_it_cannot_come_back() {
     let registry = registry().await;
     let device = registry.register("Laptop", &key(1)).await.unwrap();
@@ -116,6 +188,24 @@ async fn revoking_stops_the_key_and_it_cannot_come_back() {
     let reloaded = DeviceRegistry::load(registry.pool.clone()).await.unwrap();
     assert_eq!(reloaded.key_of(&device.id), None);
     assert_eq!(reloaded.list().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_new_code_reuses_the_key_but_same_name_does_not_merge_devices() {
+    let registry = registry().await;
+    let (first, _) = registry.create_code(CodeSource::Cli).await.unwrap();
+    let original = registry.redeem(&first, "Mac", &key(1)).await.unwrap();
+    let (second, _) = registry.create_code(CodeSource::Cli).await.unwrap();
+    assert_eq!(
+        registry.redeem(&second, "Mac", &key(1)).await.unwrap().id,
+        original.id
+    );
+    let (third, _) = registry.create_code(CodeSource::Cli).await.unwrap();
+    assert_ne!(
+        registry.redeem(&third, "Mac", &key(2)).await.unwrap().id,
+        original.id
+    );
+    assert_eq!(registry.list().await.unwrap().len(), 2);
 }
 
 #[tokio::test]

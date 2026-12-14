@@ -54,7 +54,7 @@ pub async fn leave_note(
     pool: &SqlitePool,
     agents: &AgentManager,
     ctx: &ToolExecutionContext,
-    request: NoteRequest,
+    mut request: NoteRequest,
 ) -> Result<LeftNote> {
     let chat = trusted_chat(pool, ctx)
         .await?
@@ -69,9 +69,9 @@ pub async fn leave_note(
             "invalid handoff operation, content, or sources".into(),
         ));
     }
-    if request.recipient != "main" && agents.get(&request.recipient).is_none() {
-        return Err(AppError::Validation("unknown recipient".into()));
-    }
+    request.recipient = agents
+        .resolve(&request.recipient)
+        .map_err(|_| AppError::Validation("unknown recipient".into()))?;
     let scope_id = match request.scope.as_str() {
         "chat" => chat.clone(),
         "space" => {

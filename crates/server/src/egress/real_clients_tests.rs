@@ -262,7 +262,7 @@ async fn real_tools_work_through_the_proxy_and_their_hosts_are_recorded() {
             idle_timeout: None,
             owner: Some(caller.clone()),
             tracer: None,
-            guard_home: Some(runtime_home.clone()),
+            guard: Some(rushdino_agent::shell_runner::ShellGuard::open(&runtime_home)),
         })
         .unwrap();
     let waited = processes

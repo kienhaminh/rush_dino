@@ -255,8 +255,20 @@ impl BackgroundProcesses {
             }
         }
 
+        let workspace = launch
+            .owner
+            .as_ref()
+            .filter(|owner| owner.workspace_fenced)
+            .map(|owner| {
+                owner
+                    .workspace
+                    .as_deref()
+                    .map(std::path::Path::new)
+                    .ok_or_else(|| AppError::Validation("Missing pinned Space folder".into()))
+            })
+            .transpose()?;
         let mut command =
-            crate::shell_runner::guarded_shell(&launch.command, launch.guard_home.as_deref())?;
+            crate::shell_runner::guarded_shell(&launch.command, launch.guard.as_ref(), workspace)?;
         // A bot's process (one with an owner) gets the bot's environment, as its `bash` does.
         crate::shell_runner::set_env(&mut command, &launch.env, launch.owner.is_some());
         command

@@ -20,7 +20,12 @@ mod follow_up;
 mod model_selection;
 mod turn;
 
+#[cfg_attr(feature = "test-support", allow(dead_code))]
 pub const HEARTBEAT_INTERVAL_SECS: u64 = 15;
+#[cfg(not(feature = "test-support"))]
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(HEARTBEAT_INTERVAL_SECS);
+#[cfg(feature = "test-support")]
+const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Why a teammate's inbox message failed when the operator (or the work it belongs to) was
 /// aborted. Not a failure of the teammate: Main is not asked to recover it and auto-pause does
@@ -101,10 +106,6 @@ impl InboxDispatcher {
         }
     }
 
-    pub(crate) fn notify(&self) {
-        self.message_notify.notify_one();
-    }
-
     pub(super) fn upgrade_engine(&self) -> Option<Arc<crate::engine::AgentEngine>> {
         self.main_wake
             .lock()
@@ -127,7 +128,7 @@ impl InboxDispatcher {
     pub(crate) fn start(self: Arc<Self>) -> InboxTask {
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         let task = tokio::spawn(async move {
-            let mut heartbeat = time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
+            let mut heartbeat = time::interval(HEARTBEAT_INTERVAL);
             heartbeat.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
             let limit = Arc::new(tokio::sync::Semaphore::new(4));
             let follow_up_limit = Arc::new(tokio::sync::Semaphore::new(2));
@@ -169,6 +170,9 @@ impl InboxDispatcher {
                     }
                 }
                 if heartbeat_fired {
+                    if let Err(error) = crate::task_waits::tick(&self.store).await {
+                        tracing::warn!(%error, "could not reconcile board waits");
+                    }
                     let goals = crate::heartbeat::HeartbeatStore::new(
                         self.turn.conversation.pool().as_ref().clone(),
                     );
@@ -178,12 +182,6 @@ impl InboxDispatcher {
                     }
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");
-                    }
-                    if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
-                        .tick()
-                        .await
-                    {
-                        tracing::warn!(%error, "team rooms heartbeat tick error");
                     }
                 }
                 let queue_keys = match self.pending_agents().await {
@@ -203,8 +201,10 @@ impl InboxDispatcher {
                     let worker_key = queue_key.clone();
                     let handle = workers.spawn(async move {
                         let result = async {
-                            let is_main = queue_key == crate::agent_manager::MAIN_BOT_ID
-                                || queue_key.starts_with("main@");
+                            let is_main = dispatcher
+                                .turn
+                                .agent_manager
+                                .is_main(queue_key.split('@').next().unwrap_or_default());
                             let _permit = if queue_key.starts_with(crate::heartbeat::QUEUE_PREFIX) {
                                 Some(
                                     follow_up_limit

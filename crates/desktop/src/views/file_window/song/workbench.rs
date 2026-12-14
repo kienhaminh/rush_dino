@@ -1,5 +1,6 @@
 //! Arrangement and editors for a song file.
 use super::*;
+use crate::theme::TypeScale as _;
 use gpui_component::tab::{Tab, TabBar};
 
 const BAR_WIDTH: f32 = 100.0;
@@ -73,13 +74,13 @@ impl FileWindow {
                 .px_1()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .rounded(RADIUS_XS)
+                .rounded(RADIUS_SM)
                 .bg(if self.song.section == Some(ix) {
                     rush.selection
                 } else {
                     rush.fill
                 })
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text)
                 .cursor_pointer()
                 .child(section.name.clone())
@@ -170,7 +171,7 @@ impl FileWindow {
                                 .top(px(2.0 + (127 - pitch.clamp(0, 127)) as f32 / 127.0 * 15.0))
                                 .w(px((note.duration as f32 * BAR_WIDTH / beats).max(3.0)))
                                 .h(px(3.0))
-                                .rounded(px(1.0))
+                                .rounded(crate::theme::RADIUS_MARK)
                                 .bg(color),
                         )
                     });
@@ -183,13 +184,13 @@ impl FileWindow {
                             .left(px(section.start_bar.saturating_sub(1) as f32 * BAR_WIDTH))
                             .w(px(section.bars as f32 * BAR_WIDTH))
                             .px_1()
-                            .rounded(RADIUS_XS)
+                            .rounded(RADIUS_SM)
                             .bg(color.opacity(0.2))
                             .border_l_2()
                             .border_color(color)
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text)
                             .when(!is_melody, |d| d.child(content))
                             .children(preview)
@@ -226,13 +227,19 @@ impl FileWindow {
                         .cursor_pointer()
                         .when(self.song.track == Some(ix), |d| d.bg(rush.selection))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_track(ix, cx)))
-                        .child(div().w(px(3.0)).h(px(14.0)).bg(color).rounded(px(2.0)))
+                        .child(
+                            div()
+                                .w(px(3.0))
+                                .h(px(14.0))
+                                .bg(color)
+                                .rounded(crate::theme::RADIUS_MARK),
+                        )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text)
                                 .child(part_label(&track.part)),
                         ),
@@ -275,7 +282,7 @@ impl FileWindow {
                     .items_center()
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text_muted)
                             .child("Arrangement"),
@@ -318,7 +325,7 @@ impl FileWindow {
                                                     .absolute()
                                                     .top_0()
                                                     .left(px((bar - 1) as f32 * BAR_WIDTH))
-                                                    .text_size(TYPE_MICRO)
+                                                    .type_size(TYPE_MICRO)
                                                     .text_color(rush.text_subtle)
                                                     .child(bar.to_string())
                                             },
@@ -373,14 +380,14 @@ impl FileWindow {
                         d.child(
                             div()
                                 .font_family(crate::fonts::MONO_FONT_FAMILY)
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.accent_text)
                                 .child(line.chords.join("   ")),
                         )
                     })
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(line.text),
                     )
@@ -390,7 +397,7 @@ impl FileWindow {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(section.name.clone()),
                     )
@@ -401,7 +408,7 @@ impl FileWindow {
         if blocks.is_empty() {
             blocks.push(
                 div()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
                     .child("No lyrics yet. Ask the team to write them.")
                     .into_any_element(),
@@ -424,7 +431,7 @@ impl FileWindow {
     ) -> AnyElement {
         let Some(section) = self.song.section.and_then(|ix| song.sections.get(ix)) else {
             return div()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_subtle)
                 .child("Add or select a section to compose.")
                 .into_any_element();
@@ -473,7 +480,7 @@ impl FileWindow {
                 } else {
                     rush.item
                 })
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_muted)
                 .child(name)
         });
@@ -529,14 +536,14 @@ impl FileWindow {
                     .w(px((note.duration as f32 * beat_width).max(6.0)))
                     .h(px(18.0))
                     .px_1()
-                    .rounded(RADIUS_XS)
-                    .bg(rush.series.indigo)
+                    .rounded(RADIUS_SM)
+                    .bg(rush.series.slate)
                     .when(self.song.note == Some(ix), |d| {
                         d.border_1().border_color(rush.text)
                     })
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.on_accent)
                     .when(note.duration as f32 * beat_width >= 24.0, |d| {
                         d.child(note.pitch.clone().unwrap_or_default())
@@ -565,7 +572,7 @@ impl FileWindow {
                     .flex_shrink_0()
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(format!("{} · click a beat to add a note", section.name)),
                     )
@@ -590,7 +597,7 @@ impl FileWindow {
                     .when_some(selected, |d, pitch| {
                         d.child(
                             div()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text)
                                 .child(pitch),
                         )
@@ -723,11 +730,17 @@ impl FileWindow {
                         .gap_2()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_track(ix, cx)))
-                        .child(div().w(px(3.0)).h(px(16.0)).rounded(px(2.0)).bg(color))
+                        .child(
+                            div()
+                                .w(px(3.0))
+                                .h(px(16.0))
+                                .rounded(crate::theme::RADIUS_MARK)
+                                .bg(color),
+                        )
                         .child(
                             div()
                                 .truncate()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text)
                                 .child(part_label(&track.part)),
                         ),
@@ -766,13 +779,13 @@ impl FileWindow {
                                 .right_0()
                                 .top(px(9.0))
                                 .h(px(6.0))
-                                .rounded(px(3.0))
+                                .rounded(crate::theme::RADIUS_PILL)
                                 .bg(rush.fill)
                                 .child(
                                     div()
                                         .h_full()
                                         .w(relative(track.volume.clamp(0.0, 1.0) as f32))
-                                        .rounded(px(3.0))
+                                        .rounded(crate::theme::RADIUS_PILL)
                                         .bg(color),
                                 ),
                         ),
@@ -780,7 +793,7 @@ impl FileWindow {
                 .child(
                     div()
                         .w(px(38.0))
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child(format!("{}%", (track.volume * 100.0).round())),
                 )

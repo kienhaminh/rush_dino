@@ -1,0 +1,38 @@
+# expected_tool	task_query
+space	Find my named project and list its saved deliverables.
+request_user_input	Ask me whether I prefer blue or orange before continuing.
+group_chat	Change the lead of our group chat and add a member.
+team_tasks	Mark the Kanban board card as blocked and record why.
+browser	Visit the signed-in site, select the account tab and capture the page.
+channel_send	Post the release announcement to our Telegram group.
+manage_bots	Update the researcher bot's role description and reporting line.
+routines	Create a recurring schedule for the bot to check the report weekly.
+follow_up	Watch the board assignment until it has an owner and notify me here.
+channel_roles	From the operator chat, change a person’s role across the platform.
+generate_image	Draw a small watercolor fox and save the resulting PNG.
+message_agent	Ask the testing bot to run the checks and send back the results.
+knowledge	Find the onboarding procedure in the shared team's OKF catalogue.
+context_handoff	Leave a silent note for the next bot about the unresolved issue.
+context_source	Read the exact attached file revision from this conversation and cite it.
+update_plan	Mark the review step as underway in the project plan.
+web_search	Find official articles about the latest version of Rust.
+context_handoff_read	Open the colleague’s frozen handoff note for this turn.
+web_fetch	Extract the text from the public documentation URL I provided.
+capabilities	How can I request a coding agent on the client machine from desktop chat?
+skill_load	Open the full instructions of the installed git-worktrees skill.
+skill_search	Find an enabled skill suited to audio processing.
+channel_profile	Change my connected bot's public Telegram display name.
+channel_schedule	Schedule a text message to my paired Telegram DM for tomorrow morning.
+channel_schedule	Schedule a text message to my paired Telegram chat for tomorrow morning.
+git_remote	Sync the local Git branch by fetching from origin.
+github	Check the status of GitHub Actions for a pull request.
+write	Save this complete document in a new file.
+edit	Change an exact phrase in the existing file.
+glob	Locate all files whose names match a pattern.
+grep	Find lines containing this string across the source files.
+background_process	Check the output from the running development server.
+manage_bots	Delete these teammates from the team.
+manage_bots	Resume the suspended bot and inspect its role.
+manage_bots	Read and update this bot's instructions.
+view_image	Inspect the composition of an existing WebP picture.
+render_preview	Show how my local HTML page looks on desktop.

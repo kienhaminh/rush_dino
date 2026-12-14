@@ -50,6 +50,13 @@ fn core_skill_is_seeded_offline_and_user_edits_are_preserved() {
         include_str!("skills/cli-delegation/SKILL.md")
     );
 
+    let visual_path = skills_dir.join("visual-design/SKILL.md");
+    let visual = std::fs::read_to_string(&visual_path).unwrap();
+    assert_eq!(visual, include_str!("skills/visual-design/SKILL.md"));
+    let document = crate::skill_format::parse_installed("visual-design", &visual).unwrap();
+    assert!(document.frontmatter.description.contains("review"));
+    assert!(crate::skills::is_bundled("visual-design"));
+
     let customized = "---\nname: cli-delegation\ndescription: local\n---\ncustom";
     std::fs::write(&skill_path, customized).unwrap();
     ensure_bundled_core_skills(home.path()).unwrap();

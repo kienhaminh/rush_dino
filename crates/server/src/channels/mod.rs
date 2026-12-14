@@ -7,14 +7,18 @@ pub(crate) mod history;
 mod managed;
 pub(crate) mod media;
 mod membership;
+mod memory;
 mod outbox;
 mod peer_discussion;
 pub(crate) mod platform;
 pub(crate) mod posting;
+pub(crate) mod profile;
+pub(crate) use profile::ProfileChange;
 pub(crate) mod reaction;
 mod records;
 mod review;
 mod routing;
+pub(crate) mod schedule;
 
 use std::sync::{Arc, OnceLock};
 
@@ -24,10 +28,13 @@ use rushdino_common::Result;
 use crate::runtime_state::RuntimeState;
 
 pub(crate) use managed::{
-    ensure_roles_caller, list_channels_for_main, people_for_main, read_summary,
-    set_person_for_main, set_seat_for_main, write_summary,
+    ensure_roles_caller, list_channels_for_main, people_for_main, set_person_for_main,
+    set_seat_for_main,
 };
 pub(crate) use membership::remove_group_seats;
+pub(crate) use memory::{
+    change_memory, channel_memory, read_memory, ChannelMemoryView, MemoryChange, MemoryKind,
+};
 pub(crate) use outbox::run_outbox_worker;
 pub(crate) use platform::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError};
 pub(crate) use records::{
@@ -35,8 +42,8 @@ pub(crate) use records::{
     ChannelUpdate, ChannelView,
 };
 pub(crate) use review::{
-    channel_activity, channel_operator_ids, channel_people, channel_work, platform_operator_ids,
-    ChannelActivityItem, ChannelPersonView, ChannelWorkItem, PendingQuestion,
+    channel_operator_ids, channel_people, channel_work, platform_operator_ids, ChannelPersonView,
+    ChannelWorkItem, PendingQuestion,
 };
 
 /// The platform registry, filled once the app state exists; engine-built tools read it at call
@@ -78,6 +85,8 @@ pub struct InboundMessage {
     pub sender_username: Option<String>,
     /// Whether the sender is the operator's paired platform user.
     pub sender_is_operator: bool,
+    /// A forward, attachment or callback cannot grant access to private resources.
+    pub indirect: bool,
     pub text: String,
     /// The account usernames the text mentions, lowercased and without `@`.
     pub mentions: Vec<String>,

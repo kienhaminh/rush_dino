@@ -498,7 +498,7 @@ async fn runs_without_a_model_use_harness_default_without_a_typesafe_key() {
     std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
 }
 
-/// OpenAI and Anthropic connections can use their flagship harness defaults (`gpt-6.2-sol` and
+/// OpenAI and Anthropic connections can use their flagship harness defaults (`gpt-6.3-astra` and
 /// `claude-opus-5-5`); other unpicked providers still need an explicit model. Neither connection
 /// may inherit the picked profile's model.
 #[tokio::test]
@@ -561,7 +561,7 @@ async fn unpicked_profiles_use_only_their_provider_default_or_an_explicit_model(
     for (request, expected_model) in [
         (
             json!({"message": "hi", "profile_id": "new-openai"}),
-            "gpt-6.2-sol",
+            "gpt-6.3-astra",
         ),
         (
             json!({"message": "hi", "profile_id": "new-openai", "model": "gpt-4.1-mini"}),

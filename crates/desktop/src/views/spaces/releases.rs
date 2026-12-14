@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::TypeScale as _;
 
 impl AppState {
     pub(super) fn load_releases(&mut self, id: String, cx: &mut Context<Self>) {
@@ -52,7 +53,11 @@ impl SpacesView {
         let history = match state.spaces.releases.get(space) {
             Some(Load::Ready(history)) => history,
             Some(Load::Failed(e)) => return note(e, rush.danger),
-            _ => return note("Loading releases…", rush.text_subtle),
+            _ => {
+                return crate::theme::loading_line("Loading releases…", &rush)
+                    .py_2()
+                    .into_any_element();
+            }
         };
         if history.items.is_empty() {
             return note(
@@ -119,7 +124,7 @@ impl SpacesView {
                         .id(SharedString::from(format!("{}-{path}", release.id)))
                         .cursor_pointer()
                         .underline()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .child(path.clone())
                         .on_click(move |_, _, cx| {
                             app.update(cx, |state, cx| {

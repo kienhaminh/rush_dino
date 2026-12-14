@@ -1,7 +1,5 @@
-use super::global_guidance_section;
-
 #[tokio::test]
-async fn global_prompts_receive_only_their_target() {
+async fn main_search_excludes_legacy_and_unrelated_targets() {
     let home = tempfile::tempdir().unwrap();
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
@@ -14,38 +12,19 @@ async fn global_prompts_receive_only_their_target() {
         "skill:review",
         "user_preferences",
     ] {
-        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?1, ?1, 'active', 'now', 'now')")
+        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?1, 'writing', 'active', 'now', 'now')")
             .bind(target).execute(&pool).await.unwrap();
     }
-    let main = global_guidance_section(&pool, "main").await.unwrap();
-    let team = global_guidance_section(&pool, "team").await.unwrap();
-    assert!(main.contains("- main"));
-    assert!(
-        team.is_empty(),
-        "unsupported legacy team guidance stays private"
-    );
-    for target in [
-        "team",
-        "agent:writer",
-        "tool:bash",
-        "skill:review",
-        "user_preferences",
-    ] {
-        assert!(!main.contains(&format!("- {target}")));
-    }
-    for target in [
-        "main",
-        "agent:writer",
-        "tool:bash",
-        "skill:review",
-        "user_preferences",
-    ] {
-        assert!(!team.contains(&format!("- {target}")));
-    }
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let found = super::search_guidance(&pool, "writing", 10, &["general".into()], &main_id, true)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, "main");
 }
 
 #[tokio::test]
-async fn work_prompts_include_only_eligible_team_rules_and_deduplicate() {
+async fn guidance_search_includes_only_eligible_team_rules() {
     let home = tempfile::tempdir().unwrap();
     let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
         .await
@@ -147,67 +126,31 @@ async fn work_prompts_include_only_eligible_team_rules_and_deduplicate() {
     assert!(!current
         .iter()
         .any(|record| record.id == "old-waiting" || record.id == "legacy"));
-    let main = super::prompt_guidance_section(&pool, "main", true)
+    let scopes = vec!["general".to_owned()];
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let main = super::search_guidance(&pool, "writing", 10, &scopes, &main_id, true)
         .await
         .unwrap();
-    assert!(main.starts_with("## Team guidance\n"), "{main}");
-    assert_eq!(main.matches("cite sources").count(), 1, "{main}");
-    let peer = super::prompt_guidance_section(&pool, "writer", true)
+    assert!(main.iter().any(|record| record.id == "a"));
+    assert!(main.iter().any(|record| record.id == "b"));
+    let peer = super::search_guidance(&pool, "writing", 10, &scopes, "writer", true)
         .await
         .unwrap();
-    assert!(
-        peer.contains("cite sources") && peer.contains("Writer only"),
-        "{peer}"
-    );
-    let channel = super::prompt_guidance_section(&pool, "writer", false)
-        .await
-        .unwrap();
-    assert!(!channel.contains("## Learned guidance"), "{channel}");
-    assert!(channel.contains("cite sources"), "{channel}");
-    for excluded in ["Writer only", "Legacy", "Scoped", "Missing", "Retired"] {
-        assert!(!channel.contains(excluded), "{channel}");
-    }
+    assert!(peer.iter().any(|record| record.id == "a"));
+    assert!(!peer
+        .iter()
+        .any(|record| ["legacy", "scoped", "missing", "retired"].contains(&record.id.as_str())));
     sqlx::query("INSERT INTO claim_attributes (name, description, created_at) VALUES ('test-private', '', 'now')")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO pinned_instructions (id, text, original_text, attribute, scope_owner, operator_message_id, created_at, updated_at) VALUES ('pin', 'private', 'private', 'test-private', 'main', 'private-message', 'now', 'now')")
         .execute(&pool).await.unwrap();
-    assert!(!super::prompt_guidance_section(&pool, "writer", true)
-        .await
-        .unwrap()
-        .contains("cite sources"));
-}
-
-#[tokio::test]
-async fn agent_guidance_reaches_only_its_agent() {
-    use std::sync::Arc;
-
-    let home = tempfile::tempdir().unwrap();
-    let pool = Arc::new(
-        rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+    assert!(
+        !super::search_guidance(&pool, "writing", 10, &scopes, "writer", true)
             .await
-            .unwrap(),
+            .unwrap()
+            .iter()
+            .any(|record| record.id == "a")
     );
-    for (id, target, status) in [
-        ("writer-active", "agent:writer", "active"),
-        ("reviewer-active", "agent:reviewer", "active"),
-        ("writer-retired", "agent:writer", "retired"),
-        ("main-guidance", "main", "active"),
-    ] {
-        sqlx::query("INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, target, text, status, created_at, updated_at) VALUES (?1, 'guidance', 's', 'a', 'global', 'positive', ?2, ?1, ?3, 'now', 'now')")
-            .bind(id).bind(target).bind(status).execute(pool.as_ref()).await.unwrap();
-    }
-    let writer = super::agent_guidance_section(pool.as_ref(), "writer", false)
-        .await
-        .unwrap();
-    assert!(writer.contains("writer-active"), "{writer}");
-    for excluded in ["reviewer-active", "writer-retired", "main-guidance"] {
-        assert!(!writer.contains(excluded), "{writer}");
-    }
-    let reviewer = super::agent_guidance_section(pool.as_ref(), "reviewer", false)
-        .await
-        .unwrap();
-    assert!(reviewer.contains("reviewer-active"));
-    assert!(!reviewer.contains("writer-active"));
 }
 
 #[tokio::test]
@@ -561,48 +504,39 @@ async fn stale_regressions_detects_active_guidance_tested_under_other_model() {
 }
 
 #[tokio::test]
-async fn legacy_peer_regression_cases_remain_unknown_until_retested() {
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    sqlx::raw_sql(
-        "CREATE TABLE derived_records (id TEXT PRIMARY KEY, target TEXT);
-         CREATE TABLE dream_regression_cases (record_id TEXT, episode TEXT, model TEXT);
-         INSERT INTO derived_records VALUES ('main', 'main'), ('peer', 'agent:writer'), ('team', 'team');
-         INSERT INTO dream_regression_cases VALUES
-           ('main', 'main episode', 'old'), ('peer', 'private episode', 'old'), ('team', 'team episode', 'old');",
-    ).execute(&pool).await.unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../../../common/migrations/20261211010000_dream_regression_bot.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT record_id, episode, model, bot_id FROM dream_regression_cases ORDER BY record_id",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+async fn guidance_search_respects_recipient_scope_and_delivery() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    for (id, target, scope, status, eligible) in [
+        ("mine", "agent:writer", "bot:writer", "active", 0),
+        ("other", "agent:reviewer", "general", "active", 0),
+        (
+            "out-of-scope",
+            "agent:writer",
+            "project:elsewhere",
+            "active",
+            0,
+        ),
+        ("legacy-team", "team", "general", "active", 0),
+        ("retired", "agent:writer", "general", "retired", 0),
+    ] {
+        sqlx::query("INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,memory_scope,polarity,target,text,status,team_delivery_eligible,created_at,updated_at) VALUES (?1,'guidance','s','a','global',?2,'positive',?3,'When writing cite sources',?4,?5,'now','now')")
+            .bind(id).bind(scope).bind(target).bind(status).bind(eligible).execute(&pool).await.unwrap();
+    }
+    let scopes = vec!["general".to_owned(), "bot:writer".to_owned()];
+    let found = super::search_guidance(&pool, "writing", 10, &scopes, "writer", true)
+        .await
+        .unwrap();
     assert_eq!(
-        rows,
-        vec![
-            (
-                "main".into(),
-                "main episode".into(),
-                "old".into(),
-                "main".into()
-            ),
-            (
-                "peer".into(),
-                "private episode".into(),
-                "old".into(),
-                "".into()
-            ),
-            (
-                "team".into(),
-                "team episode".into(),
-                "old".into(),
-                "".into()
-            ),
-        ]
+        found.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec!["mine"]
+    );
+    assert!(
+        super::search_guidance(&pool, "writing", 10, &scopes, "writer", false)
+            .await
+            .unwrap()
+            .is_empty()
     );
 }

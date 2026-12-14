@@ -22,6 +22,15 @@ pub struct FolderSpace {
     pub updated_at: String,
 }
 
+impl FolderSpace {
+    /// Reserved by PUT /api/spaces/personal. Display names are mutable and need not be unique.
+    pub const PERSONAL_ID: &'static str = "00000000-0000-4000-8000-000000000001";
+
+    pub fn is_personal(&self) -> bool {
+        self.managed && self.id == Self::PERSONAL_ID
+    }
+}
+
 /// What kind of entry a tree path holds, which decides its icon and how it opens.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,12 +38,14 @@ pub enum FileKind {
     Folder,
     Canvas,
     Song,
+    Video,
     Doc,
     Code,
     Text,
     Image,
     Pdf,
     Audio,
+    Footage,
     #[default]
     #[serde(other)]
     Other,
@@ -50,10 +61,12 @@ impl FileKind {
         match ext.to_ascii_lowercase().as_str() {
             "canvas" => Self::Canvas,
             "song" => Self::Song,
+            "rdvideo" => Self::Video,
+            "mov" | "mp4" | "m4v" | "webm" => Self::Footage,
             "md" | "markdown" | "mdx" => Self::Doc,
             "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "swift" | "go" | "c" | "h" | "cpp"
-            | "java" | "kt" | "rb" | "sh" | "css" | "html" | "json" | "toml" | "yaml" | "yml"
-            | "sql" => Self::Code,
+            | "java" | "kt" | "rb" | "sh" | "css" | "html" | "htm" | "json" | "toml" | "yaml"
+            | "yml" | "sql" => Self::Code,
             "txt" | "csv" | "log" | "bib" => Self::Text,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => Self::Image,
             "wav" | "mp3" | "m4a" | "flac" | "aiff" => Self::Audio,
@@ -67,12 +80,14 @@ impl FileKind {
             Self::Folder => "Folder",
             Self::Canvas => "Canvas",
             Self::Song => "Song",
+            Self::Video => "Video",
             Self::Doc => "Doc",
             Self::Code => "Code",
             Self::Text => "Text",
             Self::Image => "Image",
             Self::Pdf => "PDF",
             Self::Audio => "Audio",
+            Self::Footage => "Video source",
             Self::Other => "File",
         }
     }
@@ -81,7 +96,7 @@ impl FileKind {
     pub fn opens_in_window(self) -> bool {
         matches!(
             self,
-            Self::Canvas | Self::Song | Self::Doc | Self::Code | Self::Text
+            Self::Canvas | Self::Song | Self::Video | Self::Doc | Self::Code | Self::Text
         )
     }
 
@@ -92,7 +107,7 @@ impl FileKind {
             Self::Song => FileFilter::Songs,
             Self::Doc | Self::Text | Self::Pdf => FileFilter::Docs,
             Self::Code => FileFilter::Code,
-            Self::Image | Self::Audio => FileFilter::Media,
+            Self::Image | Self::Audio | Self::Video | Self::Footage => FileFilter::Media,
             Self::Folder => FileFilter::All,
             Self::Other => FileFilter::Other,
         }
@@ -108,6 +123,7 @@ pub enum NewFileKind {
     File,
     Canvas,
     Song,
+    Video,
     Doc,
 }
 
@@ -118,6 +134,7 @@ impl NewFileKind {
             Self::File => "File",
             Self::Canvas => "Canvas",
             Self::Song => "Song",
+            Self::Video => "Video",
             Self::Doc => "Doc",
         }
     }
@@ -129,6 +146,7 @@ impl NewFileKind {
             Self::File => "Untitled.txt",
             Self::Canvas => "Untitled.canvas",
             Self::Song => "Untitled.song",
+            Self::Video => "Untitled.rdvideo",
             Self::Doc => "Untitled.md",
         }
     }
@@ -193,10 +211,48 @@ impl FileFilter {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCheck {
+    #[serde(default)]
+    pub kind: String,
+    pub id: String,
+    pub path: String,
+    pub device: String,
+    pub running: bool,
+}
+impl PendingCheck {
+    pub fn label(&self) -> String {
+        if self.running {
+            format!(
+                "{} {}",
+                match self.kind.as_str() {
+                    "read" => "Reading",
+                    "render" => "Rendering",
+                    "create" => "Creating",
+                    _ => "Checking",
+                },
+                file_name(&self.path)
+            )
+        } else {
+            format!("Waiting for {} · {}", self.device, file_name(&self.path))
+        }
+    }
+}
+
 /// One path in a Space's tree. A `*.canvas` bundle folder is one entry of kind canvas.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeEntry {
+    #[serde(default)]
+    pub pending_check: Option<PendingCheck>,
+    #[serde(default)]
+    pub device_name: Option<String>,
+    #[serde(default)]
+    pub needs_relink: bool,
+    #[serde(skip)]
+    pub local_available: bool,
+    #[serde(skip)]
+    pub local_owner: bool,
     /// Relative to the Space folder, `/`-separated.
     pub path: String,
     pub kind: FileKind,
@@ -334,20 +390,116 @@ pub struct KnowledgePromotion {
     pub reason: Option<String>,
     #[serde(default)]
     pub evidence: Vec<KnowledgeEvidence>,
+    /// The Knowledge page an applied proposal wrote.
+    #[serde(default)]
+    pub page_id: Option<String>,
+}
+
+/// Where a Space's Knowledge page stands in the team catalogue, the pages bots outside the
+/// Space can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareState {
+    NotShared,
+    /// The catalogue holds the revision the list shows.
+    Shared,
+    /// The catalogue holds an earlier revision of the page.
+    SharedEarlier,
+}
+
+impl ShareState {
+    /// The tag on the page's row, if any.
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::NotShared => None,
+            Self::Shared => Some("Shared"),
+            Self::SharedEarlier => Some("Shared (earlier version)"),
+        }
+    }
+}
+
+/// How `page` stands in the shared catalogue `shared`.
+pub fn share_state(shared: &[KnowledgePage], page: &KnowledgePage) -> ShareState {
+    match shared
+        .iter()
+        .find(|item| item.space_id == page.space_id && item.path == page.path)
+    {
+        None => ShareState::NotShared,
+        Some(item) if item.revision == page.revision => ShareState::Shared,
+        Some(_) => ShareState::SharedEarlier,
+    }
+}
+
+/// A new Knowledge page typed as `name` in folder `parent`: its title, and its Markdown path
+/// named after the title.
+pub fn knowledge_page_path(parent: &str, name: &str) -> (String, String) {
+    let name = name.trim();
+    let title = name.strip_suffix(".md").unwrap_or(name).trim().to_owned();
+    let file = format!("{}.md", title.replace(['/', '\\'], "-"));
+    (title, join_path(parent, &file))
+}
+
+/// The Markdown files of a tree as they stand (path, time, size): when this changes, the
+/// Space's Knowledge pages may have new revisions.
+pub fn markdown_signature(tree: &SpaceTree) -> Vec<(&str, Option<&str>, Option<u64>)> {
+    tree.entries
+        .iter()
+        .filter(|entry| entry.path.to_ascii_lowercase().ends_with(".md"))
+        .map(|entry| {
+            (
+                entry.path.as_str(),
+                entry.modified_at.as_deref(),
+                entry.size,
+            )
+        })
+        .collect()
+}
+
+/// Dreaming's proposals for one Space that wait for the operator to promote or reject them.
+pub fn pending_promotions<'a>(
+    items: &'a [KnowledgePromotion],
+    space_id: &str,
+) -> Vec<&'a KnowledgePromotion> {
+    items
+        .iter()
+        .filter(|item| item.space_id == space_id && item.status == "pending")
+        .collect()
+}
+
+/// The applied proposal that wrote the Knowledge page at `path`, which the operator can undo.
+pub fn applied_promotion<'a>(
+    items: &'a [KnowledgePromotion],
+    space_id: &str,
+    path: &str,
+) -> Option<&'a KnowledgePromotion> {
+    items.iter().find(|item| {
+        item.space_id == space_id
+            && item.status == "applied"
+            && item.page_id.as_deref() == Some(path)
+    })
+}
+
+/// The reasons offered for rejecting or undoing a proposal: what the server stores, and the
+/// words after the action in its menu.
+pub const PROMOTION_REASONS: [(&str, &str); 3] = [
+    ("Wrong", "it is wrong"),
+    ("Unclear", "it is unclear"),
+    ("Not now", "not now"),
+];
+
+/// Who a proposal's evidence came from, for the line under it.
+pub fn evidence_source(provenance: &str) -> &'static str {
+    match provenance {
+        "user" => "You said",
+        "agent" => "A bot said",
+        "third_party" => "From the web",
+        _ => "System",
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct KnowledgeEvidence {
     pub content: String,
     pub provenance: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct HandoffSummary {
-    pub id: String,
-    pub recipient: String,
-    pub author: String,
-    pub content: String,
 }
 
 /// A bot working in the Space now: in a chat, or in one of its files.
@@ -422,6 +574,8 @@ pub struct ActiveRun {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
+    #[serde(default)]
+    pub pending_check: Option<PendingCheck>,
     pub file: SpaceFile,
     #[serde(default)]
     pub tasks: Vec<BotTask>,
@@ -782,10 +936,6 @@ impl<T, E> Load<T, E> {
             _ => None,
         }
     }
-
-    pub fn is_loading(&self) -> bool {
-        matches!(self, Self::Loading)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -810,7 +960,6 @@ pub struct SpacesData {
     pub shared_knowledge: Load<Vec<KnowledgePage>>,
     pub releases: std::collections::HashMap<String, Load<ReleaseHistory>>,
     pub knowledge_promotions: Load<Vec<KnowledgePromotion>>,
-    pub handoffs: std::collections::HashMap<String, Load<Vec<HandoffSummary>>>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
@@ -915,6 +1064,14 @@ impl SpacesData {
             self.trees.get(id),
             Some(Load::Failed(TreeError::FolderMissing))
         )
+    }
+
+    /// Never redirect a write intended for a missing selected folder to My Space.
+    pub fn current_folder(&self) -> Option<&FolderSpace> {
+        match self.selected.as_ref() {
+            Some(_) => self.selected_space(),
+            None => self.list.iter().find(|space| space.is_personal()),
+        }
     }
 
     pub fn selected_space(&self) -> Option<&FolderSpace> {

@@ -105,6 +105,10 @@ pub async fn list_spaces(State(state): State<AppState>) -> Result<Json<Value>> {
     Ok(Json(json!({ "items": store(&state).list().await? })))
 }
 
+pub async fn personal_space(State(state): State<AppState>) -> Result<Json<Space>> {
+    Ok(Json(store(&state).personal().await?))
+}
+
 pub async fn add_space(
     State(state): State<AppState>,
     Json(payload): Json<AddSpaceRequest>,
@@ -379,4 +383,14 @@ pub async fn cursors(
             )
             .await?,
     ))
+}
+
+/// Link or refresh a desktop-owned subtree. The request contains metadata only.
+pub async fn local(
+    AxumPath(id): AxumPath<String>,
+    State(state): State<AppState>,
+    Json(payload): Json<crate::spaces::hybrid::LocalRequest>,
+) -> Result<Json<Value>> {
+    crate::spaces::hybrid::apply(&state.pool(), &id, payload).await?;
+    Ok(Json(json!({"ok": true})))
 }

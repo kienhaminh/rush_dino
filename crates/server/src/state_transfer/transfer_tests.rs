@@ -5,6 +5,9 @@ use sqlx::SqlitePool;
 
 use super::{bundle::*, *};
 
+const SCOUT: &str = "22222222-2222-4222-8222-222222222222";
+const MAIN: &str = "00000000-0000-4000-8000-000000000001";
+
 struct Server {
     _dir: tempfile::TempDir,
     home: PathBuf,
@@ -86,12 +89,12 @@ async fn assert_imported_bot_data(source: &Server, pool: &SqlitePool, expected_t
         expected_traces
     );
     let source_pool = source.pool().await;
-    let expected = bot_service_identity::list_for_bot(&source_pool, "scout")
+    let expected = bot_service_identity::list_for_bot(&source_pool, SCOUT)
         .await
         .unwrap();
     assert_eq!(expected.items.len(), 1);
     assert_eq!(
-        bot_service_identity::list_for_bot(pool, "scout")
+        bot_service_identity::list_for_bot(pool, SCOUT)
             .await
             .unwrap()
             .items,
@@ -101,20 +104,42 @@ async fn assert_imported_bot_data(source: &Server, pool: &SqlitePool, expected_t
     assert_eq!(
         scalar(
             pool,
-            "SELECT lesson FROM bot_personal_lessons WHERE bot_id='scout'"
+            "SELECT lesson FROM bot_personal_lessons WHERE bot_id='22222222-2222-4222-8222-222222222222'"
         )
         .await,
         "Test a sample"
     );
 }
 
+// A shared Main models snapshots descended from the same home.
+async fn share_main(pool: &SqlitePool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let trigger: String = sqlx::query_scalar(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='bot_identity_fixed'",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("DROP TRIGGER bot_identity_fixed")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE bots SET id=? WHERE is_main=1")
+        .bind(MAIN)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query(&trigger).execute(&mut *conn).await.unwrap();
+}
+
 async fn source() -> Server {
     let server = Server::new();
     let pool = server.pool().await;
+    share_main(&pool).await;
     let space = format!("{}/space-files/s1", server.real_home());
     std::fs::create_dir_all(&space).unwrap();
     for sql in [
-        "INSERT INTO bots (id, display_name) VALUES ('scout', 'Scout')".to_owned(),
+        "INSERT INTO bots (id, slug, display_name) VALUES ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout')".to_owned(),
         "INSERT INTO conversations (id, title, source, created_at, updated_at) \
          VALUES ('c1', 'Plan', 'desktop', '2026-12-01', '2026-12-01')"
             .to_owned(),
@@ -126,10 +151,10 @@ async fn source() -> Server {
          VALUES ('dev_source', 'Mac', 'pk-source', 1)"
             .to_owned(),
         "INSERT INTO bot_telegram_connections (agent_id, enabled, state) \
-         VALUES ('scout', 1, 'connected')"
+         VALUES ('22222222-2222-4222-8222-222222222222', 1, 'connected')"
             .to_owned(),
         "INSERT INTO agent_loops (id, agent_id, name, prompt, created_at, updated_at) \
-         VALUES ('r1', 'scout', 'Daily', 'Report', '2026-12-01', '2026-12-01')"
+         VALUES ('r1', '22222222-2222-4222-8222-222222222222', 'Daily', 'Report', '2026-12-01', '2026-12-01')"
             .to_owned(),
         "INSERT INTO trace_spans (span_id, trace_id, kind, name, status, started_at, created_at) \
          VALUES ('sp1', 't1', 'llm', 'turn', 'ok', '2026-12-01', '2026-12-01')"
@@ -137,13 +162,13 @@ async fn source() -> Server {
     ] {
         sqlx::query(&sql).execute(&pool).await.unwrap();
     }
-    let identity = bot_service_identity::resolve(&pool, "scout", "telegram")
+    let identity = bot_service_identity::resolve(&pool, SCOUT, "telegram")
         .await
         .unwrap();
     bot_service_identity::record_trace(&pool, "t1", &identity)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ('scout','Test a sample','test a sample','2026-12-01')")
+    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ('22222222-2222-4222-8222-222222222222','Test a sample','test a sample','2026-12-01')")
         .execute(&pool).await.unwrap();
     pool.close().await;
     server.write("work/notes.md", "from the source");
@@ -183,6 +208,7 @@ async fn source() -> Server {
 async fn target() -> Server {
     let server = Server::new();
     let pool = server.pool().await;
+    share_main(&pool).await;
     sqlx::query(
         "INSERT INTO operator_devices (id, name, public_key, created_at) \
          VALUES ('dev_target', 'Desktop', 'pk-target', 2)",
@@ -247,7 +273,7 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     }
     let pool = target.pool().await;
     for sql in [
-        "INSERT INTO bots (id, display_name) VALUES ('scout', 'Scout here')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout here')",
         "INSERT INTO conversations (id, title, source, created_at, updated_at) \
          VALUES ('c-target', 'Mine', 'desktop', '2026-12-01', '2026-12-01')",
     ] {
@@ -306,7 +332,11 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     );
     let pool = target.pool().await;
     assert_eq!(
-        scalar(&pool, "SELECT display_name FROM bots WHERE id = 'scout'").await,
+        scalar(
+            &pool,
+            "SELECT display_name FROM bots WHERE id = '22222222-2222-4222-8222-222222222222'"
+        )
+        .await,
         "Scout here"
     );
     assert_eq!(
@@ -562,8 +592,7 @@ async fn a_bundle_without_secrets_or_traces_leaves_them_out() {
         ExportOptions {
             secrets: false,
             traces: false,
-            hand_over: None,
-            linked: Default::default(),
+            ..Default::default()
         },
     )
     .await;
@@ -766,7 +795,7 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
     );
     assert_eq!(
         (paused.telegram.clone(), paused.routines.clone()),
-        (vec!["scout".to_owned()], vec!["r1".to_owned()])
+        (vec![SCOUT.to_owned()], vec!["r1".to_owned()])
     );
     assert_eq!(count(&pool, enabled).await, 0, "the source stops the work");
     // Pausing again is the same pause.
@@ -1010,7 +1039,7 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
         .await
         .unwrap();
     context_hub::finish(&pool, &file.id).await.unwrap();
-    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'scout','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'22222222-2222-4222-8222-222222222222','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
     let page = "---\ntype: note\n---\nReview the mix";
     let revision = rushdino_common::digest::sha256_hex(page);
     sqlx::query("INSERT INTO knowledge_revisions VALUES ('s1','notes.md',?,?)")
@@ -1103,4 +1132,244 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     .await
     .is_err());
     assert!(!is_pending(&dest.home));
+}
+
+async fn shared_paths(source: &Server, target: &Server) -> MergeHints {
+    use base64::Engine as _;
+    let salt = base64::engine::general_purpose::STANDARD.encode(random_key());
+    let (left, right) = tokio::try_join!(
+        inventory(source.home.clone(), salt.clone()),
+        inventory(target.home.clone(), salt.clone())
+    )
+    .unwrap();
+    let right: std::collections::HashSet<_> = right.into_iter().collect();
+    MergeHints {
+        salt,
+        matches: left.into_iter().filter(|id| right.contains(id)).collect(),
+    }
+}
+
+#[tokio::test]
+async fn merge_hints_require_live_regular_files_and_cannot_replace() {
+    let source = source().await;
+    let target = target().await;
+    let key = random_key();
+    let path = "space-files/s1/already-here.bin";
+    source.write(path, &"A".repeat(65536));
+    // Measure the exact saving independently of how many bundled skills ship with each home.
+    let before = export(
+        &source,
+        &key,
+        ExportOptions {
+            compress: true,
+            merge_hints: Some(shared_paths(&source, &target).await),
+            ..Default::default()
+        },
+    )
+    .await;
+    let before_bytes = inspect(&before).unwrap().file_bytes;
+    std::fs::remove_file(before).unwrap();
+    target.write(path, &"B".repeat(65536));
+    let hints = shared_paths(&source, &target).await;
+    assert!(!hints.matches.is_empty());
+    let bundle = export(
+        &source,
+        &key,
+        ExportOptions {
+            compress: true,
+            merge_hints: Some(hints),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(inspect(&bundle).unwrap().file_bytes + 65536, before_bytes);
+    assert!(stage_import(
+        target.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key)
+    )
+    .await
+    .is_err());
+    stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    std::fs::remove_file(target.home.join(path)).unwrap();
+    assert!(matches!(
+        apply_pending(&target.home, &target.database).await.unwrap(),
+        ApplyOutcome::Failed(_)
+    ));
+    assert_eq!(
+        count(
+            &target.pool().await,
+            "SELECT COUNT(*) FROM bots WHERE id='22222222-2222-4222-8222-222222222222'"
+        )
+        .await,
+        0
+    );
+    assert!(stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key)
+    )
+    .await
+    .is_err());
+    target.write(path, "updated");
+    stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        apply_pending(&target.home, &target.database).await.unwrap(),
+        ApplyOutcome::Imported { .. }
+    ));
+    assert_eq!(target.read(path).as_deref(), Some("updated"));
+    assert_eq!(
+        target.read("space-files/s1/a.txt").as_deref(),
+        Some("space file")
+    );
+    stage_undo(&target.home).unwrap();
+    apply_pending(&target.home, &target.database).await.unwrap();
+    assert_eq!(target.read(path).as_deref(), Some("updated"));
+    assert!(target.read("space-files/s1/a.txt").is_none());
+}
+
+/// A catalog travels, while its device token belongs to the server that created it.
+async fn local_catalog(pool: &SqlitePool, space: &str, device: &str, item: &str, token: &str) {
+    sqlx::query("INSERT INTO space_local_catalogs (space_id,device_name,last_seen) VALUES (?,?, '2026-12-01T00:00:00Z')")
+        .bind(space).bind(device).execute(pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO space_local_entries (space_id,local_id,path,kind) VALUES (?, ?, ?, 'doc')",
+    )
+    .bind(space)
+    .bind(item)
+    .bind(format!("@local/{item}.md"))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO space_local_grants (space_id,token_hash) VALUES (?,?)")
+        .bind(space)
+        .bind(token)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn local_catalog_transfer_preserves_destination_on_merge_and_revokes_on_replace() {
+    let source = source().await;
+    let pool = source.pool().await;
+    local_catalog(&pool, "s1", "Source Mac", "source-item", "source-hash").await;
+    let second_path = source.home.join("space-files/s2");
+    std::fs::create_dir_all(&second_path).unwrap();
+    sqlx::query("INSERT INTO spaces (id,name,path,managed) VALUES ('s2','Second',?,1)")
+        .bind(second_path.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    local_catalog(&pool, "s2", "Source laptop", "second-item", "second-hash").await;
+    pool.close().await;
+    let key = random_key();
+    let bundle = export(&source, &key, ExportOptions::default()).await;
+
+    for mode in [ImportMode::Merge, ImportMode::Replace] {
+        let target = target().await;
+        let pool = target.pool().await;
+        let target_path = target.home.join("space-files/s1");
+        std::fs::create_dir_all(&target_path).unwrap();
+        sqlx::query("INSERT INTO spaces (id,name,path,managed) VALUES ('s1','Target',?,1)")
+            .bind(target_path.to_str().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        local_catalog(&pool, "s1", "Target Mac", "target-item", "target-hash").await;
+        pool.close().await;
+        stage_import(target.import(mode), &bundle, BundleKey::Raw(key))
+            .await
+            .unwrap();
+        let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
+        assert!(
+            matches!(outcome, ApplyOutcome::Imported { .. }),
+            "{outcome:?}"
+        );
+        let pool = target.pool().await;
+        assert_eq!(
+            scalar(
+                &pool,
+                "SELECT device_name FROM space_local_catalogs WHERE space_id='s2'"
+            )
+            .await,
+            "Source laptop"
+        );
+        assert_eq!(count(&pool, "SELECT COUNT(*) FROM space_local_entries WHERE space_id='s2' AND local_id='second-item' AND active=1").await, 1);
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT COUNT(*) FROM space_local_grants WHERE space_id='s2'"
+            )
+            .await,
+            0
+        );
+        match mode {
+            ImportMode::Merge => {
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT device_name FROM space_local_catalogs WHERE space_id='s1'"
+                    )
+                    .await,
+                    "Target Mac"
+                );
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT local_id FROM space_local_entries WHERE space_id='s1'"
+                    )
+                    .await,
+                    "target-item"
+                );
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT token_hash FROM space_local_grants WHERE space_id='s1'"
+                    )
+                    .await,
+                    "target-hash"
+                );
+            }
+            ImportMode::Replace => {
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT device_name FROM space_local_catalogs WHERE space_id='s1'"
+                    )
+                    .await,
+                    "Source Mac"
+                );
+                assert_eq!(
+                    scalar(
+                        &pool,
+                        "SELECT local_id FROM space_local_entries WHERE space_id='s1'"
+                    )
+                    .await,
+                    "source-item"
+                );
+                assert_eq!(
+                    count(
+                        &pool,
+                        "SELECT COUNT(*) FROM space_local_grants WHERE space_id='s1'"
+                    )
+                    .await,
+                    0
+                );
+            }
+        }
+        pool.close().await;
+    }
 }

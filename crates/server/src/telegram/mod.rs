@@ -2,13 +2,18 @@
 
 pub(crate) mod cards;
 mod client;
+mod extract;
+mod inbound;
+mod interactive_delivery;
 mod media;
 mod media_types;
 mod output;
 pub(crate) use media_types::{TelegramMedia, TelegramMediaKind, TelegramMediaSource};
 mod pairing;
 mod polling;
+mod profile;
 mod reconcile;
+mod table_text;
 mod typing;
 
 use std::{
@@ -327,15 +332,33 @@ impl TelegramManager {
     }
 
     pub async fn cleanup_deleted_bot(&self, state: &AppState, agent_id: &str) -> Result<()> {
+        self.cleanup_bot_parts(state.pool().as_ref(), state.config_store(), agent_id)
+            .await?;
+        let credentials = state.config_store().load_credentials()?;
+        state.runtime.update_redactor(&credentials);
+        Ok(())
+    }
+
+    async fn cleanup_bot_parts(
+        &self,
+        pool: &sqlx::SqlitePool,
+        config: &crate::config_store::ConfigStore,
+        agent_id: &str,
+    ) -> Result<()> {
         if let Some(handle) = self.workers.lock().await.remove(agent_id) {
             handle.abort();
         }
         self.poll_locks.lock().await.remove(agent_id);
-        remove_bot_token(state, agent_id).await?;
+        let guard = config.lock_write().await?;
+        let mut credentials = guard.load_credentials()?;
+        if credentials.telegram_bot_tokens.remove(agent_id).is_some() {
+            guard.save_credentials(&credentials)?;
+        }
+        drop(guard);
         self.remove_cached_token(agent_id);
         sqlx::query("DELETE FROM bot_telegram_connections WHERE agent_id = ?1")
             .bind(agent_id)
-            .execute(state.pool().as_ref())
+            .execute(pool)
             .await?;
         Ok(())
     }
@@ -375,6 +398,22 @@ impl TelegramManager {
 
 #[async_trait]
 impl ChannelPlatform for TelegramManager {
+    async fn cleanup_deleted_bot(
+        &self,
+        pool: &sqlx::SqlitePool,
+        config: &crate::config_store::ConfigStore,
+        agent_id: &str,
+    ) -> Result<()> {
+        self.cleanup_bot_parts(pool, config, agent_id).await
+    }
+    async fn update_profile(
+        &self,
+        bot_id: &str,
+        change: crate::channels::ProfileChange,
+    ) -> Result<()> {
+        self.update_telegram_profile(bot_id, change).await
+    }
+
     fn id(&self) -> &'static str {
         "telegram"
     }
@@ -415,6 +454,63 @@ impl ChannelPlatform for TelegramManager {
         self.send_to_classified(&token, target, text)
             .await
             .map(|id| id.map(|value| value.to_string()))
+    }
+
+    async fn send_interactive(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        thread_id: &str,
+        reply_to: Option<&str>,
+        text: &str,
+    ) -> std::result::Result<String, DeliveryError> {
+        self.send_interactive_text(bot_id, expected_account, chat_id, thread_id, reply_to, text)
+            .await
+    }
+
+    async fn edit_text(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        message_id: &str,
+        text: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        self.edit_interactive_text(bot_id, expected_account, chat_id, message_id, text)
+            .await
+    }
+
+    async fn set_pin(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        message_id: &str,
+        pin: bool,
+    ) -> std::result::Result<(), DeliveryError> {
+        self.set_interactive_pin(bot_id, expected_account, chat_id, message_id, pin)
+            .await
+    }
+
+    async fn send_poll(
+        &self,
+        bot_id: &str,
+        expected_account: u64,
+        chat_id: &str,
+        thread_id: &str,
+        question: &str,
+        options: &[String],
+    ) -> std::result::Result<String, DeliveryError> {
+        self.send_interactive_poll(
+            bot_id,
+            expected_account,
+            chat_id,
+            thread_id,
+            question,
+            options,
+        )
+        .await
     }
 
     async fn deliver_media(
@@ -736,17 +832,6 @@ async fn save_bot_token(state: &AppState, agent_id: &str, token: &str) -> Result
     state.runtime.update_redactor(&credentials);
     drop(guard);
     Ok(changed)
-}
-
-async fn remove_bot_token(state: &AppState, agent_id: &str) -> Result<()> {
-    let guard = state.config_store().lock_write().await?;
-    let mut credentials = guard.load_credentials()?;
-    if credentials.telegram_bot_tokens.remove(agent_id).is_some() {
-        guard.save_credentials(&credentials)?;
-        state.runtime.update_redactor(&credentials);
-    }
-    drop(guard);
-    Ok(())
 }
 
 #[cfg(test)]

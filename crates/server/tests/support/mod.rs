@@ -9,6 +9,7 @@ pub mod mock_provider;
 pub mod responses_mock;
 pub mod server;
 pub mod signed;
+pub mod telegram;
 pub mod tool_llm;
 
 /// Polls `probe` until `ready` holds or 5 s pass, returning the last value.
@@ -109,7 +110,7 @@ pub async fn build_test_app_with_state(
 }
 
 /// Fresh homes get independent copies of a fully migrated empty database snapshot.
-/// Existing homes and every copied migration history still pass the production migrator.
+/// Existing homes still pass the production migrator.
 async fn test_pool(home: &Path) -> sqlx::SqlitePool {
     rushdino_common::test_db::file_pool(&home.join("data.db"))
         .await
@@ -149,7 +150,9 @@ pub fn bot_template(
     system_prompt: &str,
 ) -> rushdino_agent::AgentTemplate {
     rushdino_agent::AgentTemplate {
-        name: name.to_owned(),
+        id: name.to_owned(),
+        slug: name.to_owned(),
+        is_main: false,
         display_name: None,
         description: description.to_owned(),
         system_prompt: system_prompt.to_owned(),

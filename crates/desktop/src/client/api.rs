@@ -16,7 +16,7 @@ use crate::models::{
     ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
     InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
     ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
-    TeamActivityPage, TeamRoomListResponse, UpdateMode, UpdateStatusSnapshot,
+    TeamActivityPage, UpdateMode, UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -67,7 +67,9 @@ impl ApiError {
     }
 
     /// The server's own sentence from an `{"error": "..."}` body, without the error kind
-    /// prefix (`validation error: `); `None` for a bare code or an empty or non-JSON body.
+    /// prefix (`validation error: `) or the body's `code` in front of it
+    /// (`connect_code_invalid: `): people read the sentence, programs match on `code`. `None`
+    /// for a bare code or an empty or non-JSON body.
     pub fn parse_error_message(body: &[u8]) -> Option<String> {
         const MAX_CHARS: usize = 240;
         let parsed: Value = serde_json::from_slice(body).ok()?;
@@ -78,6 +80,10 @@ impl ApiError {
         if !err.contains(' ') {
             return None;
         }
+        let err = Self::parse_error_code(body)
+            .and_then(|code| err.strip_prefix(code.as_str())?.strip_prefix(':'))
+            .map(str::trim_start)
+            .unwrap_or(err);
         let message = ["validation error: ", "conflict: ", "not found: "]
             .iter()
             .find_map(|prefix| err.strip_prefix(prefix))
@@ -93,7 +99,7 @@ impl ApiError {
         Some(format!("{}…", cut.trim_end()))
     }
 
-    fn parse_error_code(body: &[u8]) -> Option<String> {
+    pub(crate) fn parse_error_code(body: &[u8]) -> Option<String> {
         let parsed: Value = serde_json::from_slice(body).ok()?;
         if let Some(code) = parsed
             .get("code")
@@ -130,6 +136,16 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
+    pub(super) fn local_scope(&self, space: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for field in [&self.base_url, &self.credential.to_stored(), space] {
+            hash.update(field.as_bytes());
+            hash.update([0]);
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     /// A client signing with the operator HMAC secret in hex.
     pub fn new(base_url: impl Into<String>, secret_hex: &str) -> Result<Self, ApiError> {
         let credential =
@@ -229,6 +245,44 @@ impl ApiClient {
             .await
     }
 
+    /// Opens an authenticated download without buffering its response body.
+    pub(super) async fn download_response(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<reqwest::Response, ApiError> {
+        let url = format!("{}{}", self.base_url, path);
+        let auth = self.authorization(Method::GET.as_str(), path, &[]);
+        let mut request = self.client.get(&url).header("Authorization", auth);
+        // Older servers may otherwise gzip encrypted downloads.
+        if path.starts_with("/api/state/exports/") {
+            request = request.header(reqwest::header::ACCEPT_ENCODING, "identity");
+        }
+        let response = request.timeout(timeout).send().await.map_err(|e| {
+            ApiError::new(
+                format!(
+                    "HTTP request failed: {}",
+                    crate::client::tls::error_text(&e)
+                ),
+                None,
+                None,
+            )
+            .with_retryable(true)
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            let data = response.bytes().await.unwrap_or_default();
+            let message = ApiError::parse_error_message(&data)
+                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
+            return Err(ApiError::new(
+                message,
+                Some(status.as_u16()),
+                ApiError::parse_error_code(&data),
+            ));
+        }
+        Ok(response)
+    }
+
     /// Streams a GET response into the new file `dest` (owner-only on Unix), calling `progress`
     /// with the bytes written so far, and returns how many were written. Allows `timeout` for
     /// the whole download.
@@ -241,37 +295,7 @@ impl ApiClient {
     ) -> Result<u64, ApiError> {
         use tokio::io::AsyncWriteExt as _;
 
-        let url = format!("{}{}", self.base_url, path);
-        let auth = self.authorization(Method::GET.as_str(), path, &[]);
-        let mut response = self
-            .client
-            .get(&url)
-            .header("Authorization", auth)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| {
-                ApiError::new(
-                    format!(
-                        "HTTP request failed: {}",
-                        crate::client::tls::error_text(&e)
-                    ),
-                    None,
-                    None,
-                )
-                .with_retryable(true)
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            let data = response.bytes().await.unwrap_or_default();
-            let message = ApiError::parse_error_message(&data)
-                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
-            return Err(ApiError::new(
-                message,
-                Some(status.as_u16()),
-                ApiError::parse_error_code(&data),
-            ));
-        }
+        let mut response = self.download_response(path, timeout).await?;
         let local =
             |e: std::io::Error| ApiError::new(format!("{}: {e}", dest.display()), None, None);
         let mut options = tokio::fs::OpenOptions::new();
@@ -706,13 +730,16 @@ impl ApiClient {
         self.get(&Self::telegram_path(agent_id, "")).await
     }
 
-    /// `PUT /api/agents/:id/telegram` with the BotFather token in the body (never the URL).
+    /// `PUT /api/agents/:id/telegram` with a new token or an empty body object to reuse the server’s token.
     pub async fn connect_agent_telegram<T: serde::de::DeserializeOwned>(
         &self,
         agent_id: &str,
-        bot_token: &str,
+        bot_token: Option<&str>,
     ) -> Result<T, ApiError> {
-        let body = serde_json::json!({ "botToken": bot_token });
+        let body = match bot_token {
+            Some(token) => serde_json::json!({ "botToken": token }),
+            None => serde_json::json!({}),
+        };
         self.send_json(Method::PUT, &Self::telegram_path(agent_id, ""), Some(&body))
             .await
     }
@@ -764,29 +791,58 @@ impl ApiClient {
         self.post_json("/api/agents", Some(&body)).await
     }
 
+    /// Updates a bot without touching unrelated fields. Main's dedicated route is read-only.
+    async fn update_agent_fields(
+        &self,
+        agent_id: &str,
+        fields: Value,
+    ) -> Result<AgentSummary, ApiError> {
+        let (method, path, body) = agent_update_request(agent_id, fields);
+        self.send_json(method, &path, Some(&body)).await
+    }
+
     /// Changes only the procedural avatar of an existing bot.
     pub async fn update_agent_avatar(
         &self,
         agent_id: &str,
         avatar: &Value,
     ) -> Result<AgentSummary, ApiError> {
-        // Main has a dedicated read-only GET route and is always present. Its setup
-        // and avatar edits use the same partial update supported by existing servers.
-        if agent_id == "main" {
-            return self
-                .post_json(
-                    "/api/agents",
-                    Some(&json!({ "name": "main", "avatar": avatar })),
-                )
-                .await;
+        self.update_agent_fields(agent_id, json!({ "avatar": avatar }))
+            .await
+    }
+
+    /// Changes only the editable personality body, including an empty body to clear it.
+    pub async fn update_agent_personality(
+        &self,
+        agent_id: &str,
+        personality: &str,
+    ) -> Result<AgentSummary, ApiError> {
+        self.update_agent_fields(agent_id, json!({ "systemPrompt": personality }))
+            .await
+    }
+
+    /// Updates just one identity field, preserving the bot ID and other settings.
+    pub async fn update_agent_identity(
+        &self,
+        agent_id: &str,
+        display_name: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<AgentSummary, ApiError> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = display_name {
+            body.insert("displayName".into(), json!(name));
         }
-        let path = format!("/api/agents/{}", Self::path_segment(agent_id));
-        self.send_json(Method::PATCH, &path, Some(&json!({ "avatar": avatar })))
+        if let Some(label) = description {
+            body.insert("description".into(), json!(label));
+        }
+        self.update_agent_fields(agent_id, Value::Object(body))
             .await
     }
 
     pub async fn get_main_agent(&self) -> Result<AgentSummary, ApiError> {
-        self.get("/api/agents/main").await
+        let mut main: AgentSummary = self.get("/api/agents/main").await?;
+        main.is_main = true;
+        Ok(main)
     }
 
     pub async fn rename_main_bot(&self, display_name: &str) -> Result<AgentSummary, ApiError> {
@@ -819,18 +875,6 @@ impl ApiClient {
         self.get(&path).await
     }
 
-    /// The team rooms opened from one chat, with their members, tasks and posts.
-    pub async fn list_team_rooms(
-        &self,
-        conversation_id: &str,
-    ) -> Result<TeamRoomListResponse, ApiError> {
-        self.get(&format!(
-            "/api/rooms?conversation={}&limit=20",
-            Self::path_segment(conversation_id)
-        ))
-        .await
-    }
-
     pub async fn assign_agent_work(
         &self,
         agent_id: &str,
@@ -860,11 +904,6 @@ impl ApiClient {
 
     pub async fn get_config(&self) -> Result<Value, ApiError> {
         self.get("/api/config").await
-    }
-
-    pub async fn patch_config(&self, patch: Value) -> Result<Value, ApiError> {
-        self.send_json(Method::PATCH, "/api/config", Some(&patch))
-            .await
     }
 
     pub async fn get_credentials(&self) -> Result<Value, ApiError> {
@@ -921,6 +960,11 @@ impl ApiClient {
         self.post_json("/api/version/retry", None).await
     }
 
+    /// Asks the managed launcher to install the staged update, as `rushdino upgrade` does.
+    pub async fn post_version_upgrade(&self) -> Result<Value, ApiError> {
+        self.post_json("/api/version/upgrade", None).await
+    }
+
     pub async fn dictation_capabilities(&self) -> Result<DictationCapabilities, ApiError> {
         self.get("/api/dictation/capabilities").await
     }
@@ -940,6 +984,47 @@ impl ApiClient {
             HeaderValue::from_str(&auth).map_err(|e| ApiError::new(e.to_string(), None, None))?;
         request.headers_mut().insert("authorization", value);
         Ok(request)
+    }
+}
+
+fn agent_update_request(agent_id: &str, mut fields: Value) -> (Method, String, Value) {
+    if agent_id == "main" {
+        fields
+            .as_object_mut()
+            .expect("agent fields are an object")
+            .insert("name".into(), json!("main"));
+        (Method::POST, "/api/agents".into(), fields)
+    } else {
+        (
+            Method::PATCH,
+            format!("/api/agents/{}", ApiClient::path_segment(agent_id)),
+            fields,
+        )
+    }
+}
+
+#[cfg(test)]
+mod agent_update_tests {
+    use super::*;
+
+    #[test]
+    fn main_and_peer_updates_use_their_supported_routes_and_only_requested_fields() {
+        for field in [
+            json!({"displayName": "Dino"}),
+            json!({"description": ""}),
+            json!({"systemPrompt": "Kind"}),
+            json!({"avatar": {"shape": "circle"}}),
+        ] {
+            let (method, path, body) = agent_update_request("main", field.clone());
+            assert_eq!(method, Method::POST);
+            assert_eq!(path, "/api/agents");
+            assert_eq!(body.get("name"), Some(&json!("main")));
+            assert_eq!(body.as_object().unwrap().len(), 2);
+            let (method, path, body) = agent_update_request("peer/a", field.clone());
+            assert_eq!(method, Method::PATCH);
+            assert_eq!(path, "/api/agents/peer%2Fa");
+            assert_eq!(body, field);
+        }
     }
 }
 

@@ -1,22 +1,24 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, Inter, JetBrains_Mono } from "next/font/google";
+import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { THEME_SCRIPT } from "@/components/site/theme-script";
 
-const inter = Inter({ subsets: ["latin", "vietnamese"], variable: "--font-inter" });
+const vietnam = Be_Vietnam_Pro({
+  subsets: ["latin", "vietnamese"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-vietnam",
+});
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono" });
-const bricolage = Bricolage_Grotesque({ subsets: ["latin", "vietnamese"], axes: ["opsz", "wdth"], variable: "--font-bricolage" });
+
+const TITLE = "RushDino · Your coding agents, working as one team";
+const DESCRIPTION =
+  "RushDino turns Claude Code, Codex, OpenCode and Antigravity into teammates you talk to in one chat. It runs on your Mac or your own server.";
 
 export const metadata: Metadata = {
-  title: "RushDino · Hand it off to your AI assistant",
-  description:
-    "Tell RushDino what needs doing. It splits the job up, hands it to your team of AI agents, remembers what matters to you and asks you when a choice is yours.",
-  keywords: ["AI assistant", "AI agents", "memory", "OpenAI", "ChatGPT", "macOS"],
-  openGraph: {
-    title: "RushDino · Hand it off to your AI assistant",
-    description: "Tell it what needs doing. It splits the job up, hands it to your team and asks you when a choice is yours.",
-    type: "website",
-  },
+  title: TITLE,
+  description: DESCRIPTION,
+  keywords: ["coding agents", "Claude Code", "Codex", "OpenCode", "Antigravity", "AI team", "macOS", "self-hosted"],
+  openGraph: { title: TITLE, description: DESCRIPTION, type: "website" },
 };
 
 export default function RootLayout({
@@ -25,7 +27,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} ${bricolage.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${vietnam.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>

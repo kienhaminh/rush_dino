@@ -1,10 +1,10 @@
-use chrono::{TimeZone as _, Utc};
 use serde_json::json;
 
 use super::model::{
-    Channel, ChannelActivity, ChannelMessage, ChannelPerson, ChannelState, ChannelWork, ChipTone,
-    KindMark, NOTES_MAX_CHARS, Tone, WorkIcon, WorkLink, activity_days, held_messages, notes_body,
-    people_rows, selected_channel, state_needs_confirmation, work_rows,
+    Channel, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState, ChannelWork, ChipTone,
+    KindMark, MemoryKind, NOTES_MAX_CHARS, Tone, WorkIcon, WorkLink, held_messages,
+    memory_sections, notes_body, people_rows, selected_channel, state_needs_confirmation,
+    work_rows,
 };
 use crate::models::board::BoardDotTone;
 
@@ -18,16 +18,12 @@ fn group() -> Channel {
         "kind": "group", "title": "  ", "state": "pending", "notes": "",
         "conversationId": "channel-c1", "createdAt": "2026-11-30T09:00:00Z",
         "updatedAt": "2026-11-30T09:00:00Z", "messageCount": 2,
-        "headline": "", "summary": "", "summaryUpdatedAt": null, "heldCount": 3,
+        "headline": "", "heldCount": 3,
         "seats": [
             { "botId": "main", "botName": "Dino", "role": "lead", "accountUsername": "dino_bot" },
             { "botId": "builder", "botName": "Builder", "role": "observer" },
         ],
     }))
-}
-
-fn activity(value: serde_json::Value) -> ChannelActivity {
-    serde_json::from_value(value).expect("activity parses")
 }
 
 fn work(value: serde_json::Value) -> ChannelWork {
@@ -38,12 +34,6 @@ fn person(value: serde_json::Value) -> ChannelPerson {
     serde_json::from_value(value).expect("person parses")
 }
 
-fn plain(spans: &[super::model::Span]) -> Vec<(String, bool)> {
-    spans.iter().map(|s| (s.text.clone(), s.strong)).collect()
-}
-
-// Failure cases: an older server without the review fields breaks the whole list, or the
-// untitled chat shows nothing.
 #[test]
 fn a_channel_reads_the_server_shape_with_or_without_the_review_fields() {
     let c = group();
@@ -58,9 +48,9 @@ fn a_channel_reads_the_server_shape_with_or_without_the_review_fields() {
 }
 
 // Failure cases: a pending chat hides how many messages wait, an active chat shows a stale
-// count instead of its headline, or a blank headline leaves the line empty.
+// count instead of its headline, or a blank headline repeats the platform badge.
 #[test]
-fn the_list_line_counts_waiting_messages_then_shows_the_headline_then_the_platform() {
+fn the_list_line_shows_waiting_messages_or_headline_without_repeating_the_badge() {
     let pending = group();
     let meta = pending.list_meta();
     assert_eq!((meta.text.as_str(), meta.waiting), ("3 new messages", true));
@@ -85,7 +75,9 @@ fn the_list_line_counts_waiting_messages_then_shows_the_headline_then_the_platfo
     assert!(!active.list_meta().waiting, "only a pending chat waits");
 
     active.headline = "   ".into();
-    assert_eq!(active.list_meta().text, "Telegram");
+    assert!(active.list_meta().text.is_empty());
+    active.platform = "other".into();
+    assert_eq!(active.list_meta().text, "other");
 }
 
 #[test]
@@ -172,117 +164,6 @@ fn a_pending_chat_shows_only_its_held_incoming_messages() {
     assert_eq!(held[0].sender(), "Ana");
     assert_eq!(held[1].sender(), "Someone");
     assert_eq!(held[1].text, "<b>x</b>", "outside text is kept as typed");
-}
-
-// Failure cases: the peer's name is shown twice (once inside the server's sentence, once on
-// its own), a peer whose name is part of another word is bolded mid-word, or a failure shows
-// nothing (or the raw error).
-#[test]
-fn an_activity_row_bolds_the_bot_and_the_peer_inside_the_servers_sentence() {
-    let ask = activity(json!({
-        "id": "peer:1", "kind": "ask", "botId": "main", "botName": "Dino",
-        "text": "asked Ankylo a question", "peerBotId": "ankylo", "peerBotName": "Ankylo",
-        "taskTitle": null, "failed": false, "errorCode": null, "error": null,
-        "at": "2026-12-04T18:21:00.000Z",
-    }));
-    assert_eq!(
-        plain(&ask.sentence()),
-        [
-            ("Dino".to_owned(), true),
-            (" asked ".to_owned(), false),
-            ("Ankylo".to_owned(), true),
-            (" a question".to_owned(), false),
-        ]
-    );
-    assert_eq!(ask.failure(), None);
-    assert_eq!(ask.detail(), None);
-
-    let reply = activity(json!({
-        "id": "out:1", "kind": "reply", "botId": "main", "botName": "Dino",
-        "text": "couldn't send a reply", "peerBotId": null, "peerBotName": null,
-        "taskTitle": null, "failed": true, "errorCode": "rate_limited", "error": "Too many requests",
-        "at": "2026-12-04T18:13:00.000Z",
-    }));
-    assert_eq!(
-        plain(&reply.sentence()),
-        [
-            ("Dino".to_owned(), true),
-            (" couldn't send a reply".to_owned(), false)
-        ]
-    );
-    assert_eq!(reply.failure(), Some("Too many requests"));
-    let mut unlabelled = reply.clone();
-    unlabelled.error = None;
-    assert_eq!(unlabelled.failure(), Some("Something went wrong"));
-
-    let partial = activity(json!({
-        "id": "peer:2", "kind": "answer", "botId": "a", "botName": "Ann",
-        "text": "answered Annabel", "peerBotId": "b", "peerBotName": "Ann",
-        "failed": false, "at": "2026-12-04T18:00:00Z",
-    }));
-    assert_eq!(
-        plain(&partial.sentence()),
-        [
-            ("Ann".to_owned(), true),
-            (" answered Annabel".to_owned(), false)
-        ],
-        "no clean whole-word match keeps the sentence verbatim"
-    );
-
-    let task = activity(json!({
-        "id": "task:1", "kind": "task", "botId": "main", "botName": "Dino",
-        "text": "started a task for Ankylo", "peerBotId": "ankylo", "peerBotName": "Ankylo",
-        "taskTitle": "  Confirm the ship date ", "failed": false, "at": "2026-12-04T18:40:00Z",
-    }));
-    assert_eq!(
-        plain(&task.sentence()),
-        [
-            ("Dino".to_owned(), true),
-            (" started a task for ".to_owned(), false),
-            ("Ankylo".to_owned(), true),
-        ]
-    );
-    assert_eq!(task.detail(), Some("Confirm the ship date"));
-}
-
-// Failure case: rows from earlier days read as today's, or each row repeats the day.
-#[test]
-fn activity_groups_by_day_newest_first_with_times() {
-    let at = |id: &str, at: &str| {
-        activity(
-            json!({ "id": id, "kind": "reply", "botId": "main", "botName": "Dino",
-            "text": "replied in the chat", "failed": false, "at": at }),
-        )
-    };
-    let items = vec![
-        at("a", "2026-12-04T18:40:00Z"),
-        at("b", "2026-12-04T09:05:00Z"),
-        at("c", "2026-11-30T21:00:00Z"),
-    ];
-    let now = Utc.with_ymd_and_hms(2026, 12, 4, 20, 0, 0).unwrap();
-    let days = activity_days(&items, &now);
-    let shape: Vec<(String, Vec<(&str, String)>)> = days
-        .iter()
-        .map(|d| {
-            (
-                d.label.clone(),
-                d.rows
-                    .iter()
-                    .map(|(item, time)| (item.id.as_str(), time.clone()))
-                    .collect(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        shape,
-        [
-            (
-                "Today".to_owned(),
-                vec![("a", "18:40".to_owned()), ("b", "09:05".to_owned())]
-            ),
-            ("30 Nov".to_owned(), vec![("c", "21:00".to_owned())]),
-        ]
-    );
 }
 
 // Failure cases: what needs the operator sinks under the tasks, a task status reads with a
@@ -399,10 +280,10 @@ fn notes_over_the_limit_are_refused_before_sending() {
 
 #[test]
 fn routes_escape_every_segment() {
-    use super::model::{activity_path, channel_path, messages_path, people_path, tasks_path};
+    use super::model::{channel_path, memory_path, messages_path, people_path, tasks_path};
     assert_eq!(channel_path("c/1"), "/api/channels/c%2F1");
     assert_eq!(messages_path("c1"), "/api/channels/c1/messages");
-    assert_eq!(activity_path("c 1"), "/api/channels/c%201/activity");
+    assert_eq!(memory_path("c 1"), "/api/channels/c%201/memory");
     assert_eq!(tasks_path("c1"), "/api/channels/c1/tasks");
     assert_eq!(people_path("c1"), "/api/channels/c1/people");
 }
@@ -448,16 +329,6 @@ fn arrows_move_through_the_channel_list() {
     assert_eq!(step_selection(&ids, None, "end"), Some(2));
 }
 
-#[test]
-fn only_a_notes_save_refills_the_notes_field() {
-    use super::model::ChannelChange;
-    assert!(ChannelChange::Notes.refills_notes());
-    assert!(
-        !ChannelChange::State.refills_notes(),
-        "unsaved notes survive a state change"
-    );
-}
-
 // Failure case: one failed review refresh blanks a section that was already showing data.
 #[test]
 fn a_failed_refresh_keeps_the_section_it_already_shows() {
@@ -480,4 +351,151 @@ fn a_failed_refresh_keeps_the_section_it_already_shows() {
     assert_eq!(slot, Some(Ok(3)));
     merge(&mut slot, Err(err("down again")));
     assert_eq!(slot, Some(Ok(3)), "a later failure keeps the shown data");
+}
+
+// Failure cases: a pending chat hides among the active ones, the list reorders the server's
+// order inside a stack, labels show when nothing waits, or the arrow keys walk a different
+// order than the one on screen.
+#[test]
+fn pending_chats_stack_under_to_review_above_the_other_chats() {
+    use super::model::{CHATS_LABEL, REVIEW_LABEL, list_sections, shown_order};
+    let with = |id: &str, state: ChannelState| {
+        let mut c = group();
+        c.id = id.into();
+        c.state = state;
+        c
+    };
+    let list = vec![
+        with("p1", ChannelState::Pending),
+        with("a1", ChannelState::Active),
+        with("p2", ChannelState::Pending),
+        with("b1", ChannelState::Blocked),
+    ];
+    let shape: Vec<(Option<&str>, Vec<&str>)> = list_sections(&list)
+        .into_iter()
+        .map(|s| (s.label, s.channels.iter().map(|c| c.id.as_str()).collect()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (Some(REVIEW_LABEL), vec!["p1", "p2"]),
+            (Some(CHATS_LABEL), vec!["a1", "b1"]),
+        ]
+    );
+    assert_eq!(shown_order(&list), ["p1", "p2", "a1", "b1"]);
+
+    let quiet = vec![
+        with("a1", ChannelState::Active),
+        with("x", ChannelState::Paused),
+    ];
+    let sections = list_sections(&quiet);
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].label, None, "no labels when nothing waits");
+
+    let waiting = vec![with("p1", ChannelState::Pending)];
+    assert_eq!(list_sections(&waiting).len(), 1, "no empty Chats stack");
+}
+
+// Failure case: every row repeats "Active", or a paused or blocked chat looks active.
+#[test]
+fn a_row_names_only_an_unusual_state() {
+    assert!(!ChannelState::Pending.named_on_row());
+    assert!(!ChannelState::Active.named_on_row());
+    assert!(ChannelState::Paused.named_on_row());
+    assert!(ChannelState::Blocked.named_on_row());
+}
+
+// Failure cases: one person's messages in a row repeat their name, two different people with
+// the same display name (or no name) merge, or the stack loses the order they came in.
+#[test]
+fn held_messages_from_one_person_in_a_row_share_a_header() {
+    use super::model::held_groups;
+    let message = |id: &str, user: Option<&str>, name: &str, text: &str| -> ChannelMessage {
+        serde_json::from_value(json!({
+            "id": id, "direction": "in", "senderUserId": user, "senderName": name,
+            "text": text, "state": "held", "createdAt": format!("2026-12-04T09:1{id}:00Z"),
+        }))
+        .unwrap()
+    };
+    let rows = [
+        message("1", Some("42"), "Thao", "Hi!"),
+        message("2", Some("42"), "Thao", "We resell tea."),
+        message("3", Some("43"), "Thao", "Another Thao"),
+        message("4", None, "", "anon one"),
+        message("5", None, "", "anon two"),
+        message("6", Some("42"), "Thao", "Back again"),
+    ];
+    let held: Vec<&ChannelMessage> = rows.iter().collect();
+    let groups = held_groups(&held);
+    let shape: Vec<(&str, &str, Vec<&str>)> = groups
+        .iter()
+        .map(|g| (g.sender, g.created_at, g.texts.clone()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (
+                "Thao",
+                "2026-12-04T09:11:00Z",
+                vec!["Hi!", "We resell tea."]
+            ),
+            ("Thao", "2026-12-04T09:13:00Z", vec!["Another Thao"]),
+            (
+                "Someone",
+                "2026-12-04T09:14:00Z",
+                vec!["anon one", "anon two"]
+            ),
+            ("Thao", "2026-12-04T09:16:00Z", vec!["Back again"]),
+        ]
+    );
+}
+
+#[test]
+fn the_notes_count_shows_only_near_the_limit() {
+    use super::model::notes_count_shown;
+    assert!(!notes_count_shown(0));
+    assert!(!notes_count_shown(NOTES_MAX_CHARS * 9 / 10 - 1));
+    assert!(notes_count_shown(NOTES_MAX_CHARS * 9 / 10));
+    assert!(notes_count_shown(NOTES_MAX_CHARS + 1));
+}
+
+// Failure cases: items show out of the page's order, a kind with nothing gets an empty
+// section, or an item from a removed bot or a newer kind fails to parse.
+#[test]
+fn memory_reads_the_server_shape_and_shows_each_kind_in_the_pages_order() {
+    let item = |id: &str, kind: &str| {
+        json!({
+            "id": id, "kind": kind, "text": format!("text {id}"), "writtenBy": "main",
+            "writtenByName": "Dino", "sourceMessageId": null,
+            "updatedAt": "2026-12-04T18:40:00Z",
+        })
+    };
+    let memory: ChannelMemory = serde_json::from_value(json!({
+        "channelId": "c1", "headline": "Chairs", "itemsLeft": 25,
+        "items": [
+            item("a1", "about"), item("d1", "decided"), item("i1", "instruction"),
+            item("l1", "lesson"), item("a2", "about"), item("n1", "someday_kind"),
+            { "id": "x", "kind": "open", "text": "Ship date", "writtenBy": null,
+              "writtenByName": null, "updatedAt": "2026-12-04T18:40:00Z" },
+        ],
+    }))
+    .expect("memory parses");
+    let shown: Vec<(MemoryKind, Vec<&str>)> = memory_sections(&memory.items)
+        .into_iter()
+        .map(|(kind, items)| (kind, items.iter().map(|i| i.id.as_str()).collect()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (MemoryKind::About, vec!["a1", "a2"]),
+            (MemoryKind::Decided, vec!["d1"]),
+            (MemoryKind::Open, vec!["x"]),
+            (MemoryKind::Instruction, vec!["i1"]),
+            (MemoryKind::Lesson, vec!["l1"]),
+            (MemoryKind::Other, vec!["n1"]),
+        ]
+    );
+    assert_eq!(memory.items[6].written_by, None);
+    assert!(memory_sections(&[]).is_empty());
+    assert_eq!(MemoryKind::Open.label(), "Still open");
 }

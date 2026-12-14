@@ -23,6 +23,7 @@ use crate::models::team_thread::{
     question_values, work_items_done,
 };
 use crate::models::{AgentSummary, BotTask, ChatMessage, ChatRole, InputRequest};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     field_control, ghost_button, secondary_button,
@@ -41,7 +42,9 @@ pub(crate) struct FeedState {
 }
 
 /// A view that shows a feed: it owns the feed state and answers open questions.
-pub(crate) trait FeedHost: Sized + 'static {
+pub(crate) trait FeedHost:
+    crate::views::chat::client_request::ClientRequestHost + Sized + 'static
+{
     fn feed_state(&mut self) -> &mut FeedState;
     fn answer(&mut self, request_id: String, values: Option<Value>, cx: &mut Context<Self>);
     fn handle_link(&mut self, href: &str, cx: &mut Context<Self>) {
@@ -126,14 +129,20 @@ pub(crate) fn render_feed<V: FeedHost>(
         rows.insert(0, work_items(&tasks, &names, &agents, rush, cx));
     }
     for request in &requests {
-        rows.push(question_card(view, id, request, rush, window, cx));
+        if let Some(task) = &request.computer {
+            rows.push(crate::views::chat::client_request::render_client_request(
+                view, request, task, true, rush, cx,
+            ));
+        } else {
+            rows.push(question_card(view, id, request, rush, window, cx));
+        }
     }
     if working {
         rows.push(
             h_flex()
                 .gap_2()
                 .px_1()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(div().size(px(7.0)).rounded(RADIUS_PILL).bg(rush.accent))
                 .child("The team is working…")
@@ -144,7 +153,7 @@ pub(crate) fn render_feed<V: FeedHost>(
         rows.push(
             div()
                 .py_8()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(if loaded {
                     empty
@@ -188,7 +197,7 @@ fn question_card<V: FeedHost>(
         .gap_3()
         .rounded(RADIUS_LG)
         .bg(rush.attention_surface)
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text)
         .child(
             div()
@@ -277,10 +286,10 @@ fn user_bubble(
                 .max_w(relative(BUBBLE_MAX_SHARE))
                 .px_3()
                 .py(px(7.0))
-                .rounded(px(16.0))
+                .rounded(crate::theme::RADIUS_LG)
                 .bg(rush.user_bubble)
                 .text_color(rush.on_user_bubble)
-                .text_size(TYPE_BODY)
+                .type_size(TYPE_BODY)
                 .child(crate::views::links::operator_source_text(
                     &crate::models::spaces::tags_as_text(operator_text(&m.content)),
                 )),
@@ -289,7 +298,7 @@ fn user_bubble(
             this.child(
                 div()
                     .font_family(crate::fonts::MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(t),
             )
@@ -309,7 +318,7 @@ fn speaker(
     h_flex()
         .gap_2()
         .items_center()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .child(render_bot_avatar(find_agent(agents, id), id, 20.0, cx))
         .child(
             div()
@@ -323,7 +332,7 @@ fn speaker(
                 div()
                     .ml_auto()
                     .font_family(crate::fonts::MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(t),
             )
@@ -355,7 +364,7 @@ fn dino_message<V: FeedHost>(
         .child(
             div()
                 .pl(px(28.0))
-                .text_size(TYPE_BODY)
+                .type_size(TYPE_BODY)
                 .text_color(rush.text)
                 .child(
                     TextView::markdown(
@@ -412,7 +421,7 @@ fn post_row<V: FeedHost>(
                     h_flex()
                         .gap_1p5()
                         .items_center()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .child(
                             div()
                                 .font_weight(FontWeight::MEDIUM)
@@ -425,26 +434,26 @@ fn post_row<V: FeedHost>(
                             this.child(
                                 div()
                                     .px_1p5()
-                                    .rounded(px(4.0))
+                                    .rounded(crate::theme::RADIUS_SM)
                                     .bg(rush.fill)
                                     .font_family(crate::fonts::MONO_FONT_FAMILY)
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_muted)
-                                    .child(p.kind.clone()),
+                                    .child(crate::views::chat::presence::humanize_tool(&p.kind)),
                             )
                         })
                         .child(
                             div()
                                 .ml_auto()
                                 .font_family(crate::fonts::MONO_FONT_FAMILY)
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(format!("#{number}")),
                         ),
                 )
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .when(!open, |this| this.line_clamp(2).text_ellipsis())
                         .child(p.content.clone()),
@@ -467,7 +476,7 @@ fn work_items(
             .h(px(30.0))
             .px_3()
             .gap_2()
-            .text_size(TYPE_SECONDARY)
+            .type_size(TYPE_SECONDARY)
             .child(
                 div()
                     .size(px(6.0))
@@ -491,7 +500,7 @@ fn work_items(
                 this.child(render_bot_avatar(find_agent(agents, &id), &id, 16.0, cx))
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(bot_name(&id, names)),
                     )
@@ -499,7 +508,7 @@ fn work_items(
             .child(
                 div()
                     .w(px(72.0))
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(crate::models::task_status_label(&t.status)),
             )
@@ -514,7 +523,7 @@ fn work_items(
                 .h(px(28.0))
                 .px_3()
                 .gap_2()
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .child(div().text_color(rush.text_muted).child("Work items"))
                 .child(
                     div()

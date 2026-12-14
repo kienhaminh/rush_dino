@@ -75,13 +75,24 @@ impl TeamInbox {
         context: &ToolExecutionContext,
         input: SendAgentMessageInput,
     ) -> Result<SendAgentMessageResult> {
+        self.send_with_task(context, input, None).await
+    }
+
+    pub(crate) async fn send_with_task(
+        &self,
+        context: &ToolExecutionContext,
+        input: SendAgentMessageInput,
+        board_task: Option<&str>,
+    ) -> Result<SendAgentMessageResult> {
         if context.turn == Turn::Background {
             return Err(AppError::Validation(
                 "background sessions cannot send team messages".into(),
             ));
         }
         let from = context.actor_id.as_str();
-        if from.is_empty() || (from != "main" && self.agent_manager.get(from).is_none()) {
+        if from.is_empty()
+            || (!self.agent_manager.is_main(from) && self.agent_manager.get(from).is_none())
+        {
             return Err(AppError::Validation(
                 "agent messaging requires a known runtime identity".into(),
             ));
@@ -91,6 +102,11 @@ impl TeamInbox {
         if to.is_empty() {
             return Err(AppError::Validation("to is required".to_owned()));
         }
+        let recipient = self
+            .agent_manager
+            .resolve(to)
+            .map_err(|_| AppError::Validation(format!("unknown agent: {to}")))?;
+        let to = recipient.as_str();
         if to == from {
             return Err(AppError::Validation("cannot message yourself".to_owned()));
         }
@@ -117,7 +133,7 @@ impl TeamInbox {
             None => "request".to_owned(),
         };
 
-        let target = if to == "main" {
+        let target = if self.agent_manager.is_main(to) {
             None
         } else {
             Some(
@@ -134,18 +150,19 @@ impl TeamInbox {
             .filter(|target| !crate::model_choice::has_pinned_model(target))
             .and_then(|target| target.model_tier.as_deref())
             .and_then(rushdino_providers::ModelTier::parse);
-        let (assignment_tier, assignment_profile_id, assignment_model) = if to == "main" {
-            (None, None, None)
-        } else {
-            match self.resolve_run_profile(context.run_id.as_deref()).await {
-                Some((profile_id, model)) => (
-                    target_tier.map(|tier| tier.as_str().to_owned()),
-                    Some(profile_id),
-                    Some(model),
-                ),
-                None => (None, None, None),
-            }
-        };
+        let (assignment_tier, assignment_profile_id, assignment_model) =
+            if self.agent_manager.is_main(to) {
+                (None, None, None)
+            } else {
+                match self.resolve_run_profile(context.run_id.as_deref()).await {
+                    Some((profile_id, model)) => (
+                        target_tier.map(|tier| tier.as_str().to_owned()),
+                        Some(profile_id),
+                        Some(model),
+                    ),
+                    None => (None, None, None),
+                }
+            };
 
         let initial_state = match &target {
             None => AgentMessageState::Pending,
@@ -181,8 +198,8 @@ impl TeamInbox {
         } else {
             None
         };
-        if let Some(reason) = mission_exceeded.filter(|_| to != "main") {
-            let reason = if from == "main" {
+        if let Some(reason) = mission_exceeded.filter(|_| !self.agent_manager.is_main(to)) {
+            let reason = if self.agent_manager.is_main(from) {
                 format!("{reason} Tell the operator what you have instead.")
             } else {
                 format!("{reason} Report current findings or blockers to `main`.")
@@ -216,8 +233,8 @@ impl TeamInbox {
         // Main trading new messages with that teammate is a loop like any other pair's.
         let looping = initial_state == AgentMessageState::Pending
             && from != to
-            && (from != "main" || context.turn != Turn::Main)
-            && to != "main"
+            && (!self.agent_manager.is_main(from) || context.turn != Turn::Main)
+            && !self.agent_manager.is_main(to)
             && {
                 let since = (chrono::Utc::now() - chrono::Duration::minutes(LOOP_WINDOW_MINUTES))
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -248,7 +265,7 @@ impl TeamInbox {
             return Ok(SendAgentMessageResult {
                 message: held,
                 status: "held",
-                blocked_reason: Some(if from == "main" {
+                blocked_reason: Some(if self.agent_manager.is_main(from) {
                     format!(
                         "Not delivered: you and {to} have traded {LOOP_LIMIT} messages with no \
                          one else involved. Stop messaging {to} and tell the operator what you \
@@ -265,26 +282,25 @@ impl TeamInbox {
             });
         }
 
-        let msg = self
-            .store
-            .send_structured(
-                SendMessageOptions {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    content: content.to_owned(),
-                    state: initial_state,
-                    assignment_tier,
-                    assignment_profile_id,
-                    assignment_model,
-                    kind: Some(kind),
-                    expected_proof: input.expected_proof,
-                    boundaries: input.boundaries,
-                    artifact_refs: input.artifact_refs,
-                    ..Default::default()
-                }
-                .with_execution_context(context),
-            )
-            .await?;
+        let options = SendMessageOptions {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            content: content.to_owned(),
+            state: initial_state,
+            assignment_tier,
+            assignment_profile_id,
+            assignment_model,
+            kind: Some(kind),
+            expected_proof: input.expected_proof,
+            boundaries: input.boundaries,
+            artifact_refs: input.artifact_refs,
+            ..Default::default()
+        }
+        .with_execution_context(context);
+        let msg = match board_task {
+            Some(task) => self.store.send_board_task(task, options).await?,
+            None => self.store.send_structured(options).await?,
+        };
 
         let status = if initial_state == AgentMessageState::Pending {
             "queued"
@@ -318,7 +334,9 @@ impl TeamInbox {
             .and_then(Value::as_str)
             .ok_or_else(|| AppError::Validation("action is required".to_owned()))?;
         let from = context.actor_id.as_str();
-        if from.is_empty() || (from != "main" && self.agent_manager.get(from).is_none()) {
+        if from.is_empty()
+            || (!self.agent_manager.is_main(from) && self.agent_manager.get(from).is_none())
+        {
             return Err(AppError::Validation(
                 "agent_inbox requires a known runtime identity".into(),
             ));

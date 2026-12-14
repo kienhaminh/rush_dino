@@ -47,6 +47,13 @@ pub fn temp_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// Pinned missions can write only to the Space and the system's temporary folders.
+pub fn space_write_roots(folder: &Path) -> Vec<PathBuf> {
+    let mut roots = temp_roots();
+    roots.push(folder.to_owned());
+    roots
+}
+
 /// `PATH` for an agent shell: existing `PATH` entries followed by user toolchain folders missing
 /// from launchd's `PATH`. Never injects the `rushdino` CLI binary directory.
 pub fn shell_path() -> OsString {
@@ -77,21 +84,60 @@ pub(super) fn tool_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-/// `sh -c command` for a shell a bot starts. With `runtime_home`, it runs under the OS guard that
-/// keeps the runtime home's private state out of reach: Seatbelt on macOS
-/// (`rushdino_security::shell_guard`), Landlock on Linux (`rushdino_security::landlock_guard`);
-/// a guard that cannot be built refuses the command. Windows has no such guard and runs plain
-/// `sh`, as does a Mac without `sandbox-exec` or a Linux kernel without Landlock.
-pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Command> {
+/// The OS guard a bot's command runs under: the runtime home whose private state it may not
+/// reach, and the fence of what it may write and connect to.
+#[derive(Debug, Clone)]
+pub struct ShellGuard {
+    pub home: PathBuf,
+    pub fence: rushdino_security::fence::Fence,
+}
+
+impl ShellGuard {
+    /// The guard as it was before the fence: private state closed, the rest of the disk and the
+    /// network open.
+    pub fn open(home: &Path) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            fence: rushdino_security::fence::Fence::open(),
+        }
+    }
+}
+
+/// `sh -c command` for a shell a bot starts. With `guard`, it runs under the OS guard that
+/// keeps the runtime home's private state out of reach and holds writes and connections to the
+/// guard's fence: Seatbelt on macOS (`rushdino_security::shell_guard`), Landlock on Linux
+/// (`rushdino_security::landlock_guard`); a guard that cannot be built refuses the command.
+/// Windows has no such guard and runs plain `sh`, as does a Mac without `sandbox-exec` or a
+/// Linux kernel without Landlock.
+pub fn guarded_shell(
+    command: &str,
+    guard: Option<&ShellGuard>,
+    workspace: Option<&Path>,
+) -> Result<Command> {
+    // A pinned Space never inherits general grants or a one-command guard exception.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let writable = workspace.map(space_write_roots);
     #[cfg(target_os = "macos")]
-    if let Some(home) = runtime_home {
+    if let Some(guard) = guard {
         use rushdino_security::confinement::SANDBOX_EXEC;
         if Path::new(SANDBOX_EXEC).is_file() {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
-            let profile = rushdino_security::shell_guard::profile(home, user_home.as_deref())
-                .map_err(|error| {
-                    AppError::Agent(format!("the shell guard could not be set up: {error}"))
-                })?;
+            let profile = match writable.as_deref() {
+                Some(roots) => rushdino_security::shell_guard::profile_for_space(
+                    &guard.home,
+                    user_home.as_deref(),
+                    roots,
+                    guard.fence.proxied_network,
+                ),
+                None => rushdino_security::shell_guard::profile(
+                    &guard.home,
+                    user_home.as_deref(),
+                    &guard.fence,
+                ),
+            }
+            .map_err(|error| {
+                AppError::Agent(format!("the shell guard could not be set up: {error}"))
+            })?;
             let mut command_line = Command::new(SANDBOX_EXEC);
             command_line
                 .arg("-p")
@@ -105,11 +151,20 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
         });
     }
     #[cfg(target_os = "linux")]
-    if let Some(home) = runtime_home {
+    if let Some(guard) = guard {
         use rushdino_security::landlock_guard;
         if landlock_guard::available() {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
-            let ruleset = landlock_guard::ruleset(home, user_home.as_deref()).map_err(|error| {
+            let ruleset = match writable.as_deref() {
+                Some(roots) => landlock_guard::fenced_ruleset(
+                    &guard.home,
+                    user_home.as_deref(),
+                    roots,
+                    guard.fence.proxied_network,
+                ),
+                None => landlock_guard::ruleset(&guard.home, user_home.as_deref(), &guard.fence),
+            }
+            .map_err(|error| {
                 AppError::Agent(format!("the shell guard could not be set up: {error}"))
             })?;
             let mut command_line = Command::new("/bin/sh");
@@ -122,7 +177,13 @@ pub fn guarded_shell(command: &str, runtime_home: Option<&Path>) -> Result<Comma
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let _ = runtime_home;
+    let _ = guard;
+    if workspace.is_some() {
+        return Err(AppError::Agent(
+            "This host cannot enforce the Space write fence. Use the space tool for file changes."
+                .into(),
+        ));
+    }
     // Windows has no `/bin`; its `sh` comes from `PATH` (Git for Windows).
     let mut command_line = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" });
     command_line.args(["-c", command]);
@@ -151,22 +212,21 @@ pub fn set_env(command: &mut Command, env: &[(String, String)], for_bot: bool) {
 pub const NESTED_SANDBOX: &str = "sandbox_apply: Operation not permitted";
 
 /// What a bot is told when a command's own macOS sandbox could not start inside the guard.
-pub const NESTED_SANDBOX_HINT: &str = "hint: this command tried to start its own macOS sandbox, \
-     which cannot start inside RushDino's shell guard. Run it with its option to skip its own \
-     sandbox, for example `swift build --disable-sandbox`, Chrome or Chromium with \
-     `--no-sandbox`, or `codex exec --sandbox danger-full-access`; the guard still keeps \
-     RushDino's private state out of reach.";
+pub const NESTED_SANDBOX_HINT: &str =
+    "hint: this command's macOS sandbox cannot start inside RushDino's shell guard. \
+     Keep the guard in place. Use an authorized alternative or report the blocked step.";
 
 /// Runs `sh -c command` in `cwd` with the operator API secret stripped, the managed toolchain
 /// `PATH`, and a dedicated Unix process group killed on timeout or future cancellation; with
-/// `runtime_home`, under the OS guard on bot shells ([`guarded_shell`]).
+/// `runtime_home`, under the OS guard on bot shells ([`guarded_shell`]) with the open fence.
 pub async fn run_shell(
     command: &str,
     cwd: &Path,
     timeout: Duration,
     runtime_home: Option<&Path>,
 ) -> Result<Output> {
-    run_shell_with_env(command, cwd, timeout, runtime_home, &[], false).await
+    let guard = runtime_home.map(ShellGuard::open);
+    run_shell_with_env(command, cwd, timeout, guard.as_ref(), &[], false, None).await
 }
 
 /// [`run_shell`] with `env` added to the command's environment. A bot's command (`for_bot`)
@@ -176,11 +236,12 @@ pub async fn run_shell_with_env(
     command: &str,
     cwd: &Path,
     timeout: Duration,
-    runtime_home: Option<&Path>,
+    guard: Option<&ShellGuard>,
     env: &[(String, String)],
     for_bot: bool,
+    workspace: Option<&Path>,
 ) -> Result<Output> {
-    let mut child = guarded_shell(command, runtime_home)?;
+    let mut child = guarded_shell(command, guard, workspace)?;
     set_env(&mut child, env, for_bot);
     child
         .current_dir(cwd)
@@ -335,6 +396,43 @@ impl Drain {
         let buffer = std::mem::take(&mut *self.buffer.lock().unwrap_or_else(|e| e.into_inner()));
         buffer.into_string()
     }
+}
+
+/// Catch direct delegation mistakes, including pipelines and common wrappers.
+/// This routing check does not interpret shell expansions or scripts.
+pub(crate) fn check_server_coding_cli(command: &str) -> Result<()> {
+    static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?m)[;&|\n()]|#[^\n]*|(?:'[^']*'|"[^"]*"|\\.|[^\s;&|()<>'"\\])+"#)
+            .unwrap()
+    });
+    let mut at_command = true;
+    for token in TOKENS.find_iter(command) {
+        let word = token.as_str();
+        if matches!(word, ";" | "&" | "|" | "\n" | "(" | ")") {
+            at_command = true;
+            continue;
+        }
+        if !at_command || word.contains('=') || word.starts_with('-') {
+            continue;
+        }
+        let name = word
+            .trim_matches(['\'', '"'])
+            .rsplit('/')
+            .next()
+            .unwrap_or("");
+        match name {
+            "codex" | "claude" | "agy" | "opencode" => {
+                return Err(AppError::Validation(
+                    "Work on server files directly. Do not retry a coding CLI through a script. \
+                     For local review, request desktop Codex with target=client and operator approval.".into(),
+                ));
+            }
+            "env" | "command" | "exec" | "nohup" | "sudo" | "npx" | "time" | "!" | "if"
+            | "then" | "elif" | "else" | "while" | "until" | "do" | "{" => {}
+            _ => at_command = false,
+        }
+    }
+    Ok(())
 }
 
 /// Returns `true` if the command appears to reference a credential file.

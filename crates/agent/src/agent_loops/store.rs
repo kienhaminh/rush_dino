@@ -88,9 +88,9 @@ impl AgentLoopStore {
         if agent_id.is_empty() {
             return Err(AppError::Validation("agentId is required".to_owned()));
         }
-        if agent_manager.get(&agent_id).is_none() {
-            return Err(AppError::Validation(format!("unknown agent: {agent_id}")));
-        }
+        let agent_id = agent_manager
+            .resolve(&agent_id)
+            .map_err(|_| AppError::Validation(format!("unknown agent: {agent_id}")))?;
 
         let name = input.name.trim().to_owned();
         if name.is_empty() {
@@ -260,29 +260,6 @@ impl AgentLoopStore {
         if result.rows_affected() == 0 {
             return Err(AppError::NotFound(format!("unknown agent loop: {id}")));
         }
-        Ok(())
-    }
-
-    pub async fn record_run_start(
-        &self,
-        loop_item: &AgentLoop,
-        message_id: &str,
-        now: DateTime<Utc>,
-    ) -> Result<()> {
-        let run_id = Uuid::new_v4().to_string();
-        let now_str = format_utc(now);
-        sqlx::query(
-            "INSERT INTO agent_loop_runs \
-             (id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at) \
-             VALUES (?1, ?2, ?3, ?4, 'dispatched', NULL, NULL, ?5, NULL)",
-        )
-        .bind(&run_id)
-        .bind(&loop_item.id)
-        .bind(&loop_item.agent_id)
-        .bind(message_id)
-        .bind(&now_str)
-        .execute(self.pool.as_ref())
-        .await?;
         Ok(())
     }
 

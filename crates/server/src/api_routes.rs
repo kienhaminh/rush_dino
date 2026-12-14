@@ -110,8 +110,30 @@ api_routes! {
     "/api/security/verify" {
         GET routes::security::verify => "Check that no row of the security log was changed or removed",
     }
+    "/api/security/grants" {
+        GET routes::security::grants => "List the folders and hosts the sandbox lets bots reach beyond their turn's own",
+        DELETE routes::security::revoke_grant => "Remove a folder or host a bot was granted",
+    }
+    "/api/security/checkpoints" {
+        GET routes::security::checkpoints => "List the snapshots taken before bots' runs changed a repository",
+    }
+    "/api/security/checkpoints/:id/restore" {
+        POST routes::security::restore_checkpoint [body crate::routes::common::EmptyBody] => "Put a repository's files back as they were before a bot's run",
+    }
     "/api/metrics" {
         GET routes::metrics::get_metrics => "Usage and cost metrics",
+    }
+    "/api/metrics/dreaming" {
+        GET routes::metrics::get_dreaming => "Dream learning outcomes and cost",
+    }
+    "/api/metrics/dreaming/proposals" {
+        GET routes::metrics::dreaming_proposals => "Page through Dream proposal history",
+    }
+    "/api/metrics/dreaming/proposals/:id" {
+        GET routes::metrics::dreaming_proposal => "Read a Dream proposal and its history",
+    }
+    "/api/metrics/tasks" {
+        GET routes::metrics::recent_tasks => "Recent wake-to-idle tasks for one bot",
     }
     "/api/metrics/prompt-cache" {
         GET routes::metrics::get_prompt_cache => "Prompt cache metrics",
@@ -130,6 +152,9 @@ api_routes! {
     }
     "/api/input-requests/:request_id" {
         POST routes::input_requests::resolve_input_request => "Answer or cancel a waiting question",
+    }
+    "/api/input-requests/:request_id/claim" {
+        POST routes::input_requests::claim_input_request => "Claim a waiting computer request",
     }
     "/api/runs" {
         GET routes::runs::list_runs => "List runs",
@@ -272,6 +297,13 @@ api_routes! {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
         POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
     }
+    "/api/tasks/board-grants" {
+        GET routes::bot_tasks::list_board_grants => "Inspect temporary board grants",
+        POST routes::bot_tasks::create_board_grant [body crate::routes::bot_tasks::CreateBoardGrantRequest] => "Grant temporary board access",
+    }
+    "/api/tasks/board-grants/:id" {
+        DELETE routes::bot_tasks::revoke_board_grant => "Revoke temporary board access",
+    }
     "/api/tasks/:id" {
         GET routes::bot_tasks::get_task => "Get one Kanban board bot task",
         PATCH routes::bot_tasks::update_task [body rushdino_agent::UpdateBotTaskInput] => "Update a Kanban board bot task",
@@ -284,11 +316,19 @@ api_routes! {
     "/api/tasks/:id/dispatch" {
         POST routes::bot_tasks::dispatch_task [body crate::routes::bot_tasks::DispatchTaskRequest] => "Dispatch a Kanban board task to a bot inbox",
     }
-    "/api/rooms" {
-        GET routes::team_rooms::list_rooms => "List team rooms, with details for one chat's rooms",
+    "/api/groups" {
+        GET routes::groups::list => "List group chats",
+        POST routes::groups::create [body rushdino_agent::groups::CreateGroup] => "Create a group chat",
     }
-    "/api/rooms/:id" {
-        GET routes::team_rooms::get_room => "Get one team room with its members, tasks and posts",
+    "/api/groups/:id" {
+        GET routes::groups::get => "Read group messages and linked work",
+        PATCH routes::groups::update [body rushdino_agent::groups::UpdateGroup] => "Edit group settings and membership",
+    }
+    "/api/groups/:id/messages" {
+        POST routes::groups::post [body rushdino_agent::groups::PostMessage] => "Post a group message or reply",
+    }
+    "/api/groups/:id/tasks" {
+        POST routes::groups::create_task [body crate::routes::groups::TaskRequest] => "Add a group task to Kanban",
     }
     "/api/agents/:id/telegram" {
         GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
@@ -308,8 +348,8 @@ api_routes! {
     "/api/channels/:id/messages" {
         GET routes::channels::messages => "Read an outside chat's recent messages in and out",
     }
-    "/api/channels/:id/activity" {
-        GET routes::channels::activity => "Read what the bots did in an outside chat, newest first",
+    "/api/channels/:id/memory" {
+        GET routes::channels::memory => "Read the memory an outside chat's bots keep: its headline and items",
     }
     "/api/channels/:id/tasks" {
         GET routes::channels::tasks => "Read board tasks started from an outside chat and what from it needs the operator",
@@ -528,6 +568,9 @@ api_routes! {
     "/api/state" {
         GET routes::state::status => "Whether an import waits for a restart, and what the last one did",
     }
+    "/api/state/inventory" {
+        POST routes::state::inventory [body crate::routes::state::InventoryRequest] => "List temporary path fingerprints for a merge",
+    }
     "/api/state/exports" {
         POST routes::state::start_export [body crate::routes::state::ExportRequest] => "Start writing an encrypted bundle of this server's state",
     }
@@ -565,10 +608,19 @@ api_routes! {
     "/api/spaces/browse" {
         GET routes::spaces::browse_folders => "Browse folders on the machine when adding a Space",
     }
+    "/api/spaces/personal" {
+        PUT routes::spaces::personal_space => "Ensure the personal Space",
+    }
     "/api/spaces/:id" {
         GET routes::spaces::get_space => "Get a Space",
         PATCH routes::spaces::rename_space [body crate::routes::spaces::RenameSpaceRequest] => "Rename a Space",
         DELETE routes::spaces::remove_space => "Remove a Space without touching its folder",
+    }
+    "/api/spaces/:id/local-jobs" {
+        POST crate::spaces::local_jobs::handle [body crate::spaces::local_jobs::Request] => "Operate a local Space job",
+    }
+    "/api/spaces/:id/local" {
+        POST routes::spaces::local [body crate::spaces::hybrid::LocalRequest] => "Link or sync local Space metadata",
     }
     "/api/spaces/:id/tree" {
         GET routes::spaces::tree => "List a Space's folders and files with their kinds",
@@ -647,6 +699,9 @@ api_routes! {
     }
     "/api/providers/clis/setup/:id/code" {
         POST routes::providers::cli_setup::send_code [body crate::cli_setup::SendCodeBody] => "Pass the code a sign-in page showed to the CLI waiting for it",
+    }
+    "/api/providers/subscriptions/:kind/profile" {
+        POST routes::providers::subscription_oauth::ensure_subscription_profile => "Find or create the server subscription profile for sign-in",
     }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",

@@ -1,10 +1,11 @@
 use std::time::Duration;
 
 use serde_json::json;
+use uuid::Uuid;
 
 use rushdino_agent::{
-    InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputRequestKind,
-    InputRequestPayload, InputRequestResult, InputRequestSpec,
+    InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputRequest,
+    InputRequestKind, InputRequestPayload, InputRequestResult, InputRequestSpec,
 };
 
 use super::InputRequestGate;
@@ -358,4 +359,118 @@ async fn discard_for_run_cancels_remaining_pending_requests_after_concurrent_res
     );
     gate.discard_for_run("run-2");
     let _ = waiter_other.await;
+}
+
+fn computer_request(id: &str) -> InputRequest {
+    InputRequest {
+        request_id: id.into(),
+        agent_id: None,
+        session_id: "session".into(),
+        conversation_id: "conversation".into(),
+        run_id: Some("run".into()),
+        payload: InputRequestPayload {
+            spec: request_spec(),
+        },
+        computer: Some(serde_json::from_value(json!({"kind": "capabilities"})).unwrap()),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+#[tokio::test]
+async fn computer_claim_is_exclusive_device_bound_and_expires_on_resolution() {
+    let gate = InputRequestGate::for_tests();
+    let waiter = tokio::spawn({
+        let gate = gate.clone();
+        async move { gate.request_input(computer_request("computer")).await }
+    });
+    wait_until_pending(&gate, "computer").await;
+    let claim = Uuid::new_v4();
+    let task = gate
+        .claim_computer("computer", claim, Some("device-a".into()))
+        .unwrap();
+    assert_eq!(
+        task,
+        gate.claim_computer("computer", claim, Some("device-a".into()))
+            .unwrap()
+    );
+    assert!(gate
+        .claim_computer("computer", Uuid::new_v4(), Some("device-a".into()))
+        .is_err());
+    assert!(gate
+        .claim_computer("computer", claim, Some("device-b".into()))
+        .is_err());
+    assert!(gate.claim_computer("computer", claim, None).is_err());
+    gate.resolve("computer", InputRequestResult::cancelled())
+        .unwrap();
+    waiter.await.unwrap().unwrap();
+    assert!(gate
+        .claim_computer("computer", claim, Some("device-a".into()))
+        .is_err());
+}
+
+#[tokio::test]
+async fn claims_reject_ordinary_requests_and_are_removed_on_withdrawal() {
+    let gate = InputRequestGate::for_tests();
+    let ordinary = tokio::spawn({
+        let gate = gate.clone();
+        async move {
+            gate.request_input_as(
+                "ordinary".into(),
+                "session",
+                "conversation",
+                None,
+                InputRequestPayload {
+                    spec: request_spec(),
+                },
+            )
+            .await
+        }
+    });
+    let computer = tokio::spawn({
+        let gate = gate.clone();
+        async move { gate.request_input(computer_request("computer")).await }
+    });
+    wait_until_pending(&gate, "ordinary").await;
+    wait_until_pending(&gate, "computer").await;
+    let claim = Uuid::new_v4();
+    assert!(gate.claim_computer("ordinary", claim, None).is_err());
+    gate.claim_computer("computer", claim, None).unwrap();
+    computer.abort();
+    let _ = computer.await;
+    assert!(gate.claim_computer("computer", claim, None).is_err());
+    gate.resolve("ordinary", InputRequestResult::cancelled())
+        .unwrap();
+    ordinary.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_claims_have_one_winner() {
+    let gate = InputRequestGate::for_tests();
+    let waiter = tokio::spawn({
+        let gate = gate.clone();
+        async move { gate.request_input(computer_request("race")).await }
+    });
+    wait_until_pending(&gate, "race").await;
+    let barrier = std::sync::Barrier::new(2);
+    let winners = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let gate = &gate;
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    gate.claim_computer("race", Uuid::new_v4(), None).is_ok()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|won| *won)
+            .count()
+    });
+    assert_eq!(winners, 1);
+    gate.discard_for_run("run");
+    waiter.await.unwrap().unwrap();
+    assert!(gate.claim_computer("race", Uuid::new_v4(), None).is_err());
 }

@@ -1,5 +1,6 @@
 //! Read-only delivered project and Knowledge revisions.
 use crate::models::spaces::{KnowledgePage, ResultFile};
+use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_BODY, TYPE_SECONDARY};
 use gpui::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -9,7 +10,6 @@ use gpui::{
 use gpui_component::{Root, TitleBar, v_flex};
 
 enum Contents {
-    Text(String),
     Knowledge(Box<KnowledgePage>),
     Files(Vec<ResultFile>),
 }
@@ -22,10 +22,6 @@ impl Render for RevisionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let body = match &self.contents {
-            Contents::Text(text) => div()
-                .text_size(TYPE_BODY)
-                .child(text.clone())
-                .into_any_element(),
             Contents::Knowledge(page) => {
                 use gpui_component::{
                     highlighter::HighlightTheme,
@@ -36,7 +32,7 @@ impl Render for RevisionView {
                 let revision = page.revision.clone();
                 let release = page.release.clone();
                 div()
-                    .text_size(TYPE_BODY)
+                    .type_size(TYPE_BODY)
                     .child(
                         TextView::markdown(
                             "knowledge-revision-body",
@@ -102,7 +98,7 @@ impl Render for RevisionView {
                     .px_5()
                     .pt_5()
                     .pb_3()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .child(format!("{} · Saved revision", self.title)),
             )
             .child(
@@ -138,9 +134,6 @@ fn open(title: String, contents: Contents, cx: &mut gpui::App) {
     });
 }
 
-pub fn open_text(title: String, text: String, cx: &mut gpui::App) {
-    open(title, Contents::Text(text), cx);
-}
 pub fn open_project(title: String, files: Vec<ResultFile>, cx: &mut gpui::App) {
     open(title, Contents::Files(files), cx);
 }

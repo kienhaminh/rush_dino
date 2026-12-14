@@ -96,6 +96,25 @@ fn phase(mode: &str, root: &Path) {
         rushdino_desktop::views::links::init(state.downgrade(), app);
         state
     });
+    // A loopback URL is a discovery hint. Confirm the fixture on first launch.
+    let end = Instant::now() + Duration::from_secs(35);
+    if mode == "create" {
+        let url = std::env::var("RUSHDINO_URL").unwrap();
+        while !cx.update(|app| state.read(app).local_discovered.as_ref() == Some(&url)) {
+            cx.run_until_parked();
+            assert!(Instant::now() < end, "fixture server was not discovered");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        cx.update(|app| state.update(app, |s, cx| s.use_local_server(cx)));
+    }
+    while !cx.update(|app| state.read(app).server_status.is_ready()) {
+        cx.run_until_parked();
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for server readiness"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let scope = cx.update(|app| {
         state
             .read(app)
@@ -103,20 +122,6 @@ fn phase(mode: &str, root: &Path) {
             .expect("fixture chat identity")
     });
     let store = ComposerDraftStore::default();
-    if mode == "create" || mode == "retry" {
-        let end = Instant::now() + Duration::from_secs(35);
-        loop {
-            cx.run_until_parked();
-            if cx.update(|app| state.read(app).server_status.is_ready()) {
-                break;
-            }
-            assert!(
-                Instant::now() < end,
-                "timed out waiting for server readiness"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
     let slot = Arc::new(Mutex::new(None));
     let saved = slot.clone();
     let host_state = state.clone();
@@ -195,6 +200,7 @@ fn phase(mode: &str, root: &Path) {
             );
         }
         "send" => {
+            std::fs::write(root.join("mode"), "offline").unwrap();
             let draft = store.load(&scope).unwrap().unwrap();
             assert_eq!(draft.text, "Fixture draft A");
             assert_eq!(
@@ -269,6 +275,8 @@ fn phase(mode: &str, root: &Path) {
             let visible = |messages: &[ChatMessage]| {
                 messages
                     .iter()
+                    // A fresh chat includes Dino's greeting before the first request.
+                    .skip_while(|message| message.role != ChatRole::User)
                     .filter(|message| {
                         message.role == ChatRole::Assistant
                             && message.tool_calls.is_none()
@@ -420,6 +428,7 @@ pub(super) fn run(root: &Path) {
     };
     run("create");
     std::fs::write(root.join("attachment.txt"), b"BETA-912\n").unwrap();
+    std::fs::write(root.join("mode"), "online").unwrap();
     run("send");
     std::fs::write(root.join("mode"), "online").unwrap();
     run("retry");

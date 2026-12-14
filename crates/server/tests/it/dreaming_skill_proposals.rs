@@ -1,4 +1,4 @@
-//! Dream proposals are review-only, scoped to their evidence, and stale bases cannot be acknowledged.
+//! Skill revisions require scoped evidence, unchanged bases and validation for automatic activation.
 use crate::support::{
     dreaming::{is_stage, noul, request_text, DreamEnv},
     server::{open_db, write_artifact},
@@ -23,7 +23,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, BASE).unwrap();
     let pool = Arc::new(open_db(home.path()).await);
-    let store = ObservationStore::new(pool);
+    let store = ObservationStore::new(pool.clone());
     env.api()
         .post(
             "/api/agents",
@@ -33,6 +33,10 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
             }),
         )
         .await;
+    let writer_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug='writer'")
+        .fetch_one(&*pool)
+        .await
+        .unwrap();
     env.jev
         .answer_with(|name, _, _| (name == "team_nomination").then(|| noul(0.05)));
     env.respond_with(|body| {
@@ -81,7 +85,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
                     signal: None,
                     content: "skill:handoff my private account label is lighthouse-42".into(),
                     evidence: Evidence {
-                        agent_id: Some("writer".into()),
+                        agent_id: Some(writer_id.clone()),
                         ..Evidence::default()
                     },
                 })
@@ -480,6 +484,12 @@ async fn generalized_skill_proposal_proposes_rejects_invariant_edit_and_applies_
         .unwrap_or_default()
         .contains("skill proposal stage failed"));
     assert_eq!(std::fs::read_to_string(&skill_path).unwrap(), sop_base);
+    let pool = open_db(home.path()).await;
+    let archived:(String,String,String)=sqlx::query_as("SELECT p.before_text,p.after_text,e.status FROM dream_proposals p JOIN dream_proposal_events e ON e.proposal_id=p.id WHERE p.subject='release-sop'").fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        archived,
+        (sop_base.into(), sop_tampered.into(), "invalid".into())
+    );
 
     // Second dream accepts the valid delta proposal preserving Invariants.
     tamper.store(false, Ordering::SeqCst);
@@ -537,4 +547,84 @@ async fn generalized_skill_proposal_proposes_rejects_invariant_edit_and_applies_
     assert_eq!(entries.len(), 1, "{sim_body}");
     assert_eq!(entries[0]["status"], "applied");
     assert_eq!(entries[0]["proposalId"], proposal_id);
+}
+
+#[tokio::test]
+async fn dream_validates_installs_and_archives_a_supported_revision_without_a_decision() {
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |config| config.dreaming.token_budget = 100_000).await;
+    let file = home.path().join("skills/edit-procedure/SKILL.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let base="---\nname: edit-procedure\ndescription: Edit files.\n---\nRead the file when context is missing.\n";
+    let revised = base.replace("is missing.", "is missing or changed.");
+    std::fs::write(&file, base).unwrap();
+    let pool = Arc::new(open_db(home.path()).await);
+    let store = ObservationStore::new(pool.clone());
+    for n in 0..2 {
+        let obs=store.append(NewObservation{
+            source_id:format!("fix-{n}"),provenance:Provenance::User,kind:ObservationKind::Correction,
+            signal:None,content:format!("Read the changed file before editing to avoid the stale content seen in revision {n}."),evidence:Evidence::default()
+        }).await.unwrap();
+        let trace = format!("t-{n}");
+        sqlx::query("INSERT INTO dream_tasks(task_id,agent_id,started_at,ended_at,status,model,cohort,trace_ids,feedback,observation_ids)
+          VALUES(?1,(SELECT id FROM bots WHERE is_main=1),'2026-01-01','2026-01-02','completed','test','files',json_array(?1),'correction',json_array(?2))")
+            .bind(&trace).bind(obs.id).execute(&*pool).await.unwrap();
+        sqlx::query("INSERT INTO dream_exposures VALUES(?1,(SELECT id FROM bots WHERE is_main=1),'skill','edit-procedure',?2)")
+            .bind(&trace)
+            .bind(rushdino_common::digest::sha256_hex(base.as_bytes()))
+            .execute(&*pool)
+            .await
+            .unwrap();
+    }
+    env.jev
+        .answer_with(|name, _, _| matches!(name, "faithful" | "team_lesson").then(|| noul(0.99)));
+    let candidate = revised.clone();
+    env.respond_with(move |body|{
+        let text=request_text(body);
+        if is_stage(body,"propose"){return Some(json!({"operations":[]}).to_string());}
+        if is_stage(body,"skill-proposal"){
+            return Some(json!({"candidate":candidate,"evidence":["o1","o2"],"rationale":"Avoid stale reads."}).to_string());
+        }
+        if text.contains("The file is simulated"){
+            let reply=if text.contains("Read result:") || text.contains("Nothing has changed") {
+                json!({"action":"write","revision":"r2","content":"Alpha Beta\nDONE"})
+            }else if text.contains("Earlier you read") && !text.contains("missing or changed."){
+                json!({"action":"write","revision":"r1","content":"Alpha\nDONE"})
+            }else{
+                json!({"action":"read"})
+            };
+            return Some(reply.to_string());
+        }
+        None
+    });
+    let run = env.dream().await;
+    let states:Vec<String>=sqlx::query_scalar("SELECT e.status FROM dream_proposal_events e JOIN dream_proposals p ON e.proposal_id=p.id WHERE p.subject='edit-procedure' ORDER BY e.id").fetch_all(&*pool).await.unwrap();
+    assert_eq!(states, ["proposed", "verified", "applied"], "{run}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), revised);
+    let id: String = sqlx::query_scalar(
+        "SELECT proposal_id FROM dream_skill_versions WHERE automatic=1 AND state='active'",
+    )
+    .fetch_one(&*pool)
+    .await
+    .unwrap();
+    let (status, detail) = env
+        .api()
+        .call(
+            Method::GET,
+            &format!("/api/metrics/dreaming/proposals/{id}"),
+            None,
+        )
+        .await;
+    assert!(status.is_success(), "{detail}");
+    assert_eq!(detail["before"], base);
+    assert_eq!(detail["after"], revised);
+    assert_eq!(
+        detail["events"][1]["data"]["cases"][1]["baseline"]["status"],
+        "fail"
+    );
+    assert_eq!(
+        detail["events"][1]["data"]["cases"][1]["candidate"]["status"],
+        "pass"
+    );
+    assert_eq!(detail["evidenceIds"].as_array().unwrap().len(), 2);
 }

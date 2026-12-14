@@ -36,13 +36,6 @@ impl ToolSource {
         matches!(self, Self::BuiltIn | Self::ServerCore)
     }
 
-    pub fn mcp_server(&self) -> Option<&str> {
-        match self {
-            Self::Mcp(name) => Some(name.as_str()),
-            _ => None,
-        }
-    }
-
     pub fn source_label(&self) -> &'static str {
         if self.is_external() {
             "external"

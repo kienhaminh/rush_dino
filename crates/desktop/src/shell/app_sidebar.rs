@@ -1,0 +1,273 @@
+//! The app sidebar: the one 256px column on the `chrome` frame, left of every page. Top to
+//! bottom: the header row (hide, search, new chat), the page navigation, the Bots roster
+//! (scrolls) and the footer (quota rings, the update button, Settings). While Settings shows,
+//! the column lists Settings' own pages instead (see [`crate::views::SettingsView`]).
+//!
+//! The roster belongs to the chat view (search input, selection, presence animation); the
+//! shell always owns that view and renders the roster through it, see
+//! [`crate::views::chat::roster`].
+
+use gpui::{
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{Icon, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
+
+use super::header_icon_button;
+use super::notch::sidebar_toggle;
+use super::sidebar_state::APP_SIDEBAR_WIDTH;
+use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
+use crate::app_menu::NewConversation;
+use crate::models::ConversationRun;
+use crate::state::{AppState, NavSection, ServerStatus};
+use crate::theme::TypeScale as _;
+use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, TYPE_BODY, icon_button, status_dot};
+use crate::views::chat::roster;
+use crate::views::{ChatView, GroupsView, SettingsView};
+
+const NAV_ROW_HEIGHT: f32 = 30.0;
+const FOOTER_HEIGHT: f32 = 44.0;
+const FOOTER_BUTTON: f32 = 28.0;
+
+/// The pages the navigation lists, in order (⌘1…⌘5 open them in the same order).
+const NAV_ITEMS: [NavItem; 5] = [
+    NavItem {
+        section: NavSection::Chat,
+        id: "nav-home",
+        icon: KitIcon::House,
+        filled: crate::assets::HOUSE_FILL,
+    },
+    NavItem {
+        section: NavSection::Brain,
+        id: "nav-brain",
+        icon: KitIcon::Brain,
+        filled: crate::assets::BRAIN_FILL,
+    },
+    NavItem {
+        section: NavSection::Board,
+        id: "nav-board",
+        icon: KitIcon::Columns3,
+        filled: crate::assets::COLUMNS_3_FILL,
+    },
+    NavItem {
+        section: NavSection::Channels,
+        id: "nav-channels",
+        icon: KitIcon::MessagesSquare,
+        filled: crate::assets::MESSAGES_SQUARE_FILL,
+    },
+    NavItem {
+        section: NavSection::Spaces,
+        id: "nav-spaces",
+        icon: KitIcon::Boxes,
+        filled: crate::assets::BOXES_FILL,
+    },
+];
+
+struct NavItem {
+    section: NavSection,
+    id: &'static str,
+    icon: KitIcon,
+    filled: &'static str,
+}
+
+/// Renders the app sidebar for the shell. Reads the chat view for the roster, so the shell
+/// has to observe it (see `RootShell`).
+pub fn render(
+    app_state: &Entity<AppState>,
+    chat_view: &Entity<ChatView>,
+    groups_view: &Entity<GroupsView>,
+    settings_view: Option<&Entity<SettingsView>>,
+    window: &mut Window,
+    cx: &mut Context<RootShell>,
+) -> AnyElement {
+    if let Some(settings_view) = settings_view {
+        let nav = settings_view.update(cx, |view, cx| view.render_sidebar_nav(cx));
+        return v_flex()
+            .id("app-sidebar")
+            .w(APP_SIDEBAR_WIDTH)
+            .h_full()
+            .flex_shrink_0()
+            .child(settings_header(window))
+            .child(nav)
+            .into_any_element();
+    }
+    let roster = chat_view.update(cx, |view, cx| roster::render(view, window, cx));
+    let groups = groups_view.update(cx, |view, cx| view.render_sidebar(cx));
+    v_flex()
+        .id("app-sidebar")
+        .w(APP_SIDEBAR_WIDTH)
+        .h_full()
+        .flex_shrink_0()
+        .child(header(chat_view, window))
+        .child(navigation(app_state, cx))
+        .child(div().h(px(8.0)).flex_shrink_0())
+        .child(groups)
+        .child(roster)
+        .child(footer(app_state, cx))
+        .into_any_element()
+}
+
+/// The header row: drags the window, clears the traffic lights, and ends with Hide sidebar,
+/// Search and New chat.
+fn header(chat_view: &Entity<ChatView>, window: &Window) -> AnyElement {
+    let chat_view = chat_view.clone();
+    window_drag(h_flex().id("app-sidebar-header"))
+        .w_full()
+        .h(WINDOW_HEADER_HEIGHT)
+        .flex_shrink_0()
+        .pl(lights_padding(px(12.0), px(0.0), window.is_fullscreen()))
+        .pr_2()
+        .gap(px(2.0))
+        .items_center()
+        .child(div().flex_1())
+        .child(sidebar_toggle("sidebar-hide", true))
+        .child(
+            header_icon_button("sidebar-search", KitIcon::Search, "Search bots and chats")
+                .on_click(move |_, window, cx| {
+                    chat_view.update(cx, |view, cx| view.toggle_search(window, cx));
+                }),
+        )
+        .child(
+            header_icon_button("sidebar-new-chat", KitIcon::SquarePen, "New chat").on_click(
+                |_, window, cx| {
+                    window.dispatch_action(Box::new(NewConversation), cx);
+                },
+            ),
+        )
+        .into_any_element()
+}
+
+/// Settings' header row: drags the window, clears the traffic lights, and ends with Hide
+/// sidebar (search and new chat belong to the app's pages).
+fn settings_header(window: &Window) -> AnyElement {
+    window_drag(h_flex().id("app-sidebar-header"))
+        .w_full()
+        .h(WINDOW_HEADER_HEIGHT)
+        .flex_shrink_0()
+        .pl(lights_padding(px(12.0), px(0.0), window.is_fullscreen()))
+        .pr_2()
+        .items_center()
+        .child(div().flex_1())
+        .child(sidebar_toggle("sidebar-hide", true))
+        .into_any_element()
+}
+
+/// Home, Brain, Board, Channels, Spaces. Home carries the old rail's chat dot.
+fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let state = app_state.read(cx);
+    let chat_dot = state.conversation_state.as_ref().and_then(|conv| {
+        if !conv.pending_input_requests.is_empty() {
+            Some(DotTone::Attention)
+        } else if conv
+            .active_run
+            .as_ref()
+            .is_some_and(ConversationRun::is_active)
+        {
+            Some(DotTone::Live)
+        } else {
+            None
+        }
+    });
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .px_2()
+        .gap(px(2.0))
+        .children(NAV_ITEMS.iter().map(|item| {
+            let selected = state.active_section == item.section;
+            let section = item.section;
+            let app_state = app_state.clone();
+            let dot = (section == NavSection::Chat).then_some(chat_dot).flatten();
+            h_flex()
+                .id(item.id)
+                .w_full()
+                .h(px(NAV_ROW_HEIGHT))
+                .px_2()
+                .gap_2()
+                .items_center()
+                .rounded(RADIUS_SM)
+                .cursor_pointer()
+                .type_size(TYPE_BODY)
+                .text_color(if selected { rush.text } else { rush.text_muted })
+                .when(selected, |row| {
+                    row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
+                })
+                .when(!selected, |row| row.hover(move |s| s.bg(rush.fill)))
+                .on_click(move |_, _, cx| {
+                    app_state.update(cx, |s, cx| s.navigate(section, cx));
+                })
+                .child(if selected {
+                    Icon::empty().path(item.filled).size(px(16.0))
+                } else {
+                    Icon::new(item.icon).size(crate::theme::ICON_LG)
+                })
+                .child(div().flex_1().min_w_0().truncate().child(section.label()))
+                .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+/// The footer: a quota ring per subscription, a spacer, the update button (when there is
+/// something to do), then Settings. No text.
+fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
+    h_flex()
+        .w_full()
+        .h(px(FOOTER_HEIGHT))
+        .flex_shrink_0()
+        .px(px(10.0))
+        .gap(px(2.0))
+        .items_center()
+        .children(quota::quota_rings(app_state, cx))
+        .child(div().flex_1())
+        .children(updates::footer_button(app_state, cx))
+        .child(settings_button(app_state, cx))
+        .into_any_element()
+}
+
+/// Settings: the 28px icon button with the server's status dot; the tooltip says how the
+/// server is doing. Chosen while the Settings page shows.
+fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let state = app_state.read(cx);
+    let selected = state.active_section == NavSection::Settings;
+    let (dot, tooltip) = match &state.server_status {
+        ServerStatus::Ready(_) if state.feed_error.is_none() => {
+            (DotTone::Ok, "Settings · Connected")
+        }
+        ServerStatus::Ready(_) => (DotTone::Attention, "Settings · Feed reconnecting"),
+        ServerStatus::Starting => (DotTone::Attention, "Settings · Connecting"),
+        ServerStatus::Error(_) => (DotTone::Bad, "Settings · Connection error"),
+        ServerStatus::Stopped => (DotTone::Stopped, "Settings · Stopped"),
+        ServerStatus::Unconfigured => (DotTone::Stopped, "Settings · Not connected"),
+    };
+    let app_state = app_state.clone();
+    div()
+        .relative()
+        .flex_shrink_0()
+        .size(px(FOOTER_BUTTON))
+        .rounded(RADIUS_SM)
+        .when(selected, |this| this.bg(rush.selection))
+        .child(
+            icon_button("sidebar-settings")
+                .w(px(FOOTER_BUTTON))
+                .h(px(FOOTER_BUTTON))
+                .p_0()
+                .rounded(RADIUS_SM)
+                .tooltip(tooltip)
+                .on_click(move |_, _, cx| {
+                    app_state.update(cx, |s, cx| s.navigate(NavSection::Settings, cx));
+                })
+                .child(Icon::new(KitIcon::Settings).size(crate::theme::ICON_LG)),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(4.0))
+                .right(px(4.0))
+                .child(status_dot(dot, &rush)),
+        )
+        .into_any_element()
+}

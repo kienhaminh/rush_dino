@@ -43,7 +43,7 @@ if [ "$1" = "app-server" ]; then
         echo '{"id":1,"result":{"serverInfo":{"name":"codex"}}}'
         ;;
       *'"model/list"'*)
-        echo '{"id":2,"result":{"data":[{"id":"gpt-6.2-sol","displayName":"GPT 6.2 Sol","hidden":false}]}}'
+        echo '{"id":2,"result":{"data":[{"id":"gpt-6-luna","isDefault":true},{"id":"gpt-6.2-sol","displayName":"GPT 6.2 Sol","hidden":false}]}}'
         exit 0
         ;;
       *'"account/rateLimits/read"'*)
@@ -226,6 +226,7 @@ exit 1
     // Discovered model catalogs with x-rushdino-model-source: cli_discovery
     let http = reqwest::Client::new();
     for (profile_id, expected_model) in [
+        ("cli:codex", "gpt-6.2-sol"),
         ("cli:antigravity", "gemini-4-neon-high"),
         ("cli:claude", "claude-opus-5-5"),
     ] {
@@ -245,6 +246,13 @@ exit 1
             Some("cli_discovery")
         );
         let models: Value = resp.json().await.expect("models json");
+        if profile_id == "cli:codex" {
+            assert_eq!(models.as_array().unwrap().len(), 1);
+            assert_eq!(
+                models[0]["reasoning_efforts"],
+                serde_json::json!(["low", "medium", "high", "xhigh", "max"])
+            );
+        }
         assert!(
             models
                 .as_array()

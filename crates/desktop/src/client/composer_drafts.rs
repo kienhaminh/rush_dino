@@ -20,6 +20,9 @@ pub struct ComposerDraft {
     pub attachments: Vec<PathBuf>,
     #[serde(default)]
     pub tokens: Vec<ComposerToken>,
+    /// Kept for compatibility with drafts saved before Note mode was removed.
+    #[serde(default)]
+    pub group_note: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +358,7 @@ mod tests {
         let draft = ComposerDraft {
             request_id: "request".into(),
             text: "Hi @file\n".into(),
+            group_note: true,
             attachments: vec![a.clone(), b.clone(), folder],
             tokens: vec![ComposerToken {
                 start: 3,

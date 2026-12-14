@@ -1,8 +1,4 @@
-//! Per-bot boards on top of `bot_tasks`: what a bot reads at the start of a turn (its current
-//! task, notes others left on its tasks, what is next, and what the rest of the team is doing),
-//! the brief a board task is handed over with, overlap flags, and the step that settles a
-//! finished task and hands the bot its next one.
-
+//! Board task handoff, manager notes, on-demand team status and task completion.
 use std::{collections::HashSet, fmt::Write as _, sync::Arc};
 
 use sqlx::SqlitePool;
@@ -10,16 +6,13 @@ use sqlx::SqlitePool;
 use rushdino_common::Result;
 
 use crate::{
-    agent_manager::MAIN_BOT_ID,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
     bot_tasks::{BotTask, BotTaskStatus, BotTaskStore, TurnTaskOutcome},
     team_hierarchy::{HierarchyStore, Org, MAX_AUTOPULL_STREAK},
 };
 
-/// Lines of other bots' work shown at the start of a turn.
+/// Maximum lines returned by team_now.
 const TEAM_NOW_LINES: usize = 15;
-/// Backlog items shown as "up next".
-const UP_NEXT: usize = 3;
 
 /// The message a board task is handed to its bot with.
 pub fn task_brief(task: &BotTask) -> String {
@@ -40,7 +33,7 @@ pub fn task_brief(task: &BotTask) -> String {
         prompt.push_str(proof);
     }
     prompt.push_str(
-        "\n\nWhen you finish, mark this task yourself with `team_tasks` action `complete` \
+        "\n\nWhen you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
          (status `done`, or `review` / `blocked` with a short reason) and a one-line result note.",
     );
     prompt
@@ -63,17 +56,16 @@ fn task_line(task: &BotTask) -> String {
     line
 }
 
-/// Who is doing what right now, other than `me`, and requests waiting between bots.
+/// Who is doing what right now, and requests waiting between bots.
 pub async fn team_now_lines(
     tasks: &BotTaskStore,
     messages: &AgentMessageStore,
-    me: Option<&str>,
 ) -> Result<Vec<String>> {
     let mut lines: Vec<String> = tasks
         .active()
         .await?
         .iter()
-        .filter(|t| t.assigned_agent.as_deref() != me)
+        .filter(|t| t.assigned_agent.is_some())
         .map(task_line)
         .collect();
     let mut waiting = messages
@@ -109,81 +101,27 @@ fn is_bot_to_bot(msg: &AgentMessage) -> bool {
         && crate::channel_turn::channel_of_sender(&msg.from_agent).is_none()
 }
 
-/// The board block added to a bot's turn input: its current task, notes others left on its
-/// tasks since its last turn (marked seen here), what is next, and what the team is doing.
-/// Notes are read only here, at the start of a turn, so a manager's edit never reaches into a
-/// turn that is already running.
+/// Only a task delivery consumes its manager notes. Other work is discoverable
+/// via team_tasks and never gets appended to private chats or channel replies.
 pub async fn board_context(
     pool: Arc<SqlitePool>,
-    messages: &AgentMessageStore,
     agent: &str,
     message_id: &str,
 ) -> Result<Option<String>> {
     let tasks = BotTaskStore::new(pool.clone());
+    let Some(current) = tasks.by_message(message_id).await? else {
+        return Ok(None);
+    };
+    if current.assigned_agent.as_deref() != Some(agent) {
+        return Ok(None);
+    }
     let org = HierarchyStore::new(pool).org().await?;
-    let mut out = String::new();
-
-    let current = tasks.by_message(message_id).await?;
-    let notes = tasks.take_unseen_notes(agent).await?;
-    let board = tasks.board_for(&[agent.to_owned()], None).await?;
-    let up_next: Vec<&BotTask> = board
-        .iter()
-        .filter(|t| t.status == BotTaskStatus::Backlog)
-        .take(UP_NEXT)
-        .collect();
-    let held: Vec<&BotTask> = board
-        .iter()
-        .filter(|t| {
-            t.status != BotTaskStatus::Backlog && current.as_ref().is_none_or(|c| c.id != t.id)
-        })
-        .collect();
-
-    if current.is_some() || !notes.is_empty() || !up_next.is_empty() || !held.is_empty() {
-        out.push_str("## Your Board\n\n");
-        let manager = org.manager_of(agent).unwrap_or(MAIN_BOT_ID);
-        let _ = writeln!(out, "You report to {manager}.");
-        if !notes.is_empty() {
-            out.push_str("\nNotes left on your tasks since your last turn:\n");
-            for (note, title) in &notes {
-                let _ = writeln!(out, "- on \"{title}\", {}: {}", note.author, note.body);
-            }
-        }
-        if !held.is_empty() {
-            out.push_str("\nAlso on your board:\n");
-            for task in &held {
-                let _ = writeln!(out, "{}", task_line(task));
-            }
-        }
-        if !up_next.is_empty() {
-            out.push_str(
-                "\nUp next (handed to you automatically after you mark the current task done):\n",
-            );
-            for task in &up_next {
-                let _ = writeln!(
-                    out,
-                    "- \"{}\" ({}, task {})",
-                    task.title,
-                    task.priority.as_str(),
-                    task.id
-                );
-            }
-        }
+    let manager = org.manager_of(agent).unwrap_or(org.main_id());
+    let mut out = format!("You report to {manager}.");
+    for note in tasks.take_unseen_notes(agent, &current.id).await? {
+        let _ = write!(out, "\n- {}: {}", note.author, note.body);
     }
-
-    let team = team_now_lines(&tasks, messages, Some(agent)).await?;
-    if !team.is_empty() {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(
-            "## Team Now\n\nWhat other bots are doing. If your work touches theirs, message them \
-             with `message_agent` to agree who does what before you overlap.\n",
-        );
-        for line in team {
-            let _ = writeln!(out, "{line}");
-        }
-    }
-    Ok((!out.trim().is_empty()).then(|| out.trim_end().to_owned()))
+    Ok(Some(out))
 }
 
 /// Flags active tasks that look like the same work as `task`: a note on both tasks, and a
@@ -368,23 +306,29 @@ pub async fn settle_and_pull(
         return Ok(AfterTurn::Settled(outcome));
     }
     let org = hierarchy.org().await?;
-    let from = org.manager_of(agent).unwrap_or(MAIN_BOT_ID).to_owned();
+    let from = org.manager_of(agent).unwrap_or(org.main_id()).to_owned();
     let sent = messages
-        .send_structured(SendMessageOptions {
-            from,
-            to: agent.to_owned(),
-            content: task_brief(&next),
-            state: AgentMessageState::Pending,
-            kind: Some("request".to_owned()),
-            expected_proof: next.expected_proof.clone(),
-            mission_id: message.mission_id.clone(),
-            root_chat_conversation_id: message.root_chat_conversation_id.clone(),
-            root_run_id: message.root_run_id.clone(),
-            hop_count: Some(0),
-            ..Default::default()
-        })
+        .send_board_task(
+            &next.id,
+            SendMessageOptions {
+                from,
+                to: agent.to_owned(),
+                content: task_brief(&next),
+                state: AgentMessageState::Pending,
+                kind: Some("request".to_owned()),
+                expected_proof: next.expected_proof.clone(),
+                mission_id: message.mission_id.clone(),
+                root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+                root_run_id: message.root_run_id.clone(),
+                hop_count: Some(0),
+                ..Default::default()
+            },
+        )
         .await?;
-    let next = tasks.mark_dispatched(&next.id, agent, &sent.id).await?;
+    let next = tasks
+        .get(&next.id)
+        .await?
+        .ok_or_else(|| rushdino_common::AppError::NotFound("dispatched task was removed".into()))?;
     hierarchy.bump_autopull_streak(agent).await?;
     if let Err(error) = flag_overlaps(pool, messages, &next).await {
         tracing::warn!(%agent, task = %next.id, %error, "overlap check failed after auto-pull");

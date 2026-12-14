@@ -15,6 +15,7 @@ use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 
 pub use anthropic::AnthropicProvider;
 pub use cli_headless::CliHeadlessProvider;
+pub use openai::codex_responses::{chatgpt_models_request, CHATGPT_MODELS_URL};
 pub use openai::completions::CompletionsProvider;
 pub use openai::OpenAIHybridProvider;
 pub use opencode::OpenCodeProvider;
@@ -46,6 +47,15 @@ pub enum ProviderService {
 }
 
 impl ProviderService {
+    /// Whether this transport can send transient images in tool results.
+    pub fn supports_tool_images(&self) -> bool {
+        match self {
+            Self::OpenAI(provider) => provider.is_codex(),
+            Self::Anthropic(_) => true,
+            _ => false,
+        }
+    }
+
     pub fn from_config(config: &ProviderConfig) -> Result<Self> {
         match config {
             ProviderConfig::OpenAI {

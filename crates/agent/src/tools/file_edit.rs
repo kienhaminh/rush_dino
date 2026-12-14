@@ -179,7 +179,10 @@ impl TypedTool for FileEditTool {
             .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
         file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
 
-        // Checked last, after any approval wait, so the target is judged as it is when written.
+        if let Some(folder) = target.parent() {
+            crate::checkpoint::before_tool_change(ctx, folder).await;
+        }
+        // Check again at write time, after any approval or checkpoint wait.
         if ctx.workspace_fenced {
             crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
             crate::mission_folders::check_write(&effective_workspace, &target)?;

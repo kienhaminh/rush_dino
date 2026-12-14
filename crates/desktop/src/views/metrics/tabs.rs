@@ -11,9 +11,8 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable as _, h_flex,
+    Disableable, IconName, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
-    spinner::Spinner,
     tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
@@ -42,8 +41,9 @@ use super::tools::{
 };
 use super::{MetricsPanel, grid, heading, legend, muted, series_color, x_axis};
 use crate::client::ApiClient;
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_XS, RushTheme, TYPE_MICRO, action_icon, secondary_button, section_heading, segmented,
+    RADIUS_SM, RushTheme, TYPE_MICRO, action_icon, secondary_button, section_heading, segmented,
 };
 
 const BAR_HEIGHT: f32 = 180.0;
@@ -243,7 +243,7 @@ impl MetricsPanel {
         }
     }
 
-    fn fetch<T, F, Fut>(
+    pub(super) fn fetch<T, F, Fut>(
         &mut self,
         key: String,
         force: bool,
@@ -349,30 +349,15 @@ impl MetricsPanel {
             return None;
         }
         Some(match &slot.error {
-            // As the Overview's error: title, message, Try again.
-            Some(err) => v_flex()
-                .gap_2()
-                .p_3()
-                .rounded(RADIUS_XS)
-                .bg(rush.danger_surface)
-                .child(heading(LOAD_ERROR_TITLE, rush))
-                .child(muted(err.clone(), rush))
-                .child(
-                    h_flex().child(
-                        secondary_button(id)
-                            .small()
-                            .label("Try again")
-                            .disabled(slot.loading)
-                            .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
-                    ),
-                )
-                .into_any_element(),
-            None => h_flex()
-                .gap_2()
-                .items_center()
-                .child(Spinner::new().small())
-                .child(muted(loading, rush))
-                .into_any_element(),
+            Some(err) => crate::theme::section_error(
+                &format!("{LOAD_ERROR_TITLE}. {}", crate::theme::plain_reason(err)),
+                crate::theme::retry_button(id)
+                    .disabled(slot.loading)
+                    .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
+                rush,
+            )
+            .into_any_element(),
+            None => crate::theme::loading_line(loading, rush).into_any_element(),
         })
     }
 
@@ -389,7 +374,6 @@ impl MetricsPanel {
         let base = data.tool_activity.clone().unwrap_or_default();
         let options = tool_options(&base.tools, &tool);
         let picker = secondary_button("metrics-tool-picker")
-            .small()
             .label(if tool.is_empty() {
                 "All tools".to_owned()
             } else {
@@ -427,28 +411,15 @@ impl MetricsPanel {
         let activity: Result<Option<ToolActivity>, AnyElement> = if tool.is_empty() {
             Ok(data.tool_activity.clone())
         } else if let Some(err) = self.tabs.tool_activity.error.clone() {
-            Err(h_flex()
-                .gap_3()
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.danger)
-                        .child(ACTIVITY_LOAD_ERROR),
-                )
-                .child(muted(err, rush))
-                .child(
-                    secondary_button("metrics-tool-retry")
-                        .small()
-                        .label("Retry")
-                        .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
-                )
-                .into_any_element())
+            Err(crate::theme::section_error(
+                &format!("{ACTIVITY_LOAD_ERROR} {}", crate::theme::plain_reason(&err)),
+                crate::theme::retry_button("metrics-tool-retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
+                rush,
+            )
+            .into_any_element())
         } else if self.tabs.tool_activity.data.is_none() {
-            Err(h_flex()
-                .gap_2()
-                .child(Spinner::new().small())
-                .child(muted("Loading tool activity…", rush))
-                .into_any_element())
+            Err(crate::theme::loading_line("Loading tool activity…", rush).into_any_element())
         } else {
             Ok(self.tabs.tool_activity.data.clone())
         };
@@ -492,7 +463,7 @@ impl MetricsPanel {
             rush.success,
             rush.danger,
             rush.series.amber,
-            rush.series.sky,
+            rush.series.indigo,
         ];
         let labels: Vec<String> = a
             .timeline
@@ -535,7 +506,7 @@ impl MetricsPanel {
                     .children(kpis.into_iter().map(|(value, name)| {
                         v_flex()
                             .flex_1()
-                            .child(div().text_size(px(18.0)).text_color(rush.text).child(value))
+                            .child(div().type_size(px(18.0)).text_color(rush.text).child(value))
                             .child(muted(name, rush))
                     })),
             )
@@ -571,7 +542,6 @@ impl MetricsPanel {
         let min = self.tabs.min_calls.max(1.0);
         let filtered = filter_tools(&opt.tools, group, min);
         let group_menu = secondary_button("metrics-tool-group")
-            .small()
             .label(group.label())
             .icon(IconName::ChevronDown)
             .dropdown_menu({
@@ -594,7 +564,6 @@ impl MetricsPanel {
                 }
             });
         let min_menu = secondary_button("metrics-tool-min")
-            .small()
             .label(
                 MIN_CALLS
                     .iter()
@@ -631,7 +600,7 @@ impl MetricsPanel {
             .unwrap_or_else(|| data.timeline.iter().map(|b| b.bucket.clone()).collect());
         let (rates, assessed) = quality(&filtered, &buckets);
         let hidden = self.tabs.quality_hidden;
-        let qcolors = [rush.series.sky, rush.series.green, rush.series.pink];
+        let qcolors = [rush.series.indigo, rush.series.green, rush.series.pink];
         let series: Vec<(Vec<Option<f64>>, Hsla)> = (0..3)
             .filter(|i| !hidden[*i])
             .map(|i| (rates.iter().map(|r| r[i]).collect(), qcolors[i]))
@@ -662,17 +631,18 @@ impl MetricsPanel {
                     .items_center()
                     .px_2()
                     .py_0p5()
-                    .rounded(RADIUS_XS)
+                    .rounded(RADIUS_SM)
                     .bg(rush.item)
                     .cursor_pointer()
-                    .child(div().size(px(8.0)).rounded(px(2.0)).bg(if on {
-                        qcolors[i]
-                    } else {
-                        rush.fill
-                    }))
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .size(px(8.0))
+                            .rounded(crate::theme::RADIUS_MARK)
+                            .bg(if on { qcolors[i] } else { rush.fill }),
+                    )
+                    .child(
+                        div()
+                            .type_size(TYPE_MICRO)
                             .text_color(if on {
                                 rush.text_muted
                             } else {
@@ -765,7 +735,7 @@ impl MetricsPanel {
             0 => rush.text_muted,
             5 => rush.danger,
             3 => rush.series.amber,
-            _ => rush.series.teal,
+            _ => rush.series.mist,
         };
         let dots = timed.iter().enumerate().map(|(i, t)| {
             let r = scale.radius(t.total_duration_ms);
@@ -780,7 +750,7 @@ impl MetricsPanel {
                 .ml(px(-r))
                 .mt(px(-r))
                 .size(px(r * 2.0))
-                .rounded(px(r))
+                .rounded_full()
                 .bg(tone(t).opacity(0.8))
                 .when(is_selected, |this| this.border_2().border_color(rush.text))
                 .cursor_pointer()
@@ -835,7 +805,7 @@ impl MetricsPanel {
             .child(muted("Calls · log scale · p95 (seconds)", rush))
             .child(legend(
                 &[
-                    ("<5% failed", rush.series.teal),
+                    ("<5% failed", rush.series.mist),
                     ("5–<20%", rush.series.amber),
                     ("≥20%", rush.danger),
                 ],
@@ -870,7 +840,6 @@ impl MetricsPanel {
                     .unwrap_or_else(|| "Select conversation".to_owned());
                 let list = r.conversations.clone();
                 secondary_button("metrics-cache-conversation")
-                    .small()
                     .label(title)
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {
@@ -924,7 +893,7 @@ impl MetricsPanel {
                     .child(legend(
                         &[
                             ("Total input", rush.text_muted),
-                            ("Input not read from cache", rush.series.indigo),
+                            ("Input not read from cache", rush.series.slate),
                         ],
                         rush,
                     ))
@@ -944,7 +913,7 @@ impl MetricsPanel {
                         lines_chart(
                             "metrics-cache",
                             &labels,
-                            vec![(total, rush.text_muted), (uncached, rush.series.indigo)],
+                            vec![(total, rush.text_muted), (uncached, rush.series.slate)],
                             top,
                             compact,
                             &cards,
@@ -1066,13 +1035,13 @@ impl MetricsPanel {
                             .child(
                                 div()
                                     .size(px(8.0))
-                                    .rounded(px(2.0))
+                                    .rounded(crate::theme::RADIUS_MARK)
                                     .bg(series_color(rush, *c)),
                             )
                             .child(div().flex_1().child(muted(*name, rush)))
                             .child(
                                 div()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text)
                                     .child(compact(Some(*t))),
                             )
@@ -1142,7 +1111,6 @@ impl MetricsPanel {
                     "metrics-cohort-{side}-{}",
                     d.as_str()
                 )))
-                .small()
                 .label(shown)
                 .icon(IconName::ChevronDown)
                 .disabled(empty)
@@ -1196,7 +1164,6 @@ impl MetricsPanel {
                 ))
                 .child(
                     secondary_button("metrics-catalog-retry")
-                        .small()
                         .label("Retry options")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
@@ -1237,7 +1204,7 @@ impl MetricsPanel {
                         div()
                             .w(relative(0.2))
                             .text_right()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(color)
                             .child(text)
                     };
@@ -1266,7 +1233,7 @@ impl MetricsPanel {
                                 .child(
                                     div()
                                         .w(relative(0.4))
-                                        .text_size(TYPE_MICRO)
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text)
                                         .child(row.label),
                                 )
@@ -1597,14 +1564,14 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
                     .id(SharedString::from(format!("metrics-heat-{date}-{h}")))
                     .w(cell_w)
                     .h(px(14.0))
-                    .rounded(px(2.0))
+                    .rounded(crate::theme::RADIUS_MARK)
                     .map(|this| {
                         if !available {
                             this.bg(rush.fill).opacity(0.5)
                         } else if total == 0.0 {
                             this.border_1().border_color(rush.hair)
                         } else {
-                            this.bg(rush.series.teal.opacity(intensity(total, max)))
+                            this.bg(rush.series.mist.opacity(intensity(total, max)))
                         }
                     })
                     .tooltip(move |window, cx| Tooltip::new(card.clone()).build(window, cx))
@@ -1613,7 +1580,7 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
     let swatch = |bg: Option<Hsla>, border: bool| {
         div()
             .size(px(10.0))
-            .rounded(px(2.0))
+            .rounded(crate::theme::RADIUS_MARK)
             .when_some(bg, |this, c| this.bg(c))
             .when(border, |this| this.border_1().border_color(rush.hair))
     };
@@ -1633,7 +1600,7 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
                 .child(muted("Less", rush))
                 .children(
                     [0.25_f32, 0.5, 0.75, 1.0]
-                        .map(|o| swatch(Some(rush.series.teal.opacity(o)), false)),
+                        .map(|o| swatch(Some(rush.series.mist.opacity(o)), false)),
                 )
                 .child(muted("More", rush)),
         )

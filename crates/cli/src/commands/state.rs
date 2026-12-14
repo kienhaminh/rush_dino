@@ -389,7 +389,7 @@ async fn apply_now(config: &AppConfig, what: &str) -> Result<()> {
         );
     } else {
         println!(
-            "The server applies {what} when it next starts ({}, or reopen RushDino Desktop).",
+            "The server applies {what} when it next starts ({}).",
             "rushdino start".bold()
         );
     }

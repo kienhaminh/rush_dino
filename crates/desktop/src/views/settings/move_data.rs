@@ -1,4 +1,4 @@
-//! Settings › General › Move data: the dialog that moves one server's data to another, in place
+//! Settings › Server › Move data: the dialog that moves one server's data to another, in place
 //! of the target's data or merged into it. It picks the two servers, the mode, what happens to
 //! the source and to each linked Space, then follows the move (`client::state_transfer`) and
 //! reports what arrived and what is left to do.
@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex,
+    Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
-    scroll::ScrollableElement as _,
+    notification::{Notification, NotificationDelivery},
     switch::Switch,
     v_flex,
 };
@@ -24,13 +24,15 @@ use crate::client::state_transfer::{
 };
 use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
+use crate::theme::dialog_footer;
 use crate::theme::{
-    RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, destructive_button, ghost_button,
-    grouped_list, icon_button, primary_button, secondary_button, section_label, segmented_control,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button, ghost_button, grouped_list,
+    primary_button, secondary_button, section_label, segmented_control,
 };
 
 use super::SettingsView;
 use super::components::{DotTone, status_dot};
+use crate::theme::TypeScale as _;
 
 /// How often the dialog redraws while bytes move.
 const PROGRESS_REDRAW: Duration = Duration::from_millis(120);
@@ -46,7 +48,7 @@ pub(crate) struct MoveData {
     pub servers: Vec<TransferServer>,
     pub from: usize,
     pub to: usize,
-    /// The source stops its outside work and the target runs it (the default), rather than
+    /// The source stops its outside work and the target runs it, rather than
     /// both running.
     pub hand_over: bool,
     /// The target keeps its data and adds what it lacks, rather than taking the source's data
@@ -62,6 +64,8 @@ pub(crate) struct MoveData {
     /// Servers opened for this dialog, by key. A local server started for it stays up until the
     /// move ends or the dialog closes.
     opened: HashMap<String, OpenedServer>,
+    pub(super) background: bool,
+    show_details: bool,
     pub phase: Phase,
 }
 
@@ -77,11 +81,47 @@ impl MoveData {
     pub fn running(&self) -> bool {
         matches!(self.phase, Phase::Running(_))
     }
+
+    fn hide_if_running(&mut self) -> bool {
+        self.background = self.running();
+        self.background
+    }
+
+    pub(super) fn background_status(&self) -> Option<(&'static str, String)> {
+        if !self.background {
+            return None;
+        }
+        let route = format!("{} → {}", self.source().name, self.target().name);
+        match &self.phase {
+            Phase::Running(p) => {
+                let stage = match p.step {
+                    Step::Checking => "Checking servers",
+                    Step::Packing => "Packing",
+                    Step::Downloading => "Downloading",
+                    Step::Sending => "Sending",
+                    Step::Applying => "Applying data",
+                    Step::HandingOver => "Handing over",
+                };
+                let bytes = bytes_detail(p)
+                    .map(|s| format!(" · {s}"))
+                    .unwrap_or_default();
+                Some(("View progress", format!("{route} · {stage}{bytes}")))
+            }
+            Phase::Done(_) => Some(("View report", format!("{route} · Move complete"))),
+            Phase::Failed(_) => Some(("View details", format!("{route} · Move failed"))),
+            Phase::Choosing => None,
+        }
+    }
 }
 
-/// The servers a new dialog starts with: from the one in use (else the first), to the first
-/// other one.
+/// Prefer copying from this computer to the connected remote server.
 pub(crate) fn default_pair(servers: &[TransferServer], connected: Option<usize>) -> (usize, usize) {
+    if let Some(to) = connected
+        && servers[to].kind == ServerKind::Remote
+        && let Some(from) = servers.iter().position(|s| s.kind == ServerKind::Local)
+    {
+        return (from, to);
+    }
     let from = connected.unwrap_or(0);
     let to = (0..servers.len()).find(|&i| i != from).unwrap_or(from);
     (from, to)
@@ -178,8 +218,72 @@ fn bytes_detail(progress: &Progress) -> Option<String> {
     })
 }
 
+struct MoveNotice;
+
 impl SettingsView {
-    pub(crate) fn open_move_data(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn notify_background_move(
+        &self,
+        window: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self.move_data.as_ref().filter(|data| data.background) else {
+            return;
+        };
+        let route = format!("{} → {}", data.source().name, data.target().name);
+        let (notice, action) = match &data.phase {
+            Phase::Done(_) => (
+                Notification::success(route).title("Move complete"),
+                "View report",
+            ),
+            Phase::Failed(failure) => {
+                let message = if failure.resumed == Some(false) {
+                    format!("{} is still paused.", data.source().name)
+                } else {
+                    route
+                };
+                (
+                    Notification::error(message).title("Move failed"),
+                    "View details",
+                )
+            }
+            _ => return,
+        };
+        let settings = cx.weak_entity();
+        let notice = notice
+            .id::<MoveNotice>()
+            .delivery(NotificationDelivery::InApp)
+            .action(move |_, _, _| {
+                let settings = settings.clone();
+                secondary_button("move-notice-open")
+                    .label(action)
+                    .on_click(move |_, window, cx| {
+                        let _ = settings.update(cx, |view, cx| {
+                            if view.move_data.as_ref().is_some_and(|data| data.background) {
+                                view.app_state.update(cx, |state, cx| {
+                                    state.show_server_connect = false;
+                                    state.navigate_settings(
+                                        crate::state::SettingsSectionKind::Server,
+                                        cx,
+                                    );
+                                    cx.notify();
+                                });
+                                view.open_move_data(window, cx);
+                            }
+                        });
+                    })
+            });
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| window.push_notification(notice, cx));
+        });
+    }
+
+    pub(crate) fn open_move_data(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if let Some(data) = self.move_data.as_mut() {
+            window.remove_notification::<MoveNotice>(cx);
+            data.background = false;
+            cx.notify();
+            return;
+        }
         let (servers, connected) = {
             let state = self.app_state.read(cx);
             let servers = state.transfer_servers();
@@ -190,18 +294,22 @@ impl SettingsView {
             return;
         }
         let (from, to) = default_pair(&servers, connected);
+        let copying_local =
+            servers[from].kind == ServerKind::Local && servers[to].kind == ServerKind::Remote;
         self.move_data = Some(MoveData {
             servers,
             from,
             to,
-            hand_over: true,
-            merge: false,
+            hand_over: !copying_local,
+            merge: copying_local,
             skip_traces: false,
-            leave_secrets: false,
+            leave_secrets: copying_local,
             linked: None,
             linked_modes: BTreeMap::new(),
             linked_load: 0,
             opened: HashMap::new(),
+            background: false,
+            show_details: false,
             phase: Phase::Choosing,
         });
         self.load_linked_spaces(cx);
@@ -209,7 +317,12 @@ impl SettingsView {
     }
 
     pub(crate) fn close_move_data(&mut self, cx: &mut Context<Self>) {
-        if self.move_data.as_ref().is_some_and(MoveData::running) {
+        if self
+            .move_data
+            .as_mut()
+            .is_some_and(MoveData::hide_if_running)
+        {
+            cx.notify();
             return;
         }
         if let Some(data) = self.move_data.take() {
@@ -309,11 +422,12 @@ impl SettingsView {
         );
     }
 
-    pub(crate) fn start_move(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn start_move(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let window = window.window_handle();
         let Some(data) = self.move_data.as_mut() else {
             return;
         };
-        if data.running() || data.from == data.to {
+        if !matches!(data.phase, Phase::Choosing) || data.from == data.to {
             return;
         }
         let source = data.source().clone();
@@ -416,7 +530,9 @@ impl SettingsView {
                         && data.running()
                     {
                         data.phase = Phase::Running(progress);
-                        cx.notify();
+                        if !data.background || view.was_on_settings {
+                            cx.notify();
+                        }
                     }
                 });
                 if alive.is_err() {
@@ -424,9 +540,14 @@ impl SettingsView {
                 }
                 cx.background_executor().timer(PROGRESS_REDRAW).await;
             }
-            let Ok(result) = done_rx.await else {
-                return;
-            };
+            let result = done_rx.await.unwrap_or_else(|_| {
+                Err(MoveFailure {
+                    message:
+                        "The transfer stopped unexpectedly. Check both servers before trying again."
+                            .into(),
+                    resumed: None,
+                })
+            });
             let _ = this.update(cx, |view, cx| {
                 if let Some(data) = view.move_data.as_mut() {
                     data.phase = match result {
@@ -441,6 +562,7 @@ impl SettingsView {
                     view.app_state
                         .update(cx, |s, cx| s.finish_move(&source, &target, hand_over, cx));
                 }
+                view.notify_background_move(window, cx);
                 cx.notify();
             });
         })
@@ -471,12 +593,14 @@ impl SettingsView {
     }
 }
 
-/// The dialog over the Settings page, while it is open.
-pub(crate) fn render_move_overlay(
+/// The Move data dialog's body, footer and whether a move is running. Settings frames it as
+/// one of its dialogs and opens it only while the move is not in the background.
+pub(super) fn move_dialog_content(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> Option<AnyElement> {
+) -> Option<(AnyElement, AnyElement, bool)> {
+    // Built while in the background too, so the dialog keeps its content as it fades out.
     let data = view.move_data.as_ref()?;
     let running = data.running();
     let (body, footer) = match &data.phase {
@@ -486,11 +610,23 @@ pub(crate) fn render_move_overlay(
         ),
         Phase::Running(progress) => (
             render_progress(data, progress, rush),
-            div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.text_subtle)
-                .child("Keep RushDino open until the move finishes.")
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child("Keep RushDino open until the move finishes."),
+                )
+                .child(
+                    secondary_button("move-data-background")
+                        .label("Run in background")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
+                )
                 .into_any_element(),
         ),
         Phase::Done(report) => (
@@ -507,85 +643,18 @@ pub(crate) fn render_move_overlay(
                         .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
                 )
                 .child(
-                    secondary_button("move-data-retry")
-                        .label("Try again")
+                    crate::theme::retry_button("move-data-retry")
                         .on_click(cx.listener(|this, _, _, cx| this.retry_move(cx))),
                 )
                 .into_any_element(),
         ),
     };
 
-    Some(
-        div()
-            .id("move-data-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rush.chrome.alpha(0.65))
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx)))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_move_data(cx);
-                }
-            }))
-            .child(
-                v_flex()
-                    .id("move-data-dialog")
-                    .w(px(520.0))
-                    .max_h_full()
-                    .p_6()
-                    .gap_4()
-                    .rounded(RADIUS_LG)
-                    .bg(rush.raised)
-                    .shadow(rush.shadow_float())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(TYPE_TITLE)
-                                    .line_height(px(26.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child("Move data"),
-                            )
-                            .when(!running, |this| {
-                                this.child(
-                                    icon_button("move-data-x")
-                                        .tooltip("Close")
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.close_move_data(cx)),
-                                        )
-                                        .child(Icon::new(IconName::Close).size(px(14.0))),
-                                )
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .id("move-data-body")
-                            .flex_1()
-                            .min_h_0()
-                            .gap_4()
-                            .overflow_y_scrollbar()
-                            .child(body),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_shrink_0()
-                            .justify_end()
-                            .child(footer),
-                    ),
-            )
-            .into_any_element(),
-    )
+    Some((
+        v_flex().w_full().gap_4().child(body).into_any_element(),
+        dialog_footer().child(footer).into_any_element(),
+        running,
+    ))
 }
 
 /// A result line that wraps: a check or alert icon, then the message in the matching colour.
@@ -602,7 +671,7 @@ fn note_line(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
                 } else {
                     IconName::CircleCheck
                 })
-                .small()
+                .size(crate::theme::ICON_MD)
                 .text_color(fg),
             ),
         )
@@ -610,8 +679,7 @@ fn note_line(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .type_size(TYPE_SECONDARY)
                 .text_color(fg)
                 .child(message.to_owned()),
         )
@@ -639,15 +707,13 @@ fn dialog_row(
                 .gap_0p5()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(label.into()),
                 )
                 .children(details.into_iter().map(|(text, warn)| {
                     div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(if warn {
                             rush.attention
                         } else {
@@ -860,13 +926,9 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
         .child(
             div()
                 .px(px(2.0))
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
-                .child(
-                    "Sign-ins of coding agent CLIs such as codex and claude never move; the \
-                     report says which to sign in again.",
-                ),
+                .child("CLI sign-ins stay on each computer."),
         )
         .into_any_element()
 }
@@ -994,7 +1056,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
             };
             start
                 .disabled(data.linked.is_none() || data.from == data.to)
-                .on_click(cx.listener(|this, _, _, cx| this.start_move(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.start_move(window, cx)))
         })
         .into_any_element()
 }
@@ -1026,8 +1088,7 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(18.0))
+                    .type_size(TYPE_SECONDARY)
                     .text_color(if tone == DotTone::Idle {
                         rush.text_muted
                     } else {
@@ -1039,7 +1100,7 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(detail),
                 )
@@ -1047,6 +1108,65 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
             .into_any_element()
     });
     grouped_list(rows, rush).into_any_element()
+}
+
+// Servers send prose rather than structured counts. Only collapse known
+// informational notes so a new warning stays visible on older desktops.
+#[derive(Default)]
+struct ReportLines {
+    summary: Vec<String>,
+    details: Vec<String>,
+    up_to_date: bool,
+}
+
+fn report_lines(notes: &[String]) -> ReportLines {
+    let mut lines = ReportLines::default();
+    for note in notes {
+        if note.starts_with("Filled in settings this server lacked:") {
+            lines.details.push("Imported missing settings.".into());
+        } else if note.starts_with("Filled in secrets this server lacked:") {
+            lines.details.push("Imported missing credentials.".into());
+        } else if let Some(counts) = note.strip_prefix(
+            "Kept this server's version of what both had (the same id or the same content): ",
+        ) {
+            lines.details.push(format!("Kept {counts}"));
+        } else if let Some(files) = note.strip_prefix("Kept this server's copy of ") {
+            lines
+                .details
+                .push(format!("Kept {}.", files.trim_end_matches(" both had.")));
+        } else if note.starts_with("Added ") {
+            lines.summary.push(
+                note.replace(" other records.", " records.")
+                    .replace(" other record.", " record.")
+                    .replace(" and kept this server's copy of ", " and kept ")
+                    .replace(" both had.", "."),
+            );
+        } else if note.starts_with("Nothing new came in:") {
+            lines.up_to_date = true;
+            lines
+                .summary
+                .push("Everything was already up to date.".into());
+        } else if note.starts_with("Telegram connections and routines ") {
+            lines
+                .details
+                .push("Imported Telegram connections and routines are off.".into());
+        } else if note.starts_with("Coding CLIs (") || note == "CLI sign-ins stay on each computer."
+        {
+            lines
+                .details
+                .push("CLI sign-ins stay on each computer.".into());
+        } else if note.starts_with("OpenAI and Anthropic sign-ins stay with ")
+            || note.starts_with("The bundle carries no secrets")
+            || note.contains(" handed its work over: ")
+            || (note.starts_with("Space \"")
+                && (note.contains("\" is now at ") || note.ends_with("it keeps its own folder.")))
+        {
+            lines.details.push(note.clone());
+        } else {
+            lines.summary.push(note.clone());
+        }
+    }
+    lines
 }
 
 fn render_report(
@@ -1058,60 +1178,76 @@ fn render_report(
 ) -> AnyElement {
     let target = &data.target().name;
     let source = &data.source().name;
-    let connected_to_target = view.app_state.read(cx).is_connected_to(data.target());
-    let headline = match (data.merge, data.hand_over) {
-        (true, true) => {
-            format!("{source}'s data is merged into {target}, which runs the work now.")
-        }
-        (true, false) => {
-            format!("{source}'s data is merged into {target}. {source} keeps running.")
-        }
-        (false, true) => format!("{target} has the data and the work now."),
-        (false, false) => format!("{target} has a copy of the data. {source} keeps running."),
-    };
-    let target = &mid(target);
-    // A merge's notes say what it added and what stayed; the bundle's own counts would read as
-    // what arrived.
-    let mut lines = vec![if data.merge {
-        (format!("{} sent", human_size(report.bytes)), false)
+    let action = if data.merge {
+        "Merged into"
     } else {
-        (summary_line(&report.manifest, report.bytes), false)
-    }];
-    lines.extend(report.notes.iter().map(|note| (note.clone(), false)));
-    if data.hand_over && connected_to_target {
-        lines.push((format!("This desktop now uses {target}."), false));
+        "Copied to"
+    };
+    let headline = format!("{action} {} · {}", mid(target), human_size(report.bytes));
+    let mut lines = report_lines(&report.notes);
+    lines.details.extend(report.cli_notes.iter().cloned());
+    if !data.merge {
+        let counts = summary_line(&report.manifest, 0);
+        if !counts.is_empty() {
+            lines.summary.insert(0, counts);
+        }
     }
+    if data.merge && !lines.up_to_date {
+        lines.summary.push("Existing data stayed unchanged.".into());
+    }
+    if data.hand_over && view.app_state.read(cx).is_connected_to(data.target()) {
+        lines
+            .details
+            .push(format!("This desktop now uses {}.", mid(target)));
+    }
+    let work = if data.hand_over {
+        format!("Work moved from {} to {}.", mid(source), mid(target))
+    } else {
+        format!("{source} keeps running.")
+    };
     v_flex()
         .w_full()
-        .gap_4()
+        .gap_3()
         .child(note_line(&headline, false, rush))
-        .child(grouped_list(
-            [dialog_row(
-                if data.merge {
-                    "What merged"
-                } else {
-                    "What moved"
-                },
-                lines,
-                Vec::new(),
-                rush,
-            )],
-            rush,
-        ))
-        .when(!report.next_steps.is_empty(), |this| {
+        .child(
+            v_flex()
+                .gap_1()
+                .children(lines.summary.into_iter().chain([work]).map(|line| {
+                    div()
+                        .type_size(TYPE_SECONDARY)
+                        .text_color(rush.text)
+                        .child(line)
+                })),
+        )
+        .when(!lines.details.is_empty(), |this| {
             this.child(
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(div().px(px(2.0)).child(section_label("Left to do", rush)))
-                    .child(grouped_list(
-                        report
-                            .next_steps
-                            .iter()
-                            .map(|step| dialog_row(step.clone(), Vec::new(), Vec::new(), rush)),
-                        rush,
-                    )),
+                h_flex().child(
+                    ghost_button("move-report-details")
+                        .label(if data.show_details {
+                            "Hide details"
+                        } else {
+                            "Show details"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(data) = this.move_data.as_mut() {
+                                data.show_details = !data.show_details;
+                                cx.notify();
+                            }
+                        })),
+                ),
             )
+            .when(data.show_details, |this| {
+                this.child(
+                    v_flex()
+                        .gap_1()
+                        .children(lines.details.into_iter().map(|line| {
+                            div()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child(line)
+                        })),
+                )
+            })
         })
         .into_any_element()
 }
@@ -1163,8 +1299,7 @@ fn render_failure(data: &MoveData, failure: &MoveFailure, rush: &RushTheme) -> A
             this.child(
                 div()
                     .pl(px(22.0))
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child(line),
             )
@@ -1172,8 +1307,7 @@ fn render_failure(data: &MoveData, failure: &MoveFailure, rush: &RushTheme) -> A
         .child(
             div()
                 .pl(px(22.0))
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_muted)
                 .child(format!("{target} keeps its own data.")),
         )
@@ -1200,6 +1334,8 @@ pub(super) fn from_fixture(fixture: super::snapshot::MoveDataFixture) -> MoveDat
         leave_secrets: false,
         linked_load: 0,
         opened: HashMap::new(),
+        background: fixture.background,
+        show_details: false,
         phase: match fixture.shown {
             MoveDataShown::Choosing => Phase::Choosing,
             MoveDataShown::Running(progress) => Phase::Running(progress),

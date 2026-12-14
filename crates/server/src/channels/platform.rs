@@ -42,6 +42,15 @@ pub(crate) trait ChannelPlatform: Send + Sync {
     fn max_message_len(&self) -> usize;
     fn format_hint(&self) -> String;
 
+    async fn cleanup_deleted_bot(
+        &self,
+        _pool: &SqlitePool,
+        _config: &crate::config_store::ConfigStore,
+        _bot_id: &str,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     async fn deliver(
         &self,
         bot_id: &str,
@@ -50,6 +59,62 @@ pub(crate) trait ChannelPlatform: Send + Sync {
         reply_to: Option<&str>,
         text: &str,
     ) -> std::result::Result<Option<String>, DeliveryError>;
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_interactive(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _thread_id: &str,
+        _reply_to: Option<&str>,
+        _text: &str,
+    ) -> std::result::Result<String, DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "interactive delivery is not supported by this platform".into(),
+        ))
+    }
+
+    async fn edit_text(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _message_id: &str,
+        _text: &str,
+    ) -> std::result::Result<(), DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "message edits are not supported by this platform".into(),
+        ))
+    }
+
+    async fn set_pin(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _message_id: &str,
+        _pin: bool,
+    ) -> std::result::Result<(), DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "message pinning is not supported by this platform".into(),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_poll(
+        &self,
+        _bot_id: &str,
+        _expected_account: u64,
+        _chat_id: &str,
+        _thread_id: &str,
+        _question: &str,
+        _options: &[String],
+    ) -> std::result::Result<String, DeliveryError> {
+        Err(DeliveryError::Permanent(
+            "polls are not supported by this platform".into(),
+        ))
+    }
 
     async fn deliver_media(
         &self,
@@ -79,6 +144,12 @@ pub(crate) trait ChannelPlatform: Send + Sync {
     ) -> std::result::Result<Option<String>, DeliveryError> {
         Err(DeliveryError::Permanent(
             "card delivery is not supported by this platform".to_owned(),
+        ))
+    }
+
+    async fn update_profile(&self, _bot_id: &str, _change: super::ProfileChange) -> Result<()> {
+        Err(rushdino_common::AppError::Agent(
+            "This platform does not support profile changes".into(),
         ))
     }
 

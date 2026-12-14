@@ -1,0 +1,258 @@
+//! The footer's update button and its popover. The button (28px, beside Settings) shows only
+//! when there is something to do; the popover opens above it with one row per part that has an
+//! update. Which state and which rows is [`crate::updates::decide`]; this file only draws it.
+
+use gpui::{
+    Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, Styled, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{
+    Icon, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    popover::Popover,
+    spinner::Spinner,
+    v_flex,
+};
+use gpui_kit_assets::IconName as KitIcon;
+
+use crate::state::AppState;
+use crate::theme::TypeScale as _;
+use crate::theme::{
+    ActiveRushTheme, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
+    primary_button, secondary_button,
+};
+use crate::updates::decide::{
+    ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
+};
+
+const FOOTER_BUTTON: f32 = 28.0;
+/// The popover is a little narrower than the 256px sidebar so it never reaches past it.
+const POPOVER_WIDTH: f32 = 244.0;
+
+/// The update button for the sidebar footer (28px, between the spacer and the Settings
+/// button), or `None` when there is nothing to do. The footer calls this on every render.
+pub fn footer_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
+    let (view, open) = {
+        let state = app_state.read(cx);
+        (state.update_view()?, state.updates.open)
+    };
+    Some(render_button(app_state, view, open, cx))
+}
+
+/// The state's tint: accent for ready and installing, danger for failed and mismatch, the
+/// quiet icon colour for the up-to-date and checking notes.
+fn tint(state: FooterState, rush: &RushTheme) -> gpui::Hsla {
+    match state {
+        FooterState::Ready | FooterState::Installing => rush.accent,
+        FooterState::Failed | FooterState::Mismatch => rush.danger,
+        FooterState::Checking | FooterState::UpToDate => rush.icon,
+    }
+}
+
+fn state_icon(state: FooterState, rush: &RushTheme) -> AnyElement {
+    let color = tint(state, rush);
+    match state {
+        FooterState::Installing | FooterState::Checking => {
+            Spinner::new().small().color(color).into_any_element()
+        }
+        FooterState::Failed | FooterState::Mismatch => Icon::new(KitIcon::CircleAlert)
+            .size(crate::theme::ICON_LG)
+            .text_color(color)
+            .into_any_element(),
+        FooterState::UpToDate => Icon::new(KitIcon::CircleCheck)
+            .size(crate::theme::ICON_LG)
+            .text_color(color)
+            .into_any_element(),
+        FooterState::Ready => Icon::new(KitIcon::CircleArrowDown)
+            .size(crate::theme::ICON_LG)
+            .text_color(color)
+            .into_any_element(),
+    }
+}
+
+fn render_button(
+    app_state: &Entity<AppState>,
+    view: UpdateView,
+    open: bool,
+    cx: &App,
+) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let tooltip = view.tooltip();
+    let toggle = app_state.clone();
+    let trigger = Button::new("sidebar-updates")
+        .ghost()
+        .w(px(FOOTER_BUTTON))
+        .h(px(FOOTER_BUTTON))
+        .p_0()
+        .rounded(RADIUS_SM)
+        .selected(open)
+        .tooltip(tooltip)
+        .child(state_icon(view.footer, &rush));
+
+    let content_state = app_state.clone();
+    let spec = view.popover;
+    let change_state = toggle;
+    Popover::new("sidebar-updates-popover")
+        .anchor(Anchor::BottomRight)
+        .appearance(false)
+        .open(open)
+        .on_open_change(move |open, _, cx| {
+            change_state.update(cx, |s, cx| s.set_updates_open(*open, cx));
+        })
+        .trigger(trigger)
+        .content(move |_, _, cx| popover_card(&content_state, &spec, cx))
+        .into_any_element()
+}
+
+fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let title_icon = match spec.tone {
+        Tone::Danger => state_icon(FooterState::Failed, &rush),
+        Tone::Neutral => state_icon(FooterState::UpToDate, &rush),
+        Tone::Accent if spec.rows.iter().any(|r| r.status == RowStatus::Installing) => {
+            state_icon(FooterState::Installing, &rush)
+        }
+        Tone::Accent => state_icon(FooterState::Ready, &rush),
+    };
+
+    let mut card = v_flex()
+        .id("sidebar-updates-card")
+        .w(px(POPOVER_WIDTH))
+        .gap_3()
+        .p_3()
+        .child(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .child(title_icon)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .type_size(TYPE_SECONDARY)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(spec.title.clone()),
+                ),
+        );
+    for (ix, row) in spec.rows.iter().enumerate() {
+        card = card.child(update_row(app_state, ix, row, &rush));
+    }
+    if let Some(note) = spec.note.clone() {
+        card = card.child(
+            div()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_muted)
+                .child(note),
+        );
+    }
+    card = card.child(h_flex().w_full().gap_1p5().justify_end().children(
+        spec.buttons.iter().enumerate().map(|(ix, spec)| {
+            action_button(
+                app_state,
+                SharedString::from(format!("update-action-{ix}")),
+                spec,
+            )
+        }),
+    ));
+    // A floating layer in the app's one raised surface.
+    crate::theme::floating_surface(card, &rush).into_any_element()
+}
+
+/// One part: its icon, name, `from → to`, an optional hint, and its own button when two
+/// parts update.
+fn update_row(
+    app_state: &Entity<AppState>,
+    ix: usize,
+    row: &RowSpec,
+    rush: &RushTheme,
+) -> AnyElement {
+    let icon = match row.part {
+        Part::App => KitIcon::Monitor,
+        Part::Server => KitIcon::Server,
+    };
+    let versions = match (&row.from, &row.to) {
+        (Some(from), Some(to)) => Some(format!("{from} → {to}")),
+        (Some(from), None) => Some(from.clone()),
+        (None, Some(to)) => Some(to.clone()),
+        (None, None) => None,
+    };
+    let hint_color = if row.status == RowStatus::Failed {
+        rush.danger
+    } else {
+        rush.text_muted
+    };
+    h_flex()
+        .w_full()
+        .gap_2()
+        .items_start()
+        .child(
+            div().flex_shrink_0().pt(px(1.0)).child(
+                Icon::new(icon)
+                    .size(crate::theme::ICON_LG)
+                    .text_color(rush.icon),
+            ),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .type_size(TYPE_SECONDARY)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(row.title.clone()),
+                )
+                .when_some(versions, |this, versions| {
+                    this.child(
+                        div()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(versions),
+                    )
+                })
+                .when_some(row.hint.clone(), |this, hint| {
+                    this.child(
+                        div()
+                            .type_size(TYPE_MICRO)
+                            .text_color(hint_color)
+                            .child(hint),
+                    )
+                }),
+        )
+        .when_some(row.action.as_ref(), |this, action| {
+            this.child(div().flex_shrink_0().child(action_button(
+                app_state,
+                SharedString::from(format!("update-row-{ix}")),
+                action,
+            )))
+        })
+        .into_any_element()
+}
+
+/// A popover button: the one primary action in the inverse style, "Later" as ghost, the
+/// per-row Update as a secondary button.
+pub(crate) fn action_button(
+    app_state: &Entity<AppState>,
+    id: SharedString,
+    spec: &ButtonSpec,
+) -> AnyElement {
+    let state = app_state.clone();
+    let action = spec.action.clone();
+    let button = if spec.primary {
+        primary_button(id)
+    } else if spec.label == "Update" {
+        secondary_button(id)
+    } else {
+        ghost_button(id)
+    };
+    button
+        .label(spec.label.clone())
+        .on_click(move |_, _, cx| {
+            state.update(cx, |s, cx| s.run_update_action(action.clone(), cx));
+        })
+        .into_any_element()
+}

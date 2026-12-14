@@ -18,6 +18,7 @@ use gpui::{
 
 use crate::client::ApiClient;
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 
 pub use panel::DevPanel;
@@ -102,7 +103,7 @@ pub(super) fn status_color(status: &str, rush: &RushTheme) -> Hsla {
     match status {
         "ok" => rush.success,
         "error" => rush.danger,
-        "running" => rush.series.sky,
+        "running" => rush.accent_text,
         _ => rush.text_muted,
     }
 }
@@ -114,7 +115,7 @@ pub(super) fn pill(text: impl Into<gpui::SharedString>, color: Hsla) -> AnyEleme
         .px(px(6.0))
         .rounded(RADIUS_PILL)
         .bg(color.opacity(0.14))
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(color)
         .child(text.into())
         .into_any_element()

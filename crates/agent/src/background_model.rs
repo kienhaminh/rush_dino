@@ -161,17 +161,6 @@ impl BackgroundModels {
             .await
     }
 
-    /// The harness default provider and model.
-    pub(crate) async fn runtime(&self) -> BackgroundChoice {
-        let (provider, provider_name, profile_id) = self.provider().await;
-        BackgroundChoice {
-            model: provider.model().to_owned(),
-            provider,
-            provider_name,
-            profile_id,
-        }
-    }
-
     pub(crate) async fn choose(&self, template: &AgentTemplate) -> BackgroundChoice {
         if let (Some(pid), Some(model)) = (
             template

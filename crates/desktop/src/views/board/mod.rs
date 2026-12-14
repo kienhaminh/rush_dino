@@ -1,18 +1,18 @@
-//! Board page: a read-only five-column view of the bots' tasks beside a collapsible sidebar of
-//! views (all tasks, any checked bots), with a search filter and a live task drawer.
+//! Board page: a read-only five-column view of the bots' tasks, a view picker (all tasks, any
+//! checked bots) and a search filter in the header row, and a live task drawer.
 //! The rules live in `crate::models::board`; this module only renders them.
 
 use gpui::{
-    AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle, Focusable as _,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle,
+    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
+    ActiveTheme as _, Icon, IconName, h_flex,
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode},
-    spinner::Spinner,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -23,15 +23,12 @@ use crate::models::{
     board_columns, board_empty_column_text, board_expected_proof, board_load_state,
     board_open_task, board_sidebar, board_status_tone, task_status_label,
 };
-use crate::shell::page_sidebar::{
-    collapsible_page, header_icon_button, notch_width_for, sidebar_header, sidebar_toggle,
-};
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, PAGE_SIDEBAR_WIDTH, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    RADIUS_XS, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    field_control, ghost_button, icon_button, primary_button,
+    self, ActiveRushTheme as _, DotTone, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -42,10 +39,6 @@ const COLUMN_GAP: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const DRAWER_WIDTH: f32 = 440.0;
 const DRAWER_LABEL_WIDTH: f32 = 108.0;
-/// The collapsed notch keeps Show sidebar and Search.
-const NOTCH_BUTTONS: usize = 2;
-/// From the notch's edge to the header title while the sidebar is hidden (mock `.clp-t`).
-const NOTCH_TITLE_GAP: f32 = 28.0;
 /// Room above and below the cards inside a column's scroll, so a card's ring is not clipped.
 const CARD_RING_ROOM: f32 = 2.0;
 
@@ -57,14 +50,10 @@ pub struct BoardView {
     focus_handle: FocusHandle,
     /// The drawer task focus was last moved for.
     focused_task: Option<String>,
-    /// Whether the sidebar was hidden at the last render, to move focus off it when it hides.
-    was_collapsed: bool,
     /// Whether the Board was the open page at the last state change.
     was_open: bool,
     /// Take focus at the next render, so Tab and Esc reach the page once it opens.
     needs_focus: bool,
-    /// The sidebar's list of views.
-    views_scroll: gpui::ScrollHandle,
     /// The columns' sideways scroll, shown by a scrollbar when the window is narrow.
     columns_scroll: gpui::ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -89,23 +78,15 @@ impl BoardView {
                 cx.notify();
             }
         });
-        let (was_collapsed, open) = {
-            let state = app_state.read(cx);
-            (
-                state.page_sidebars.is_collapsed(NavSection::Board),
-                state.active_section == NavSection::Board,
-            )
-        };
+        let open = app_state.read(cx).active_section == NavSection::Board;
         Self {
             app_state,
             search,
             filter: BoardFilter::default(),
             focus_handle: cx.focus_handle(),
             focused_task: None,
-            was_collapsed,
             was_open: open,
             needs_focus: open,
-            views_scroll: gpui::ScrollHandle::new(),
             columns_scroll: gpui::ScrollHandle::new(),
             _subscriptions: vec![search_sub, state_sub],
         }
@@ -156,147 +137,101 @@ impl BoardView {
         }
     }
 
-    fn render_sidebar(
+    /// The view picker at the left of the header row: the current view (All tasks, one bot or
+    /// a count of bots) with its avatar and a chevron. Its menu lists All tasks and each bot with
+    /// its count, in the old sidebar's order; a bot item checks or unchecks that bot, so several
+    /// bots can show at once. Tab reaches the button; Enter or Space opens the menu, and the
+    /// arrow keys and Enter choose.
+    fn view_picker(
         &self,
         views: &BoardSidebar,
         show_counts: bool,
         rush: RushTheme,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agents = self.app_state.read(cx).agents.clone();
-        let count = |n: usize| show_counts.then_some(n);
-        let all = self.view_row(
-            0,
-            BoardScope::All,
-            Icon::new(KitIcon::Columns3)
-                .size(px(16.0))
-                .text_color(rush.icon)
-                .into_any_element(),
-            "All tasks".to_owned(),
-            count(views.all),
-            rush,
-            cx,
-        );
-        let bots: Vec<AnyElement> = views
+        let scope = self.filter.scope.clone();
+        let (leading, label) = match &scope {
+            BoardScope::Bots(ids) if ids.len() == 1 => (
+                avatar(&ids[0], &agents, 18.0, cx),
+                board_agent_name(&ids[0], &agents),
+            ),
+            BoardScope::Bots(ids) => (
+                Icon::new(KitIcon::Columns3)
+                    .size(crate::theme::ICON_LG)
+                    .text_color(rush.icon)
+                    .into_any_element(),
+                format!("{} bots", ids.len()),
+            ),
+            BoardScope::All => (
+                Icon::new(KitIcon::Columns3)
+                    .size(crate::theme::ICON_LG)
+                    .text_color(rush.icon)
+                    .into_any_element(),
+                "All tasks".to_owned(),
+            ),
+        };
+        let all = views.all;
+        let bots: Vec<(String, String, usize)> = views
             .bots
             .iter()
-            .enumerate()
-            .map(|(index, (id, n))| {
-                let leading = if id == "operator" {
-                    div().size(px(18.0)).into_any_element()
-                } else {
-                    avatar(id, &agents, 18.0, cx)
-                };
-                self.view_row(
-                    1 + index,
-                    BoardScope::bot(id.clone()),
-                    leading,
-                    board_agent_name(id, &agents),
-                    count(*n),
-                    rush,
-                    cx,
-                )
-            })
+            .map(|(id, n)| (id.clone(), board_agent_name(id, &agents), *n))
             .collect();
-        v_flex()
-            .w(px(PAGE_SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .child(sidebar_header("board-sidebar-header", window))
+        let board = cx.entity();
+        ghost_button("board-view-picker")
             .child(
-                div()
-                    .id("board-views")
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.views_scroll)
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .text_color(rush.text)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(leading)
+                    .child(div().max_w(px(220.0)).truncate().child(label))
                     .child(
-                        v_flex()
-                            .w_full()
-                            .px_2()
-                            .pb_3()
-                            .gap_1()
-                            .child(all)
-                            .child(self.bots_label(rush, cx))
-                            .child(v_flex().gap_px().children(bots)),
-                    )
-                    .vertical_scrollbar(&self.views_scroll),
+                        Icon::new(IconName::ChevronDown)
+                            .size(crate::theme::ICON_SM)
+                            .text_color(rush.icon),
+                    ),
             )
-            .into_any_element()
-    }
-
-    /// A sidebar view row (mock `.vr`): icon or avatar, name, count; the chosen one on
-    /// `selection`. Tab reaches it and Enter or Space chooses it. A bot row checks or unchecks
-    /// its bot, so several bots can show at once, and a checked bot row shows a check.
-    #[allow(clippy::too_many_arguments)]
-    fn view_row(
-        &self,
-        index: usize,
-        scope: BoardScope,
-        leading: AnyElement,
-        label: String,
-        count: Option<usize>,
-        rush: RushTheme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let bot_row = match &scope {
-            BoardScope::Bots(ids) if ids.len() == 1 => Some(ids[0].clone()),
-            _ => None,
-        };
-        let selected = match &bot_row {
-            Some(id) => self.filter.scope.has_bot(id),
-            None => self.filter.scope == scope,
-        };
-        let checked = selected && bot_row.is_some();
-        h_flex()
-            .id(("board-view", index))
-            .h(px(32.0))
-            .px(px(10.0))
-            .gap(px(10.0))
-            .items_center()
-            .rounded(RADIUS_SM)
-            .tab_index(0)
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |s| s.border_color(rush.accent))
-            .cursor_pointer()
-            .text_size(TYPE_SECONDARY)
-            .text_color(rush.text)
-            .map(|this| {
-                if selected {
-                    this.bg(rush.selection)
-                } else {
-                    this.hover(|s| s.bg(rush.fill))
-                }
-            })
-            .active(|s| s.bg(rush.selection))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter.scope = match &bot_row {
-                    Some(id) => this.filter.scope.toggle_bot(id),
-                    None => scope.clone(),
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                let with_count = |label: &str, n: usize| {
+                    if show_counts {
+                        format!("{label}  {n}")
+                    } else {
+                        label.to_owned()
+                    }
                 };
-                cx.notify();
-            }))
-            .child(leading)
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .when_some(count, |this, n| {
-                this.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(n.to_string()),
-                )
-            })
-            .when(checked, |this| {
-                this.child(
-                    Icon::new(IconName::Check)
-                        .size(px(14.0))
-                        .flex_shrink_0()
-                        .text_color(rush.text),
-                )
+                let mut menu = menu.min_w(px(220.0)).item(
+                    PopupMenuItem::new(with_count("All tasks", all))
+                        .checked(scope == BoardScope::All)
+                        .on_click({
+                            let board = board.clone();
+                            move |_, _, cx| {
+                                board.update(cx, |this, cx| {
+                                    this.filter.scope = BoardScope::All;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                );
+                if !bots.is_empty() {
+                    menu = menu.separator().label("Bots");
+                }
+                for (id, name, n) in &bots {
+                    let board = board.clone();
+                    let bot = id.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(with_count(name, *n))
+                            .checked(scope.has_bot(id))
+                            .on_click(move |_, _, cx| {
+                                board.update(cx, |this, cx| {
+                                    this.filter.scope = this.filter.scope.toggle_bot(&bot);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
             })
             .into_any_element()
     }
@@ -326,8 +261,7 @@ impl BoardView {
                             div()
                                 .px_1()
                                 .py_2()
-                                .text_size(TYPE_SECONDARY)
-                                .line_height(px(18.0))
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text_subtle)
                                 .child(board_empty_column_text(column, &self.filter))
                                 .into_any_element(),
@@ -358,7 +292,7 @@ impl BoardView {
                                 .px_1()
                                 .gap_1p5()
                                 .items_center()
-                                .child(status_dot(board_status_tone(column.status), rush))
+                                .child(board_dot(board_status_tone(column.status), rush))
                                 .child(
                                     crate::theme::section_heading(div())
                                         .text_color(rush.text)
@@ -366,8 +300,7 @@ impl BoardView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(TYPE_MICRO)
-                                        .line_height(px(16.0))
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text_subtle)
                                         .child(count.to_string()),
                                 ),
@@ -452,10 +385,30 @@ impl BoardView {
             }))
             .child(
                 div()
-                    .text_size(TYPE_BODY)
-                    .line_height(px(21.0))
+                    .prose_size(TYPE_BODY)
                     .text_color(rush.text)
                     .child(task.title.clone()),
+            )
+            .when_some(
+                task.wait
+                    .as_ref()
+                    .and_then(|wait| match wait.state.as_str() {
+                        "waiting" => Some("Waiting"),
+                        "overdue" => Some("Overdue"),
+                        _ => None,
+                    }),
+                |this, label| {
+                    this.child(
+                        div()
+                            .type_size(TYPE_MICRO)
+                            .text_color(if label == "Overdue" {
+                                rush.danger
+                            } else {
+                                rush.text_muted
+                            })
+                            .child(label),
+                    )
+                },
             )
             .child(
                 h_flex()
@@ -463,8 +416,7 @@ impl BoardView {
                     .min_w_0()
                     .gap_2()
                     .items_center()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(div().flex_1().min_w_0().child(agent_label(
                         board_assignee(task),
@@ -483,6 +435,7 @@ impl BoardView {
     fn render_drawer(
         &self,
         task: &BotTask,
+        tasks: &[BotTask],
         agents: &[AgentSummary],
         rush: RushTheme,
         cx: &mut Context<Self>,
@@ -497,7 +450,7 @@ impl BoardView {
             .gap_1p5()
             .items_center()
             .rounded(RADIUS_PILL)
-            .text_size(TYPE_MICRO)
+            .type_size(TYPE_MICRO)
             .font_weight(FontWeight::MEDIUM)
             .map(|this| match tone {
                 BoardDotTone::Done => this.bg(rush.success_surface).text_color(rush.success),
@@ -506,7 +459,7 @@ impl BoardView {
                     this.bg(rush.fill).text_color(rush.text_muted)
                 }
             })
-            .child(status_dot(tone, rush))
+            .child(board_dot(tone, rush))
             .child(column);
 
         let link = |id: &'static str, url: String, label: String, cx: &mut Context<Self>| {
@@ -514,7 +467,7 @@ impl BoardView {
                 .id(id)
                 .min_w_0()
                 .truncate()
-                .rounded(RADIUS_XS)
+                .rounded(RADIUS_SM)
                 .tab_index(0)
                 .focus_visible(move |s| s.shadow(focus_halo(rush)))
                 .cursor_pointer()
@@ -549,6 +502,94 @@ impl BoardView {
                 .into_any_element(),
             rush,
         ));
+        if let Some(wait) = &task.wait {
+            let state = match wait.state.as_str() {
+                "waiting" => "Waiting",
+                "overdue" => "Overdue",
+                "resumed" => "Resumed",
+                "cancelled" => "Cancelled",
+                _ => "Unknown",
+            };
+            fields.push(drawer_field(
+                "Wait status",
+                div()
+                    .when(state == "Overdue", |el| el.text_color(rush.danger))
+                    .child(state)
+                    .into_any_element(),
+                rush,
+            ));
+            if !wait.reason.trim().is_empty() {
+                fields.push(drawer_field(
+                    "Reason",
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(wait.reason.clone())
+                        .into_any_element(),
+                    rush,
+                ));
+            }
+            if !wait.waiting_for.is_empty() {
+                let name = if wait.waiting_for == "main"
+                    || wait.waiting_for == "operator"
+                    || agents.iter().any(|agent| agent.id == wait.waiting_for)
+                {
+                    board_agent_name(&wait.waiting_for, agents)
+                } else {
+                    "Unavailable bot".to_owned()
+                };
+                fields.push(drawer_field(
+                    "Participant",
+                    div().w_full().min_w_0().child(name).into_any_element(),
+                    rush,
+                ));
+            }
+            if let Some(id) = &wait.dependency_id {
+                let title = tasks
+                    .iter()
+                    .find(|other| &other.id == id)
+                    .map(|other| other.title.as_str())
+                    .unwrap_or("Unavailable task");
+                fields.push(drawer_field(
+                    "Dependency",
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(title.to_owned())
+                        .into_any_element(),
+                    rush,
+                ));
+            }
+            if let Some(due) = wait.due_at.as_deref().filter(|due| !due.trim().is_empty()) {
+                let formatted = chrono::DateTime::parse_from_rfc3339(due)
+                    .map(|date| {
+                        date.with_timezone(&chrono::Local)
+                            .format("%b %-d, %Y %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| due.to_owned());
+                fields.push(drawer_field(
+                    "Due",
+                    div().w_full().min_w_0().child(formatted).into_any_element(),
+                    rush,
+                ));
+            }
+            if let Some(outcome) = wait
+                .outcome
+                .as_deref()
+                .filter(|outcome| !outcome.trim().is_empty())
+            {
+                fields.push(drawer_field(
+                    "Outcome",
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(outcome.to_owned())
+                        .into_any_element(),
+                    rush,
+                ));
+            }
+        }
         match board_expected_proof(task.expected_proof.as_deref()) {
             BoardProof::None => {}
             BoardProof::PullRequest { url, number } => fields.push(drawer_field(
@@ -598,7 +639,7 @@ impl BoardView {
                     .items_center()
                     .border_b_1()
                     .border_color(rush.hair)
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
                     .child("Board")
                     .child("/")
@@ -614,7 +655,7 @@ impl BoardView {
                         icon_button("board-drawer-close")
                             .tooltip("Close")
                             .on_click(cx.listener(|this, _, _, cx| this.close_drawer(cx)))
-                            .child(Icon::new(IconName::Close).size(px(14.0))),
+                            .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD)),
                     ),
             )
             .child(
@@ -633,8 +674,7 @@ impl BoardView {
                             .child(h_flex().child(status_chip))
                             .child(
                                 div()
-                                    .text_size(TYPE_TITLE)
-                                    .line_height(px(26.0))
+                                    .type_size(TYPE_TITLE)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rush.text)
                                     .child(task.title.clone()),
@@ -646,16 +686,14 @@ impl BoardView {
                                         .gap_1p5()
                                         .child(
                                             div()
-                                                .text_size(TYPE_MICRO)
-                                                .line_height(px(16.0))
+                                                .type_size(TYPE_MICRO)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rush.text_subtle)
                                                 .child("Description"),
                                         )
                                         .child(
                                             div()
-                                                .text_size(TYPE_BODY)
-                                                .line_height(px(21.0))
+                                                .prose_size(TYPE_BODY)
                                                 .text_color(rush.text)
                                                 .child(task.description.clone()),
                                         ),
@@ -682,7 +720,6 @@ impl Render for BoardView {
         let agents = state.agents.clone();
         let load = board_load_state(state.work_loaded, state.work_error.as_deref());
         let open_task = board_open_task(&tasks, state.board_task_id.as_deref()).cloned();
-        let collapsed = state.page_sidebars.is_collapsed(NavSection::Board);
 
         if std::mem::take(&mut self.needs_focus) {
             window.focus(&self.focus_handle, cx);
@@ -693,102 +730,54 @@ impl Render for BoardView {
             window.focus(&self.focus_handle, cx);
         }
         self.focused_task = open_id.clone();
-        // A view row that hides with the sidebar hands focus back to the page.
-        if collapsed != self.was_collapsed {
-            self.was_collapsed = collapsed;
-            if collapsed && !self.search.read(cx).focus_handle(cx).is_focused(window) {
-                window.focus(&self.focus_handle, cx);
-            }
-        }
 
         let views = board_sidebar(&tasks, &agents, &self.filter.scope);
-        let title = if collapsed {
-            match &self.filter.scope {
-                BoardScope::All => "All tasks".to_owned(),
-                BoardScope::Bots(ids) if ids.len() == 1 => board_agent_name(&ids[0], &agents),
-                BoardScope::Bots(ids) => format!("{} bots", ids.len()),
-            }
-        } else {
-            "Board".to_owned()
-        };
 
         let body = match &load {
-            BoardLoad::Loading => h_flex()
+            BoardLoad::Loading => theme::loading_line("Loading board…", &rush)
                 .px(padding)
                 .pt_4()
                 .pb(padding)
-                .gap_2()
-                .items_center()
-                .text_size(TYPE_SECONDARY)
-                .text_color(rush.text_muted)
-                .child(Spinner::new().small().color(rush.text_muted))
-                .child("Loading board…")
                 .into_any_element(),
-            BoardLoad::Error(err) => v_flex()
+            BoardLoad::Error(err) => div()
                 .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_2()
                 .p(padding)
-                .child(
-                    div()
-                        .text_size(TYPE_HEADLINE)
-                        .line_height(px(22.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child("Unable to load the board"),
-                )
-                .child(
-                    div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
-                        .text_color(rush.text_muted)
-                        .child(err.clone()),
-                )
-                .child(
-                    div()
-                        .pt_2()
-                        .child(primary_button("board-retry").label("Try again").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.app_state.update(cx, |s, cx| s.refresh_work(cx));
-                            }),
-                        )),
-                )
+                .child(theme::load_failed(
+                    "board-retry",
+                    "Couldn't load the board",
+                    err,
+                    cx.listener(|this, _, _, cx| {
+                        this.app_state.update(cx, |s, cx| s.refresh_work(cx));
+                    }),
+                    &rush,
+                ))
                 .into_any_element(),
             BoardLoad::Ready => {
                 self.render_columns(&tasks, &agents, open_id.as_deref(), padding, rush, cx)
             }
         };
 
-        let header_inset = if collapsed {
-            notch_width_for(NOTCH_BUTTONS, window.is_fullscreen()) + px(NOTCH_TITLE_GAP)
-        } else {
-            padding
-        };
+        // Counts wait for the first load and hide on an error: a missing count is not zero.
+        let show_counts = load == BoardLoad::Ready;
+        let picker = self.view_picker(&views, show_counts, rush, cx);
+
         let content = v_flex()
             .relative()
             .size_full()
             .child(
-                window_drag(h_flex().id("board-header"))
+                h_flex()
                     .h(WINDOW_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .pl(header_inset)
+                    .pl(crate::shell::row_start(
+                        padding,
+                        self.app_state.read(cx),
+                        window,
+                    ))
                     .pr(padding)
+                    .gap_3()
                     .items_center()
-                    .child(
-                        crate::theme::toolbar_title(div())
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rush.text)
-                            .child(title),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .px(padding)
-                    .pt(padding)
+                    .child(picker)
+                    .child(window_drag(div().id("board-header")).flex_1().h_full())
                     .child(
                         div()
                             .w(px(SEARCH_WIDTH))
@@ -797,72 +786,26 @@ impl Render for BoardView {
             )
             .child(body)
             .when_some(open_task, |this, task| {
-                this.child(self.render_drawer(&task, &agents, rush, cx))
+                this.child(self.render_drawer(&task, &tasks, &agents, rush, cx))
             })
             .into_any_element();
-
-        let notch = vec![
-            sidebar_toggle("board-show-sidebar", true).into_any_element(),
-            header_icon_button("board-notch-search", KitIcon::Search, "Search tasks")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.search.update(cx, |s, cx| s.focus(window, cx));
-                }))
-                .into_any_element(),
-        ];
-        // Counts wait for the first load and hide on an error: a missing count is not zero.
-        let show_counts = load == BoardLoad::Ready;
-        let sidebar =
-            (!collapsed).then(|| self.render_sidebar(&views, show_counts, rush, window, cx));
 
         div()
             .id("board")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(collapsible_page(
-                "board-notch",
-                collapsed,
-                move || sidebar.unwrap_or_else(|| div().into_any_element()),
-                notch,
+            .child(crate::shell::work_area(
                 content,
                 rush,
+                self.app_state.read(cx),
                 window,
             ))
     }
 }
 
-/// A sidebar group label (mock `.vl`): 12px `textSubtle`, sitting low in its 28px band.
-impl BoardView {
-    /// The Bots group label; while any bot is checked it carries Clear, which unchecks them
-    /// all and goes back to All tasks.
-    fn bots_label(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let checked = matches!(self.filter.scope, BoardScope::Bots(_));
-        h_flex()
-            .h(px(28.0))
-            .pt_2()
-            .pl(px(10.0))
-            .items_center()
-            .text_size(TYPE_MICRO)
-            .text_color(rush.text_subtle)
-            .child(div().flex_1().min_w_0().child("Bots"))
-            .when(checked, |this| {
-                this.child(
-                    // 20px tall so the label row keeps its 28px height.
-                    ghost_button("board-bots-clear")
-                        .h(px(20.0))
-                        .label("Clear")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.filter.scope = BoardScope::All;
-                            cx.notify();
-                        })),
-                )
-            })
-            .into_any_element()
-    }
-}
-
-/// The chosen card's 1.5px `accent` ring; keyboard focus adds a soft blue halo.
-#[allow(clippy::disallowed_methods)] // Selection ring & soft blue focus halo exception.
+/// The chosen card's 1.5px `accent` ring; keyboard focus adds a soft accent halo.
+#[allow(clippy::disallowed_methods)] // Selection ring & soft accent focus halo exception.
 fn card_ring(rush: RushTheme, halo: bool) -> Vec<BoxShadow> {
     let mut ring = vec![BoxShadow::new(px(0.0), px(0.0), rush.accent).spread_radius(px(1.5))];
     if halo {
@@ -871,8 +814,8 @@ fn card_ring(rush: RushTheme, halo: bool) -> Vec<BoxShadow> {
     ring
 }
 
-/// The soft blue keyboard-focus halo.
-#[allow(clippy::disallowed_methods)] // Soft blue focus halo exception.
+/// The soft accent keyboard-focus halo.
+#[allow(clippy::disallowed_methods)] // Soft accent focus halo exception.
 fn focus_halo(rush: RushTheme) -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.0), px(0.0), rush.accent.opacity(0.14)).spread_radius(px(4.0))]
 }
@@ -912,17 +855,18 @@ fn agent_label(
         .into_any_element()
 }
 
-/// An 8px status dot: a `textSubtle` ring for queued work, `accent` running, `successFill`
-/// done, `icon` otherwise.
-pub(crate) fn status_dot(tone: BoardDotTone, rush: RushTheme) -> AnyElement {
-    let dot = div().flex_shrink_0().size(px(8.0)).rounded(RADIUS_PILL);
-    match tone {
-        BoardDotTone::Queued => dot.border(px(1.25)).border_color(rush.text_subtle),
-        BoardDotTone::Running => dot.bg(rush.accent),
-        BoardDotTone::Done => dot.bg(rush.success_fill),
-        BoardDotTone::Idle => dot.bg(rush.icon),
-    }
-    .into_any_element()
+/// A task state as the theme's status dot: a ring for queued work, `accent` running,
+/// `successFill` done, a filled `icon` dot otherwise.
+pub(crate) fn board_dot(tone: BoardDotTone, rush: RushTheme) -> AnyElement {
+    crate::theme::status_dot(
+        match tone {
+            BoardDotTone::Queued => DotTone::Idle,
+            BoardDotTone::Running => DotTone::Live,
+            BoardDotTone::Done => DotTone::Ok,
+            BoardDotTone::Idle => DotTone::Stopped,
+        },
+        &rush,
+    )
 }
 
 /// Three signal bars; the unlit ones are the same colour, faded.
@@ -940,7 +884,7 @@ fn priority_bars(priority: BoardPriority, color: Hsla) -> AnyElement {
                     div()
                         .w(px(3.0))
                         .h(px(height))
-                        .rounded(px(1.0))
+                        .rounded(crate::theme::RADIUS_MARK)
                         .bg(if step <= level {
                             color
                         } else {
@@ -957,7 +901,7 @@ fn drawer_field(label: &'static str, value: AnyElement, rush: RushTheme) -> AnyE
         .w_full()
         .min_h(px(30.0))
         .items_center()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .child(
             div()
                 .flex_shrink_0()

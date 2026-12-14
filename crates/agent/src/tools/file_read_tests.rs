@@ -75,6 +75,19 @@ async fn an_env_template_is_readable_but_a_real_env_file_is_not() {
 }
 
 #[tokio::test]
+async fn missing_project_file_reports_not_found() {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join("work/project")).unwrap();
+    let err = make_tool(home.path().to_owned())
+        .execute(json!({"path":"project/missing.md"}))
+        .await
+        .unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("File not found: project/missing.md"));
+}
+
+#[tokio::test]
 async fn relative_traversal_is_rejected() {
     let home = tempfile::tempdir().unwrap();
     let tool = FileReadTool::new(home.path().to_path_buf(), Arc::default());

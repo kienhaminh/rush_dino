@@ -83,18 +83,6 @@ class DevBuildCase(unittest.TestCase):
 
 
 class DevBuild(DevBuildCase):
-    def test_rebuilds_without_sccache_when_sccache_fails(self):
-        result, log = self.run_build(CARGO_FAILS="sccache: error: Operation not permitted")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("rebuilding without it", result.stderr)
-        self.assertEqual(
-            log,
-            [
-                "build wrapper=unset",
-                "build wrapper=",
-            ],
-        )
-
     def test_a_compile_error_fails_without_a_rebuild(self):
         result, log = self.run_build(CARGO_FAILS="error[E0308]: mismatched types")
         self.assertEqual(result.returncode, 1)
@@ -568,7 +556,8 @@ sys.exit(29)
     def test_wrapper_retry_does_not_trigger_a_second_build_for_cleanup(self):
         result, log = self.run_build(CARGO_FAILS="sccache: error: Operation not permitted")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(log[:2], ["build wrapper=unset", "build wrapper="])
+        self.assertIn("rebuilding without it", result.stderr)
+        self.assertEqual(log, ["build wrapper=unset", "build wrapper="])
         self.assertFalse(any(line.startswith("artifacts ") for line in log))
 
     def test_keeps_units_without_workspace_dep_info(self):
@@ -796,13 +785,13 @@ class Inspect(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.home = Path(cls.tmp.name)
         db = sqlite3.connect(cls.home / "data.db")
+        db.execute("PRAGMA foreign_keys = ON")
         for migration in sorted(MIGRATIONS.glob("*.sql")):
             db.executescript(migration.read_text())
         db.executescript(
             """
-            INSERT OR IGNORE INTO conversations (id, title, source, created_at, updated_at) VALUES
-              ('it''s', 'Quoted', 'test', '2026-01-01', '2026-01-01'),
-              ('desktop', 'Desktop', 'test', '2026-01-01', '2026-01-01');
+            INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES
+              ('it''s', 'Quoted', 'test', '2026-01-01', '2026-01-01');
             INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES
               ('m1', 'it''s', 'user', 'a quoted conversation', '2026-01-01'),
               ('m2', 'desktop', 'user', 'hello from desktop', '2026-01-02');

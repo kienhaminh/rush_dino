@@ -56,6 +56,20 @@ async fn remember_instruction_requires_operator_prose_and_delivers_by_scope() {
     let default_scope: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"remember_instruction", "content":"Always keep my replies brief.", "source_message_id":"request-1"})).await.unwrap()).unwrap();
     assert_eq!(default_scope["scope"], "self");
     assert!(tool.execute_with_context(&ToolExecutionContext::default(), json!({"action":"remember_instruction", "content":"Always keep my replies brief.", "source_message_id":"request-1"})).await.is_err());
+    let without_id =
+        json!({"action":"remember_instruction","content":"Always keep my replies brief."});
+    let retry = tool
+        .execute_with_context(&ctx, without_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&retry).unwrap()["id"],
+        default_scope["id"]
+    );
+    let mut second = ctx.operator_messages.read().unwrap()[0].clone();
+    second.id = "request-2".into();
+    ctx.operator_messages.write().unwrap().push(second);
+    assert!(tool.execute_with_context(&ctx, without_id).await.is_err());
     let limited = MemoryTool::new(
         pool.clone(),
         tool.message_store.clone(),
@@ -109,6 +123,7 @@ async fn memory_tool_searches_memory_and_blocks_background_inbox() {
         .execute_with_context(
             &ToolExecutionContext {
                 actor_id: "main".into(),
+                actor_is_main: true,
                 ..Default::default()
             },
             lookup,
@@ -133,6 +148,7 @@ async fn memory_tool_searches_memory_and_blocks_background_inbox() {
         .execute_with_context(
             &ToolExecutionContext {
                 actor_id: "main".to_owned(),
+                actor_is_main: true,
                 turn: Turn::Background,
                 ..Default::default()
             },
@@ -158,11 +174,13 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     agent_manager.hydrate().await.unwrap();
     agent_manager
         .save_bot(&crate::agent_manager::AgentTemplate {
-            name: "builder".to_owned(),
+            id: "builder".to_owned(),
+            slug: "builder".to_owned(),
+            is_main: false,
             display_name: Some("Builder".to_owned()),
             description: "Builds changes".to_owned(),
             system_prompt: "You are Builder.".to_owned(),
-            rules: None,
+            rules: Some("Operator rule: be precise.".to_owned()),
             icon: None,
             tools: None,
             skills: None,
@@ -183,7 +201,8 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     let tool = MemoryTool::new(pool.clone(), store, agent_manager.clone());
 
     let main_ctx = ToolExecutionContext {
-        actor_id: "main".to_owned(),
+        actor_id: agent_manager.resolve("main").unwrap(),
+        actor_is_main: true,
         turn: Turn::Main,
         ..Default::default()
     };
@@ -213,12 +232,15 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(main_self["bot_id"], "main");
+    assert_eq!(main_self["bot_id"], main_ctx.actor_id);
     assert_eq!(main_self["self_notes"], "Prefer fast incremental builds.");
-    assert_eq!(main_self["rules"], "Verify diffs before reporting done.");
+    assert_eq!(
+        main_self["self_rules"],
+        "Verify diffs before reporting done."
+    );
 
     let builder_ctx = ToolExecutionContext {
-        actor_id: "builder".to_owned(),
+        actor_id: agent_manager.resolve("builder").unwrap(),
         turn: Turn::Agent,
         ..Default::default()
     };
@@ -238,19 +260,108 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(builder_self["bot_id"], "builder");
-    assert_eq!(builder_self["rules"], "Always run cargo test.");
+    assert_eq!(builder_self["bot_id"], builder_ctx.actor_id);
+    assert_eq!(builder_self["self_rules"], "Always run cargo test.");
+    assert_eq!(builder_self["rules"], "Operator rule: be precise.");
     assert_eq!(builder_self["self_notes"], "");
-    // Main's rules were untouched by builder.
+    let rule_search: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &builder_ctx,
+                json!({"action":"search_memory", "query":"cargo"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
+        rule_search["self"]["selfRules"]["text"],
+        "Always run cargo test."
+    );
+    assert_eq!(rule_search["self"]["selfRules"]["source"], "self");
+    // Main's rules were untouched by builder.
+    assert_ne!(
         agent_manager.get_main().rules.as_deref(),
         Some("Verify diffs before reporting done.")
     );
 
+    crate::agent_task_memory::AgentTaskMemory::new(pool.clone())
+        .append_task(
+            &main_ctx.actor_id,
+            crate::agent_task_memory::TaskEntry {
+                mission_id: None,
+                space_id: None,
+                task: "incremental builds",
+                outcome: "verified",
+            },
+        )
+        .await
+        .unwrap();
+    let search: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &main_ctx,
+                json!({"action":"search_memory", "query":"incremental"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        search["self"]["notes"]["text"],
+        "Prefer fast incremental builds."
+    );
+    assert_eq!(search["self"]["notes"]["source"], "self");
+    assert_eq!(search["tasks"][0]["outcome"], "verified");
+    sqlx::query("INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) VALUES ((SELECT id FROM bots WHERE is_main=1), 'Use incremental builds.', 'use incremental builds.', 'now')")
+        .execute(pool.as_ref()).await.unwrap();
+    sqlx::query("INSERT INTO bot_experience_processed (bot_id, request_id, processed_at, lesson) VALUES ((SELECT id FROM bots WHERE is_main=1), 'request-lesson', 'now', 'Use incremental builds.')")
+        .execute(pool.as_ref()).await.unwrap();
+    let search: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &main_ctx,
+                json!({"action":"search_memory", "query":"incremental"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(search["lessons"][0]["requestIds"][0], "request-lesson");
+    let other: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &builder_ctx,
+                json!({"action":"search_memory", "query":"incremental"}),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(other["self"]["notes"].is_null());
+    assert!(other["tasks"].as_array().unwrap().is_empty());
+    assert!(other["lessons"].as_array().unwrap().is_empty());
+    tool.execute_with_context(
+        &builder_ctx,
+        json!({"action":"update_self_rules", "content":""}),
+    )
+    .await
+    .unwrap();
+    let cleared: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&builder_ctx, json!({"action":"read_self"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cleared["self_rules"], "");
+    assert_eq!(cleared["rules"], "Operator rule: be precise.");
+
     let bg_self_err = tool
         .execute_with_context(
             &ToolExecutionContext {
-                actor_id: "main".to_owned(),
+                actor_id: agent_manager.resolve("main").unwrap(),
+                actor_is_main: true,
                 turn: Turn::Background,
                 ..Default::default()
             },
@@ -282,6 +393,7 @@ async fn a_channel_turn_reads_itself_but_cannot_change_rules_or_notes() {
     ] {
         let ctx = ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Agent,
             conversation_id: Some(conversation.to_owned()),
             root_chat: root.map(|id| crate::runtime_context::RootChat {
@@ -307,4 +419,111 @@ async fn a_channel_turn_reads_itself_but_cannot_change_rules_or_notes() {
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn personal_pin_lifecycle_targets_active_owned_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let tool = MemoryTool::new(
+        pool.clone(),
+        Arc::new(AgentMessageStore::new(pool.clone())),
+        Arc::new(AgentManager::with_pool(
+            pool.clone(),
+            dir.path().join("agents"),
+        )),
+    );
+    let ctx = ToolExecutionContext {
+        actor_id: "alice".into(),
+        ..Default::default()
+    };
+    let message = |id: &str, text: &str| crate::runtime_context::OperatorMessage {
+        id: id.into(),
+        conversation_id: "chat".into(),
+        said_at: chrono::Utc::now(),
+        text: text.into(),
+    };
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(message("one", "Remember my contact is Alice."));
+    let first: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"remember_instruction", "content":"Remember my contact is Alice.", "attribute":"contact", "source_message_id":"one"})).await.unwrap()).unwrap();
+    let id = first["id"].as_str().unwrap();
+    let other = ToolExecutionContext {
+        actor_id: "bob".into(),
+        ..Default::default()
+    };
+    let empty: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&other, json!({"action":"list_instructions"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(empty["instructions"], json!([]));
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(message("two", "Remember my contact is Bob."));
+    let replacement: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"update_instruction", "pin_id":id, "content":"Remember my contact is Bob.", "source_message_id":"two"})).await.unwrap()).unwrap();
+    assert_eq!(replacement["active"], true);
+    let new_id = replacement["id"].as_str().unwrap();
+    let listed: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&ctx, json!({"action":"list_instructions"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(listed["instructions"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["instructions"][0]["id"], new_id);
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(message("three", "Forget my contact."));
+    other
+        .operator_messages
+        .write()
+        .unwrap()
+        .push(message("three", "Forget my contact."));
+    let team: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"remember_instruction", "content":"Forget my contact.", "source_message_id":"three", "scope":"team", "attribute":"team-topic"})).await.unwrap()).unwrap();
+    let team_id = team["id"].as_str().unwrap();
+    assert!(tool.execute_with_context(&ctx, json!({"action":"forget_instruction", "pin_id":team_id, "content":"Forget my contact.", "source_message_id":"three"})).await.is_err());
+    assert!(tool.execute_with_context(&ctx, json!({"action":"update_instruction", "pin_id":team_id, "content":"Forget my contact.", "source_message_id":"three"})).await.is_err());
+    let forget = json!({"action":"forget_instruction", "pin_id":new_id, "content":"Forget my contact.", "source_message_id":"three"});
+    assert!(tool
+        .execute_with_context(&other, forget.clone())
+        .await
+        .is_err());
+    assert!(tool.execute_with_context(&ctx, json!({"action":"forget_instruction", "pin_id":id, "content":"Forget my contact.", "source_message_id":"three"})).await.is_err());
+    assert!(tool.execute_with_context(&ctx, json!({"action":"forget_instruction", "pin_id":new_id, "content":"invented", "source_message_id":"three"})).await.is_err());
+    let receipt: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&ctx, forget.clone())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(receipt["forgotten"], true);
+    assert!(tool.execute_with_context(&ctx, forget).await.is_err());
+    let listed: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(&ctx, json!({"action":"list_instructions"}))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(listed["instructions"], json!([]));
+    let delivered = PinnedInstructions::new(pool, DEFAULT_BUDGET_CHARS)
+        .delivered_for("alice")
+        .await
+        .unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].id, team_id);
+    let retry: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"update_instruction", "pin_id":id, "content":"Remember my contact is Bob.", "source_message_id":"two"})).await.unwrap()).unwrap();
+    assert_eq!(retry["active"], false);
 }

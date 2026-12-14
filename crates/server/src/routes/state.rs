@@ -22,6 +22,9 @@ fn yes() -> bool {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ExportRequest {
+    #[serde(default)]
+    pub compress: bool,
+    pub merge_hints: Option<state_transfer::MergeHints>,
     /// The one-time key (base64 of 32 bytes) the bundle is encrypted with.
     pub key: String,
     /// Carry API keys, bot tokens and connector sign-ins.
@@ -90,6 +93,20 @@ pub async fn status(State(state): State<AppState>) -> Result<Json<Value>> {
     })))
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryRequest {
+    pub salt: String,
+}
+
+pub async fn inventory(
+    State(state): State<AppState>,
+    Json(request): Json<InventoryRequest>,
+) -> Result<Json<Vec<String>>> {
+    let home = state_transfer::transfer_home(state.config_path(), &state.config().data_dir)?;
+    Ok(Json(state_transfer::inventory(home, request.salt).await?))
+}
+
 pub async fn start_export(
     State(state): State<AppState>,
     Json(request): Json<ExportRequest>,
@@ -106,6 +123,8 @@ pub async fn start_export(
         state.pool(),
         key,
         ExportOptions {
+            compress: request.compress,
+            merge_hints: request.merge_hints,
             secrets: request.secrets,
             traces: request.traces,
             hand_over,
@@ -172,12 +191,23 @@ pub async fn download_export(
     let path = state.transfers.export_file(&home, &id)?;
     let file = tokio::fs::File::open(&path).await?;
     let size = file.metadata().await?.len();
-    let mut response =
-        axum::response::Response::new(Body::from_stream(tokio_util::io::ReaderStream::new(file)));
+    let mut response = axum::response::Response::new(Body::from_stream(
+        tokio_util::io::ReaderStream::with_capacity(file, 128 * 1024),
+    ));
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
+    );
+    // This stream is already encrypted. Keep the HTTP compression layer and
+    // intermediaries from spending CPU trying to compress ciphertext.
+    headers.insert(
+        header::CONTENT_ENCODING,
+        HeaderValue::from_static("identity"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store, no-transform"),
     );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
     Ok(response)

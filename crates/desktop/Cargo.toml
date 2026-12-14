@@ -2,7 +2,7 @@
 
 [package]
 name = "rushdino-desktop"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "MIT"
 authors = ["RushDino Contributors"]
@@ -13,6 +13,7 @@ name = "RushDino"
 path = "src/main.rs"
 
 [dependencies]
+rushdino-video = { path = "../video" }
 usvg = "=0.46.0"
 kurbo = "=0.13.1"
 gpui = { package = "gpui-pre", version = "=0.3.14" }
@@ -20,10 +21,11 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features =
 gpui-component = { version = "0.11.0", features = ["syntect"] }
 # Same version gpui-component pins; named directly only for its motion types (`Spring`, `Easing`).
 gpui-base = "0.11.0"
-gpui-kit-markdown-editor = "=0.4.1"
+markdown-editor = { package = "gpui-kit-markdown-editor", version = "=0.4.1" }
 markdown = "1.0.0"
 gpui-kit-assets = "0.11.0"
 tokio = { version = "1", features = ["full"] }
+axum = "0.7"
 tokio-tungstenite = { version = "0.23", features = ["rustls-tls-native-roots"] }
 futures = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "http2"] }
@@ -32,6 +34,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "0.8"
 sha2 = "0.10"
 semver = "1"
 tempfile = "3"
@@ -47,20 +50,26 @@ chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
 open = "5"
 dirs = "5"
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
-image = { version = "0.25", optional = true }
+image = { version = "0.25", default-features = false }
+rushdino-dino = { path = "dino" }
 
 [features]
 visual-snapshot = [
     "gpui/test-support",
     "gpui-platform/test-support",
-    "dep:image",
+    "image/default",
 ]
 
 [[example]]
 name = "capture_ui"
 path = "examples/capture_ui.rs"
 required-features = ["visual-snapshot"]
+
+[[test]]
+name = "space_video_editor"
+path = "tests/space_video_editor.rs"
+required-features = ["visual-snapshot"]
+harness = false
 
 [[test]]
 name = "space_rich_editor"
@@ -74,14 +83,26 @@ path = "tests/composer_restart.rs"
 required-features = ["visual-snapshot"]
 harness = false
 
+[[test]]
+name = "local_consent"
+path = "tests/local_consent.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
 [[example]]
 name = "frame_sandbox_check"
 path = "examples/frame_sandbox_check.rs"
 required-features = ["visual-snapshot"]
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring = { version = "3", features = ["windows-native", "sync-secret-service"] }
+
+[target.'cfg(unix)'.dependencies]
+# O_NOFOLLOW when reading a file the operator picked for a client task (`client::computer`).
 libc = "0.2"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSAppearance", "NSApplication"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSAppearance", "NSApplication"] }
 # Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.
 objc2 = "0.6.3"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSObject", "NSValue", "NSRunLoop", "NSDate"] }
@@ -101,3 +122,7 @@ gpui-apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["fon
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The animated portrait paths are rasterized on the UI thread.
+[profile.dev.package.rushdino-dino]
+opt-level = 3

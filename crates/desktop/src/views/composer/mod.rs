@@ -39,9 +39,10 @@ use crate::client::dictation::{
 };
 use crate::models::spaces::FileKind;
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_PILL, RADIUS_TRACK,
-    RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
@@ -221,7 +222,8 @@ pub struct Composer {
     /// The line above the box while the team works ("Designer is editing App.canvas").
     working_label: Option<String>,
     mention: Option<Mention>,
-    /// The host clears the box itself once the server took the message (`finish_send`), so a
+    group_members: Vec<String>,
+    /// The host clears the box itself once the server took the message (`finish_send_for`), so a
     /// failed send keeps the text; while a send is out, another one waits.
     hold_until_sent: bool,
     /// The text of the send that is out, when the host holds the box.
@@ -231,6 +233,7 @@ pub struct Composer {
     draft_state: Arc<Mutex<DraftState>>,
     restoring_draft: bool,
     draft_error: Option<String>,
+    legacy_note_draft: bool,
     draft_load_failed: bool,
     drag_over: bool,
     /// How many files the drag over the box carries.
@@ -295,6 +298,7 @@ impl Composer {
             working: false,
             working_label: None,
             mention: None,
+            group_members: Vec::new(),
             hold_until_sent: false,
             in_flight: None,
             retry_draft: None,
@@ -302,6 +306,7 @@ impl Composer {
             draft_state: Arc::new(Mutex::new(DraftState::default())),
             restoring_draft: false,
             draft_error: None,
+            legacy_note_draft: false,
             draft_load_failed: false,
             drag_over: false,
             drag_count: 0,
@@ -317,6 +322,16 @@ impl Composer {
         }
     }
 
+    pub(crate) const GROUP_PLACEHOLDER: &'static str = "Message the group, @ to mention…";
+
+    pub(crate) fn set_group_members(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.group_members != ids {
+            self.group_members = ids;
+            self.mention = None;
+            cx.notify();
+        }
+    }
+
     pub fn set_placeholder(
         &mut self,
         placeholder: impl Into<SharedString>,
@@ -329,7 +344,7 @@ impl Composer {
         });
     }
 
-    /// Keep the text until the host calls [`Self::finish_send`].
+    /// Keep the text until the host calls [`Self::finish_send_for`].
     pub fn hold_until_sent(mut self) -> Self {
         self.hold_until_sent = true;
         self
@@ -386,6 +401,7 @@ impl Composer {
             self.draft_error = Some(error);
         }
         let (draft, ordered) = draft.unwrap_or_else(|| (Self::empty_draft(), None));
+        self.legacy_note_draft = draft.group_note;
         let mut content = InputContent::new(draft.text.clone());
         for token in &draft.tokens {
             match content.clone().with_token(
@@ -418,6 +434,7 @@ impl Composer {
             attachments: Vec::new(),
             tokens: Vec::new(),
             request_id: uuid::Uuid::new_v4().to_string(),
+            group_note: false,
         }
     }
 
@@ -453,6 +470,7 @@ impl Composer {
                 })
                 .collect(),
             request_id: old.request_id.clone(),
+            group_note: self.legacy_note_draft,
         };
         if draft_payload_text(&draft)
             .zip(draft_payload_text(&old))
@@ -533,12 +551,6 @@ impl Composer {
         cx.notify();
     }
 
-    pub fn finish_send(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.in_flight.as_ref().map(|sent| sent.request_id.clone()) {
-            self.finish_send_for(&id, ok, window, cx);
-        }
-    }
-
     pub fn set_working(&mut self, working: bool, label: Option<String>, cx: &mut Context<Self>) {
         if self.working != working || self.working_label != label {
             self.working = working;
@@ -556,6 +568,7 @@ impl Composer {
 
     /// Clears the box after a send the server accepted.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.legacy_note_draft = false;
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachments.clear();
@@ -710,7 +723,13 @@ impl Composer {
         self.has_text = !text.trim().is_empty();
         self.persist_draft(cx);
         self.mention = mention_query(&text, cursor).map(|(at, query)| {
-            let list = mention_items(&self.app_state.read(cx).spaces, query);
+            let state = self.app_state.read(cx);
+            let list = mention::with_members(
+                mention_items(&state.spaces, query),
+                &self.group_members,
+                &state.agents,
+                query,
+            );
             let highlighted = self
                 .mention
                 .as_ref()
@@ -754,6 +773,16 @@ impl Composer {
             return;
         };
         let cursor = self.input.read(cx).cursor();
+        if let MentionItem::Bot { slug, .. } = &item {
+            self.input.update(cx, |input, cx| {
+                input.set_selected_range(at..cursor, cx);
+                input.replace(format!("@{slug} "), window, cx);
+            });
+            self.mention = None;
+            self.persist_draft(cx);
+            cx.notify();
+            return;
+        }
         if item.walks_in() {
             if let Some(query) = walk_query(&item) {
                 self.input.update(cx, |input, cx| {
@@ -930,7 +959,12 @@ impl Composer {
                     gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
                 })
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Stop)))
-                .child(div().size(px(9.0)).rounded(px(2.0)).bg(rush.on_primary))
+                .child(
+                    div()
+                        .size(px(9.0))
+                        .rounded(crate::theme::RADIUS_MARK)
+                        .bg(rush.on_primary),
+                )
                 .into_any_element();
         }
         let busy = matches!(
@@ -982,7 +1016,11 @@ impl Composer {
                                     })
                                     .on_click(dictate)
                             })
-                            .child(Icon::new(KitIcon::Mic).size(px(15.0)).opacity(opacity));
+                            .child(
+                                Icon::new(KitIcon::Mic)
+                                    .size(crate::theme::ICON_MD)
+                                    .opacity(opacity),
+                            );
                     }
                     let progress = (phase - MIC_PHASE) / (1.0 - MIC_PHASE);
                     let scale = 0.4 + 0.6 * progress;
@@ -998,7 +1036,9 @@ impl Composer {
                             .text_color(rush.on_primary)
                             .group_hover("composer-send", |s| s.bg(rush.primary_hover))
                             .opacity(progress.min(1.0))
-                            .child(Icon::new(IconName::ArrowUp).size(px(15.0 * scale))),
+                            .child(
+                                Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD * scale),
+                            ),
                     )
                 },
             )
@@ -1021,7 +1061,7 @@ impl Composer {
                 gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx)
             })
             .on_click(cx.listener(|this, _, window, cx| this.attach_with_picker(window, cx)))
-            .child(Icon::new(IconName::Plus).size(px(15.0)))
+            .child(Icon::new(IconName::Plus).size(crate::theme::ICON_MD))
             .into_any_element()
     }
 
@@ -1039,7 +1079,7 @@ impl Composer {
             .relative()
             .flex_1()
             .min_w_0()
-            .text_size(TYPE_BODY)
+            .type_size(TYPE_BODY)
             .text_color(rush.text)
             .child(width_probe)
             .child(
@@ -1070,11 +1110,15 @@ impl Composer {
                 .pr(px(6.0))
                 .gap_1p5()
                 .items_center()
-                .rounded(RADIUS_TRACK)
+                .rounded(RADIUS_SM)
                 .bg(rush.item)
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text)
-                .child(Icon::new(icon).size(px(14.0)).text_color(rush.icon))
+                .child(
+                    Icon::new(icon)
+                        .size(crate::theme::ICON_MD)
+                        .text_color(rush.icon),
+                )
                 .child(div().max_w(px(180.0)).truncate().child(if a.is_dir {
                     format!("{}/", a.name)
                 } else {
@@ -1087,7 +1131,7 @@ impl Composer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(RADIUS_XS)
+                        .rounded(RADIUS_SM)
                         .cursor_pointer()
                         .text_color(rush.icon)
                         .hover(|s| s.bg(rush.fill).text_color(rush.text))
@@ -1110,7 +1154,7 @@ impl Composer {
                                 cx.notify();
                             }
                         }))
-                        .child(Icon::new(IconName::Close).size(px(11.0))),
+                        .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM)),
                 )
         });
         h_flex()
@@ -1129,7 +1173,7 @@ impl Composer {
                     .h(px(30.0))
                     .px_3()
                     .gap_1()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .border_b_1()
                     .border_color(rush.hair)
@@ -1145,14 +1189,35 @@ impl Composer {
                     .px_3()
                     .pt_2()
                     .pb_1()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
-                    .child("Files · recent first")
+                    .child(
+                        if matches!(mention.list.items.first(), Some(MentionItem::Bot { .. })) {
+                            "Group members"
+                        } else {
+                            "Files · recent first"
+                        },
+                    )
                     .into_any_element(),
             );
         }
         let mut shown_spaces_label = false;
         for (ix, item) in mention.list.items.iter().enumerate() {
+            if ix > 0
+                && matches!(mention.list.items[ix - 1], MentionItem::Bot { .. })
+                && matches!(item, MentionItem::File { .. } | MentionItem::Folder { .. })
+            {
+                rows.push(
+                    div()
+                        .px_3()
+                        .pt_2()
+                        .pb_1()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child("Files · recent first")
+                        .into_any_element(),
+                );
+            }
             if matches!(item, MentionItem::Space(_))
                 && mention.list.folder.is_none()
                 && !shown_spaces_label
@@ -1163,7 +1228,7 @@ impl Composer {
                         .px_3()
                         .pt_2()
                         .pb_1()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child("Spaces")
                         .into_any_element(),
@@ -1171,6 +1236,7 @@ impl Composer {
             }
             let selected = ix == mention.highlighted;
             let (icon, name) = match item {
+                MentionItem::Bot { name, .. } => (KitIcon::Users, name.clone()),
                 MentionItem::WholeFolder { path, .. } => (
                     KitIcon::Folder,
                     format!(
@@ -1181,6 +1247,15 @@ impl Composer {
                 MentionItem::Space(space) => (KitIcon::Folder, space.name.clone()),
                 other => (kind_icon(other.kind()), other.token_label()),
             };
+            let leading = if let MentionItem::Bot { id, .. } = item {
+                let agent = self.app_state.read(cx).agents.iter().find(|a| &a.id == id);
+                crate::views::chat::avatar::render_bot_avatar(agent, id, 20., cx)
+            } else {
+                Icon::new(icon)
+                    .size(crate::theme::ICON_MD)
+                    .text_color(rush.icon)
+                    .into_any_element()
+            };
             let item_for_click = item.clone();
             rows.push(
                 h_flex()
@@ -1190,26 +1265,26 @@ impl Composer {
                     .px_2()
                     .gap_2()
                     .items_center()
-                    .rounded(px(6.0))
+                    .rounded(crate::theme::RADIUS_SM)
                     .cursor_pointer()
                     .when(selected, |s| s.bg(rush.fill))
                     .hover(|s| s.bg(rush.fill))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick(item_for_click.clone(), window, cx)
                     }))
-                    .child(Icon::new(icon).size(px(14.0)).text_color(rush.icon))
+                    .child(leading)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(name),
                     )
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(item_place(item)),
                     )
@@ -1221,9 +1296,13 @@ impl Composer {
                 div()
                     .px_3()
                     .py_2()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
-                    .child("No files match")
+                    .child(if self.group_members.is_empty() {
+                        "No files match"
+                    } else {
+                        "No members or files match"
+                    })
                     .into_any_element(),
             );
         }
@@ -1256,7 +1335,7 @@ impl Composer {
                 div()
                     .w(px(2.0))
                     .h(px(base))
-                    .rounded(px(1.0))
+                    .rounded(crate::theme::RADIUS_MARK)
                     .bg(rush.accent)
                     .with_animation(
                         SharedString::from(format!("{}-wave-{i}", self.id)),
@@ -1281,7 +1360,7 @@ impl Composer {
                 gpui_component::tooltip::Tooltip::new("Cancel dictation").build(window, cx)
             })
             .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)))
-            .child(Icon::new(IconName::Close).size(px(14.0)));
+            .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD));
         let done = div()
             .id(SharedString::from(format!("{}-dictation-done", self.id)))
             .size(px(ROUND))
@@ -1297,7 +1376,7 @@ impl Composer {
                 gpui_component::tooltip::Tooltip::new("Finish dictation").build(window, cx)
             })
             .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
-            .child(Icon::new(IconName::Check).size(px(14.0)));
+            .child(Icon::new(IconName::Check).size(crate::theme::ICON_MD));
         let meta = h_flex()
             .gap_2()
             .items_center()
@@ -1305,7 +1384,7 @@ impl Composer {
             .child(bars)
             .child(
                 div()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
                     .child(timer),
             );
@@ -1353,6 +1432,7 @@ pub fn kind_icon(kind: FileKind) -> KitIcon {
         FileKind::Folder => KitIcon::Folder,
         FileKind::Canvas => KitIcon::PanelsTopLeft,
         FileKind::Song => KitIcon::Music,
+        FileKind::Video | FileKind::Footage => KitIcon::Play,
         FileKind::Doc | FileKind::Text | FileKind::Pdf => KitIcon::FileText,
         FileKind::Code => KitIcon::FileCode,
         FileKind::Image => KitIcon::Image,
@@ -1486,9 +1566,9 @@ impl Render for Composer {
                         .justify_center()
                         .rounded(if tall { RADIUS_LG } else { RADIUS_PILL })
                         .bg(rush.accent_surface)
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.accent_text)
-                        .child(Icon::new(KitIcon::Upload).size(px(16.0)))
+                        .child(Icon::new(KitIcon::Upload).size(crate::theme::ICON_LG))
                         .child(match drag_count {
                             1 => "Drop to attach 1 file".to_owned(),
                             n if n > 1 => format!("Drop to attach {n} files"),
@@ -1501,15 +1581,19 @@ impl Render for Composer {
         v_flex()
             .w_full()
             .gap_1p5()
+            .when(self.legacy_note_draft, |this| {
+                this.child(div().px_1().type_size(TYPE_MICRO).text_color(rush.text_muted)
+                    .child("This draft was saved as a note. Sending it may now notify group members."))
+            })
             .when_some(self.draft_error.clone(), |this, message| {
                 this.child(
                     h_flex()
                         .gap_2()
                         .px_1()
                         .items_center()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
-                        .child(Icon::new(IconName::CircleAlert).size(px(13.0)))
+                        .child(Icon::new(IconName::CircleAlert).size(crate::theme::ICON_MD))
                         .child(div().flex_1().min_w_0().child(message)),
                 )
             })
@@ -1519,9 +1603,9 @@ impl Render for Composer {
                         .gap_2()
                         .px_1()
                         .items_center()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
-                        .child(Icon::new(IconName::CircleAlert).size(px(13.0)))
+                        .child(Icon::new(IconName::CircleAlert).size(crate::theme::ICON_MD))
                         .child(div().flex_1().min_w_0().child(message))
                         .child(
                             div()
@@ -1531,7 +1615,7 @@ impl Render for Composer {
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.dismiss_dictation_error(cx)),
                                 )
-                                .child(Icon::new(IconName::Close).size(px(12.0))),
+                                .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM)),
                         ),
                 )
             })
@@ -1543,7 +1627,7 @@ impl Render for Composer {
                             .px_1()
                             .gap_1p5()
                             .items_center()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
                             .child(label),
@@ -1558,11 +1642,11 @@ impl Render for Composer {
                             .px_2()
                             .gap_1p5()
                             .items_center()
-                            .rounded(RADIUS_CONTROL_SM)
+                            .rounded(RADIUS_SM)
                             .bg(rush.item)
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
-                            .child(Icon::new(KitIcon::MousePointer2).size(px(12.0)))
+                            .child(Icon::new(KitIcon::MousePointer2).size(crate::theme::ICON_SM))
                             .child(selection),
                     ),
                 )

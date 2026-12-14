@@ -76,7 +76,7 @@ async fn dream_uses_the_bots_model_without_any_evaluator_credentials() {
     env.api()
         .post(
             "/api/agents",
-            json!({"name":"main","profileId":"recorded","model":"recorded-main-judge"}),
+            json!({"name":"main","profileId":"recorded","model":"gpt-6.2-astra"}),
         )
         .await;
     env.say("Summarize the report.", "One long paragraph.")
@@ -94,7 +94,7 @@ async fn dream_uses_the_bots_model_without_any_evaluator_credentials() {
         .unwrap()
         .iter()
         .filter(|body| questions(body).is_some())
-        .all(|body| body["model"] == "recorded-main-judge"));
+        .all(|body| body["model"] == "gpt-6.2-astra"));
 }
 
 #[tokio::test]

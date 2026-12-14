@@ -17,12 +17,15 @@ use crate::{
 };
 
 /// Default maximum number of lines returned per read.
-const DEFAULT_LIMIT: usize = 2000;
+const DEFAULT_LIMIT: u64 = 2000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileReadArgs {
-    /// Absolute path to any file on the filesystem, or a relative path resolved from the rushdino home directory
-    /// (e.g. `documents/notes.txt`, `memory/daily/2026-03-21.md`).
+    /// Server by default. On client the operator chooses the file to share.
+    #[serde(default)]
+    pub target: super::computer::ComputerTarget,
+    /// Absolute path or relative path. Relative reads check the current workspace (default work
+    /// folder) first and fall back to the RushDino home for paths such as `documents/notes.txt`.
     pub path: String,
     /// Line number to start reading from (0-indexed, default 0)
     pub offset: Option<u64>,
@@ -32,6 +35,7 @@ pub struct FileReadArgs {
 }
 
 pub struct FileReadTool {
+    operator: Option<crate::system_broker::SharedUserInputBroker>,
     /// Home directory (~/.rushdino). Relative paths are resolved here so that
     /// sub-paths like `memory/daily/YYYY-MM-DD.md` or `documents/foo.txt` work
     /// without requiring the caller to supply an absolute path.
@@ -41,7 +45,16 @@ pub struct FileReadTool {
 
 impl FileReadTool {
     pub fn new(home_dir: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self { home_dir, states }
+        Self {
+            home_dir,
+            states,
+            operator: None,
+        }
+    }
+
+    pub fn with_operator(mut self, broker: crate::system_broker::SharedUserInputBroker) -> Self {
+        self.operator = Some(broker);
+        self
     }
 
     async fn read(
@@ -71,6 +84,36 @@ pub(crate) fn read_root(ctx: &ToolContext, home: &Path, relative: &str) -> PathB
     }
 }
 
+/// Resolve files for server-side visual tools without exposing protected
+/// runtime state. A Space mission stays inside the project it was given.
+pub fn visual_input_path(ctx: &ToolContext, home: &Path, input: &str) -> Result<PathBuf> {
+    let path = Path::new(input);
+    let root = read_root(ctx, home, input);
+    let target = root.join(path);
+    let resolved = if ctx.workspace_fenced || path.is_relative() {
+        let allowed = if ctx.workspace_fenced {
+            ctx.workspace_override
+                .as_ref()
+                .ok_or_else(|| AppError::Validation("Missing workspace".into()))?
+        } else {
+            &root
+        };
+        validate_path(&target, std::slice::from_ref(allowed))
+            .map_err(|e| AppError::Validation(format!("Invalid visual input: {e}")))?
+    } else {
+        target.canonicalize()?
+    };
+    if !resolved.is_file()
+        || file_edit_ops::is_read_denied(&target, home)
+        || file_edit_ops::is_read_denied(&resolved, home)
+    {
+        return Err(AppError::Validation(
+            "Expected a readable project file".into(),
+        ));
+    }
+    Ok(resolved)
+}
+
 #[async_trait]
 impl TypedTool for FileReadTool {
     type Args = FileReadArgs;
@@ -85,15 +128,32 @@ impl TypedTool for FileReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a text file with line numbers, 2000 lines at a time by default; a longer file \
-         ends with the offset to continue from. Read a file before you edit or overwrite it. \
-         Provide an absolute path, or a path relative to the rushdino home directory. \
-         Example: {\"path\": \"/work/app/src/main.rs\", \"offset\": 2000}"
+        "Read numbered lines on the server. Relative paths start in the workspace, then the runtime home. \
+         In direct desktop chat, target=client asks the operator to choose and share a text file."
+    }
+
+    fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {
+        !super::computer::is_client(args)
+    }
+
+    fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
+        super::computer::is_client(args)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let offset = args.offset.unwrap_or(0) as usize;
-        let limit = args.limit.map(|v| v as usize).unwrap_or(DEFAULT_LIMIT);
+        let offset = args.offset.unwrap_or(0);
+        let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
+        if args.target == super::computer::ComputerTarget::Client {
+            return super::computer::client_read(
+                self.operator.as_ref(),
+                ctx,
+                args.path,
+                offset,
+                limit,
+            )
+            .await;
+        }
+        let (offset, limit) = (offset as usize, limit as usize);
         let path = Path::new(&args.path);
 
         // INTENTIONAL: Absolute paths bypass all root validation by design.
@@ -113,7 +173,17 @@ impl TypedTool for FileReadTool {
             let root = read_root(ctx, &self.home_dir, &args.path);
             let target = root.join(&args.path);
             let canonical = validate_path(&target, std::slice::from_ref(&root))
-                .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
+                .map_err(|e| {
+                    if path.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir))
+                        && matches!(target.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        return AppError::Validation(format!(
+                            "File not found: {}. Check the path and list the parent directory before retrying.",
+                            args.path
+                        ));
+                    }
+                    AppError::Validation(format!("invalid path: {e}"))
+                })?;
             if file_edit_ops::is_read_denied(&canonical, &self.home_dir) {
                 return Err(AppError::Validation(
                     "Access denied: this file contains private credentials or protected runtime state. \

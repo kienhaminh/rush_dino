@@ -1,18 +1,17 @@
 //! MCP tool-set changes are picked up without a config change or restart.
 //! A mock MCP server (SSE + JSON-RPC) keeps its sessions open and can send
 //! `notifications/tools/list_changed` or go down; a mock provider records turns:
-//! - added tools reach `tools` live while the prompt index waits for reset;
-//! - a notification with an unchanged set keeps `epochId` and `tools` bytes;
+//! - added tools can be discovered and loaded live;
+//! - a notification with an unchanged set keeps the loaded `tools` bytes;
 //! - a removed tool leaves `tools` and `/api/system/tools`;
-//! - a server that goes down reports an error and keeps its last set and Epoch.
+//! - a server that goes down reports an error and keeps its last set.
 //!
 //! Writes the timeline to `$CARGO_TARGET_TMPDIR/mcp_rediscovery.json`.
 //!
 //! Failure modes this guards:
 //! - discovery runs only at startup and on config changes;
-//! - rediscovery rebinds the Epoch before a context boundary;
 //! - removed tools stay advertised;
-//! - an unreachable server drops its tools and changes the Epoch.
+//! - an unreachable server drops its last known tools.
 use crate::support;
 use crate::support::text_of;
 use crate::support::{signed, signed::serve};
@@ -139,20 +138,35 @@ struct ProviderMock {
 }
 
 async fn completions(State(mock): State<ProviderMock>, Json(body): Json<Value>) -> String {
-    if !tool_names(&body)
+    let messages = body["messages"].as_array().expect("messages");
+    let user = messages
         .iter()
-        .any(|name| name.starts_with("probe__"))
-    {
+        .rposition(|message| message["role"] == "user")
+        .expect("user message");
+    let loaded = messages[user + 1..].iter().any(|message| {
+        message["tool_calls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|call| call["function"]["name"] == "tool_search")
+    });
+    mock.requests.lock().unwrap().push(body.clone());
+    if !loaded {
+        let user_text = text_of(&messages[user]);
+        let query = if user_text.ends_with("first") || user_text.ends_with("removed lookup") {
+            "probe__lookup"
+        } else {
+            "probe__search"
+        };
         let delta = json!({
             "id": "search", "object": "chat.completion.chunk",
             "choices": [{"index": 0, "delta": {"tool_calls": [{
                 "index": 0, "id": format!("call_discovery_{}", uuid::Uuid::new_v4()), "type": "function",
-                "function": {"name": "tool_search", "arguments": "{\"query\":\"probe\"}"}
+                "function": {"name": "tool_search", "arguments": json!({"query": query}).to_string()}
             }]}, "finish_reason": "tool_calls"}]
         });
         return format!("data: {delta}\n\ndata: [DONE]\n\n");
     }
-    mock.requests.lock().unwrap().push(body);
     let delta = json!({
         "id": "x", "object": "chat.completion.chunk",
         "choices": [{"index": 0, "delta": {"content": "Noted."}, "finish_reason": "stop"}],
@@ -226,16 +240,24 @@ impl Harness {
     }
 
     async fn turn(&self, message: &str) -> Value {
+        let start = self.provider.requests.lock().unwrap().len();
         signed::Signed::new(self.base.clone(), SECRET)
             .turn("desktop", message)
             .await;
-        self.provider
-            .requests
-            .lock()
-            .unwrap()
-            .last()
-            .cloned()
-            .expect("a provider request")
+        let requests = self.provider.requests.lock().unwrap();
+        let turn = &requests[start..];
+        assert_eq!(
+            turn.len(),
+            2,
+            "one discovery and one loaded request: {turn:?}"
+        );
+        assert!(
+            tool_names(&turn[0])
+                .iter()
+                .all(|name| !name.starts_with("probe__")),
+            "MCP schemas must be deferred: {turn:?}"
+        );
+        turn[1].clone()
     }
 }
 
@@ -344,6 +366,11 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     h.wait_for_status("connected", 1).await;
     let removed = h.turn("after remove").await;
     assert!(!tool_names(&removed).contains(&"probe__lookup".to_owned()));
+    let missing = h.turn("removed lookup").await;
+    assert!(
+        !tool_names(&missing).contains(&"probe__lookup".to_owned()),
+        "a removed tool cannot be loaded by name"
+    );
     let registered = h.registered_tools().await;
     assert!(
         !registered.contains(&"probe__lookup".to_owned())

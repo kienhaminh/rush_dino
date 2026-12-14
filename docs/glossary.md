@@ -10,8 +10,11 @@ ownership and lifecycle contracts.
 
 ### Organisation
 
+**Hybrid Space**
+A Space with a server folder and a linked desktop folder. The desktop owns files under `@local/`. The server keeps their catalog and file chats.
+
 **Space**:
-A named place the operator creates for files and bot deliverables, backed by RushDino storage or a linked folder. It holds files of many kinds (canvas, song, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
+A named place the operator creates for files and bot deliverables, backed by RushDino storage or a linked folder. It holds files of many kinds (canvas, song, video project, footage, doc, code, text, image, PDF, audio); each opened file has its own team chat, and the Space lists the Results the bots saved there. See [Spaces](features/spaces.md). An agent's working folder is a "workspace" in code, a different thing.
 _Avoid_: Workspace (an agent's working folder in code), project, package, plugin
 
 **Channel**:
@@ -51,6 +54,9 @@ _Avoid_: Artboard, screen
 Something the bots made for a Space, listed in its Results: a file of the Space or a link, with a title, a summary, the bot and the chat it came from. See [Results](features/spaces.md#results).
 _Avoid_: Output, artifact, deliverable
 
+**Video project**
+A `.rdvideo` file in a Space that records edits, source paths, the output mode and timed text. The original footage stays in separate files. See [Video editing](features/spaces.md#video-editing).
+
 **Song** (planned):
 A `*.song` file of a Space: one sung voice (a key, a meter, a tempo, a line of notes with lyrics attached note by note) and an optional arrangement, in RushDino's `.song` JSON format. The file kind and format exist; the checks are planned. See [Music](features/music.md).
 
@@ -63,6 +69,10 @@ In a song, what plays under the sung voice: chords, a style, the accompaniment, 
 **Team**:
 The peer Bots in the workspace: Dino (`main`) as the Primary Bot and any bots created by the operator or other bots. A new install starts with Dino alone.
 _Avoid_: Herd, crew, subordinate
+
+**Bot identity**
+
+A UUID assigned once to one bot, including Main. A slug is its short address. The operator can edit the display name. The primary role comes from `is_main`.
 
 **Main**:
 The Primary Bot (`Dino`) for deliberate user messages; selects specialist bots or does the work itself, and synthesizes their results into one answer. UI actions use Background sessions.
@@ -77,14 +87,13 @@ A persistent Bot definition stored in SQLite `bots` (display name, prompt, self-
 _Avoid_: Employee, worker, subordinate teammate
 
 **Bot self-management**:
-A bot's own working `rules` and versioned seat notes (`bot_seat_notes`), maintained autonomously by the bot via `memory` (`read_self`, `update_self_notes`, `update_self_rules`) inside the host safety boundary.
+A bot's learned self rules and versioned seat notes (`bot_seat_notes`), maintained autonomously via `memory` (`read_self`, `update_self_notes`, `update_self_rules`) inside the host safety boundary and discovered on demand. These are separate from operator-configured rules.
 
 **Write scope**:
 An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#peer-messaging).
 
-**Team room**:
-A request worked by a lead bot and the teammates it invites, through fixed steps the server moves on: each member's own analysis, critique, the lead's decision split into board tasks that wait for each other, a review of every task, and one answer. See [Team rooms](features/team.md#team-rooms).
-_Avoid_: Channel (an outside chat), group chat
+**Group chat**:
+A persistent conversation between the operator and a set of bots. Members share a transcript, can reply to individual messages and can link a Space and board work. See [Group chats](features/team.md#group-chats).
 
 **Mission**:
 One linked chain of inter-agent messages (`mission_id`) started from a turn, carrying the originating chat, verified operator task provenance, and a bounded hop count (`max_mission_hops`).
@@ -94,7 +103,7 @@ A capability level (`fast`, `balanced`, `deep`) set in a bot's or loop's setting
 _Avoid_: Model level, model size
 
 **Model selection**:
-A bot's saved provider and model, chosen in its panel; there is no Auto choice. See [Provider connections](features/models.md#provider-connections).
+A bot can inherit the active connection’s model or use a saved choice. The desktop picker saves an explicit choice. An override applies to one run. See [Provider connections](features/models.md#provider-connections).
 _Avoid_: Model routing mode
 
 **Background provider**:
@@ -115,7 +124,7 @@ An operator-configured recurring schedule (interval or 5-field UTC cron) that di
 An API-configured event rule (no app screen) (webhook payload, local workspace/git event, or alert) with filter, dedupe, cooldown, and explicit trust framing (`external` vs `operator`) that normalizes an incoming event into a bounded inbox dispatch to wake a sleeping bot. See [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
 
 **Avatar**:
-An Agent's deterministic procedural SVG avatar (`bots.avatar_json`), falling back to its uppercase display-name initial or ID. Main defaults to `circle` · `happy` · `blue` and supports a custom shape and colour. The branded Dino mascot is a separate asset.
+A bot’s locally drawn 2D dinosaur portrait. The desktop reads its species, expression and colour from `bots.avatar_json` and derives missing values from the bot ID. Main defaults to a happy blue T. rex (`circle` · `happy` · `blue`). The branded Dino mascot is a separate asset.
 _Avoid_: Icon, profile picture
 
 ### Sessions
@@ -138,10 +147,10 @@ A RushDino management operation whose execution owner retains its intent and unr
 A long-running shell command (a dev server, a watcher, a long test run) the server keeps after the `bash` call that started it. See [Background processes](features/tools-and-commands.md#background-processes).
 
 **Connect code**:
-A one-time `rdc1-…` code carrying a remote server's address, a random token and, for a server's own certificate, that certificate's pin; pasted into the desktop app, it registers that desktop's device key. Made by `rushdino connect-code`, by Settings › Devices, or set as `RUSHDINO_SETUP_CODE`. See [Remote hosting and pairing](features/operations.md#remote-hosting-and-pairing).
+A one-time `rdc1-…` code carrying a remote server's address, a random token and, for a server's own certificate, that certificate's pin; pasted into the desktop app, it registers that desktop's device key. Made by `rushdino connect-code`, by **Add a computer** in Settings › Server, or set as `RUSHDINO_SETUP_CODE`. See [Remote hosting and pairing](features/operations.md#remote-hosting-and-pairing).
 
 **Device key**:
-The Ed25519 key a desktop app makes for one remote server and keeps in the OS keychain; the server knows the desktop by its public half and can revoke it alone.
+The Ed25519 key a desktop app makes for one remote server and stores in an owner-only file on Mac or the platform credential store on other release builds; the server knows the desktop by its public half and can revoke it alone.
 
 **Pairing code**:
 A short-lived, non-secret verification code shown inside the desktop app during a challenge-bound pairing request and approved on the server (`rushdino pair approve`) or on a connected desktop; approval registers the desktop's device key without exposing any secret to logs, terminals, or browsers. Not offered on the remote port.
@@ -150,7 +159,7 @@ A short-lived, non-secret verification code shown inside the desktop app during 
 The server's second listener for desktops on other computers (`[remote]`, default TCP 28843): HTTPS with the server's own pinned certificate (`tls`) or plain HTTP behind an HTTPS edge (`edge`). It admits only device signatures and connect codes, and shuts out an address after repeated failures. See [Remote hosting and pairing](features/operations.md#remote-hosting-and-pairing).
 
 **Server profile**:
-A saved desktop connection target — either a remote RushDino server reached over HTTPS (its remote port, or Tailscale) or a local managed server — keeping its endpoint and any pinned certificate in desktop config and its device key (or, for profiles from before device keys, the API secret) in the OS keychain.
+A saved desktop connection target — either a remote RushDino server reached over HTTPS (its remote port, or Tailscale) or a local managed server — keeping its endpoint and any pinned certificate in desktop config and its device key (or, for profiles from before device keys, the API secret) separately in the desktop credential store.
 
 **Run**:
 One tracked/traced execution: an agent request or delegation. This is the meaning used by runtime runs, and `/api/runs`.
@@ -176,11 +185,8 @@ An original message or feedback item that supports a remembered claim and lets t
 **Memory context**:
 The user and agent environment in which information applies, including its interaction and feedback relationships; changes to that context remain part of its history.
 
-**Recall hint**:
-A short, ephemeral pointer placed just before the user's message when Memory clearly relates to it: at most one Memory item, cut short, with the command to read further. See [Recall hint](features/context.md#recall-hint).
-
 **Dreaming**:
-A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently. See [Dreaming](features/memory.md#dreaming).
+A scheduled overnight or idle background pass. Each bot learns with its working model. Main synthesizes team Guidance from reviewed nominations. The pass updates durable Memory and Guidance silently and can apply verified skill revisions. The [proposal history](features/memory.md#proposal-history) records both accepted and rejected changes. See [Dreaming](features/memory.md#dreaming).
 
 **Pinned instruction**:
 A standing instruction saved in the operator’s own words by the bot in the conversation. It applies to that bot by default, or to the whole team when the operator says so. A newer instruction on the same topic supersedes the older one in that scope. See [Memory](features/memory.md#provenance-and-pinned-instructions).
@@ -189,7 +195,7 @@ A standing instruction saved in the operator’s own words by the bot in the con
 An immutable record a dream extracts from a turn in the day's messages or work that carries feedback (a user correction or instruction, or a failed tool), linked to that turn and its speaker's provenance; foreground work writes none.
 
 **Guidance item**:
-One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Dreaming delivers Guidance to Main, a named bot, or the whole team. A shared lesson can come from one bot when its reviewed evidence establishes a practice that applies across bots and the wording passes team review. Each bot receives admitted team rules in its next working context. Dreaming journals changes and the operator can undo them. Skill and tool targets are reserved. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
+One learned instruction in the form "when ‹condition›, ‹action›" with a target, evidence and Issue, admitted once it passes a comprehension test (the runtime prompt applies it to a held-out episode and not to a near-miss; it is dropped after two failed rephrases). Dreaming delivers Guidance to Main, a named bot, or the whole team. A shared lesson can come from one bot when its reviewed evidence establishes a practice that applies across bots and the wording passes team review. Bots can discover eligible Guidance on demand. Dreaming journals changes and the operator can undo them. Skill and tool targets are reserved. Dreams measure items, revert harmful ones, retire weak ones and keep each scope within its Guidance budget.
 _Avoid_: Lesson
 
 ### Quality and improvement
@@ -199,6 +205,9 @@ A timed trace-tree step, from Main to one LLM or tool call.
 
 **Purpose**:
 Why an LLM call occurred (`chat`, `tool_loop`, `compaction`, `dreaming`, ...), recorded on its Span in daily rollups.
+
+**Task diagnostics**
+The harness groups each bot’s continuous work into one task with separate traces for its requests. A diagnostic issue groups comparable tasks that show the same signal for Dreaming to investigate. See [Task diagnostics and impact](features/memory.md#task-diagnostics-and-impact).
 
 **Issue**:
 The recurring failure a Guidance item addresses, named by one key so a dream proposes at most one item for it.
@@ -220,7 +229,7 @@ A cited, `third_party`-tagged synthesis of multiple web sources produced offline
 An operator-owned declarative evaluation suite covering core paths, failure holdouts, near-miss negatives, and invariant stress cases used to A/B gate Skill/SOP proposals before applying them.
 
 **Context compaction**:
-Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use Settings → General's enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).
+Summarizing older model context while retaining the full stored chat transcript and the latest exchange. Idle sessions throughout the system use `[auto_compaction]` in `config.toml` for the enabled state, inactivity period and context threshold (default: enabled, 45 minutes, no minimum context occupancy); active or waiting work postpones it. See [Context](features/context.md).
 
 **Developer mode**:
 A desktop app setting, off by default, that shows the diagnostic tools: message traces, the context breakdown and sent request, the Activity Monitor, detailed Metrics tabs, Brain's Learning tab and the read-only configuration. It changes only what is shown, never what is recorded. See [Desktop app](features/desktop-app.md#developer-mode).

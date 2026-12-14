@@ -30,8 +30,8 @@ async fn account_lists_are_scoped_to_profile_and_token_and_fail_closed() {
                 calls.fetch_add(1, Ordering::SeqCst);
                 let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("");
                 match auth {
-                    "Bearer one" => (StatusCode::OK, r#"{"models":[{"slug":"other","visibility":"list"},{"slug":"chosen","visibility":"list","is_default":true},{"slug":"hidden","visibility":"hide"}]}"#),
-                    "Bearer two" => (StatusCode::OK, r#"{"models":[{"slug":"different","visibility":"list"}]}"#),
+                    "Bearer one" => (StatusCode::OK, r#"{"models":[{"slug":"gpt-6.2-astra","visibility":"list"},{"slug":"gpt-6.2-sol","visibility":"list","is_default":true},{"slug":"gpt-6.3-astra","visibility":"hide"},{"slug":"gpt-6-luna","visibility":"list","is_default":true}]}"#),
+                    "Bearer two" => (StatusCode::OK, r#"{"models":[{"slug":"gpt-6.3-astra","visibility":"list"}]}"#),
                     "Bearer scope" => (StatusCode::FORBIDDEN, r#"{"error":{"code":"insufficient_scope"}}"#),
                     "Bearer absent" => (StatusCode::NOT_FOUND, ""),
                     "Bearer empty" => (StatusCode::OK, r#"{"models":[]}"#),
@@ -45,13 +45,14 @@ async fn account_lists_are_scoped_to_profile_and_token_and_fail_closed() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let cache = SubscriptionModelsCache::default();
     let first = profile("first", Provider::OpenAI, base.clone());
-    let expected = SubscriptionModelsOutcome::Available(vec!["chosen".into(), "other".into()]);
+    let expected =
+        SubscriptionModelsOutcome::Available(vec!["gpt-6.2-sol".into(), "gpt-6.2-astra".into()]);
     assert_eq!(cache.models(&first, "one").await.unwrap(), expected);
     assert_eq!(cache.models(&first, "one").await.unwrap(), expected);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(
         cache.models(&first, "two").await.unwrap(),
-        SubscriptionModelsOutcome::Available(vec!["different".into()])
+        SubscriptionModelsOutcome::Available(vec!["gpt-6.3-astra".into()])
     );
     assert_eq!(
         cache

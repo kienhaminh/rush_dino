@@ -1,24 +1,32 @@
-mod cli_setup;
+mod app;
+mod cli_install;
 mod components;
 mod connectors;
 mod devices;
-mod general;
+mod dialogs;
+mod mcp_servers;
 mod move_data;
 mod providers;
+mod sandbox;
+mod server;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
+mod subscription_oauth;
 pub(crate) mod usage;
 
 #[cfg(test)]
 mod connectors_tests;
+#[cfg(test)]
+mod sandbox_tests;
 #[cfg(test)]
 mod settings_tests;
 
 use std::collections::HashMap;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
@@ -26,20 +34,18 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
-use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
-use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateMode, UpdateStatusSnapshot};
+use crate::models::{CliProviderStatus, ProviderProfileSummary};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::TypeScale as _;
+use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO};
+use gpui_kit_assets::IconName as KitIcon;
 
-/// Height of a Settings sidebar row. With [`NAV_ROW_GAP`] rows keep the rail's 36px pitch, and
-/// [`NAV_LIST_TOP`] puts each row's centre on a rail button's centre line.
-const NAV_ROW_HEIGHT: gpui::Pixels = px(32.0);
-const NAV_ROW_GAP: gpui::Pixels = px(4.0);
-const NAV_LIST_TOP: gpui::Pixels = px(8.0);
+/// A row in the Settings sidebar, the same height as the app sidebar's page rows.
+const SIDEBAR_ROW_HEIGHT: gpui::Pixels = px(30.0);
 
 /// One `(message, is_error)` note on a Settings page, such as `credentials_feedback`.
 pub(crate) type NoteSlot = fn(&mut SettingsView) -> Option<&mut Option<(String, bool)>>;
@@ -91,6 +97,18 @@ pub(crate) fn should_reload_on_settings_observe(
         && (!was_on_settings || loaded_for_generation != Some(next_gen))
 }
 
+// A visit ends when Providers closes or the connection drops. Record it before
+// issuing requests so their AppState notifications cannot trigger a refresh loop.
+fn entered_models(previous: &mut Option<u64>, state: &AppState) -> bool {
+    let current = (state.api.is_some()
+        && state.server_status.is_ready()
+        && state.active_section == NavSection::Settings
+        && state.active_settings_section == SettingsSectionKind::Providers)
+        .then_some(state.connection_generation);
+    let last = std::mem::replace(previous, current);
+    current.is_some() && last != current
+}
+
 pub struct SettingsView {
     pub(crate) app_state: Entity<AppState>,
 
@@ -106,40 +124,49 @@ pub struct SettingsView {
     // Connectors: the operator's MCP servers
     pub(crate) connectors: connectors::ConnectorsState,
 
-    // Devices (remote servers only)
+    // Server -> Computers (remote servers only)
     pub(crate) devices: devices::DevicesState,
 
-    // General -> Move data: the dialog, while it is open
+    // Sandbox: undoing bots' runs and what bots were allowed beyond their turn
+    pub(crate) sandbox: sandbox::SandboxState,
+
+    // Server -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
 
-    // General -> Updates
-    pub(crate) update_status: Option<UpdateStatusSnapshot>,
-    pub(crate) update_busy: bool,
-    pub(crate) update_feedback: Option<(String, bool)>,
+    // Server -> Version lives in `AppState.updates`, shared with the footer's update button.
 
-    // Desktop updates are independent of the connected server.
-    pub(crate) desktop_release: Option<crate::desktop_updates::DesktopRelease>,
-    pub(crate) desktop_update_busy: bool,
-    pub(crate) desktop_update_downloading: bool,
-    pub(crate) desktop_update_checked: bool,
-    pub(crate) desktop_update_feedback: Option<(String, bool)>,
+    // App -> Version: the desktop update lives in `AppState.updates` too.
 
     // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
+    /// A look for CLIs was asked for while one was under way: look again once it ends.
+    pub(crate) cli_providers_again: bool,
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
-    /// An install or sign-in running on a server elsewhere.
-    pub(crate) cli_setup: Option<cli_setup::CliSetupState>,
+    /// The CLI install running on the server, or the last one that failed.
+    pub(crate) cli_install: Option<cli_install::CliInstall>,
+    /// The install or sign-in dialog a CLI row opened, and whether its command was copied.
+    pub(crate) cli_dialog: Option<cli_install::CliDialog>,
+    pub(crate) cli_command_copied: bool,
+    /// A CLI's own sign-in started from its dialog, while the dialog shows it.
+    pub(crate) cli_sign_in: Option<cli_install::CliSignIn>,
 
-    // Providers -> API Keys
+    // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
     pub(crate) pending_clear_credential_inputs: Vec<String>,
+    /// Whether the add/replace dialog is open, and what it shows (kept while it fades out).
+    dialog_open: bool,
+    dialog_kind: Option<dialogs::SettingsDialog>,
     pub(crate) saving_credentials: bool,
     pub(crate) credentials_feedback: Option<(String, bool)>,
+    /// Providers: the accounts opened to every quota window, by [`providers::Account::key`].
+    pub(crate) expanded_accounts: std::collections::HashSet<String>,
 
     // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
     pub(crate) oauth_busy: bool,
+    pub(crate) subscription_sign_in: Option<subscription_oauth::SubscriptionSignIn>,
+    pub(crate) subscription_sign_in_busy: bool,
     oauth_task: Option<gpui::Task<()>>,
     oauth_cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
 
@@ -148,6 +175,7 @@ pub struct SettingsView {
     snapshot_scroll_to_bottom: bool,
 
     was_on_settings: bool,
+    models_visit: Option<u64>,
     last_connection_generation: u64,
     loaded_for_generation: Option<u64>,
     metrics: Entity<crate::views::metrics::MetricsPanel>,
@@ -167,7 +195,7 @@ impl SettingsView {
         ] {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("Enter key…")
+                    .placeholder("Paste your key")
                     .masked(true)
             });
             // A key field shows its Save button once something is typed in it.
@@ -216,6 +244,7 @@ impl SettingsView {
                 this.loaded_for_generation = Some(next_gen);
                 this.reload_all(cx);
             }
+            this.refresh_models_on_entry(cx);
             if on_settings || next_gen != prev_gen {
                 cx.notify();
             }
@@ -234,31 +263,34 @@ impl SettingsView {
             config_error: None,
             connectors,
             devices: Default::default(),
+            sandbox: Default::default(),
             move_data: None,
-            update_status: None,
-            update_busy: false,
-            update_feedback: None,
-            desktop_release: None,
-            desktop_update_busy: false,
-            desktop_update_downloading: false,
-            desktop_update_checked: false,
-            desktop_update_feedback: None,
             cli_providers: None,
             cli_providers_loading: false,
+            cli_providers_again: false,
             cli_providers_feedback: None,
+            cli_install: None,
+            cli_dialog: None,
+            cli_command_copied: false,
+            cli_sign_in: None,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
+            dialog_open: false,
+            dialog_kind: None,
             saving_credentials: false,
             credentials_feedback: None,
+            expanded_accounts: Default::default(),
             oauth_session: None,
             oauth_busy: false,
-            cli_setup: None,
+            subscription_sign_in: None,
+            subscription_sign_in_busy: false,
             oauth_task: None,
             oauth_cancel_tx: None,
             page_scroll: gpui::ScrollHandle::new(),
             #[cfg(feature = "visual-snapshot")]
             snapshot_scroll_to_bottom: false,
             was_on_settings: initial_on_settings,
+            models_visit: None,
             last_connection_generation: initial_gen,
             loaded_for_generation: None,
             metrics,
@@ -269,9 +301,9 @@ impl SettingsView {
             view.loaded_for_generation = Some(initial_gen);
             view.reload_all(cx);
         }
+        view.refresh_models_on_entry(cx);
         view.start_connectors_refresh(cx);
         view.start_devices_refresh(cx);
-        view.check_desktop_updates(cx);
 
         #[cfg(feature = "visual-snapshot")]
         if let Some(fixture) = snapshot::current() {
@@ -291,11 +323,64 @@ impl SettingsView {
             view.connectors.client_form = fixture
                 .connector_client_form
                 .map(|name| view.connectors.client_form_for(name));
+            if let Some(auth) = fixture.server_auth {
+                view.connectors.custom_auth = auth;
+            }
+            // The edit dialog opens with the server's address filled in.
+            if let Some(connectors::Panel::Edit(name)) = view.connectors.panel.clone()
+                && let Some(url) = view.connectors.connector(&name).map(|c| c.url.clone())
+            {
+                view.connectors
+                    .url_input
+                    .update(cx, |input, cx| input.set_value(url, window, cx));
+            }
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
+            view.cli_dialog = fixture.cli_dialog.map(|(id, install)| {
+                if install {
+                    cli_install::CliDialog::Install(id.to_owned())
+                } else {
+                    cli_install::CliDialog::SignIn(id.to_owned())
+                }
+            });
+            view.cli_install =
+                fixture
+                    .cli_install
+                    .map(|(cli, state, message)| cli_install::CliInstall {
+                        id: "fixture".to_owned(),
+                        cli: cli.to_owned(),
+                        state: state.to_owned(),
+                        message: Some(message.to_owned()),
+                    });
+            view.cli_sign_in = fixture.cli_sign_in.map(|session| cli_install::CliSignIn {
+                token: 0,
+                cli: session.cli.clone(),
+                session: Some(session),
+                code_input: cx.new(|cx| {
+                    InputState::new(window, cx).placeholder("Paste the code from the sign-in page")
+                }),
+                busy: false,
+                error: None,
+            });
+            if let Some(credentials) = fixture.credentials {
+                view.credentials = Some(credentials);
+            }
+            if let Some(profiles) = fixture.profiles {
+                view.profiles = profiles;
+            }
+            view.expanded_accounts = fixture.expanded_accounts.into_iter().collect();
+            if let Some((label, catches_redirect)) = fixture.subscription_sign_in {
+                let input = cx.new(|cx| InputState::new(window, cx));
+                view.subscription_sign_in = Some(subscription_oauth::SubscriptionSignIn::waiting(
+                    label,
+                    catches_redirect,
+                    input,
+                ));
+            }
             if let Some(update_status) = fixture.update_status {
-                view.update_status = Some(update_status);
+                view.app_state
+                    .update(cx, |s, _| s.updates.server_status = Some(update_status));
             }
             if let Some(devices) = fixture.devices {
                 view.devices.blocked = devices::parse_blocked(&devices);
@@ -304,13 +389,15 @@ impl SettingsView {
             if let Some(requests) = fixture.pair_requests {
                 view.devices.requests = devices::parse_pair_requests(&requests);
             }
-            if let Some((setup, name)) = fixture.cli_setup
-                && let Ok(setup) = serde_json::from_value(setup)
-            {
-                let input = cli_setup::new_code_input(window, cx);
-                view.cli_setup = Some(cli_setup::CliSetupState::new(setup, name, input));
+            if let Some(checkpoints) = fixture.checkpoints {
+                view.sandbox.checkpoints = Some(sandbox::parse_checkpoints(&checkpoints));
             }
+            if let Some(grants) = fixture.grants {
+                view.sandbox.grants = Some(sandbox::parse_grants(&grants));
+            }
+            view.sandbox.confirm_undo = fixture.checkpoint_undoing;
             view.move_data = fixture.move_data.map(move_data::from_fixture);
+            view.notify_background_move(window.window_handle(), cx);
             view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
                 code,
                 made_at: std::time::Instant::now(),
@@ -343,127 +430,6 @@ impl SettingsView {
             }
         })
         .detach();
-    }
-
-    pub(crate) fn check_desktop_updates(&mut self, cx: &mut Context<Self>) {
-        if self.desktop_update_busy {
-            return;
-        }
-        self.desktop_update_busy = true;
-        self.desktop_update_downloading = false;
-        self.desktop_update_feedback = None;
-        self.spawn_api(cx, crate::desktop_updates::check(), |view, result, _| {
-            view.desktop_update_busy = false;
-            match result {
-                Ok(release) => {
-                    view.desktop_update_checked = true;
-                    view.desktop_release = release;
-                }
-                Err(error) => {
-                    view.desktop_update_checked = false;
-                    view.desktop_release = None;
-                    view.desktop_update_feedback = Some((
-                        format!("Could not check for desktop updates: {error:#}"),
-                        true,
-                    ));
-                }
-            }
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn download_desktop_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.desktop_update_busy {
-            return;
-        }
-        let Some(release) = self.desktop_release.clone() else {
-            return;
-        };
-        self.desktop_update_busy = true;
-        self.desktop_update_downloading = true;
-        self.desktop_update_feedback = None;
-        let window = window.window_handle();
-        let version = release.version.clone();
-        self.spawn_api(
-            cx,
-            async move { crate::desktop_updates::download(&release).await },
-            move |view, result, cx| {
-                let path = match result {
-                    Ok(path) => path,
-                    Err(error) => {
-                        view.desktop_update_busy = false;
-                        view.desktop_update_feedback =
-                            Some((format!("Could not download desktop update: {error:#}"), true));
-                        return;
-                    }
-                };
-                let weak = cx.weak_entity();
-                let confirmation = window.update(cx, |_, window, cx| {
-                    let answer = window.prompt(
-                        gpui::PromptLevel::Warning,
-                        "Continue with the desktop update?",
-                        Some("Save any open edits. RushDino will restart if it can install the update here."),
-                        &["Continue update", "Cancel"],
-                        cx,
-                    );
-                    cx.spawn(async move |cx| {
-                        let confirmed = answer.await == Ok(0);
-                        let _ = weak.update(cx, |view, cx| {
-                            if confirmed {
-                                view.install_desktop_update(path, version, cx);
-                            } else {
-                                view.desktop_update_busy = false;
-                                cx.notify();
-                            }
-                        });
-                    }).detach();
-                });
-                if confirmation.is_err() {
-                    view.desktop_update_busy = false;
-                    view.desktop_update_feedback =
-                        Some(("Could not open the restart confirmation. Try again.".into(), true));
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    fn install_desktop_update(
-        &mut self,
-        path: tempfile::TempPath,
-        version: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.spawn_api(
-            cx,
-            async move {
-                tokio::task::spawn_blocking(move || crate::desktop_install::install(path, &version))
-                    .await
-            },
-            |view, result, cx| {
-                view.desktop_update_busy = false;
-                match result {
-                    Ok(Ok(crate::desktop_install::InstallOutcome::Restart)) => cx.quit(),
-                    Ok(Ok(crate::desktop_install::InstallOutcome::Downloaded(path))) => {
-                        view.desktop_update_feedback = Some((
-                            format!(
-                                "Update downloaded to {}. Open it to install the new version.",
-                                path.display()
-                            ),
-                            false,
-                        ));
-                    }
-                    Ok(Err(error)) => {
-                        view.desktop_update_feedback =
-                            Some((format!("Could not install desktop update: {error:#}"), true))
-                    }
-                    Err(error) => {
-                        view.desktop_update_feedback =
-                            Some((format!("Desktop update failed: {error}"), true))
-                    }
-                }
-            },
-        );
     }
 
     /// Hides the success note in `slot` after [`NOTE_HIDE_AFTER`], unless by then it shows
@@ -523,17 +489,19 @@ impl SettingsView {
         self.config_error = None;
         self.connectors.reset();
         self.devices = Default::default();
-        self.update_status = None;
-        self.update_busy = false;
-        self.update_feedback = None;
         self.cli_providers = None;
         self.cli_providers_loading = false;
+        self.cli_providers_again = false;
         self.cli_providers_feedback = None;
-        self.cli_setup = None;
+        self.cli_install = None;
+        self.cli_dialog = None;
+        self.cli_sign_in = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;
         self.oauth_busy = false;
+        self.subscription_sign_in = None;
+        self.subscription_sign_in_busy = false;
     }
 
     pub(crate) fn reload_all(&mut self, cx: &mut Context<Self>) {
@@ -542,25 +510,24 @@ impl SettingsView {
         };
         let conn_gen = self.last_connection_generation;
         self.loading_data = true;
-        self.cli_providers_loading = true;
+        self.app_state.update(cx, |s, cx| s.refresh_updates(cx));
         self.refresh_connectors(cx);
         if devices::devices_visible(self.app_state.read(cx)) {
             self.refresh_devices(cx);
         }
+        self.refresh_sandbox(cx);
 
-        let fast_api = api.clone();
         self.spawn_api(
             cx,
             async move {
                 tokio::join!(
-                    fast_api.get_config(),
-                    fast_api.get_credentials(),
-                    fast_api.list_profiles(),
-                    fast_api.get_version_status(),
-                    fast_api.get_server_host(),
+                    api.get_config(),
+                    api.get_credentials(),
+                    api.list_profiles(),
+                    api.get_server_host(),
                 )
             },
-            move |view, (config_res, creds_res, profiles_res, update_res, host_res), _| {
+            move |view, (config_res, creds_res, profiles_res, host_res), _| {
                 if view.last_connection_generation != conn_gen {
                     return;
                 }
@@ -578,36 +545,25 @@ impl SettingsView {
                 if let Ok(profiles) = profiles_res {
                     view.profiles = profiles;
                 }
-                if let Ok(status) = update_res {
-                    view.update_status = Some(status);
-                }
                 view.server_host = host_res.ok();
             },
         );
+    }
 
-        self.spawn_api(
-            cx,
-            async move { api.get_cli_providers().await },
-            move |view, cli_res, _| {
-                if view.last_connection_generation != conn_gen {
-                    return;
-                }
-                view.cli_providers_loading = false;
-                match cli_res {
-                    Ok(clis) => {
-                        view.cli_providers = Some(Ok(clis));
-                        view.cli_providers_feedback = None;
-                    }
-                    Err(err) => {
-                        if matches!(view.cli_providers, Some(Ok(_))) {
-                            view.cli_providers_feedback = Some((err.message, true));
-                        } else {
-                            view.cli_providers = Some(Err(err.message));
-                        }
-                    }
-                }
-            },
-        );
+    fn refresh_models_on_entry(&mut self, cx: &mut Context<Self>) {
+        if entered_models(&mut self.models_visit, self.app_state.read(cx)) {
+            self.refresh_models(cx);
+        }
+    }
+
+    /// Looks for the coding agent CLIs where the server runs (this computer or the server's
+    /// machine) and reads usage again; a remote server's health too.
+    fn refresh_models(&mut self, cx: &mut Context<Self>) {
+        if self.app_state.read(cx).server_is_remote() {
+            self.app_state
+                .update(cx, |state, cx| state.refresh_health(cx));
+        }
+        self.refresh_cli_providers_and_usage(cx);
     }
 
     pub(crate) fn refresh_cli_providers_and_usage(&mut self, cx: &mut Context<Self>) {
@@ -615,10 +571,12 @@ impl SettingsView {
             return;
         };
         if self.cli_providers_loading {
+            self.cli_providers_again = true;
             return;
         }
         let conn_gen = self.last_connection_generation;
         self.cli_providers_loading = true;
+        self.cli_providers_again = false;
         self.cli_providers_feedback = None;
         cx.notify();
 
@@ -631,103 +589,21 @@ impl SettingsView {
                 }
                 view.cli_providers_loading = false;
                 match res {
-                    Ok(clis) => view.cli_providers = Some(Ok(clis)),
-                    Err(err) => view.cli_providers_feedback = Some((err.message, true)),
+                    Ok(clis) => {
+                        view.cli_providers = Some(Ok(clis));
+                        view.settle_cli_install();
+                    }
+                    Err(err) if matches!(view.cli_providers, Some(Ok(_))) => {
+                        view.cli_providers_feedback = Some((err.message, true));
+                    }
+                    Err(err) => view.cli_providers = Some(Err(err.message)),
                 }
                 view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
-            },
-        );
-    }
-
-    pub(crate) fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.update_busy {
-            return;
-        }
-        self.update_busy = true;
-        self.update_feedback = None;
-        self.spawn_api(
-            cx,
-            async move { api.patch_version_mode(mode).await },
-            |view, res, _| {
-                view.update_busy = false;
-                match res {
-                    Ok(status) => {
-                        view.update_status = Some(status);
-                        view.update_feedback = None;
-                    }
-                    Err(err) => {
-                        view.update_feedback = Some((err.message, true));
-                    }
+                if std::mem::take(&mut view.cli_providers_again) {
+                    view.refresh_cli_providers_and_usage(cx);
                 }
             },
         );
-        cx.notify();
-    }
-
-    pub(crate) fn check_updates(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.update_busy {
-            return;
-        }
-        self.update_busy = true;
-        self.update_feedback = None;
-        self.spawn_api(
-            cx,
-            async move { api.post_version_check().await },
-            |view, res, cx| {
-                view.update_busy = false;
-                match res {
-                    Ok(status) => {
-                        let msg = if let Some(staged) = status.staged.as_ref() {
-                            format!("Update v{} staged and ready.", staged.version)
-                        } else {
-                            "No newer stable release is available.".to_owned()
-                        };
-                        view.update_status = Some(status);
-                        view.update_feedback = Some((msg, false));
-                        view.hide_note_later(|v| Some(&mut v.update_feedback), cx);
-                    }
-                    Err(err) => {
-                        view.update_feedback = Some((err.message, true));
-                    }
-                }
-            },
-        );
-        cx.notify();
-    }
-
-    pub(crate) fn retry_update(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.update_busy {
-            return;
-        }
-        self.update_busy = true;
-        self.update_feedback = None;
-        self.spawn_api(
-            cx,
-            async move { api.post_version_retry().await },
-            |view, res, _| {
-                view.update_busy = false;
-                match res {
-                    Ok(status) => {
-                        view.update_status = Some(status);
-                        view.update_feedback =
-                            Some(("Retry queued for the managed launcher.".to_owned(), false));
-                    }
-                    Err(err) => {
-                        view.update_feedback = Some((err.message, true));
-                    }
-                }
-            },
-        );
-        cx.notify();
     }
 
     pub(crate) fn save_credential_field(
@@ -801,6 +677,7 @@ impl SettingsView {
                     match res {
                         Ok(creds) => {
                             view.credentials = Some(creds);
+                            view.close_key_dialog(&field_owned);
                             view.pending_clear_credential_inputs.push(field_owned);
                             view.credentials_feedback =
                                 Some(("Credentials updated.".to_owned(), false));
@@ -831,6 +708,7 @@ impl SettingsView {
                 match res {
                     Ok(creds) => {
                         view.credentials = Some(creds);
+                        view.close_key_dialog(&field_owned);
                         view.pending_clear_credential_inputs.push(field_owned);
                         view.credentials_feedback =
                             Some(("Credentials updated.".to_owned(), false));
@@ -843,6 +721,13 @@ impl SettingsView {
                 }
             },
         );
+    }
+
+    /// A saved key closes the dialog it was typed in.
+    fn close_key_dialog(&mut self, field: &str) {
+        if matches!(self.connectors.panel, Some(connectors::Panel::Key(open)) if open == field) {
+            self.connectors.panel = None;
+        }
     }
 
     pub(crate) fn start_openrouter_oauth(&mut self, cx: &mut Context<Self>) {
@@ -971,6 +856,15 @@ impl SettingsView {
     }
 
     fn flush_pending_input_syncs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.connectors.clear_server_inputs) {
+            for input in [
+                self.connectors.name_input.clone(),
+                self.connectors.url_input.clone(),
+                self.connectors.key_input.clone(),
+            ] {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
         if !self.pending_clear_credential_inputs.is_empty() {
             let fields = std::mem::take(&mut self.pending_clear_credential_inputs);
             for field in fields {
@@ -982,132 +876,199 @@ impl SettingsView {
     }
 }
 
+impl SettingsView {
+    /// Opens one of the seven pages. Choosing one closes a connector's panel and refreshes what
+    /// the page lists.
+    fn select_section(&mut self, kind: SettingsSectionKind, cx: &mut Context<Self>) {
+        match kind {
+            SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
+                self.refresh_connectors(cx)
+            }
+            SettingsSectionKind::Server if devices::devices_visible(self.app_state.read(cx)) => {
+                self.refresh_devices(cx)
+            }
+            SettingsSectionKind::Sandbox => self.refresh_sandbox(cx),
+            _ => {}
+        }
+        self.connectors.panel = None;
+        self.app_state
+            .update(cx, |s, cx| s.navigate_settings(kind, cx));
+        cx.notify();
+    }
+
+    /// The app sidebar's body while Settings shows: "Back to app", then the seven pages, Providers
+    /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
+    pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let rush = *cx.rush_theme();
+        let state = self.app_state.read(cx);
+        let active = state.active_settings_section;
+        let waiting_computers = if devices::devices_visible(state) {
+            self.devices.requests.len()
+        } else {
+            0
+        };
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 7] = [
+            (
+                SettingsSectionKind::Providers,
+                "settings-nav-providers",
+                "Providers",
+                Icon::new(IconName::Cpu),
+                0,
+            ),
+            (
+                SettingsSectionKind::Connectors,
+                "settings-nav-connectors",
+                "Connectors",
+                Icon::new(KitIcon::Plug),
+                0,
+            ),
+            (
+                SettingsSectionKind::McpServers,
+                "settings-nav-mcp-servers",
+                "MCP servers",
+                Icon::new(KitIcon::Blocks),
+                0,
+            ),
+            (
+                SettingsSectionKind::Usage,
+                "settings-nav-usage",
+                "Usage",
+                Icon::new(IconName::ChartPie),
+                0,
+            ),
+            (
+                SettingsSectionKind::Sandbox,
+                "settings-nav-sandbox",
+                "Sandbox",
+                Icon::new(KitIcon::ShieldCheck),
+                0,
+            ),
+            (
+                SettingsSectionKind::Server,
+                "settings-nav-server",
+                "Server",
+                Icon::new(KitIcon::Server),
+                waiting_computers,
+            ),
+            (
+                SettingsSectionKind::App,
+                "settings-nav-app",
+                "App",
+                Icon::new(KitIcon::SlidersHorizontal),
+                0,
+            ),
+        ];
+        let app_state = self.app_state.clone();
+        let back = h_flex()
+            .id("settings-nav-back")
+            .w_full()
+            .h(SIDEBAR_ROW_HEIGHT)
+            .px_2()
+            .gap_2()
+            .items_center()
+            .rounded(RADIUS_SM)
+            .cursor_pointer()
+            .type_size(TYPE_BODY)
+            .text_color(rush.text_muted)
+            .hover(move |s| s.bg(rush.fill))
+            .on_click(move |_, _, cx| {
+                app_state.update(cx, |s, cx| s.leave_settings(cx));
+            })
+            .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
+            .child("Back to app");
+        let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
+            let selected = kind == active;
+            h_flex()
+                .id(id)
+                .w_full()
+                .h(SIDEBAR_ROW_HEIGHT)
+                .px_2()
+                .gap_2()
+                .items_center()
+                .rounded(RADIUS_SM)
+                .cursor_pointer()
+                .type_size(TYPE_BODY)
+                .text_color(if selected { rush.text } else { rush.text_muted })
+                .when(selected, |row| {
+                    row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
+                })
+                .when(!selected, |row| row.hover(move |s| s.bg(rush.fill)))
+                .on_click(cx.listener(move |this, _, _, cx| this.select_section(kind, cx)))
+                .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
+                    rush.text
+                } else {
+                    rush.icon
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when(count > 0, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .min_w(px(18.0))
+                            .h(px(18.0))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(crate::theme::RADIUS_PILL)
+                            .bg(rush.accent)
+                            .text_color(rush.on_accent)
+                            .type_size(TYPE_MICRO)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(count.to_string()),
+                    )
+                })
+                .into_any_element()
+        });
+        v_flex()
+            .id("settings-nav")
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .px_2()
+            .gap(px(2.0))
+            .child(back)
+            .child(
+                div()
+                    .px_2()
+                    .pt_3()
+                    .pb_1()
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child("Settings"),
+            )
+            .children(rows)
+            .into_any_element()
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_input_syncs(window, cx);
+        self.sync_dialog(window, cx);
 
         let rush = *cx.rush_theme();
         let active_section = self.app_state.read(cx).active_settings_section;
 
-        let show_devices = devices::devices_visible(self.app_state.read(cx));
-        let nav_row =
-            |id: &'static str, kind: SettingsSectionKind, label: &'static str, icon: Icon| {
-                let selected = active_section == kind;
-                h_flex()
-                    .id(id)
-                    .w_full()
-                    .h(NAV_ROW_HEIGHT)
-                    .px_2p5()
-                    .gap_2p5()
-                    .items_center()
-                    .rounded(RADIUS_SM)
-                    .cursor_pointer()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(18.0))
-                    .when(selected, |this| {
-                        this.bg(rush.selection)
-                            .text_color(rush.text)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                    })
-                    .when(!selected, |this| {
-                        this.text_color(rush.text_muted)
-                            .hover(|s| s.bg(rush.fill).text_color(rush.text))
-                            .active(|s| s.bg(rush.selection))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match kind {
-                            SettingsSectionKind::Connectors => this.refresh_connectors(cx),
-                            SettingsSectionKind::Devices => this.refresh_devices(cx),
-                            _ => {}
-                        }
-                        this.app_state.update(cx, |s, cx| {
-                            s.navigate_settings(kind, cx);
-                            match kind {
-                                SettingsSectionKind::General => s.refresh_capabilities(cx),
-                                SettingsSectionKind::Providers => s.refresh_usage(cx),
-                                SettingsSectionKind::Connectors
-                                | SettingsSectionKind::Metrics
-                                | SettingsSectionKind::Devices => {}
-                            }
-                        });
-                        cx.notify();
-                    }))
-                    .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
-                        rush.text
-                    } else {
-                        rush.icon
-                    }))
-                    .child(div().min_w_0().truncate().child(label))
-            };
-
-        // Header band with the "Settings" title, then a flat list of nav rows whose labels line
-        // up with the title and whose rows line up with the rail's buttons.
-        let nav_list = v_flex()
+        // The header row only drags the window (and clears the notch while the sidebar is
+        // hidden); the seven pages are listed in the sidebar, see `render_sidebar_nav`.
+        let header = crate::shell::window_drag(h_flex().id("settings-header"))
             .w_full()
-            .px_2()
-            .pt(NAV_LIST_TOP)
-            .pb_3()
-            .gap(NAV_ROW_GAP)
-            .child(nav_row(
-                "settings-nav-general",
-                SettingsSectionKind::General,
-                "General",
-                Icon::new(KitIcon::SlidersHorizontal),
-            ))
-            .child(nav_row(
-                "settings-nav-providers",
-                SettingsSectionKind::Providers,
-                "Providers",
-                Icon::new(IconName::Cpu),
-            ))
-            .child(nav_row(
-                "settings-nav-connectors",
-                SettingsSectionKind::Connectors,
-                "Connectors",
-                Icon::new(KitIcon::Plug),
-            ))
-            .child(nav_row(
-                "settings-nav-metrics",
-                SettingsSectionKind::Metrics,
-                "Metrics",
-                Icon::new(IconName::ChartPie),
-            ))
-            .when(show_devices, |list| {
-                list.child(nav_row(
-                    "settings-nav-devices",
-                    SettingsSectionKind::Devices,
-                    "Devices",
-                    Icon::new(KitIcon::MonitorSmartphone),
-                ))
-            });
-
-        let sidebar = v_flex()
-            .id("settings-subnav")
-            .w(px(crate::theme::PAGE_SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .child(
-                crate::theme::toolbar_title(crate::shell::window_drag(
-                    h_flex().id("settings-subnav-header"),
-                ))
-                .h(crate::shell::WINDOW_HEADER_HEIGHT)
-                .flex_shrink_0()
-                .pl(crate::shell::clear_lights_beside_rail(px(16.0), window))
-                .pr_4()
-                .items_center()
-                .text_color(rush.text)
-                .child("Settings"),
-            )
-            .child(nav_list);
+            .h(crate::shell::WINDOW_HEADER_HEIGHT)
+            .flex_shrink_0();
 
         let page_content = match active_section {
-            SettingsSectionKind::General => general::render_general_section(self, &rush, cx),
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
             SettingsSectionKind::Connectors => {
                 connectors::render_connectors_section(self, &rush, cx)
             }
-            SettingsSectionKind::Metrics => self.metrics.clone().into_any_element(),
-            SettingsSectionKind::Devices => devices::render_devices_section(self, &rush, cx),
+            SettingsSectionKind::McpServers => {
+                mcp_servers::render_mcp_servers_section(self, &rush, cx)
+            }
+            SettingsSectionKind::Usage => self.metrics.clone().into_any_element(),
+            SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),
+            SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
+            SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),
         };
 
         #[cfg(feature = "visual-snapshot")]
@@ -1116,12 +1077,11 @@ impl Render for SettingsView {
         }
 
         let padding = crate::theme::page_content_padding(window);
-        let page = rush
-            .work_panel(div())
+        let scroller = div()
             .id("settings-page-scroll")
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
             .vertical_scrollbar(&self.page_scroll)
@@ -1131,32 +1091,30 @@ impl Render for SettingsView {
                     .max_w(px(688.0))
                     .mx_auto()
                     .px(padding)
+                    .pt_2()
                     .pb(padding)
-                    // The page's blank top drags the window; it scrolls away with the page.
-                    .child(
-                        crate::shell::window_drag(div().id("settings-page-top"))
-                            .w_full()
-                            .h(padding)
-                            .flex_shrink_0(),
-                    )
                     .child(page_content)
                     .when(self.loading_data && self.config.is_none(), |this| {
                         this.child(
                             div()
                                 .pt_4()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child("Syncing settings with server…"),
                         )
                     }),
             );
+        let page = crate::shell::work_area(
+            v_flex()
+                .size_full()
+                .child(header)
+                .child(scroller)
+                .into_any_element(),
+            rush,
+            self.app_state.read(cx),
+            window,
+        );
 
-        let move_overlay = move_data::render_move_overlay(self, &rush, cx);
-        h_flex()
-            .size_full()
-            .relative()
-            .child(sidebar)
-            .child(page)
-            .children(move_overlay)
+        h_flex().size_full().relative().child(page)
     }
 }

@@ -50,20 +50,24 @@ use serde_json::Value;
 
 use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
+use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, destructive_button,
-    dialog_entrance, dialog_surface, field_area, field_control, ghost_button, grouped_list,
-    list_row, primary_button, secondary_button, toolbar_title,
+    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control,
+    ghost_button, grouped_list, list_row, primary_button, section_label,
+};
+use crate::theme::{
+    DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
+    select_button,
 };
 
 use self::model::{
-    Cadence, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone, format_stamp,
-    schedule_label, status_label,
+    Cadence, Field, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone,
+    format_stamp, schedule_label, status_label,
 };
+use crate::theme::TypeScale as _;
 
 /// How often the list refreshes while the dialog is open (web `refetchInterval`).
 const LIST_REFRESH: Duration = Duration::from_secs(5);
-const DIALOG_WIDTH: f32 = 520.0;
 /// Web `LoopHistory` asks for the last 10 runs.
 const RUN_HISTORY_LIMIT: usize = 10;
 
@@ -96,7 +100,6 @@ pub struct RoutinesDialog {
     form_generation: u64,
     runs_loading: std::collections::HashSet<String>,
     action_error: Option<String>,
-    confirm_delete: Option<String>,
     history_open: Option<String>,
     runs: HashMap<String, Result<Vec<RoutineRun>, String>>,
     _poll: Option<Task<()>>,
@@ -115,13 +118,12 @@ pub fn open_routines_dialog(
     let title: SharedString = format!("{name}'s routines").into();
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
     window.open_dialog(cx, move |d, _, cx| {
-        d.title(toolbar_title(div()).mr_6().truncate().child(title.clone()))
-            .w(px(DIALOG_WIDTH))
-            .px_5()
-            .py_4()
-            .child(dialog.clone())
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
+        dialog_frame(
+            d.title(dialog_title(title.clone()).mr_6()),
+            DialogWidth::Large,
+            cx,
+        )
+        .child(dialog.clone())
     });
 }
 
@@ -165,7 +167,6 @@ impl RoutinesDialog {
             form_generation: 0,
             runs_loading: std::collections::HashSet::new(),
             action_error: None,
-            confirm_delete: None,
             history_open: None,
             runs: HashMap::new(),
             _poll: None,
@@ -424,9 +425,6 @@ impl RoutinesDialog {
             async move { api.send_json::<Value>(method, &path, body.as_ref()).await },
             move |view, result, cx| {
                 view.busy_id = None;
-                if view.confirm_delete.as_deref() == Some(id.as_str()) {
-                    view.confirm_delete = None;
-                }
                 if let Err(err) = result {
                     view.action_error = Some(err.message);
                 }
@@ -437,63 +435,7 @@ impl RoutinesDialog {
 }
 
 fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -> gpui::Div {
-    div()
-        .text_size(size)
-        .line_height(px(if size == TYPE_MICRO { 16.0 } else { 18.0 }))
-        .text_color(color)
-        .child(value.into())
-}
-
-fn error_line(message: &str, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .gap_1p5()
-        .items_start()
-        .child(
-            Icon::new(IconName::CircleX)
-                .size(px(14.0))
-                .text_color(rush.danger),
-        )
-        .child(text(message.to_owned(), TYPE_MICRO, rush.danger))
-        .into_any_element()
-}
-
-/// Fits the longest form label ("Prompt") with the bot form's spacing.
-const FORM_LABEL_WIDTH: f32 = 64.0;
-
-/// A label in its own column, on the first text line of the control beside it; an empty label
-/// keeps the column so a checkbox or note lines up under the fields.
-fn form_row(label: &'static str, control: impl IntoElement, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .w_full()
-        .items_start()
-        .gap_3()
-        .child(
-            div()
-                .w(px(FORM_LABEL_WIDTH))
-                .flex_shrink_0()
-                // Centres the 18px line on a 28px single-line field.
-                .pt(px(5.0))
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
-                .text_color(rush.text_muted)
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().child(control))
-}
-
-/// A secondary button that opens a menu: its current choice and a chevron.
-fn menu_button(
-    id: &'static str,
-    label: &'static str,
-    rush: &RushTheme,
-) -> gpui_component::button::Button {
-    secondary_button(id).child(
-        h_flex().gap_1p5().items_center().child(label).child(
-            Icon::new(IconName::ChevronDown)
-                .size(px(12.0))
-                .text_color(rush.icon),
-        ),
-    )
+    div().type_size(size).text_color(color).child(value.into())
 }
 
 /// What a routine row says under its name: the schedule, then when it runs next. A routine
@@ -538,8 +480,9 @@ impl RoutinesDialog {
     fn render_form(&mut self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let editing = matches!(self.form, Form::Edit(_));
         let entity = cx.entity();
+        let invalid = self.form_error.as_deref().and_then(model::invalid_field);
 
-        let cadence_menu = menu_button("routine-cadence", self.draft.cadence.label(), rush)
+        let cadence_menu = select_button("routine-cadence", self.draft.cadence.label(), rush)
             .disabled(self.saving)
             .dropdown_menu({
                 let entity = entity.clone();
@@ -573,13 +516,13 @@ impl RoutinesDialog {
                     .min_w_0()
                     .gap_2()
                     .items_center()
+                    .child(div().w(px(64.0)).child(field_invalid(
+                        field_control(Input::new(&self.interval_input)),
+                        invalid == Some(Field::When),
+                        rush,
+                    )))
                     .child(
-                        div()
-                            .w(px(64.0))
-                            .child(field_control(Input::new(&self.interval_input))),
-                    )
-                    .child(
-                        menu_button(
+                        select_button(
                             "routine-interval-unit",
                             self.draft.interval_unit.label(),
                             rush,
@@ -617,12 +560,11 @@ impl RoutinesDialog {
                     .min_w_0()
                     .gap_2()
                     .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field_control(Input::new(&self.cron_input))),
-                    )
+                    .child(div().flex_1().min_w_0().child(field_invalid(
+                        field_control(Input::new(&self.cron_input)),
+                        invalid == Some(Field::When),
+                        rush,
+                    )))
                     .when(self.draft.timezone == Timezone::Utc, |this| {
                         this.child(text("UTC", TYPE_SECONDARY, rush.text_muted))
                     })
@@ -639,17 +581,29 @@ impl RoutinesDialog {
                 cx.notify();
             }));
 
+        // The form takes the list's place on the dialog surface: fields never sit inside the
+        // list's `item` fill (a card inside the dialog card).
         v_flex()
             .w_full()
-            .px_4()
-            .py_3()
             .gap_3()
-            .child(form_row(
-                "Name",
-                field_control(Input::new(&self.name_input)),
+            .child(section_label(
+                if editing {
+                    "Edit routine"
+                } else {
+                    "New routine"
+                },
                 rush,
             ))
-            .child(form_row(
+            .child(form_field(
+                "Name",
+                field_invalid(
+                    field_control(Input::new(&self.name_input)),
+                    invalid == Some(Field::Name),
+                    rush,
+                ),
+                rush,
+            ))
+            .child(form_field(
                 "When",
                 h_flex()
                     .w_full()
@@ -659,10 +613,14 @@ impl RoutinesDialog {
                     .children(custom),
                 rush,
             ))
-            .child(form_row("Prompt", field_area(&self.prompt_input), rush))
-            .child(form_row("", quiet, rush))
+            .child(form_field(
+                "Prompt",
+                field_area_invalid(&self.prompt_input, invalid == Some(Field::Prompt), rush),
+                rush,
+            ))
+            .child(quiet)
             .when_some(self.form_error.as_deref(), |this, err| {
-                this.child(form_row("", error_line(err, rush), rush))
+                this.child(error_line(err, rush))
             })
             .child(
                 h_flex()
@@ -700,7 +658,6 @@ impl RoutinesDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let busy = self.busy_id.is_some();
-        let confirming = self.confirm_delete.as_deref() == Some(routine.id.as_str());
         let history = self.history_open.as_deref() == Some(routine.id.as_str());
         let id = routine.id.clone();
         let enabled = routine.enabled;
@@ -724,7 +681,7 @@ impl RoutinesDialog {
                     .when(failed, |this| {
                         this.child(
                             Icon::new(IconName::CircleX)
-                                .size(px(12.0))
+                                .size(crate::theme::ICON_SM)
                                 .flex_shrink_0()
                                 .text_color(rush.danger),
                         )
@@ -740,30 +697,7 @@ impl RoutinesDialog {
             );
         }
 
-        let trailing: AnyElement = if confirming {
-            h_flex()
-                .flex_shrink_0()
-                .gap_1()
-                .items_center()
-                .child(
-                    ghost_button(("routine-delete-cancel", ix))
-                        .label("Keep it")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    destructive_button(("routine-delete-confirm", ix))
-                        .label("Delete routine")
-                        .disabled(busy)
-                        .on_click(cx.listener({
-                            let id = id.clone();
-                            move |this, _, _, cx| this.act(id.clone(), Method::DELETE, "", None, cx)
-                        })),
-                )
-                .into_any_element()
-        } else {
+        let trailing: AnyElement = {
             let entity = cx.entity();
             let danger = rush.danger;
             h_flex()
@@ -823,11 +757,24 @@ impl RoutinesDialog {
                                         div().text_color(danger).child("Delete routine")
                                     })
                                     .on_click(
-                                        move |_, _, cx| {
-                                            hide.update(cx, |this, cx| {
-                                                this.confirm_delete = Some(delete_id.clone());
-                                                cx.notify();
-                                            });
+                                        move |_, window, cx| {
+                                            let (view, id) = (hide.clone(), delete_id.clone());
+                                            crate::theme::confirm_dialog(
+                                                crate::theme::Confirm {
+                                                    title: "Delete this routine?".into(),
+                                                    body: "It won't run again.".into(),
+                                                    action: "Delete routine".into(),
+                                                    destructive: true,
+                                                },
+                                                move |_, cx| {
+                                                    let id = id.clone();
+                                                    view.update(cx, |this, cx| {
+                                                        this.act(id, Method::DELETE, "", None, cx)
+                                                    });
+                                                },
+                                                window,
+                                                cx,
+                                            );
                                         },
                                     ),
                                 )
@@ -866,7 +813,7 @@ impl RoutinesDialog {
 
         let runs: Option<AnyElement> = history.then(|| match self.runs.get(&routine.id) {
             None => text("Loading run history…", TYPE_MICRO, rush.text_muted).into_any_element(),
-            Some(Err(err)) => error_line(err, rush),
+            Some(Err(err)) => error_line(err, rush).into_any_element(),
             Some(Ok(runs)) if runs.is_empty() => {
                 text("No runs yet.", TYPE_MICRO, rush.text_muted).into_any_element()
             }
@@ -941,8 +888,8 @@ impl RoutinesDialog {
                     this.open_form(Form::New, window, cx);
                 }
             }))
-            .text_size(TYPE_SECONDARY)
-            .child(Icon::new(KitIcon::Plus).size(px(14.0)))
+            .type_size(TYPE_SECONDARY)
+            .child(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
             .child("New routine")
             .into_any_element()
     }
@@ -955,7 +902,7 @@ impl Render for RoutinesDialog {
         let mut body = v_flex()
             .w_full()
             .gap_3()
-            .text_size(TYPE_SECONDARY)
+            .type_size(TYPE_SECONDARY)
             .when_some(self.action_error.clone(), |this, err| {
                 this.child(error_line(&err, &rush))
             });
@@ -969,8 +916,7 @@ impl Render for RoutinesDialog {
                     &rush,
                 ))
                 .child(
-                    secondary_button("routine-retry")
-                        .label("Try again")
+                    crate::theme::retry_button("routine-retry")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 )
                 .into_any_element(),
@@ -982,24 +928,16 @@ impl Render for RoutinesDialog {
                         rush.text_muted,
                     ));
                 }
-                let editing = match &self.form {
-                    Form::Edit(id) => Some(id.clone()),
-                    _ => None,
-                };
-                let mut rows: Vec<AnyElement> = Vec::with_capacity(list.len() + 1);
-                for (ix, routine) in list.iter().enumerate() {
-                    rows.push(if editing.as_deref() == Some(routine.id.as_str()) {
-                        self.render_form(&rush, cx)
-                    } else {
-                        self.render_routine(routine, ix, &rush, cx)
-                    });
-                }
-                rows.push(if matches!(self.form, Form::New) {
-                    self.render_form(&rush, cx)
+                if matches!(self.form, Form::Closed) {
+                    let mut rows: Vec<AnyElement> = Vec::with_capacity(list.len() + 1);
+                    for (ix, routine) in list.iter().enumerate() {
+                        rows.push(self.render_routine(routine, ix, &rush, cx));
+                    }
+                    rows.push(self.render_add_row(&rush, cx));
+                    grouped_list(rows, &rush).into_any_element()
                 } else {
-                    self.render_add_row(&rush, cx)
-                });
-                grouped_list(rows, &rush).into_any_element()
+                    self.render_form(&rush, cx)
+                }
             }
         };
         body.child(list)

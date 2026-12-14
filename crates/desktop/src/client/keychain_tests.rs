@@ -16,7 +16,7 @@ impl TempDir {
     }
 
     fn keys_file(&self) -> PathBuf {
-        self.0.join("desktop").join(DEBUG_KEYS_FILE_NAME)
+        self.0.join("desktop").join(DEVICE_KEYS_FILE_NAME)
     }
 }
 
@@ -128,5 +128,66 @@ fn file_store_copies_a_key_from_the_earlier_store_once() {
             .map(String::as_str),
         Some("ed25519:dev_1:aa"),
         "deleting in the file store leaves the earlier store alone"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn default_store_uses_existing_local_file_without_fallback() {
+    let tmp = TempDir::new("default");
+    let path = tmp.keys_file();
+    let servers_path = path.with_file_name("servers.json");
+    let store = secret_store_for_path(servers_path.clone());
+    store.save_secret("a", "saved").unwrap();
+    assert!(path.is_file());
+    let store = secret_store_for_path(servers_path);
+    assert_eq!(store.load_secret("a").unwrap().as_deref(), Some("saved"));
+    assert_eq!(store.load_secret("missing").unwrap(), None);
+    store.delete_secret("a").unwrap();
+    assert_eq!(store.load_secret("a").unwrap(), None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn separate_store_instances_keep_concurrent_writes() {
+    let tmp = TempDir::new("concurrent");
+    let path = tmp.keys_file();
+    let mut threads = Vec::new();
+    for i in 0..16 {
+        let path = path.clone();
+        threads.push(std::thread::spawn(move || {
+            let store = FileSecretStore::new(path, None);
+            store
+                .save_secret(&format!("profile-{i}"), &format!("secret-{i}"))
+                .unwrap();
+        }));
+    }
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let store = FileSecretStore::new(path, None);
+    for i in 0..16 {
+        assert_eq!(
+            store.load_secret(&format!("profile-{i}")).unwrap(),
+            Some(format!("secret-{i}"))
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn existing_credential_file_is_secured_before_use() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("existing-permissions");
+    let path = tmp.keys_file();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, r#"{"a":"old"}"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let store = secret_store_for_path(path.with_file_name("servers.json"));
+    assert_eq!(store.load_secret("a").unwrap().as_deref(), Some("old"));
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
     );
 }

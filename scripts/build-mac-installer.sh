@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the macOS installer: a disk image holding RushDino.app (desktop app plus the bundled
-# rushdino server) that installs by dragging the app to Applications.
+# Build the macOS installer: a disk image holding the RushDino desktop app,
+# installed by dragging it to Applications.
 #
 #   scripts/build-mac-installer.sh
 #

@@ -55,13 +55,10 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
         .expect("save credentials");
 
     let pool = Arc::new(
-        db::init_pool(&home.join("data.db"))
+        rushdino_common::test_db::file_pool(&home.join("data.db"))
             .await
             .expect("init pool"),
     );
-    db::run_migrations(pool.as_ref())
-        .await
-        .expect("run migrations");
     let seed = rushdino_agent::AgentManager::with_pool(pool.clone(), home.join("agents"));
     let mut analyst = crate::support::bot_template(
         "data-analyst",
@@ -154,7 +151,9 @@ async fn persist_then_list_returns_new_teammate_with_role() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(created["id"], "csv-wrangler");
+    assert!(uuid::Uuid::parse_str(created["id"].as_str().unwrap()).is_ok());
+    assert_eq!(created["slug"], "csv-wrangler");
+    assert_eq!(created["isMain"], false);
     assert_eq!(created["description"], role);
     assert_eq!(created["dataCapable"], true);
     assert_eq!(created["claimTags"], "csv, tabular, clean");
@@ -163,7 +162,7 @@ async fn persist_then_list_returns_new_teammate_with_role() {
         .expect("an operator-created teammate is given a personality");
     assert_eq!(
         assigned,
-        rushdino_agent::default_temperament("csv-wrangler")
+        rushdino_agent::default_temperament(created["id"].as_str().unwrap())
     );
     assert!(rushdino_agent::DEFAULT_TEMPERAMENTS.contains(&assigned));
 
@@ -172,7 +171,7 @@ async fn persist_then_list_returns_new_teammate_with_role() {
     let items = listed["items"].as_array().expect("items");
     let found = items
         .iter()
-        .find(|item| item["id"] == "csv-wrangler")
+        .find(|item| item["id"] == created["id"])
         .expect("persisted teammate should appear in GET /api/agents");
     assert_eq!(found["description"], role);
     assert_eq!(found["dataCapable"], true);
@@ -227,7 +226,7 @@ async fn a_chosen_temperament_is_kept_and_never_changed_through_the_api() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["id"] == "bo")
+        .find(|i| i["slug"] == "bo")
         .unwrap();
     assert_eq!(bo["temperament"], "khó tính, chăm chỉ");
 
@@ -277,7 +276,7 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["id"] == "plain")
+        .find(|i| i["slug"] == "plain")
         .unwrap();
     assert!(plain_read.get("model").is_none_or(Value::is_null));
     assert_eq!(plain_read["resolvedModel"], "gpt-6.2-astra");
@@ -286,7 +285,7 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["id"] == "thinker")
+        .find(|i| i["slug"] == "thinker")
         .unwrap();
     assert_eq!(thinker["modelTier"], "deep");
     assert_eq!(thinker["resolvedModel"], created["resolvedModel"]);
@@ -577,7 +576,7 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
 async fn create_rejects_an_existing_agent_id() {
     let home = std::env::temp_dir().join(format!("rushdino-team-dup-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app_with_state(&home).await;
-    let before: String = sqlx::query_scalar("SELECT description FROM bots WHERE id='writer'")
+    let before: String = sqlx::query_scalar("SELECT description FROM bots WHERE slug='writer'")
         .fetch_one(state.pool().as_ref())
         .await
         .unwrap();
@@ -591,8 +590,12 @@ async fn create_rejects_an_existing_agent_id() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(body["error"].as_str().unwrap().contains("writer"));
-    let after: String = sqlx::query_scalar("SELECT description FROM bots WHERE id='writer'")
+    let writer_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug='writer'")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert!(body["error"].as_str().unwrap().contains(&writer_id));
+    let after: String = sqlx::query_scalar("SELECT description FROM bots WHERE slug='writer'")
         .fetch_one(state.pool().as_ref())
         .await
         .unwrap();
@@ -627,48 +630,23 @@ async fn assign_records_chosen_agent_identity() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(assigned["agentId"], "data-analyst");
-    assert_eq!(assigned["agentName"], "data-analyst");
-    assert_eq!(assigned["to"], "data-analyst");
+    let (_, analyst) = send_json(&app, Method::GET, "/api/agents/data-analyst", json!({})).await;
+    let analyst_id = analyst["id"].as_str().unwrap();
+    assert_eq!(assigned["agentId"], analyst_id);
+    assert_eq!(assigned["agentName"], analyst["name"]);
+    assert_eq!(assigned["to"], analyst_id);
     assert_eq!(assigned["from"], "operator");
     assert_eq!(assigned["message"], "Count rows in ./sales.csv");
     assert!(assigned["assignmentId"]
         .as_str()
         .is_some_and(|id| !id.is_empty()));
-    assert_eq!(assigned["conversationId"], "data-analyst");
+    assert_eq!(assigned["conversationId"], analyst_id);
 
-    let items = inbox(&home, "data-analyst").await;
+    let items = inbox(&home, analyst_id).await;
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].0, assigned["assignmentId"].as_str().unwrap());
     assert_eq!(items[0].1, "operator");
-    assert_eq!(items[0].2, "data-analyst");
-
-    let _ = std::fs::remove_dir_all(&home);
-}
-
-#[tokio::test]
-async fn handoff_route_is_removed() {
-    let home = std::env::temp_dir().join(format!("rushdino-team-handoff-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method(Method::POST)
-                .uri("/api/agents/data-analyst/handoff")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "to": "writer",
-                        "message": "Draft findings from notes.md"
-                    })
-                    .to_string(),
-                ))
-                .expect("build request"),
-        )
-        .await
-        .expect("send request");
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(items[0].2, analyst_id);
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -688,6 +666,11 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
         .await;
         assert_eq!(status, StatusCode::OK, "{created}");
     }
+
+    let (_, sender) = send_json(&app, Method::GET, "/api/agents/cli-sender", json!({})).await;
+    let (_, receiver) = send_json(&app, Method::GET, "/api/agents/cli-receiver", json!({})).await;
+    let sender_id = sender["id"].as_str().unwrap();
+    let receiver_id = receiver["id"].as_str().unwrap();
 
     // Caller tokens are rejected outright with 401 on all HTTP routes.
     for (method, path) in [
@@ -715,7 +698,7 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
     // In-process message_agent & memory tools execute under ToolExecutionContext without HTTP tokens.
     let engine = state.engine().expect("engine");
     let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: "cli-sender".into(),
+        actor_id: sender_id.into(),
         conversation_id: Some("desktop".into()),
         ..Default::default()
     };
@@ -732,7 +715,9 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
         )
         .await
         .expect("message_agent");
-    assert!(sent.contains("cli-receiver"), "{sent}");
+    let sent: Value = serde_json::from_str(&sent).expect("message_agent result");
+    assert_eq!(sent["to"], receiver_id);
+    assert_eq!(sent["status"], "sent");
 
     sqlx::query(
         "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
@@ -756,18 +741,140 @@ async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work()
 
     let pool = db::init_pool(&home.join("data.db")).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = 'cli-receiver' ORDER BY created_at",
+        "SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = ? ORDER BY created_at",
     )
+    .bind(receiver_id)
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
         rows[0],
-        ("cli-sender".into(), "cli-receiver@desktop".into())
+        (sender_id.to_owned(), format!("{receiver_id}@desktop"))
     );
     pool.close().await;
     let _ = std::fs::remove_dir_all(home);
+}
+
+#[tokio::test]
+async fn editing_personality_preserves_the_bot_and_rename_uses_the_live_name() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, state) = create_test_app_with_state(home.path()).await;
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "luna", "displayName": "Luna", "description": "Research",
+            "systemPrompt": "You are Luna, an autonomous peer bot. Ask questions.", "greet": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let path = "/api/agents/luna";
+    let (_, initial) = send_json(&app, Method::GET, path, json!({})).await;
+    assert_eq!(initial["systemPrompt"], "Ask questions.");
+    let body = "You are curious.\nVerify claims.";
+    let (_, edited) = send_json(&app, Method::PATCH, path, json!({"systemPrompt": body})).await;
+    assert_eq!(edited["description"], "Research");
+    let (_, renamed) = send_json(&app, Method::PATCH, path, json!({"displayName":"Hà"})).await;
+    assert_eq!(renamed["systemPrompt"], body);
+    assert_eq!(renamed["id"], initial["id"], "rename must retain identity");
+    let saved = rushdino_agent::AgentManager::with_pool(state.pool(), home.path().join("agents"));
+    saved.hydrate().await.unwrap();
+    let bot = saved.get("luna").unwrap();
+    let prompt = rushdino_agent::system_prompt::bot_prompt(&bot);
+    assert!(prompt.starts_with(&format!("You are Hà.\n\n{body}")));
+    assert!(!prompt.contains("Luna"));
+    let (_, cleared) = send_json(&app, Method::PATCH, path, json!({"systemPrompt":""})).await;
+    assert_eq!(cleared["systemPrompt"], "");
+    assert_eq!(cleared["name"], "Hà");
+}
+
+#[tokio::test]
+async fn replaced_bot_with_same_slug_gets_a_new_identity() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, state) = create_test_app_with_state(home.path()).await;
+    let (status, first) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "reviewer", "displayName": "Reviewer", "create": true, "greet": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let first_id = first["id"].as_str().unwrap();
+    assert!(uuid::Uuid::parse_str(first_id).is_ok());
+    let service =
+        rushdino_common::bot_service_identity::resolve(&state.pool(), first_id, "desktop")
+            .await
+            .unwrap();
+    assert_eq!(service.account_id, first_id);
+    let workspace = std::path::Path::new(first["workspace"].as_str().unwrap());
+    assert!(workspace.ends_with(first_id));
+    let (status, renamed) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/agents/{first_id}"),
+        json!({"displayName": "Senior reviewer"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["id"], first_id);
+    assert_eq!(renamed["slug"], "reviewer");
+    assert_eq!(renamed["workspace"], first["workspace"]);
+    assert_eq!(
+        rushdino_common::bot_service_identity::resolve(&state.pool(), first_id, "desktop")
+            .await
+            .unwrap()
+            .service_identity_id,
+        service.service_identity_id
+    );
+    let (status, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/agents/{first_id}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, replacement) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        json!({
+            "name": "reviewer", "displayName": "Reviewer", "create": true, "greet": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replacement}");
+    assert_eq!(replacement["slug"], "reviewer");
+    assert!(uuid::Uuid::parse_str(replacement["id"].as_str().unwrap()).is_ok());
+    assert_ne!(replacement["id"], first_id);
+    assert_ne!(replacement["workspace"], first["workspace"]);
+    let second_id = replacement["id"].as_str().unwrap();
+    let second_service =
+        rushdino_common::bot_service_identity::resolve(&state.pool(), second_id, "desktop")
+            .await
+            .unwrap();
+    assert_eq!(second_service.account_id, second_id);
+    assert_ne!(
+        second_service.service_identity_id,
+        service.service_identity_id
+    );
+    for (method, body) in [
+        (Method::GET, json!({})),
+        (Method::PATCH, json!({"displayName":"Stale change"})),
+        (Method::DELETE, json!({})),
+    ] {
+        let (status, _) = send_json(&app, method, &format!("/api/agents/{first_id}"), body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (_, current) = send_json(&app, Method::GET, "/api/agents/reviewer", json!({})).await;
+    assert_eq!(current["id"], second_id);
+    assert_eq!(current["name"], "Reviewer");
 }
 
 #[tokio::test]
@@ -789,8 +896,14 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let main_bot: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(main_bot["id"], "main");
+    assert!(uuid::Uuid::parse_str(main_bot["id"].as_str().unwrap()).is_ok());
+    assert_eq!(main_bot["slug"], "main");
+    assert_eq!(main_bot["isMain"], true);
     assert_eq!(main_bot["name"], "Dino");
+    assert_eq!(
+        main_bot["systemPrompt"],
+        "You are a concise, capable local-first AI assistant."
+    );
 
     let (status, renamed) = send_json(
         &app,
@@ -800,7 +913,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{renamed}");
-    assert_eq!(renamed["id"], "main");
+    assert_eq!(renamed["id"], main_bot["id"]);
     assert_eq!(renamed["name"], "Dino Prime");
     for key in [
         "description",
@@ -817,7 +930,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     let reloaded = rushdino_agent::AgentManager::with_pool(state.pool(), home.join("agents"));
     reloaded.hydrate().await.unwrap();
     let persisted = reloaded.get_main();
-    assert_eq!(persisted.name, "main");
+    assert_eq!(persisted.id, main_bot["id"].as_str().unwrap());
     assert_eq!(persisted.display_name.as_deref(), Some("Dino Prime"));
     assert_eq!(
         persisted.system_prompt,
@@ -839,7 +952,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{updated}");
-    assert_eq!(updated["id"], "main");
+    assert_eq!(updated["id"], main_bot["id"]);
     assert_eq!(updated["name"], "Dino Prime");
     assert_eq!(updated["systemPrompt"], "Updated minimal main prompt.");
     assert_eq!(
@@ -878,7 +991,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| item["id"] == "main"),
+            .any(|item| item["id"] == main_bot["id"]),
         "GET /api/agents should list peer bots only, not duplicate main: {listed}"
     );
 
@@ -967,10 +1080,9 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
 }
 
 #[tokio::test]
-async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legacy_bots() {
+async fn runtime_view_reports_full_deduped_tools() {
     let home = std::env::temp_dir().join(format!("rushdino-team-runtime-{}", uuid::Uuid::new_v4()));
-    let (app, state) = create_test_app_with_state(&home).await;
-    let pool = state.pool();
+    let (app, _state) = create_test_app_with_state(&home).await;
 
     // Verify new custom peer bots default to unrestricted tools (`NULL`) and expose the full
     // teammate toolset without duplicate entries in `/api/agents/:id/runtime`.
@@ -1010,24 +1122,43 @@ async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legac
     for expected in [
         "bash",
         "read",
-        "write",
-        "edit",
-        "glob",
-        "grep",
         "web_search",
         "web_fetch",
         "request_user_input",
         "send_user",
         "channel_send",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "background_process",
+        "follow_up",
+        "manage_bots",
     ] {
         assert!(
             enabled_peer_tools.iter().any(|id| id == expected),
             "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
         );
     }
+    for scoped in [
+        "channel_roles",
+        "channel_history",
+        "channel_delivery",
+        "channel_react",
+        "channel_memory",
+    ] {
+        assert!(
+            all_peer_tools.iter().any(|id| id == scoped),
+            "{scoped} missing from inventory"
+        );
+        assert!(
+            !enabled_peer_tools.iter().any(|id| id == scoped),
+            "{scoped} enabled in a peer desktop chat"
+        );
+    }
     assert!(!all_peer_tools.iter().any(|id| id == "message"));
 
-    // Verify Main and peer bots expose the exact same unified tool set with zero duplicates.
+    // Shared work tools, with administration only in the Main operator chat.
     let (status, main_runtime) =
         send_json(&app, Method::GET, "/api/agents/main/runtime", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{main_runtime}");
@@ -1049,59 +1180,385 @@ async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legac
         "duplicate tool entries in main runtime: {all_main_tools:?}"
     );
     assert!(!all_main_tools.iter().any(|id| id == "message"));
+    assert!(enabled_main_tools.iter().any(|id| id == "channel_roles"));
+    enabled_main_tools.retain(|id| id != "channel_roles");
     enabled_peer_tools.sort();
     enabled_main_tools.sort();
     assert_eq!(enabled_peer_tools, enabled_main_tools);
 
-    // Verify migration clears legacy default `bash, read` and starter-bot lists while preserving
-    // custom tool restrictions and `__no_tools__`.
-    let now = "2026-12-01T00:00:00.000Z";
-    for (id, tools) in [
-        ("legacy-default", "bash, read"),
-        ("build-lead", "read, glob, grep, bash"),
-        ("custom-only", "read, glob"),
-        ("mute-bot", "__no_tools__"),
-    ] {
-        sqlx::query(
-            "INSERT INTO bots (id, display_name, description, system_prompt, tools, created_at, updated_at) \
-             VALUES (?, ?, '', 'prompt', ?, ?, ?)",
-        )
-        .bind(id)
-        .bind(id)
-        .bind(tools)
-        .bind(now)
-        .bind(now)
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    }
-    let migration_sql = include_str!(
-        "../../../common/migrations_legacy_2026_11/20261201120000_unrestrict_default_bot_tools.sql"
-    );
-    sqlx::query(migration_sql)
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    let load_tools = |id: &'static str| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, Option<String>>("SELECT tools FROM bots WHERE id = ?")
-                .bind(id)
-                .fetch_one(pool.as_ref())
-                .await
-                .unwrap()
-        }
-    };
-    assert_eq!(load_tools("legacy-default").await, None);
-    assert_eq!(load_tools("build-lead").await, None);
-    assert_eq!(
-        load_tools("custom-only").await.as_deref(),
-        Some("read, glob")
-    );
-    assert_eq!(
-        load_tools("mute-bot").await.as_deref(),
-        Some("__no_tools__")
-    );
-
     let _ = std::fs::remove_dir_all(home);
+}
+
+#[tokio::test]
+async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it() {
+    use crate::support::{server::wait_until, text_of, tool_llm::ToolHarness};
+    const DISCUSS: &str = "Có nên tạo thêm bot biên tập không?";
+    const REQUEST: &str = "Tạo một bot biên tập tên Mai.";
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
+    h.api
+        .post(
+            "/api/agents",
+            json!({"name":"pm","create":true,"greet":false,"rules":"Keep internal notes private."}),
+        )
+        .await;
+    *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+        let messages = body["messages"].as_array()?;
+        let tools = body["tools"].as_array()?;
+        let user = messages.iter().rposition(|m| m["role"] == "user")?;
+        let input = text_of(&messages[user]);
+        if tools.is_empty() || !(input.contains(REQUEST) || input.contains(DISCUSS)) {
+            return None;
+        }
+        if user + 1 == messages.len() {
+            return Some(json!({"tool":"tool_search","args":{"query":"create bot"}}));
+        }
+        let tool = tools
+            .iter()
+            .find(|t| t["function"]["name"] == "manage_bots")?;
+        let fields = &tool["function"]["parameters"]["properties"];
+        let mut actions: Vec<_> = fields["action"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        actions.sort_unstable();
+        assert_eq!(actions, ["create", "delete", "get", "update"]);
+        assert!(fields.get("reports_to").is_none() && fields.get("agent_ids").is_some());
+        if messages[user + 1..]
+            .iter()
+            .any(|m| m["tool_calls"][0]["function"]["name"] == "manage_bots")
+        {
+            return None;
+        }
+        Some(
+            json!({"tool":"manage_bots","args":{"action":"create","agent_id":"editor",
+            "display_name":"Mai","rules":"Edit drafts and flag factual uncertainties."}}),
+        )
+    }));
+    *h.llm.responder.lock().unwrap() = Some(Arc::new(|body| {
+        let messages = body["messages"].as_array()?;
+        if !text_of(messages.first()?).contains("BOT_CREATION_AUTHORIZATION_V1") {
+            return None;
+        }
+        assert!(body["tools"].as_array().is_none_or(Vec::is_empty));
+        let input = text_of(messages.last()?);
+        assert!(!input.contains("Keep internal notes private."));
+        let data: Value = serde_json::from_str(&input).unwrap();
+        let authorized = data["operator_message"] == REQUEST && data["new_bot"]["name"] == "Mai";
+        Some(json!({"authorized":authorized}).to_string())
+    }));
+    let engine = h.state.engine_opt().unwrap();
+    h.api
+        .post("/api/agents/pm/assign", json!({"message":DISCUSS}))
+        .await;
+    wait_until("unauthorized creation rejected", || async {
+        h.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|body| {
+                body["messages"].as_array().is_some_and(|m| {
+                    m.iter().any(|msg| {
+                        msg["role"] == "tool"
+                            && text_of(msg)
+                                .contains("not authorized by the current operator message")
+                    })
+                })
+            })
+            .then_some(())
+    })
+    .await;
+    assert!(engine.get_agent_template("editor").is_none());
+    h.api
+        .post("/api/agents/pm/assign", json!({"message":REQUEST}))
+        .await;
+    let editor = wait_until("new role created", || async {
+        engine.get_agent_template("editor")
+    })
+    .await;
+    assert_eq!(editor.display_name.as_deref(), Some("Mai"));
+    assert_eq!(
+        editor.rules.as_deref(),
+        Some("Edit drafts and flag factual uncertainties.")
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn direct_peer_administration_requires_the_exact_operator_request() {
+    use crate::support::{server::wait_until, text_of, tool_llm::ToolHarness};
+    const UPDATE: &str = "Update dev's rules to review changes.";
+    const DISCUSS: &str = "Should we delete dev?";
+    const DELETE: &str = "Delete dev.";
+    const RULES: &str = "Review changes.";
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
+    for id in ["pm", "dev"] {
+        h.api
+            .post(
+                "/api/agents",
+                json!({"name":id,"greet":false,"rules":"Original rules."}),
+            )
+            .await;
+    }
+    let pm_id = h.api.get("/api/agents/pm").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dev_id = h.api.get("/api/agents/dev").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tool_dev_id = dev_id.clone();
+    *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let messages = body["messages"].as_array()?;
+        let tools = body["tools"].as_array()?;
+        let user = messages.iter().rposition(|m| m["role"] == "user")?;
+        let input = text_of(&messages[user]);
+        if tools.is_empty() || ![UPDATE, DISCUSS, DELETE].iter().any(|s| input.contains(s)) {
+            return None;
+        }
+        if user + 1 == messages.len() {
+            return Some(json!({"tool":"tool_search","args":{"query":"manage bots"}}));
+        }
+        if !tools.iter().any(|t| t["function"]["name"] == "manage_bots")
+            || messages[user + 1..]
+                .iter()
+                .any(|m| m["tool_calls"][0]["function"]["name"] == "manage_bots")
+        {
+            return None;
+        }
+        let args = if input.contains(UPDATE) {
+            json!({"action":"update","agent_id":tool_dev_id,"rules":RULES})
+        } else {
+            json!({"action":"delete","agent_ids":[tool_dev_id]})
+        };
+        Some(json!({"tool":"manage_bots","args":args}))
+    }));
+    *h.llm.responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let messages = body["messages"].as_array()?;
+        if !text_of(messages.first()?).contains("BOT_ADMIN_AUTHORIZATION_V1") {
+            return None;
+        }
+        assert!(body["tools"].as_array().is_none_or(Vec::is_empty));
+        let data: Value = serde_json::from_str(&text_of(messages.last()?)).unwrap();
+        assert_eq!(data["actor_id"], pm_id);
+        let peers = data["peers"].as_array().unwrap();
+        assert!(peers.iter().any(|peer| peer["id"] == pm_id));
+        assert!(peers.iter().any(|peer| peer["id"] == dev_id));
+        let action = &data["proposed_action"];
+        let authorized = match data["operator_message"].as_str().unwrap() {
+            UPDATE => {
+                *action == json!({"action":"update","agent_ids":[dev_id],"changes":{"rules":RULES}})
+            }
+            DELETE => *action == json!({"action":"delete","agent_ids":[dev_id]}),
+            DISCUSS => {
+                assert_eq!(*action, json!({"action":"delete","agent_ids":[dev_id]}));
+                false
+            }
+            _ => false,
+        };
+        Some(json!({"authorized":authorized}).to_string())
+    }));
+    let engine = h.state.engine_opt().unwrap();
+    h.api
+        .post("/api/agents/pm/assign", json!({"message":UPDATE}))
+        .await;
+    wait_until("peer profile updated", || async {
+        engine
+            .get_agent_template("dev")
+            .filter(|dev| dev.rules.as_deref() == Some(RULES))
+    })
+    .await;
+    assert_eq!(
+        engine.get_agent_template("pm").unwrap().rules.as_deref(),
+        Some("Original rules.")
+    );
+    h.api
+        .post("/api/agents/pm/assign", json!({"message":DISCUSS}))
+        .await;
+    wait_until("discussion deletion rejected", || async {
+        h.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|body| {
+                body["messages"].as_array().is_some_and(|messages| {
+                    messages
+                        .iter()
+                        .any(|m| m["role"] == "user" && text_of(m).contains(DISCUSS))
+                        && messages.iter().any(|m| {
+                            m["role"] == "tool"
+                                && text_of(m)
+                                    .contains("not authorized by the current operator message")
+                        })
+                })
+            })
+            .then_some(())
+    })
+    .await;
+    assert_eq!(
+        engine.get_agent_template("dev").unwrap().rules.as_deref(),
+        Some(RULES)
+    );
+    h.api
+        .post("/api/agents/pm/assign", json!({"message":DELETE}))
+        .await;
+    wait_until("peer deleted", || async {
+        engine.get_agent_template("dev").is_none().then_some(())
+    })
+    .await;
+    assert!(engine.get_agent_template("pm").is_some());
+    assert!(engine.get_agent_template("main").is_some());
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn main_reviews_exact_peers_and_deletes_their_workspaces_and_telegram_binding() {
+    use crate::support::{telegram, text_of, tool_llm::ToolHarness};
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
+    let mut bot_ids = std::collections::HashMap::new();
+    for id in ["pm", "dev"] {
+        let created = h
+            .api
+            .post(
+                "/api/agents",
+                json!({"name":id,"displayName":id,"greet":false,
+            "description":"private-description", "rules":"private-rules"}),
+            )
+            .await;
+        let uuid = created["id"].as_str().unwrap().to_owned();
+        let workspace = home.path().join("agents").join(&uuid);
+        bot_ids.insert(id, uuid);
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(workspace.join("file"), "private").unwrap();
+    }
+    let dev_id = bot_ids["dev"].clone();
+    let pm_id = bot_ids["pm"].clone();
+    let (_tg, tg_server) = telegram::serve(h.llm.clone()).await;
+    h.state
+        .set_telegram_api_base_for_tests(&tg_server.base)
+        .await;
+    let (status, _) = h
+        .api
+        .call(
+            reqwest::Method::PUT,
+            "/api/agents/dev/telegram",
+            Some(json!({"botToken":telegram::VALID_TOKEN})),
+        )
+        .await;
+    assert!(status.is_success());
+    let token_stored = || {
+        CredentialsConfig::load_from_path(&home.path().join("credentials.toml"))
+            .unwrap()
+            .telegram_bot_tokens
+            .contains_key(&dev_id)
+    };
+    assert!(token_stored());
+    let engine = h.state.engine_opt().unwrap();
+    let pool = h.state.pool();
+    sqlx::query("INSERT INTO auto_pause(item_kind,item_id,consecutive_failures,failing_run_ids,paused_reason,paused_at,updated_at) VALUES ('agent',?,3,'[]','auto_paused_failures','now','now')")
+        .bind(&dev_id).execute(pool.as_ref()).await.unwrap();
+
+    // Attempt the same deletion on a discussion and on a direct instruction.
+    let tool_dev_id = dev_id.clone();
+    let tool_pm_id = pm_id.clone();
+    *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let tools = body["tools"].as_array()?;
+        if tools.is_empty() {
+            return None;
+        }
+        let messages = body["messages"].as_array()?;
+        let user = messages.iter().rposition(|m| m["role"] == "user")?;
+        let request = text_of(&messages[user]);
+        if user + 1 == messages.len() {
+            return Some(json!({"tool":"tool_search","args":{"query":"manage_bots"}}));
+        }
+        if !tools.iter().any(|t| t["function"]["name"] == "manage_bots")
+            || messages[user + 1..]
+                .iter()
+                .any(|m| m["tool_calls"][0]["function"]["name"] == "manage_bots")
+        {
+            return None;
+        }
+        let args = if request.contains("Resume") {
+            json!({"action":"resume","agent_id":tool_dev_id})
+        } else {
+            json!({"action":"delete","agent_ids":[tool_pm_id,tool_dev_id]})
+        };
+        Some(json!({"tool":"manage_bots","args":args}))
+    }));
+    let review_dev_id = dev_id.clone();
+    let review_pm_id = pm_id.clone();
+    *h.llm.responder.lock().unwrap() = Some(Arc::new(move |body| {
+        let messages = body["messages"].as_array()?;
+        if !text_of(messages.first()?).contains("BOT_ADMIN_AUTHORIZATION_V1") {
+            return None;
+        }
+        assert!(body["tools"].as_array().is_none_or(Vec::is_empty));
+        let input = text_of(messages.last()?);
+        assert!(!input.contains("private-"));
+        let data: Value = serde_json::from_str(&input).unwrap();
+        let approved = match data["operator_message"].as_str().unwrap() {
+            "Resume dev." => {
+                data["proposed_action"] == json!({"action":"resume","agent_ids":[review_dev_id]})
+            }
+            "Xóa hết các bot thành viên, giữ Main." => {
+                data["proposed_action"]
+                    == json!({"action":"delete","agent_ids":[review_pm_id,review_dev_id]})
+            }
+            _ => false,
+        };
+        Some(json!({"authorized":approved}).to_string())
+    }));
+    h.api
+        .turn("desktop", "What would deleting everyone do?")
+        .await;
+    assert!(engine.get_agent_template("dev").is_some());
+    assert!(token_stored());
+    h.api.turn("desktop", "Resume dev.").await;
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM auto_pause WHERE item_id=?")
+        .bind(&dev_id)
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+    h.api
+        .turn("desktop", "Xóa hết các bot thành viên, giữ Main.")
+        .await;
+    assert!(engine.get_agent_template("main").is_some());
+    for id in [&dev_id, &pm_id] {
+        assert!(engine.get_agent_template(id).is_none());
+        assert!(!home.path().join("agents").join(id).exists());
+    }
+    let linked: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM bot_telegram_connections WHERE agent_id=?")
+            .bind(&dev_id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(linked, 0);
+    assert!(!token_stored());
+    let checks = h
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|body| text_of(&body["messages"][0]).contains("BOT_ADMIN_AUTHORIZATION_V1"))
+        .count();
+    assert_eq!(checks, 3);
+    drop(engine);
+    h.stop().await;
+    let restarted =
+        ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
+    assert!(restarted
+        .state
+        .engine_opt()
+        .unwrap()
+        .get_agent_template("dev")
+        .is_none());
+    restarted.stop().await;
 }

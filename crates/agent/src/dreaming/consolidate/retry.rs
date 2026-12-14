@@ -111,77 +111,6 @@ impl Retry {
 }
 
 impl Consolidator<'_> {
-    /// Reconsider pre-upgrade waiting drafts once, without manufacturing new evidence.
-    pub(super) async fn retry_team_candidates(&self, already: usize) -> Result<usize> {
-        if self.calibration_tripped {
-            return Ok(0);
-        }
-        let rows = sqlx::query("SELECT item_key,payload FROM dream_judge_retries WHERE stage='team_recheck' AND last_dream<>?1 ORDER BY rowid LIMIT 100")
-            .bind(self.dream_id)
-            .fetch_all(&**self.pool).await?;
-        let mut attempts = 0;
-        for row in rows {
-            if already + attempts >= self.max_operations
-                || super::runs::spent(self.pool, self.dream_id).await? >= self.token_budget
-            {
-                break;
-            }
-            let id: String = row.try_get("item_key")?;
-            let payload: String = row.try_get("payload")?;
-            let snapshot: serde_json::Value = serde_json::from_str(&payload).unwrap_or_default();
-            let mut plan = Plan::default();
-            let mut record = self
-                .scoped_records(crate::agent_manager::MAIN_BOT_ID)
-                .await?
-                .into_iter()
-                .find(|r| {
-                    r.id == id
-                        && r.kind == "guidance"
-                        && r.target.as_deref() == Some("team")
-                        && r.status == "waiting"
-                        && snapshot["version"].as_i64() == Some(r.version)
-                        && snapshot["text"].as_str() == Some(r.text.as_str())
-                        && snapshot["evidence"] == serde_json::json!(r.evidence)
-                });
-            let eligible = if let Some(record) = &record {
-                let approved: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_changes c WHERE c.record_id=?1 AND c.operation='add' AND c.status='waiting' AND json_extract(c.detail_json,'$.teamCandidate')=1) AND NOT EXISTS (SELECT 1 FROM json_each(?2) e WHERE NOT EXISTS (SELECT 1 FROM dream_team_nominations n JOIN shareable_observations s ON s.id=n.observation_id WHERE s.id=e.value AND n.wording=?3))")
-                    .bind(&record.id).bind(serde_json::json!(record.evidence).to_string()).bind(&record.text)
-                    .fetch_one(&**self.pool).await?;
-                !record.evidence.is_empty() && approved
-            } else {
-                false
-            };
-            if eligible {
-                let result = self
-                    .test_waiting(record.as_mut().expect("eligible record"), None, &mut plan)
-                    .await;
-                match result {
-                    Ok(()) => {
-                        attempts += 1;
-                        plan.operations += 1;
-                        plan.team_recheck_deletes.push(id)
-                    }
-                    Err(Stop::Drop(_)) | Err(Stop::Block(_, _)) => {
-                        plan.team_recheck_deletes.push(id)
-                    }
-                    Err(Stop::Defer(reason)) => {
-                        tracing::debug!(%reason, "deferring legacy team candidate review");
-                        let tokens = plan.tokens;
-                        plan = Plan::default();
-                        plan.tokens = tokens;
-                        plan.team_recheck_deferrals.push((id, payload));
-                    }
-                    Err(Stop::Fail(error)) => return Err(error),
-                }
-            } else {
-                plan.team_recheck_deletes.push(id);
-            }
-            let tokens = plan.tokens;
-            self.commit(plan, None, tokens).await?;
-        }
-        Ok(attempts)
-    }
-
     pub(super) async fn retry_pending(&self) -> Result<usize> {
         let rows = sqlx::query("SELECT item_key,payload FROM dream_judge_retries WHERE stage='consolidate' AND last_dream<>?1 ORDER BY rowid LIMIT ?2")
             .bind(self.dream_id).bind(i64::try_from(self.max_operations).unwrap_or(i64::MAX)).fetch_all(&**self.pool).await?;
@@ -224,7 +153,7 @@ impl Consolidator<'_> {
                 if owners.len() == 1 {
                     retry.owner = owners.into_iter().next().unwrap_or_default();
                 } else if owners.is_empty() {
-                    retry.owner = crate::agent_manager::MAIN_BOT_ID.to_owned();
+                    retry.owner = self.routes.main_id().to_owned();
                 } else {
                     tracing::info!(%key, "reproposing legacy retry in separate owner scopes");
                     let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -260,7 +189,7 @@ impl Consolidator<'_> {
                 }
             };
             let mut known = scoped.scoped_records(&retry.owner).await?;
-            let pins = if retry.owner == crate::agent_manager::MAIN_BOT_ID {
+            let pins = if retry.owner == self.routes.main_id() {
                 pinned_instructions::active_snapshots(self.pool).await?
             } else {
                 Vec::new()
@@ -358,12 +287,12 @@ impl Consolidator<'_> {
                 let pending = records::pending_edits(self.pool).await?;
                 let already_pending = super::edit_key(&retry.proposed, &labels, &known)
                     .is_some_and(|key| pending.contains(&key));
+                let attempt = uuid::Uuid::new_v4().to_string();
                 let result = if already_pending {
                     Ok(())
                 } else {
-                    scoped
-                        .plan_scoped(&retry.proposed, &labels, &mut known, &mut plan)
-                        .await
+                    let check = scoped.plan_scoped(&retry.proposed, &labels, &mut known, &mut plan);
+                    super::super::telemetry::with_proposal(&attempt, Box::pin(check)).await
                 };
                 match result {
                     Ok(()) => plan.retry_deletes.push(key),
@@ -371,20 +300,15 @@ impl Consolidator<'_> {
                         let tokens = plan.tokens;
                         plan = Plan::default();
                         plan.tokens = tokens;
-                        plan.changes.push(self.dropped(
-                            &retry.proposed.op,
-                            &retry.proposed,
-                            &labels,
-                            reason,
-                        ));
+                        plan.changes
+                            .push(self.dropped(&attempt, &retry.proposed, &labels, reason));
                         plan.retry_deletes.push(key);
                     }
                     Err(Stop::Block(reason, rejection)) => {
                         let tokens = plan.tokens;
                         plan = Plan::default();
                         plan.tokens = tokens;
-                        let mut dropped =
-                            self.dropped(&retry.proposed.op, &retry.proposed, &labels, reason);
+                        let mut dropped = self.dropped(&attempt, &retry.proposed, &labels, reason);
                         dropped.detail["blockedBy"] = rejection.into();
                         plan.changes.push(dropped);
                         plan.retry_deletes.push(key);
@@ -394,6 +318,12 @@ impl Consolidator<'_> {
                         let tokens = plan.tokens;
                         plan = Plan::default();
                         plan.tokens = tokens;
+                        plan.deferred.push(self.dropped(
+                            &attempt,
+                            &retry.proposed,
+                            &labels,
+                            reason,
+                        ));
                         plan.retry_upserts.push((key, payload));
                     }
                     Err(Stop::Fail(error)) => return Err(error),

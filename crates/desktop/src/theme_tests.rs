@@ -1,11 +1,16 @@
 use gpui::{Hsla, Pixels, Styled, px};
 
 use super::{
-    BUBBLE_MAX_SHARE, DISABLED_OPACITY, FieldControl, MOTION_FAST, RADIUS_CONTROL_SM, RADIUS_LG,
-    RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW,
-    TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, dialog_surface,
-    field_control, field_control_sm, field_disabled, floating_surface, motion_tokens,
-    style_field_area,
+    BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM,
+    ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
+    ROW_NAME_INSET, RushTheme, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE,
+    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance, dialog_surface,
+    field_control, field_control_sm, field_disabled, field_invalid, floating_surface, line_height,
+    motion_tokens, prose_line_height, select_button, style_field_area,
+};
+use super::{
+    DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
+    plain_reason,
 };
 
 fn hsla_to_srgb(color: Hsla) -> (f64, f64, f64) {
@@ -34,13 +39,20 @@ fn contrast_ratio(fg: Hsla, bg: Hsla) -> f64 {
 }
 
 #[test]
-fn avatar_colors_keep_eyes_and_silhouettes_visible_in_both_sidebars() {
+fn avatar_accents_keep_their_foreground_and_fill_visible_in_both_themes() {
     for theme in [RushTheme::light(), RushTheme::dark()] {
         for color in super::BOT_AVATAR_COLORS {
             let paint = color.paint(theme.is_dark);
-            assert_eq!(paint.eye, if theme.is_dark { 0x000000 } else { 0xFFFFFF });
-            let eye = contrast_ratio(super::hex(paint.eye), super::hex(paint.fill));
-            assert!(eye >= 4.5, "{} eye contrast {eye:.2}", color.id);
+            assert_eq!(
+                paint.on_fill,
+                if theme.is_dark { 0x000000 } else { 0xFFFFFF }
+            );
+            let foreground = contrast_ratio(super::hex(paint.on_fill), super::hex(paint.fill));
+            assert!(
+                foreground >= 4.5,
+                "{} accent contrast {foreground:.2}",
+                color.id
+            );
             let body = super::hex(paint.fill);
             for surface in [
                 theme.chrome,
@@ -71,7 +83,8 @@ fn dark_theme_meets_wcag_contrast_targets() {
     let t = RushTheme::dark();
     let worst = t.surface;
     assert!(contrast_ratio(t.text, worst) >= 15.0);
-    assert!(contrast_ratio(t.on_primary, t.primary) >= 15.0);
+    assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
+    assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
     assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
     assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.5);
     assert!(contrast_ratio(t.on_accent, t.accent) >= 4.9);
@@ -85,7 +98,8 @@ fn dark_theme_meets_wcag_contrast_targets() {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 5.6, "{name} contrast {ratio:.2} < 5.6");
     }
-    assert_ne!(t.primary, t.accent);
+    // Primary actions wear the indigo accent (DESIGN_RULES.md).
+    assert_eq!(t.primary, t.accent);
 }
 
 #[test]
@@ -93,7 +107,8 @@ fn light_theme_meets_wcag_contrast_floors() {
     let t = RushTheme::light();
     let worst = t.item;
     assert!(contrast_ratio(t.text, worst) >= 15.0);
-    assert!(contrast_ratio(t.on_primary, t.primary) >= 15.0);
+    assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
+    assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
     assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
     // Measured at ~4.32:1 in light mode (`0x6E6E6E` on `0xECECEC`); `DESIGN.md` cites 4.5:1.
     assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.2);
@@ -108,20 +123,15 @@ fn light_theme_meets_wcag_contrast_floors() {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 4.2, "{name} contrast {ratio:.2} < 4.2");
     }
-    assert_ne!(t.primary, t.accent);
+    // Primary actions wear the indigo accent (DESIGN_RULES.md).
+    assert_eq!(t.primary, t.accent);
 }
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    let radii = [
-        RADIUS_XS,
-        RADIUS_CONTROL_SM,
-        RADIUS_SM,
-        RADIUS_TRACK,
-        RADIUS_MD,
-        RADIUS_LG,
-        RADIUS_PILL,
-    ];
+    // Four component corners, nothing between them (`DESIGN_RULES.md`).
+    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
+    assert_eq!(radii[..3], [px(5.0), px(10.0), px(14.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -143,6 +153,79 @@ fn radius_and_typography_scales_are_strictly_ordered() {
         (BUBBLE_MAX_SHARE - 0.8).abs() < f32::EPSILON,
         "bubbles cap at 80% of the column"
     );
+}
+
+#[test]
+fn every_text_size_has_one_ui_line_and_one_paragraph_line() {
+    let ui = [
+        (TYPE_EYEBROW, 14.0),
+        (TYPE_MICRO, 16.0),
+        (TYPE_SECONDARY, 18.0),
+        (TYPE_BODY, 20.0),
+        (TYPE_HEADLINE, 20.0),
+        (TYPE_TITLE, 26.0),
+        (TYPE_HEADING, 30.0),
+    ];
+    for (size, line) in ui {
+        assert_eq!(line_height(size), px(line), "UI line for {size:?}");
+        assert!(line_height(size) > size, "a line is taller than its text");
+    }
+    // Paragraphs read at one and a half lines, like the chat transcript.
+    let prose = [
+        (TYPE_MICRO, 18.0),
+        (TYPE_SECONDARY, 20.0),
+        (TYPE_BODY, 21.0),
+        (TYPE_HEADLINE, 23.0),
+    ];
+    for (size, line) in prose {
+        assert_eq!(
+            prose_line_height(size),
+            px(line),
+            "paragraph line for {size:?}"
+        );
+        assert!(prose_line_height(size) >= line_height(size));
+    }
+
+    let mut probe = gpui::div().type_size(TYPE_SECONDARY);
+    let style = probe.style().clone();
+    assert_eq!(style.text.font_size, Some(TYPE_SECONDARY.into()));
+    assert_eq!(style.text.line_height, Some(px(18.0).into()));
+}
+
+#[test]
+fn icons_come_in_three_sizes_with_a_tile_glyph_apart() {
+    assert_eq!([ICON_SM, ICON_MD, ICON_LG], [px(12.0), px(14.0), px(16.0)]);
+    // The glyph that stands in for a logo is sized with pictures, above every icon.
+    assert!(ICON_TILE > ICON_LG);
+    // A row's icon is no taller than the secondary line beside it.
+    assert!(ICON_MD <= line_height(TYPE_SECONDARY));
+    // Thin marks round less than any control.
+    assert!(RADIUS_MARK < RADIUS_SM);
+}
+
+#[test]
+fn a_choice_grid_keeps_its_columns_on_a_short_last_row() {
+    use super::choice_grid_rows;
+    let full = choice_grid_rows(16, 4);
+    assert_eq!(full.len(), 4);
+    assert!(
+        full.iter()
+            .all(|row| row.len() == 4 && row.iter().all(Option::is_some))
+    );
+    assert_eq!(
+        choice_grid_rows(10, 4),
+        vec![
+            vec![Some(0), Some(1), Some(2), Some(3)],
+            vec![Some(4), Some(5), Some(6), Some(7)],
+            vec![Some(8), Some(9), None, None],
+        ]
+    );
+    assert!(choice_grid_rows(0, 8).is_empty());
+}
+
+#[test]
+fn a_tag_holds_its_line_with_a_pixel_to_spare() {
+    assert_eq!(TAG_HEIGHT - line_height(TYPE_MICRO), px(2.0));
 }
 
 #[derive(Default)]
@@ -208,7 +291,7 @@ fn sm_field_matches_sm_buttons_beside_it() {
     assert_eq!(field.size, Some(gpui_component::Size::XSmall));
     let style = field.style();
     assert_eq!(height_of(style), Some(px(24.0)));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL_SM));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
 }
 
@@ -310,4 +393,137 @@ fn motion_follows_the_design_ladder() {
         whole(gpui_base::Spring::new(MOTION_FAST).with_epsilon(0.1))
     );
     assert_eq!(motion.spring_move.epsilon(), 0.1);
+    // Dialogs settle a travel the eye catches (the crate's 4px did not), kept short and calm.
+    let travel = motion.distance_short.to_pixels(px(16.0));
+    assert_eq!(travel, DIALOG_TRAVEL);
+    assert!(travel >= px(8.0) && travel <= px(16.0), "{travel:?}");
+    assert!(motion.distance_short.0 < motion.distance_medium.0);
+    assert_eq!(
+        dialog_entrance(),
+        gpui_component::dialog::DialogEntrance::FadeSlide
+    );
+}
+
+/// `top` painted over `base` (an opaque colour), as the screen shows it.
+fn over(top: Hsla, base: Hsla) -> Hsla {
+    let (tr, tg, tb) = hsla_to_srgb(top);
+    let (br, bg, bb) = hsla_to_srgb(base);
+    let a = f64::from(top.a);
+    let mix = |t: f64, b: f64| (t * a + b * (1.0 - a)) as f32;
+    gpui::Rgba {
+        r: mix(tr, br),
+        g: mix(tg, bg),
+        b: mix(tb, bb),
+        a: 1.0,
+    }
+    .into()
+}
+
+#[test]
+fn segmented_chosen_segment_sits_above_its_track_on_every_surface() {
+    for theme in [RushTheme::light(), RushTheme::dark()] {
+        for surface in [
+            theme.canvas,
+            theme.surface,
+            theme.item,
+            theme.raised,
+            theme.fill,
+        ] {
+            let track = over(theme.tonal, surface);
+            let chip = over(theme.segment_selected, track);
+            assert!(
+                relative_luminance(chip) > relative_luminance(track) * 1.08,
+                "dark={} chip {chip:?} does not lift above track {track:?}",
+                theme.is_dark
+            );
+        }
+    }
+}
+
+#[test]
+fn needs_you_has_its_own_dot_apart_from_running_and_failed() {
+    for rush in [RushTheme::dark(), RushTheme::light()] {
+        let attention = DotTone::Attention.color(&rush);
+        assert_eq!(attention, rush.attention_fill);
+        for other in [DotTone::Ok, DotTone::Live, DotTone::Bad] {
+            assert_ne!(attention, other.color(&rush), "{other:?}");
+        }
+        // A 6px dot is a graphic: it needs 3:1 on the surfaces rows sit on.
+        for surface in [rush.canvas, rush.item, rush.raised] {
+            assert!(contrast_ratio(attention, surface) >= 3.0);
+        }
+    }
+}
+
+#[test]
+fn a_failed_request_reads_as_what_happened() {
+    assert_eq!(
+        plain_reason("error sending request for url (http://127.0.0.1:4100/api/tasks)"),
+        "The server didn't respond. Check that it's running."
+    );
+    assert_eq!(
+        plain_reason("Server returned HTTP 502"),
+        "The server ran into a problem (HTTP 502)."
+    );
+    assert_eq!(
+        plain_reason("Server returned HTTP 404"),
+        "The server doesn't offer this yet (HTTP 404). It may need an update."
+    );
+    assert_eq!(
+        plain_reason("Server returned HTTP 403"),
+        "The server refused the request (HTTP 403)."
+    );
+    assert_eq!(
+        plain_reason("operation timed out"),
+        "The server took too long to answer."
+    );
+    // A sentence the server wrote passes through; only its first line shows.
+    assert_eq!(
+        plain_reason("The bot is paused.\ndetail"),
+        "The bot is paused."
+    );
+    assert_eq!(plain_reason("  "), "Something went wrong.");
+    assert_eq!(TRY_AGAIN, "Try again");
+}
+
+#[test]
+fn dialogs_come_in_three_widths() {
+    assert!(DIALOG_WIDTH_SM < DIALOG_WIDTH_MD && DIALOG_WIDTH_MD < DIALOG_WIDTH_LG);
+    assert_eq!(DialogWidth::Small.px(), px(360.0));
+    assert_eq!(DialogWidth::Medium.px(), px(440.0));
+    assert_eq!(DialogWidth::Large.px(), px(560.0));
+    assert_eq!(DialogWidth::Viewer(px(900.0)).px(), px(900.0));
+}
+
+#[test]
+fn an_invalid_field_edge_is_danger_and_reads_on_the_field() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut field = field_invalid(ProbeField::default(), true, &rush);
+        assert_eq!(field.style().border_color, Some(rush.danger));
+        let mut field = field_invalid(ProbeField::default(), false, &rush);
+        assert_eq!(field.style().border_color, None);
+        // WCAG 1.4.11: the edge that marks the field needs 3:1 against the face it frames,
+        // wherever forms sit (page or dialog).
+        for surface in [rush.canvas, rush.raised] {
+            let face = over(rush.field_face(), surface);
+            let ratio = contrast_ratio(rush.danger, face);
+            assert!(ratio >= 3.0, "invalid edge {ratio:.2} on {face:?}");
+        }
+    }
+}
+
+#[test]
+fn a_form_select_is_as_tall_as_the_fields_beside_it() {
+    let rush = RushTheme::light();
+    let mut select = select_button("probe-select", "Every day", &rush);
+    let style = select.style();
+    assert_eq!(height_of(style), Some(px(28.0)));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+}
+
+#[test]
+fn a_row_body_starts_where_the_row_name_does() {
+    // A leading logo is ICON_TILE wide and list rows keep a 12px gap after it.
+    assert_eq!(ROW_NAME_INSET, ICON_TILE + px(12.0));
 }

@@ -42,7 +42,6 @@ pub struct AgentConfig {
     pub max_iterations: usize,
     pub max_context_tokens: usize,
     pub tool_timeout_secs: u64,
-    pub system_prompt: String,
     /// Optional model override. When set, overrides the chat model choice for this agent's requests.
     pub model_override: Option<String>,
     pub thinking_level: ThinkingLevel,
@@ -71,7 +70,6 @@ impl Default for AgentConfig {
             max_context_tokens: rushdino_providers::catalog::DEFAULT_CONTEXT_CAP,
             tool_timeout_secs: 30,
             model_override: None,
-            system_prompt: "You are RushDino, a local-first AI agent.".to_owned(),
             thinking_level: ThinkingLevel::Medium,
             turn_delay_ms: 0,
             repeated_tool_calls: 3,
@@ -108,7 +106,8 @@ pub struct AgentEngine {
     pub(crate) thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     pub(crate) runtime: Arc<AgentRuntime>,
     pub(crate) safety: Arc<crate::safety::Safety>,
-    pub(crate) pending_assistant_runs: assistant_runs::PendingAssistantRuns,
+    /// The runtime's held runs, shared with every engine built on it.
+    pub(crate) pending_assistant_runs: Arc<assistant_runs::PendingAssistantRuns>,
     pub(crate) tracer: Arc<crate::tracing::TraceStore>,
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
@@ -278,9 +277,9 @@ impl AgentEngine {
             message_store: deps.message_store,
             config,
             thinking_level_override,
+            pending_assistant_runs: runtime.held_runs.clone(),
             runtime,
             safety,
-            pending_assistant_runs: Default::default(),
             tracer: deps.tracer,
             background,
             images: deps.images,
@@ -298,7 +297,7 @@ impl AgentEngine {
 
     /// A Dreamer; comprehension reads Main's ordinary prompt.
     pub async fn dreamer(&self) -> Result<crate::dreaming::Dreamer> {
-        let base_prompt = self.build_main_base_prompt_without_guidance().await?;
+        let base_prompt = crate::system_prompt::runtime_prompt(&self.agent_manager.get_main());
         Ok(crate::dreaming::Dreamer::new(
             self.pool.clone(),
             self.jev.clone(),
@@ -311,6 +310,7 @@ impl AgentEngine {
             self.config.pinned_instructions_max_chars,
             self.safety.clone(),
             self.tool_registry.clone(),
+            self.skill_manager.clone(),
         ))
     }
 
@@ -327,10 +327,6 @@ impl AgentEngine {
             .unwrap_or_else(|| self.config.thinking_level.clone())
     }
 
-    pub fn home_dir(&self) -> &std::path::Path {
-        &self.home_dir
-    }
-
     pub fn skill_manager(&self) -> &crate::skill_manager::SkillManager {
         &self.skill_manager
     }
@@ -345,11 +341,6 @@ impl AgentEngine {
 
     pub fn session_ctx(&self) -> &SessionToolContext {
         &self.session_ctx
-    }
-
-    /// Wakes the background inter-agent inbox dispatcher so pending bot messages start promptly.
-    pub fn notify_inbox(&self) {
-        self.inbox_dispatcher.notify();
     }
 
     pub fn set_live_stream_bus(&self, bus: Arc<live_stream::LiveStreamBus>) {

@@ -39,6 +39,8 @@ fn make_conv(id: &str, title: Option<&str>, source: &str) -> ConversationSummary
 fn make_agent(id: &str, name: &str) -> AgentSummary {
     AgentSummary {
         id: id.to_owned(),
+        slug: String::new(),
+        is_main: false,
         name: name.to_owned(),
         emoji: String::new(),
         workspace: String::new(),
@@ -62,6 +64,7 @@ fn make_agent(id: &str, name: &str) -> AgentSummary {
         model_source: None,
         mood: Default::default(),
         active_task: None,
+        activity: None,
         current_step: None,
         pending_inbox_count: 0,
         pending_approval_count: 0,
@@ -338,10 +341,10 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
         make_team_msg("m-r", "main", "reviewer", "2026-11-29T10:02:00Z"),
     ];
 
-    assert!(!is_agent_to_agent_dispatch(&team_msgs[1]));
-    assert!(!is_agent_to_agent_dispatch(&team_msgs[2]));
-    assert!(!is_agent_to_agent_dispatch(&team_msgs[3]));
-    assert!(is_agent_to_agent_dispatch(&team_msgs[4]));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[1], None));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[2], None));
+    assert!(!is_agent_to_agent_dispatch(&team_msgs[3], None));
+    assert!(is_agent_to_agent_dispatch(&team_msgs[4], None));
     let greeting = make_team_msg(
         "m-hi",
         "system:greeting",
@@ -349,10 +352,10 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
         "2026-11-29T10:00:13Z",
     );
     assert!(is_system_wake(&greeting));
-    assert!(!is_agent_to_agent_dispatch(&greeting));
+    assert!(!is_agent_to_agent_dispatch(&greeting, None));
     assert!(!is_system_wake(&team_msgs[4]));
 
-    let grouped = group_agent_notes_by_turn_index(&turns, &team_msgs);
+    let grouped = group_agent_notes_by_turn_index(&turns, &team_msgs, None);
     assert_eq!(grouped.len(), 2);
 
     let turn1_notes = grouped.get(&1).expect("expected notes after turn 1");
@@ -365,6 +368,97 @@ fn filters_and_groups_agent_dispatches_by_turn_index() {
     let turn2_notes = grouped.get(&2).expect("expected notes after turn 2");
     assert_eq!(turn2_notes.len(), 1);
     assert_eq!(turn2_notes[0].target_agent_ids, vec!["reviewer"]);
+}
+
+#[test]
+fn a_bots_chat_leaves_outside_chat_traffic_to_the_channels_page() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
+
+    const CHAT: &str = "channel:6c81ed5f-348c-419a-8be2-22c0b32d31ae";
+    let mut u1 = make_msg("u1", ChatRole::User, "Check the deploy");
+    u1.created_at = Some("2026-11-29T10:00:00Z".to_owned());
+    let mut a1 = make_msg("a1", ChatRole::Assistant, "Deploy is healthy.");
+    a1.created_at = Some("2026-11-29T10:00:05Z".to_owned());
+    let history = vec![u1, a1];
+    let team_msgs = vec![
+        // Dino's answer in a Telegram group, and a group message that woke a teammate.
+        make_team_msg("to-chat", "main", CHAT, "2026-11-29T10:00:10Z"),
+        make_team_msg("from-chat", CHAT, "architect", "2026-11-29T10:00:11Z"),
+        make_team_msg(
+            "architect-answer",
+            "architect",
+            CHAT,
+            "2026-11-29T10:00:12Z",
+        ),
+        make_team_msg("handoff", "main", "builder", "2026-11-29T10:00:13Z"),
+    ];
+    for item in &team_msgs[..3] {
+        assert!(involves_outside_chat(item), "{}", item.id);
+        assert!(!is_agent_to_agent_dispatch(item, None), "{}", item.id);
+        assert!(!shows_in_peer_chat(item), "{}", item.id);
+    }
+
+    // Dino's chat names only the teammate Dino really messaged.
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let plan = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &team_msgs,
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let notes: Vec<(&[String], &str)> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::AgentNote {
+                target_agent_ids,
+                prefix,
+                ..
+            } => Some((target_agent_ids.as_slice(), *prefix)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, [(&["builder".to_owned()][..], "Messaged")]);
+
+    // The teammate's chat keeps the operator's exchange and drops the group's.
+    let architect = make_agent("architect", "Architect");
+    let options = build_bot_options(std::slice::from_ref(&architect));
+    let peer = &active_bot_option(&options, Some("architect"));
+    let mut direct = vec![
+        make_team_msg("ask", "operator", "architect", "2026-11-29T10:00:01Z"),
+        make_team_msg("answer", "architect", "operator", "2026-11-29T10:00:02Z"),
+    ];
+    direct.extend(team_msgs[1..3].iter().cloned());
+    let plan = build_transcript_plan(
+        peer,
+        &[],
+        &direct,
+        &[],
+        std::slice::from_ref(&architect),
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let shown: Vec<&str> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::PeerOperatorMessage { .. } => Some("operator"),
+            TranscriptRow::PeerBotReply { id, .. } => Some(id.as_str()),
+            TranscriptRow::PeerHandoffNote { target_id, .. } => Some(target_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, ["operator", "answer"]);
 }
 
 #[test]
@@ -513,8 +607,6 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
         false,
         false,
         true,
-        &[],
-        &HashSet::new(),
     );
     assert!(matches!(
         plan.rows[0],
@@ -578,8 +670,6 @@ fn a_reply_shows_once_and_hides_the_status_row_until_the_next_tool() {
             false,
             false,
             false,
-            &[],
-            &HashSet::new(),
         )
     };
 
@@ -735,90 +825,90 @@ fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
 }
 
 #[test]
-fn a_team_room_card_follows_the_answer_that_opened_it_and_its_steps_stay_quiet() {
-    use crate::models::TeamRoom;
-    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan_with_older};
+fn peer_transcript_includes_computer_and_question_requests() {
+    use super::transcript::{TranscriptRow, build_transcript_plan};
 
-    let options = build_bot_options(&[]);
-    let main_bot = &active_bot_option(&options, None);
-    let at = |msg: ChatMessage, time: &str| ChatMessage {
-        created_at: Some(time.to_owned()),
-        ..msg
+    let agent = make_agent("builder", "Builder");
+    let options = build_bot_options(std::slice::from_ref(&agent));
+    let peer = active_bot_option(&options, Some("builder"));
+    let request = |id: &str, computer: serde_json::Value| {
+        serde_json::from_value(json!({
+            "requestId": id, "agentId": "builder", "conversationId": "desktop-peer:builder",
+            "computer": computer,
+            "payload": {"spec": {"title": "Continue?", "fields": []}}
+        }))
+        .unwrap()
     };
-    let history = vec![
-        at(
-            make_msg("u1", ChatRole::User, "Build the price page"),
-            "2026-12-07T10:00:00Z",
-        ),
-        at(
-            make_msg("a1", ChatRole::Assistant, "The team is on it."),
-            "2026-12-07T10:00:05Z",
-        ),
-        // A room step that woke Dino: the card shows it, so the chat shows no note for it.
-        at(
-            make_msg(
-                "u2",
-                ChatRole::User,
-                "[Started by agent system:room, not the user]\n\n[Team room: Price page]",
-            ),
-            "2026-12-07T10:05:00Z",
-        ),
-        at(
-            make_msg("a2", ChatRole::Assistant, "The page is live."),
-            "2026-12-07T10:06:00Z",
-        ),
+    let requests = vec![
+        request("computer", json!({"kind": "capabilities"})),
+        request("question", serde_json::Value::Null),
     ];
-    let room: TeamRoom = serde_json::from_value(json!({
-        "id": "room-1",
-        "title": "Price page",
-        "lead": "main",
-        "phase": "work",
-        "createdAt": "2026-12-07T10:00:02.000Z",
-        "updatedAt": "2026-12-07T10:04:00.000Z",
-        "members": [{ "botId": "main", "role": "lead" }, { "botId": "dev", "role": "member" }]
-    }))
-    .unwrap();
-    let rooms = vec![room];
-    let plan = |expanded: &HashSet<String>| {
-        build_transcript_plan_with_older(
-            main_bot,
-            &history,
-            &[],
-            &[],
-            &[],
-            None,
-            None,
-            &[],
-            60,
-            false,
-            false,
-            false,
-            &rooms,
-            expanded,
-        )
-    };
-    let folded = plan(&HashSet::new());
-    let kinds: Vec<&str> = folded
+    let plan = build_transcript_plan(
+        &peer,
+        &[],
+        &[],
+        &[],
+        &[agent],
+        None,
+        &requests,
+        60,
+        false,
+        false,
+    );
+    let shown: Vec<_> = plan
         .rows
         .iter()
         .filter_map(|row| match row {
-            TranscriptRow::MainUserTurn { .. } => Some("user"),
-            TranscriptRow::MainAgentTurn { .. } => Some("dino"),
-            TranscriptRow::TeamRoom { .. } => Some("room"),
-            TranscriptRow::AgentNote { .. } => Some("note"),
+            TranscriptRow::PendingInputRequest { request, .. } => Some(request.request_id.as_str()),
             _ => None,
         })
         .collect();
-    assert_eq!(kinds, ["user", "dino", "room", "dino"]);
+    assert_eq!(shown, ["computer", "question"]);
+}
 
-    // Opening the card changes its key, so the list measures it again.
-    let opened = plan(&HashSet::from(["room-1".to_owned()]));
-    let room_key = |p: &crate::views::chat::transcript::TranscriptPlan| {
-        p.keys
-            .iter()
-            .find(|k| k.starts_with("room:"))
-            .cloned()
-            .unwrap()
-    };
-    assert_ne!(room_key(&folded), room_key(&opened));
+#[test]
+fn uuid_main_uses_home_and_peers_keep_uuid_identity() {
+    let mut main = make_agent("11111111-1111-1111-1111-111111111111", "Dino");
+    main.is_main = true;
+    main.slug = "main".into();
+    let mut peer = make_agent("22222222-2222-2222-2222-222222222222", "Builder");
+    peer.slug = "builder".into();
+    peer.reports_to = Some(main.id.clone());
+    let agents = vec![main.clone(), peer.clone()];
+    let options = build_bot_options(&agents);
+    assert_eq!(options.len(), 2);
+    assert!(options[0].is_main);
+    assert_eq!(options[0].id, "main");
+    assert_eq!(options[1].id, peer.id);
+    assert_eq!(crate::models::agent_display_name("main", &agents), "Dino");
+    assert_eq!(crate::models::bots_below(&agents, &main.id).len(), 1);
+    assert_eq!(crate::models::team_order(&agents, &[&peer])[0].1, 1);
+    assert_eq!(
+        super::bot_form::new_bot_id("Builder", &agents).as_deref(),
+        Some("builder-2")
+    );
+}
+
+#[test]
+fn agent_response_accepts_legacy_and_uuid_identity() {
+    let old: AgentSummary =
+        serde_json::from_value(serde_json::json!({"id": "main", "name": "Dino"})).unwrap();
+    assert!(old.is_main());
+    assert_eq!(old.mention_slug(), "main");
+    let new: AgentSummary = serde_json::from_value(serde_json::json!({
+        "id": "11111111-1111-1111-1111-111111111111", "slug": "main", "name": "Dino", "isMain": true
+    }))
+    .unwrap();
+    assert!(new.is_main());
+    assert!(new.matches_id("main"));
+    assert_eq!(new.mention_slug(), "main");
+}
+
+#[test]
+fn uuid_main_messages_keep_main_routing_semantics() {
+    let main = "11111111-1111-1111-1111-111111111111";
+    let message = make_team_msg("reply", "builder", main, "2026-11-29T10:00:10Z");
+    assert!(is_human_or_main(main, Some(main)));
+    assert!(!is_agent_to_agent_dispatch(&message, Some(main)));
+    assert!(is_agent_to_agent_dispatch(&message, None));
 }

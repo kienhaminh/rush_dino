@@ -23,6 +23,7 @@ pub(crate) struct BotSelf {
 pub(crate) struct SelfView {
     pub bot_id: String,
     pub rules: String,
+    pub self_rules: String,
     pub self_notes: String,
 }
 
@@ -43,12 +44,20 @@ impl BotSelf {
             .and_then(|bot| bot.rules)
             .unwrap_or_default();
         let self_notes = AgentTaskMemory::new(self.pool.clone())
-            .load_bot_memory(&bot_id)
-            .await
+            .current_seat_note(&bot_id)
+            .await?
+            .map(|note| note.text)
             .unwrap_or_default();
+        let self_rules =
+            sqlx::query_scalar::<_, String>("SELECT text FROM bot_self_rules WHERE bot_id = ?1")
+                .bind(&bot_id)
+                .fetch_optional(self.pool.as_ref())
+                .await?
+                .unwrap_or_default();
         Ok(SelfView {
             bot_id,
             rules,
+            self_rules,
             self_notes,
         })
     }
@@ -85,8 +94,12 @@ impl BotSelf {
             SELF_RULES_MAX_CHARS,
             "self rules",
         )?;
-        self.agent_manager
-            .update_self_rules(&bot_id, &content)
+        sqlx::query("INSERT INTO bot_self_rules (bot_id, text, updated_at) VALUES (?1, ?2, ?3) \
+                     ON CONFLICT(bot_id) DO UPDATE SET text=excluded.text, updated_at=excluded.updated_at")
+            .bind(&bot_id)
+            .bind(&content)
+            .bind(chrono::Utc::now().to_rfc3339())
+            .execute(self.pool.as_ref())
             .await?;
         Ok(bot_id)
     }

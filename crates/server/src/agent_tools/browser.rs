@@ -48,7 +48,7 @@ pub enum BrowserToolAction {
     Wait,
     /// Visible text of `target`, or of the whole page.
     GetText,
-    /// Save a PNG of the page (`full_page` for its whole height).
+    /// Save a PNG and inspect it visually on supported models (`full_page` for its whole height).
     Screenshot,
     /// Close your tab when you are done.
     Close,
@@ -134,7 +134,19 @@ impl TypedTool for BrowserTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let action = to_action(args)?;
-        self.service.run(ctx, action).await
+        let screenshot = matches!(&action, BrowserAction::Screenshot { .. });
+        let mut result = self.service.run(ctx, action).await?;
+        if screenshot {
+            if let Some(path) = result["path"].as_str() {
+                result["vision"] = match super::vision::attach_file(ctx, path.into()).await {
+                    Ok(metadata) => metadata,
+                    Err(error) => {
+                        serde_json::json!({"attached": false, "reason": error.to_string()})
+                    }
+                };
+            }
+        }
+        Ok(result)
     }
 }
 

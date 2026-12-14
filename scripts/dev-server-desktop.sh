@@ -244,7 +244,7 @@ if [[ "$RUN_ONCE" == "1" ]]; then
   exit 0
 fi
 
-echo "[dev-server-desktop] Desktop watch: crates/desktop/{src,assets,Cargo.toml}"
+echo "[dev-server-desktop] Desktop watch: crates/desktop/{src,dino,assets,Cargo.toml}"
 RUN_CMD="run"
 if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
   RUN_CMD="run ${EXTRA_ARGS[*]}"
@@ -255,6 +255,7 @@ cargo watch \
   -c \
   --why \
   -w src \
+  -w dino \
   -w assets \
   -w Cargo.toml \
   -x "$RUN_CMD"

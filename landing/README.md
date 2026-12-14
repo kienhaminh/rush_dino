@@ -11,3 +11,12 @@ Open [localhost:3000](http://localhost:3000). Before shipping changes, run `bun 
 
 - Main page: `app/page.tsx`; shared styles: `app/globals.css`.
 - Follow `crates/desktop/src/theme.rs` tokens, [design rules](../DESIGN_RULES.md), and [contributor instructions](../AGENTS.md).
+- The page follows What, Why, How: `hero` says what RushDino is (self-hosted AI bots on your own subscription) with one picture of app, server and plan; `why` holds the three reasons (self-hosted, your subscription, flexible); `features` shows Channels, Spaces and Dreaming in large rows, then four smaller capabilities; `how` is the three steps with the install command; `closing` has the dark closing band and the footer. All live in `components/site/`.
+- Motion is CSS only (`app/globals.css`). `effects.tsx` adds the two browser hooks: `data-reveal` fades an element up when it scrolls into view, and `.spotlight` cards follow the pointer. Every animation stops under reduced motion.
+- Bot portraits in `public/bots/` come from the desktop's avatar renderer (`crates/desktop/dino`, `render`), one WebP per bot and presence the page shows (rest, thinking, reading, writing, focused or done), plus a larger `dino-hello.webp`. Icons in `components/site/icons.tsx` are generated from the app's Lucide set. Service marks in `public/logos/` are copies from `crates/desktop/assets/providers/` (see the README and licenses there).
+
+## Visual checks
+
+With the site running on port 3000, run `node scripts/landing-shots.mjs http://localhost:3000` from the repository root using Node 22+ and Chrome. Set `CHROME` to override the default macOS executable. The script saves both themes across five viewport sizes in `dist/brand-shots/`.
+
+After editing the Pocket Rex artwork, run `python3 scripts/mascot-avatar.py` from the repository root to regenerate the SVG, Lottie animation and character description in `assets/mascot/`.

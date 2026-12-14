@@ -9,6 +9,27 @@ fn token() -> String {
     format!("e30.{payload}.sig")
 }
 
+#[test]
+fn model_discovery_uses_the_chatgpt_account_and_codex_catalog() {
+    let client = Client::new();
+    let request = chatgpt_models_request(&client, &token())
+        .unwrap()
+        .build()
+        .unwrap();
+    assert_eq!(request.url().host_str(), Some("chatgpt.com"));
+    assert_eq!(request.url().path(), "/backend-api/codex/models");
+    assert!(request
+        .url()
+        .query_pairs()
+        .any(|(key, value)| key == "client_version" && value == "0.177.1"));
+    assert_eq!(request.headers()["chatgpt-account-id"], "acct");
+    assert_eq!(
+        request.headers()["authorization"],
+        format!("Bearer {}", token())
+    );
+    assert!(chatgpt_models_request(&client, "invalid").is_err());
+}
+
 /// The raw HTTP request one Codex call sends, read by a server that then fails it.
 async fn sent(prompt_cache_key: Option<&str>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -77,7 +98,7 @@ async fn a_conversation_keeps_its_calls_on_one_prompt_cache() {
 
 #[test]
 fn request_body_prefers_system_layers_over_system_message() {
-    let provider = CodexResponsesProvider::new("gpt-6-luna".into(), token());
+    let provider = CodexResponsesProvider::new(crate::catalog::DEFAULT_MAIN_MODEL.into(), token());
     let body = provider.request_body(ChatRequest {
         messages: vec![
             Message::new("s", Role::System, "fallback system"),
@@ -87,12 +108,14 @@ fn request_body_prefers_system_layers_over_system_message() {
         temperature: None,
         max_tokens: None,
         model: None,
-        thinking_level: None,
+        thinking_level: Some(crate::types::ThinkingLevel::Max),
         prompt_cache_key: None,
         system_layers: Some(vec!["layer one".into(), "layer two".into()]),
         mcp_bridge: None,
         cli_sandbox: Default::default(),
     });
+    assert_eq!(body["model"], "gpt-6.3-astra");
+    assert_eq!(body["reasoning"]["effort"], "max");
     assert_eq!(body["instructions"], "layer one\n\nlayer two");
 }
 

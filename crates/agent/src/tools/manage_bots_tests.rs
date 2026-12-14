@@ -58,7 +58,9 @@ async fn setup() -> (tempfile::TempDir, Arc<AgentManager>, ManageBotsTool) {
 fn main_operator_turn() -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: "main".to_owned(),
+        actor_is_main: true,
         turn: Turn::Main,
+        desktop_turn: true,
         conversation_id: Some("conv-desktop".to_owned()),
         ..Default::default()
     }
@@ -70,7 +72,9 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
 
     manager
         .save_bot(&AgentTemplate {
-            name: "paper-raptor".to_owned(),
+            id: "paper-raptor".to_owned(),
+            slug: "paper-raptor".to_owned(),
+            is_main: false,
             display_name: Some("Paper Raptor".to_owned()),
             description: "Writes drafts".to_owned(),
             system_prompt: "You are Paper Raptor.".to_owned(),
@@ -95,12 +99,7 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
         .await
         .unwrap();
 
-    let main_ctx = ToolExecutionContext {
-        actor_id: "main".to_owned(),
-        turn: Turn::Main,
-        conversation_id: Some("conv-desktop".to_owned()),
-        ..Default::default()
-    };
+    let main_ctx = main_operator_turn();
 
     let updated_raw = tool
         .execute_with_context(
@@ -114,7 +113,8 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
         .await
         .unwrap();
     let updated: Value = serde_json::from_str(&updated_raw).unwrap();
-    assert_eq!(updated["id"], "paper-raptor");
+    assert_eq!(updated["id"], manager.resolve("paper-raptor").unwrap());
+    assert_eq!(updated["slug"], "paper-raptor");
     assert_eq!(updated["display_name"], "Linh - Writer");
 
     let saved = manager.get("paper-raptor").unwrap();
@@ -149,12 +149,7 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
 #[tokio::test]
 async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplicate() {
     let (_dir, manager, tool) = setup().await;
-    let main_ctx = ToolExecutionContext {
-        actor_id: "main".to_owned(),
-        turn: Turn::Main,
-        conversation_id: Some("conv-desktop".to_owned()),
-        ..Default::default()
-    };
+    let main_ctx = main_operator_turn();
 
     // Create succeeds for Main.
     let created_raw = tool
@@ -162,7 +157,7 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
             &main_ctx,
             json!({
                 "action": "create",
-                "agent_id": "minh-researcher",
+                "slug": "minh-researcher",
                 "display_name": "Minh - Tech Researcher",
                 "description": "Researches systems",
                 "skills": "writing"
@@ -171,7 +166,8 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
         .await
         .unwrap();
     let created: Value = serde_json::from_str(&created_raw).unwrap();
-    assert_eq!(created["id"], "minh-researcher");
+    assert_eq!(created["slug"], "minh-researcher");
+    assert_eq!(created["id"], manager.resolve("minh-researcher").unwrap());
     assert_eq!(created["display_name"], "Minh - Tech Researcher");
     let saved = manager.get("minh-researcher").unwrap();
     assert_eq!(saved.model, None);
@@ -226,11 +222,13 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
 }
 
 #[tokio::test]
-async fn create_and_update_refuse_peer_channel_and_background_callers() {
+async fn administration_refuses_peer_channel_and_background_callers() {
     let (_dir, manager, tool) = setup().await;
     manager
         .save_bot(&AgentTemplate {
-            name: "scout".to_owned(),
+            id: "scout".to_owned(),
+            slug: "scout".to_owned(),
+            is_main: false,
             display_name: Some("Scout".to_owned()),
             description: "Scouts".to_owned(),
             system_prompt: "You are Scout.".to_owned(),
@@ -253,29 +251,45 @@ async fn create_and_update_refuse_peer_channel_and_background_callers() {
 
     let disallowed = [
         ToolExecutionContext {
+            action_request: Some("> Create a new bot".into()),
+            ..main_operator_turn()
+        },
+        ToolExecutionContext {
+            telegram_card_dm_id: Some("dm".into()),
+            ..main_operator_turn()
+        },
+        ToolExecutionContext {
+            channel_receipt_id: Some("receipt".into()),
+            ..main_operator_turn()
+        },
+        ToolExecutionContext {
             actor_id: "scout".to_owned(),
             turn: Turn::Agent,
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Agent,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Main,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Background,
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Main,
             delegation_depth: 1,
             ..Default::default()
@@ -283,7 +297,11 @@ async fn create_and_update_refuse_peer_channel_and_background_callers() {
     ];
 
     for ctx in disallowed {
+        assert!(!Tool::offered(&tool, &ctx));
         for payload in [
+            json!({"action":"delete","agent_ids":["scout"]}),
+            json!({"action":"resume","agent_id":"scout"}),
+            json!({"action":"get","agent_id":"scout"}),
             json!({
                 "action": "create",
                 "agent_id": "new-bot",
@@ -320,7 +338,7 @@ async fn only_main_in_operator_chat_sets_reporting_lines() {
     let (_dir, manager, tool) = setup().await;
     for id in ["pm", "dev", "writer"] {
         let mut bot = crate::agent_manager::default_main_template();
-        bot.name = id.to_owned();
+        bot.id = id.to_owned();
         manager.save_bot(&bot).await.unwrap();
     }
     let pm = ToolExecutionContext {
@@ -343,7 +361,7 @@ async fn only_main_in_operator_chat_sets_reporting_lines() {
         .await
         .unwrap();
     let set: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(set["reports_to"], "dev");
+    assert_eq!(set["reports_to"], manager.resolve("dev").unwrap());
     let cycle = tool
         .execute_with_context(
             &main_ctx,
@@ -354,7 +372,7 @@ async fn only_main_in_operator_chat_sets_reporting_lines() {
 }
 
 #[tokio::test]
-async fn only_main_in_an_operator_chat_is_offered_the_tool() {
+async fn only_direct_operator_chats_are_offered_the_tool() {
     let (_dir, _manager, tool) = setup().await;
     assert!(Tool::offered(&tool, &main_operator_turn()));
     for ctx in [
@@ -365,17 +383,20 @@ async fn only_main_in_an_operator_chat_is_offered_the_tool() {
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Main,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Background,
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
+            actor_is_main: true,
             turn: Turn::Main,
             delegation_depth: 1,
             ..Default::default()
@@ -383,6 +404,176 @@ async fn only_main_in_an_operator_chat_is_offered_the_tool() {
     ] {
         assert!(!Tool::offered(&tool, &ctx), "{ctx:?}");
     }
+}
+
+#[tokio::test]
+async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
+    let (_dir, manager, tool) = setup().await;
+    let home = ToolExecutionContext {
+        actor_id: "pm".into(),
+        turn: Turn::Agent,
+        desktop_turn: true,
+        operator_chat_id: Some("desktop-peer:pm".into()),
+        action_request: Some("Create a writer".into()),
+        ..Default::default()
+    };
+    let dm = "telegram-dm:pm:123:456";
+    let paired = ToolExecutionContext {
+        desktop_turn: false,
+        operator_chat_id: Some(dm.into()),
+        root_chat: Some(crate::runtime_context::RootChat {
+            session_id: None,
+            conversation_id: dm.into(),
+        }),
+        ..home.clone()
+    };
+    {
+        let ctx = &home;
+        assert!(Tool::offered(&tool, ctx));
+        for action in ["delete", "get", "update", "set_reports_to", "resume"] {
+            let result = tool
+                .execute_with_context(ctx, json!({"action":action, "agent_id":"main"}))
+                .await;
+            assert!(
+                matches!(result, Err(AppError::Refused { .. })),
+                "{action}: {result:?}"
+            );
+        }
+        for extra in [
+            json!({}),
+            json!({"reports_to":"pm"}),
+            json!({"profile_id":"private"}),
+        ] {
+            let mut args = json!({"action":"create","agent_id":"writer"});
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(matches!(
+                tool.execute_with_context(ctx, args).await,
+                Err(AppError::Refused { .. })
+            ));
+        }
+    }
+    for ctx in [
+        paired.clone(),
+        ToolExecutionContext {
+            desktop_turn: true,
+            ..paired.clone()
+        },
+        ToolExecutionContext {
+            desktop_turn: false,
+            ..main_operator_turn()
+        },
+        ToolExecutionContext {
+            operator_chat_id: Some("telegram-dm:main:123:456".into()),
+            ..main_operator_turn()
+        },
+        ToolExecutionContext {
+            hop_count: 1,
+            ..home.clone()
+        },
+        ToolExecutionContext {
+            desktop_turn: false,
+            ..home.clone()
+        },
+        ToolExecutionContext {
+            operator_chat_id: Some("desktop-peer:dev".into()),
+            ..home.clone()
+        },
+        ToolExecutionContext {
+            action_request: Some("> Create a writer".into()),
+            ..paired.clone()
+        },
+        ToolExecutionContext {
+            telegram_card_dm_id: Some(dm.into()),
+            ..paired
+        },
+        ToolExecutionContext {
+            delegation_depth: 1,
+            ..home
+        },
+    ] {
+        assert!(!Tool::offered(&tool, &ctx));
+        for action in ["get", "create", "update", "delete"] {
+            let result = tool
+                .execute_with_context(&ctx, json!({"action":action,"agent_id":"writer"}))
+                .await;
+            assert!(
+                matches!(result, Err(AppError::Refused { .. })),
+                "{action}: {result:?}"
+            );
+        }
+    }
+    assert!(manager.get("writer").is_none());
+}
+
+#[tokio::test]
+async fn desktop_peer_can_inspect_other_peers_but_cannot_bypass_protections() {
+    let (_dir, manager, tool) = setup().await;
+    for id in ["pm", "dev"] {
+        let mut bot = crate::agent_manager::default_main_template();
+        bot.id = id.into();
+        manager.save_bot(&bot).await.unwrap();
+    }
+    let pm = manager.resolve("pm").unwrap();
+    let dev = manager.resolve("dev").unwrap();
+    let home = format!("desktop-peer:{pm}");
+    let ctx = ToolExecutionContext {
+        actor_id: pm.clone(),
+        turn: Turn::Agent,
+        desktop_turn: true,
+        operator_chat_id: Some(home.clone()),
+        conversation_id: Some("inbox:pm".into()),
+        action_request: Some("Delete dev".into()),
+        ..Default::default()
+    };
+    let delete = json!({"action":"delete","agent_id":manager.resolve("dev").unwrap()});
+    for (chat, text) in [
+        ("desktop-peer:dev", "Delete dev"),
+        (home.as_str(), "Inspect dev"),
+        (home.as_str(), "Delete dev"),
+    ] {
+        ctx.operator_messages
+            .write()
+            .unwrap()
+            .push(crate::runtime_context::OperatorMessage {
+                id: "source".into(),
+                text: text.into(),
+                conversation_id: chat.into(),
+                said_at: chrono::Utc::now(),
+            });
+        let err = tool
+            .execute_with_context(&ctx, delete.clone())
+            .await
+            .unwrap_err();
+        if chat == home.as_str() && text == "Delete dev" {
+            assert!(matches!(err, AppError::Provider(_)), "{err}");
+        } else {
+            assert!(matches!(err, AppError::Refused { .. }), "{err}");
+        }
+    }
+    tool.execute_with_context(&ctx, json!({"action":"get","agent_id":"dev"}))
+        .await
+        .unwrap();
+    for args in [
+        json!({"action":"delete","agent_ids":[dev,pm]}),
+        json!({"action":"delete","agent_ids":[dev,"main"]}),
+        json!({"action":"get","agent_id":"pm"}),
+        json!({"action":"update","agent_id":"MAIN","rules":"Test"}),
+        json!({"action":"update","agent_id":"PM","rules":"Test"}),
+        json!({"action":"update","agent_id":"dev","model":"other"}),
+        json!({"action":"update","agent_id":"dev","inbox_enabled":false}),
+        json!({"action":"update","agent_id":"dev","reports_to":"pm"}),
+        json!({"action":"set_reports_to","agent_id":"dev","reports_to":"pm"}),
+        json!({"action":"resume","agent_id":"dev"}),
+    ] {
+        let err = tool
+            .execute_with_context(&ctx, args.clone())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::Refused { .. }), "{args}: {err}");
+    }
+    assert!(manager.get("dev").is_some());
 }
 
 #[tokio::test]
@@ -426,4 +617,90 @@ async fn create_takes_lists_and_closed_choices() {
         )
         .await;
     assert!(unknown_tier.is_err());
+}
+
+#[tokio::test]
+async fn main_can_evolve_a_role_while_preserving_the_bots_identity_and_reporting_line() {
+    let (_dir, manager, tool) = setup().await;
+    let ctx = main_operator_turn();
+    let premature = tool
+        .execute_with_context(
+            &ctx,
+            json!({"action":"create","agent_id":"dev","reports_to":"pm"}),
+        )
+        .await;
+    assert!(premature.is_err());
+    assert!(manager.get("dev").is_none());
+    for args in [
+        json!({"action":"create","agent_id":"pm","rules":"Plan and assign work to your team."}),
+        json!({"action":"create","agent_id":"dev","display_name":"June","reports_to":"pm",
+            "system_prompt":"Methodical and concise.","rules":"Implement and test changes.",
+            "claim_tags":["code"], "temperament":"diligent"}),
+        json!({"action":"update","agent_id":"dev","rules":"Implement and test changes. Review pull requests."}),
+    ] {
+        tool.execute_with_context(&ctx, args).await.unwrap();
+    }
+    let raw = tool
+        .execute_with_context(&ctx, json!({"action":"get","agent_id":"dev"}))
+        .await
+        .unwrap();
+    let settings: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        settings["profile"]["reports_to"],
+        manager.resolve("pm").unwrap()
+    );
+    assert_eq!(settings["profile"]["claim_tags"], "code");
+    assert_eq!(settings["system_prompt"], "Methodical and concise.");
+    let dev = manager.get("dev").unwrap();
+    let initial = crate::system_prompt::bot_prompt(&dev);
+    assert!(initial.starts_with("You are June."));
+    assert!(!initial.contains("Review pull requests."));
+    assert!(crate::system_prompt::runtime_prompt(&dev)
+        .contains("Implement and test changes. Review pull requests."));
+}
+
+#[tokio::test]
+async fn destructive_actions_require_matched_current_input_and_an_isolated_decision() {
+    let (_dir, manager, tool) = setup().await;
+    let mut bot = crate::agent_manager::default_main_template();
+    bot.id = "dev".to_string();
+    manager.save_bot(&bot).await.unwrap();
+    let ctx = main_operator_turn();
+    let delete = json!({"action":"delete","agent_id":manager.resolve("dev").unwrap()});
+    for conversation in [None, Some("other"), Some("conv-desktop")] {
+        if let Some(chat) = conversation {
+            ctx.operator_messages
+                .write()
+                .unwrap()
+                .push(crate::runtime_context::OperatorMessage {
+                    id: chat.into(),
+                    text: "Delete dev".into(),
+                    conversation_id: chat.into(),
+                    said_at: chrono::Utc::now(),
+                });
+        }
+        let err = tool
+            .execute_with_context(&ctx, delete.clone())
+            .await
+            .unwrap_err();
+        if conversation == Some("conv-desktop") {
+            assert!(matches!(err, AppError::Provider(_)), "{err}");
+        } else {
+            assert!(matches!(err, AppError::Validation(_)), "{err}");
+        }
+    }
+    for args in [
+        json!({"action":"delete","agent_ids":[]}),
+        json!({"action":"delete","agent_id":"dev","agent_ids":["dev"]}),
+        json!({"action":"delete","agent_ids":["dev","main"]}),
+        json!({"action":"delete","agent_ids":["dev","missing"]}),
+        json!({"action":"delete","agent_id":"../dev"}),
+        json!({"action":"delete","agent_id":"Dev"}),
+        json!({"action":"delete","agent_ids":["dev","dev"]}),
+        json!({"action":"update","agent_id":"dev","agent_ids":["dev"]}),
+    ] {
+        let err = tool.execute_with_context(&ctx, args).await.unwrap_err();
+        assert!(matches!(err, AppError::Validation(_)), "{err}");
+    }
+    assert!(manager.get("dev").is_some());
 }

@@ -8,14 +8,15 @@ use crate::{
     },
     agent_manager::AgentTemplate,
     agent_message_store::AgentMessage,
-    agent_progress::{
-        build_lanes_from_conversation_store, derive_agent_statuses, AgentLiveStatus,
-        AgentProgressLane, AgentProgressWindow,
-    },
+    agent_progress::{derive_agent_statuses, AgentLiveStatus},
     system_broker::InputRequest,
 };
 
 impl super::AgentEngine {
+    pub fn groups(&self) -> crate::groups::Groups {
+        crate::groups::Groups::new(self.message_store.clone())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn list_team_activity_messages_filtered(
         &self,
@@ -44,34 +45,30 @@ impl super::AgentEngine {
             .await
     }
 
-    pub async fn list_team_activity_messages(
-        &self,
-        limit: i64,
-        before: Option<(&str, &str)>,
-        agent: Option<&str>,
-        state: Option<crate::agent_message_store::AgentMessageState>,
-        since: Option<&str>,
-    ) -> Result<Vec<crate::agent_message_store::AgentMessage>> {
-        self.message_store
-            .list_page(limit, before, agent, state, since)
-            .await
-    }
-
-    pub async fn get_team_activity_message(
-        &self,
-        message_id: &str,
-    ) -> Result<
-        Option<(
-            crate::agent_message_store::AgentMessage,
-            Vec<crate::agent_message_store::AgentMessage>,
-            bool,
-        )>,
-    > {
-        let Some(message) = self.message_store.get(message_id).await? else {
-            return Ok(None);
+    /// Preview discovery in the bot's direct desktop conversation. This synthetic
+    /// context describes the inspector's tools and is never used for dispatch.
+    pub fn desktop_tool_descriptions(&self, actor: &str) -> HashMap<String, String> {
+        let primary = self.agent_manager.is_main(actor);
+        let home = crate::operator_chat::home_id(if primary { "main" } else { actor });
+        let ctx = crate::ToolExecutionContext {
+            actor_id: actor.to_owned(),
+            actor_is_main: primary,
+            turn: if primary {
+                crate::caller::Turn::Main
+            } else {
+                crate::caller::Turn::Agent
+            },
+            desktop_turn: true,
+            conversation_id: Some(home.clone()),
+            operator_chat_id: Some(home),
+            ..Default::default()
         };
-        let (replies, replies_truncated) = self.message_store.replies(message_id).await?;
-        Ok(Some((message, replies, replies_truncated)))
+        self.session_ctx()
+            .workspace()
+            .offered_definitions(&ctx)
+            .into_iter()
+            .map(|tool| (tool.name, tool.description))
+            .collect()
     }
 
     pub fn list_agent_templates(&self) -> Vec<AgentTemplate> {
@@ -95,7 +92,6 @@ impl super::AgentEngine {
         input: crate::team_ops::PersistTeammateInput,
     ) -> Result<AgentTemplate> {
         let slug = crate::team_ops::normalize_agent_name(&input.name);
-        let is_main = slug == crate::agent_manager::MAIN_BOT_ID;
         let existing = if slug.is_empty() {
             None
         } else {
@@ -106,8 +102,13 @@ impl super::AgentEngine {
             .as_deref()
             .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
         crate::team_ops::validate_capabilities(&self.skill_manager, skills)?;
-        let greet = existing.is_none() && !is_main && input.greet != Some(false);
+        let greet = existing.is_none() && input.greet != Some(false);
         let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
+        if saved.is_main {
+            if let Err(error) = crate::fresh_bootstrap::mark_completed(&self.pool).await {
+                tracing::warn!(%error, "could not retire fresh-install bootstrap after main edit");
+            }
+        }
         if greet {
             crate::bot_greeting::queue_or_warn(&self.message_store, &saved).await;
         }
@@ -155,6 +156,25 @@ impl super::AgentEngine {
         .await
     }
 
+    pub async fn dispatch_board_task(
+        &self,
+        id: &str,
+        input: crate::team_ops::AssignWorkInput,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        let selected = self.background.selected_profile().await?;
+        crate::team_ops::assign_work_with_root(
+            &self.agent_manager,
+            &self.message_store,
+            &self.conversation,
+            input,
+            &selected.profile_id,
+            selected.provider.model(),
+            None,
+            crate::team_ops::AssignmentRoute::Board(id),
+        )
+        .await
+    }
+
     /// Admit one retriable operator assignment with a durable receipt.
     pub async fn assign_work_to_agent_once(
         &self,
@@ -166,7 +186,9 @@ impl super::AgentEngine {
                 "invalid requestId".into(),
             ));
         }
-        let agent_id = crate::team_ops::normalize_agent_name(&input.agent_id);
+        let agent_id = self
+            .agent_manager
+            .resolve(&crate::team_ops::normalize_agent_name(&input.agent_id))?;
         let message = input.message.trim();
         if let Some(record) = self
             .message_store
@@ -184,8 +206,7 @@ impl super::AgentEngine {
             &selected.profile_id,
             selected.provider.model(),
             None,
-            None,
-            Some(request_id),
+            crate::team_ops::AssignmentRoute::Retriable(request_id),
         )
         .await
     }
@@ -218,37 +239,13 @@ impl super::AgentEngine {
             &selected.profile_id,
             selected.provider.model(),
             None,
-            Some(root_conversation_id),
-            None,
+            crate::team_ops::AssignmentRoute::Direct(root_conversation_id),
         )
         .await
     }
 
     pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
         self.agent_manager.delete_bot(name).await
-    }
-
-    pub async fn build_agent_progress_lanes(
-        &self,
-        lookback_minutes: u32,
-        per_column: usize,
-        active_window_seconds: u32,
-        pending_input_requests: &[InputRequest],
-    ) -> Result<Vec<AgentProgressLane>> {
-        let templates = self.agent_manager.list();
-        build_lanes_from_conversation_store(
-            self.conversation.as_ref(),
-            self.inbox_dispatcher.safety.auto_pause.as_ref(),
-            pending_input_requests,
-            templates,
-            AgentProgressWindow {
-                lookback_minutes,
-                per_column,
-                active_window_seconds,
-                now: chrono::Utc::now(),
-            },
-        )
-        .await
     }
 
     pub async fn derive_agent_statuses(

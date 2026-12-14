@@ -277,7 +277,7 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":7,"cached_inpu
                 url: "http://127.0.0.1:42222/mcp".to_owned(),
                 bearer_token: "codex-env-secret".to_owned(),
                 server_name: "rushdino".to_owned(),
-                tool_names: vec![],
+                tool_names: vec!["group_chat".to_owned(), "bash".to_owned()],
             }),
             ..Default::default()
         })
@@ -289,6 +289,9 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":7,"cached_inpu
     assert_eq!(fs::read_to_string(&env_log).unwrap(), "codex-env-secret");
     let args = fs::read_to_string(&args_log).unwrap();
     assert!(!args.contains("codex-env-secret"));
+    assert!(args.contains("mcp_servers.rushdino.tools.group_chat.approval_mode=\"approve\""));
+    assert!(!args.contains("default_tools_approval_mode"));
+    assert!(!args.contains("tools.bash.approval_mode"));
     assert!(args.contains("mcp_servers.rushdino.bearer_token_env_var=\"RUSHDINO_MCP_TOKEN\""));
     assert!(fs::read_to_string(&stdin_log)
         .unwrap()

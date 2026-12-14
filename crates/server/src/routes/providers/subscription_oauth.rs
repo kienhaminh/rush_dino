@@ -40,6 +40,20 @@ pub struct CompleteOAuthRequest {
     pub redirect_url: String,
 }
 
+pub async fn ensure_subscription_profile(
+    State(state): State<AppState>,
+    Path(kind): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+    use rushdino_common::config::Provider;
+    let kind = match kind.as_str() {
+        "openai" => Provider::OpenAI,
+        "anthropic" => Provider::Anthropic,
+        _ => return Err(AppError::Validation("Choose ChatGPT or Claude.".into())),
+    };
+    let id = crate::provider_profiles::subscription_oauth::ensure_profile(&state, kind).await?;
+    Ok(Json(serde_json::json!({ "id": id })))
+}
+
 pub async fn connect_profile_oauth_start(
     State(state): State<AppState>,
     Path(profile_id): Path<String>,

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 use sqlx::{Row, SqliteConnection};
 
 use super::{
@@ -23,6 +23,7 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     "dream_checkpoints",
     "dream_skill_checkpoints",
     "epoch_retention_state",
+    "fresh_install_bootstrap",
     "heartbeat_settings",
     "memory_file_import",
     "operator",
@@ -32,13 +33,19 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
 /// server already has (the same values in these columns) are left out.
 pub(super) const RENUMBERED: &[(&str, &[&str])] = &[
     ("bot_task_log", &["bot_id", "created_at", "task"]),
+    ("dream_calibration_checks", &["route_key", "checked_at"]),
+    (
+        "dream_proposal_events",
+        &["proposal_id", "created_at", "status", "data_json"],
+    ),
+    ("dream_task_refresh", &["trace_id"]),
     ("observations", &["source_id"]),
     ("service_usage", &["service", "operation", "created_at"]),
 ];
 
 /// Merged first, so rows the others' triggers write (a Telegram or desktop peer's history)
 /// find the bundle's own copy already in place and count as kept.
-const FIRST: &[&str] = &["conversations", "messages"];
+const FIRST: &[&str] = &["conversations", "messages", "dream_proposals"];
 
 /// Columns that name a conversation.
 pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
@@ -95,6 +102,7 @@ pub(super) const MATCHES: &[Match] = &[
             ("knowledge_shares", "space_id"),
             ("knowledge_share_withdrawals", "space_id"),
             ("knowledge_reviews", "space_id"),
+            ("document_reviews", "space_id"),
             ("knowledge_releases", "space_id"),
             ("knowledge_bundle_imports", "space_id"),
             ("knowledge_index_progress", "space_id"),
@@ -103,24 +111,13 @@ pub(super) const MATCHES: &[Match] = &[
             ("context_policy_bindings", "space_id"),
             ("context_promotions", "space_id"),
             ("bot_task_log", "space_id"),
+            ("group_chats", "space_id"),
             ("mission_folders", "space_id"),
             ("space_edits", "space_id"),
             ("space_files", "space_id"),
+            ("space_local_catalogs", "space_id"),
+            ("space_local_entries", "space_id"),
             ("space_results", "space_id"),
-        ],
-    },
-    Match {
-        // A bot both servers have keeps this server's account; what the bundle ties to the
-        // bundle's account for that bot follows it.
-        name: "account",
-        table: "bots",
-        id: "account_id",
-        pairs: "SELECT s.account_id, MIN(m.account_id) FROM src.bots s \
-                JOIN main.bots m ON m.id = s.id \
-                WHERE m.account_id <> s.account_id GROUP BY s.account_id",
-        refs: &[
-            ("bot_service_identities", "account_id"),
-            ("trace_bot_services", "account_id"),
         ],
     },
     Match {
@@ -149,6 +146,7 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.channels) GROUP BY s.id",
         refs: &[
             ("bot_tasks", "origin_channel_id"),
+            ("channel_memory_items", "channel_id"),
             ("channel_messages", "channel_id"),
             ("channel_seats", "channel_id"),
         ],
@@ -180,6 +178,7 @@ pub(super) const MATCHES: &[Match] = &[
                 GROUP BY s.id",
         refs: &[
             ("context_channel_accounts", "inbound_id"),
+            ("channel_memory_items", "source_message_id"),
             ("channel_message_turns", "inbound_id"),
             ("channel_messages", "discussion_root_id"),
             ("channel_turn_runs", "inbound_id"),
@@ -216,8 +215,21 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.observations) \
                 GROUP BY s.id",
         refs: &[
+            ("dream_priority_sources", "observation_id"),
             ("dream_skill_skipped_observations", "observation_id"),
             ("dream_team_nominations", "observation_id"),
+        ],
+    },
+    Match {
+        name: "dream_issue",
+        table: "dream_issues",
+        id: "id",
+        pairs: "SELECT s.id,m.id FROM src.dream_issues s
+                JOIN main.dream_issues m USING(agent_id,detector,signature,model,cohort)
+                WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.dream_issues)",
+        refs: &[
+            ("dream_priority_sources", "issue_id"),
+            ("dream_reviews", "issue_id"),
         ],
     },
     Match {
@@ -265,6 +277,7 @@ pub(super) struct DatabaseMerge {
 /// Merges the database attached as `src` into `main` (a copy of this server's database, which
 /// `conn` opened with foreign keys off).
 pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<DatabaseMerge> {
+    reject_conflicting_bot_identities(conn).await?;
     let main_tables = table_names(conn, "main").await?;
     let src_tables = table_names(conn, "src").await?;
     let mut merged: Vec<&str> = classify::TABLES
@@ -329,6 +342,13 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
     // Save withdrawal decisions before share insert triggers can erase tombstones.
     sqlx::query("CREATE TEMP TABLE hub_withdrawals AS SELECT space_id,path,revision FROM main.knowledge_share_withdrawals UNION SELECT COALESCE((SELECT new FROM temp.merge_space WHERE old=s.space_id),s.space_id),path,revision FROM src.knowledge_share_withdrawals s")
         .execute(&mut *conn).await?;
+    // A destination catalog is a single device-owned snapshot. Do not mix entries
+    // from a different server into it, even when the Space IDs match.
+    sqlx::query(
+        "CREATE TEMP TABLE local_catalogs_before AS SELECT space_id FROM main.space_local_catalogs",
+    )
+    .execute(&mut *conn)
+    .await?;
     let before_rows = max_rowids(conn, &merged).await?;
     let cursors_before = cursors(conn).await?;
     let mut result = DatabaseMerge::default();
@@ -388,6 +408,33 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
 
 /// Evidence and source IDs are capabilities. Never attach incoming references to a
 /// different local object just because a primary key happens to collide.
+/// A UUID is a bot lifetime, not an alias for another server's bot. Merging
+/// distinct Main bots or duplicate slugs would otherwise drop rows or combine
+/// private files and credentials under an unrelated identity.
+pub(super) async fn reject_conflicting_bot_identities(conn: &mut SqliteConnection) -> Result<()> {
+    let distinct_main: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM main.bots m JOIN src.bots s ON m.is_main=1 AND s.is_main=1 WHERE m.id <> s.id)",
+    ).fetch_one(&mut *conn).await?;
+    if distinct_main {
+        return Err(AppError::Conflict("Cannot merge states with different Main bot identities; restore the backup instead or merge states descended from the same home".into()));
+    }
+    let conflict: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM main.bots m JOIN src.bots s ON (m.slug = s.slug COLLATE NOCASE AND m.id <> s.id) OR (m.id = s.id AND m.is_main <> s.is_main))",
+    ).fetch_one(&mut *conn).await?;
+    if conflict {
+        return Err(AppError::Conflict("Cannot merge states with conflicting bot slugs or Main roles; bot identities must remain separate".into()));
+    }
+    let services_conflict: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM main.bot_service_identities m JOIN src.bot_service_identities s ON (m.account_id=s.account_id AND m.service_key=s.service_key AND m.service_identity_id<>s.service_identity_id) OR (m.service_identity_id=s.service_identity_id AND (m.account_id<>s.account_id OR m.service_key<>s.service_key)))",
+    ).fetch_one(&mut *conn).await?;
+    if services_conflict {
+        return Err(AppError::Conflict(
+            "Cannot merge conflicting bot service identities".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn reject_conflicting_hub_evidence(conn: &mut SqliteConnection) -> Result<()> {
     for table in [
         "context_hub_sources",
@@ -537,6 +584,9 @@ async fn merge_table(
             )
         })
         .collect();
+    if table == "space_local_entries" {
+        conditions.push("NOT EXISTS (SELECT 1 FROM temp.local_catalogs_before WHERE space_id=COALESCE((SELECT new FROM temp.merge_space WHERE old=s.space_id),s.space_id))".to_owned());
+    }
     if let Some(keys) = renumbered {
         let same = keys
             .iter()

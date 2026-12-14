@@ -60,7 +60,17 @@ pub(crate) async fn resolve_runtime_run_overrides(
         Some(profile_id) => profile_id.clone(),
         None => runtime.background_choices().resolve().await?.profile_id,
     };
-    let model = requested_model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned));
+    // Let the ChatGPT resolver check a saved choice against the supported models.
+    // An explicit request still goes through strict model validation.
+    let chatgpt = profile_id == "cli:codex"
+        || config.profiles.iter().any(|p| {
+            p.id == profile_id && p.provider_kind == rushdino_common::config::Provider::OpenAI
+        });
+    let model = if chatgpt {
+        requested_model
+    } else {
+        requested_model.or_else(|| config.chat_model_for(&profile_id).map(str::to_owned))
+    };
     let credentials = runtime.config_store().load_credentials_with_env_cached()?;
     let resolved = resolve_selected_provider_with_deps(
         config.as_ref(),

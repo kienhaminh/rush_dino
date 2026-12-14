@@ -15,6 +15,26 @@ fn server_sentence_replaces_the_bare_status() {
 }
 
 #[test]
+fn the_code_in_front_of_the_sentence_is_left_out() {
+    let body = br#"{"error":"connect_code_invalid: This connect code is wrong, used or expired.","code":"connect_code_invalid","retryable":false}"#;
+    assert_eq!(
+        ApiError::parse_error_message(body).as_deref(),
+        Some("This connect code is wrong, used or expired.")
+    );
+    let body = br#"{"error":"agent_paused: The bot is paused.","code":"agent_paused"}"#;
+    assert_eq!(
+        ApiError::parse_error_message(body).as_deref(),
+        Some("The bot is paused.")
+    );
+    // A sentence that merely starts like the code keeps its words.
+    let body = br#"{"error":"conflict: Name taken by another bot","code":"conflict"}"#;
+    assert_eq!(
+        ApiError::parse_error_message(body).as_deref(),
+        Some("Name taken by another bot")
+    );
+}
+
+#[test]
 fn bare_codes_and_odd_bodies_keep_the_status_fallback() {
     assert_eq!(
         ApiError::parse_error_message(br#"{"error":"conversation_resync_required"}"#),

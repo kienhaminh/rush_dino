@@ -83,12 +83,6 @@ pub async fn refresh_runtime_from_disk(
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
                 .and_then(|key| {
-                    #[cfg(feature = "test-support")]
-                    if let Some(client) = runtime.test_jev.load_full() {
-                        return Some(Arc::new(
-                            (*client).clone().with_usage_store(service_usage.clone()),
-                        ));
-                    }
                     JevClient::new(key)
                         .inspect_err(|_| tracing::warn!("could not initialize Jev for Dreaming"))
                         .ok()
@@ -150,11 +144,7 @@ pub async fn refresh_runtime_from_disk(
                     pool: runtime.pool(),
                     channel_platforms: runtime.channel_platforms_slot(),
                     channel_outbox: runtime.channel_outbox_notify().clone(),
-                    config_path: runtime.config_path().to_path_buf(),
-                    credentials_path: runtime.credentials_path().to_path_buf(),
                     data_dir: config.data_dir.clone(),
-                    effective_profile_id: Some(resolved.profile_id.clone()),
-                    effective_provider_kind: Some(resolved.provider_kind.clone()),
                     browser: Some(runtime.browser().clone()),
                 })];
             let engine_inner = AgentEngine::new(
@@ -186,6 +176,27 @@ pub async fn refresh_runtime_from_disk(
             )?;
             engine_inner.set_live_stream_bus(runtime.live_stream_bus());
             engine_inner.hydrate_bots().await?;
+            let platforms = runtime.channel_platforms_slot();
+            let config_store = runtime.config_store().clone();
+            let cleanup_pool = runtime.pool();
+            engine_inner
+                .agent_manager()
+                .set_deletion_hook(Arc::new(move |bot_id| {
+                    let platforms = platforms.clone();
+                    let config_store = config_store.clone();
+                    let pool = cleanup_pool.clone();
+                    Box::pin(async move {
+                        if let Some(platform) = platforms
+                            .get()
+                            .and_then(|registry| registry.get("telegram"))
+                        {
+                            platform
+                                .cleanup_deleted_bot(&pool, &config_store, &bot_id)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                }));
             // Re-register MCP tools into the fresh engine's tool registry.
             if let Some(mgr) = mcp_manager {
                 mgr.register_into(&engine_inner.tool_registry);

@@ -7,6 +7,146 @@ use crate::{
 use rushdino_security::{taint::TaintLevel, validation::screen_agent_output, SecretRedactor};
 use serde_json::Value;
 
+/// Only explicit memory acknowledgements in a paired DM are intercepted. The DB
+/// mutation sets the receipt after commit; a tool call or a past turn is not proof.
+pub(crate) fn unconfirmed_memory(
+    ctx: &crate::runtime_context::ToolExecutionContext,
+    text: &str,
+) -> Option<&'static str> {
+    use crate::runtime_context::PinReceipt;
+    let dm = ctx.operator_chat_id.as_deref()?;
+    if !crate::operator_chat::is_dm(&ctx.actor_id, dm) {
+        return None;
+    }
+    let receipt = *ctx.pin_receipt.read().ok()?;
+    let request = ctx
+        .action_request
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
+    let about_memory = receipt.is_some()
+        || [
+            "nhớ",
+            "ghi vào bộ nhớ",
+            "quên",
+            "remember",
+            "memory",
+            "forget",
+        ]
+        .iter()
+        .any(|word| request.contains(word));
+    let text = text
+        .trim_start_matches(|c: char| !c.is_alphabetic())
+        .to_lowercase();
+    let body = ["mình ", "em ", "tôi ", "i've ", "i have ", "i "]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(&text);
+    let saved = body.starts_with("đã ghi nhớ")
+        || body.starts_with("đã lưu vào bộ nhớ")
+        || (about_memory
+            && [
+                "đã nhớ",
+                "đã lưu",
+                "đã cập nhật",
+                "saved",
+                "remembered",
+                "updated",
+            ]
+            .iter()
+            .any(|prefix| body.starts_with(prefix)));
+    let forgotten = about_memory
+        && [
+            "đã quên",
+            "đã xoá",
+            "đã xóa",
+            "forgotten",
+            "forgot ",
+            "removed",
+        ]
+        .iter()
+        .any(|prefix| body.starts_with(prefix));
+    if (saved && receipt != Some(PinReceipt::Saved))
+        || (forgotten && receipt != Some(PinReceipt::Forgotten))
+    {
+        Some(if request.is_ascii() {
+            "I could not verify that the memory change was saved."
+        } else {
+            "Mình chưa xác nhận được thay đổi trong bộ nhớ."
+        })
+    } else {
+        None
+    }
+}
+
+/// Only a direct operator request can trigger a second look. This hint never
+/// creates a pin itself. The memory tool validates the exact source separately.
+pub(crate) fn needs_memory_recheck(
+    ctx: &crate::runtime_context::ToolExecutionContext,
+    reply: &str,
+) -> bool {
+    let Some(dm) = ctx.operator_chat_id.as_deref() else {
+        return false;
+    };
+    if ctx.telegram_card_dm_id.is_some()
+        || ctx.delegation_depth != 0
+        || !crate::operator_chat::is_dm(&ctx.actor_id, dm)
+        || !ctx
+            .pin_receipt
+            .read()
+            .is_ok_and(|receipt| receipt.is_none())
+    {
+        return false;
+    }
+    let claimed = unconfirmed_memory(ctx, reply).is_some();
+    ctx.operator_messages.read().is_ok_and(|sources| {
+        sources.iter().any(|source| {
+            if source.conversation_id != dm {
+                return false;
+            }
+            let text = source.text.trim_start();
+            if text.is_empty() || text.starts_with(['>', '`', '~', '"', '“']) {
+                return false;
+            }
+            let lower = text.to_lowercase();
+            claimed
+                || [
+                    "ghi nhớ ",
+                    "hãy nhớ ",
+                    "hãy ghi nhớ ",
+                    "nhớ giúp mình ",
+                    "lưu vào bộ nhớ ",
+                    "remember that ",
+                    "please remember ",
+                    "save this to memory",
+                ]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix))
+        })
+    })
+}
+
+/// A turn's stable provider catalog. This is only a visibility decision.
+/// The dispatcher keeps the full registry and checks each actual invocation again.
+pub(crate) fn visible_outside(tool: &dyn Tool, operator: bool, card: bool) -> bool {
+    use ActionScope::*;
+    if crate::tool_registry::is_workspace_work_tool(tool) {
+        return false;
+    }
+    if tool.metadata().source.is_external() {
+        return operator && !card;
+    }
+    match tool.name() {
+        "memory" => true, // schema restricted to search_experience
+        "bash" | "read" => operator && !card,
+        _ => match tool.action_scope(&Value::Null) {
+            PublicOrCurrentChat => true,
+            Conversation => !card,
+            Workspace => false,
+        },
+    }
+}
+
 pub(crate) fn screen_arguments(
     args: &Value,
     serialized: &str,
@@ -43,16 +183,32 @@ pub(crate) async fn check_scope(
     tool: &dyn Tool,
     call: &ToolInvocation,
 ) -> Result<(), &'static str> {
+    if matches!(tool.name(), "send_user" | "channel_send") {
+        for field in ["text", "caption"] {
+            if call.arguments[field]
+                .as_str()
+                .is_some_and(|s| unconfirmed_memory(&call.context, s).is_some())
+            {
+                return Err("Action blocked before execution: no matching memory change was committed this turn. Check the memory tool result before confirming.");
+            }
+        }
+    }
     let channel = channel_of_context(&call.context);
     let card_dm = call.context.telegram_card_dm_id.is_some();
     if channel.is_none() && !card_dm {
         return Ok(());
+    }
+    if crate::tool_registry::is_workspace_work_tool(tool) {
+        return Err("Action blocked before execution: this workspace tool is unavailable in outside chats and card selections.");
     }
     if !tool.metadata().source.is_external() {
         match tool.action_scope(&call.arguments) {
             ActionScope::PublicOrCurrentChat => return Ok(()),
             ActionScope::Conversation if channel.is_some() && !card_dm => return Ok(()),
             _ => {}
+        }
+        if tool.name() == "memory" {
+            return Err("Action blocked before execution: outside chats can only search shared experience. Use the paired private chat to access personal memory.");
         }
     }
     if card_dm {

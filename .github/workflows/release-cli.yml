@@ -1,0 +1,275 @@
+name: Release CLI
+
+# Build and publish RushDino CLI binaries when a vX.Y.Z tag on main is pushed.
+# CLI versions are tracked independently in root Cargo.toml ([workspace.package]).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cli-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      image_tag: ${{ steps.check.outputs.image_tag }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Verify tag and root version
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$ ]]; then
+            echo "Invalid CLI release tag: $TAG" >&2
+            exit 1
+          fi
+          base_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+          prerelease="false"
+          if [[ -n "${BASH_REMATCH[4]:-}" ]]; then
+            prerelease="true"
+          fi
+
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "Tag $TAG does not point to a commit on origin/main" >&2
+            exit 1
+          fi
+
+          cargo_version="$(python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("Cargo.toml").read_text(encoding="utf-8")
+          match = re.search(r'(?ms)^\[workspace\.package\]\s*\n(.*?)(?=^\[|\Z)', text)
+          version = re.search(r'^version\s*=\s*"([^"]+)"', match.group(1), re.M) if match else None
+          if not version:
+              raise SystemExit("Could not read [workspace.package] version from Cargo.toml")
+          print(version.group(1))
+          PY
+          )"
+          if [[ "$cargo_version" != "$base_version" ]]; then
+            echo "Version mismatch: tag $TAG expects $base_version, Cargo.toml has $cargo_version" >&2
+            exit 1
+          fi
+
+          echo "version=$base_version" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            artifact: rushdino-macos-aarch64
+            runner: macos-15
+          - target: x86_64-unknown-linux-gnu
+            artifact: rushdino-linux-x86_64
+            runner: ubuntu-22.04
+          # To build more CLI platforms in the same run, add entries here:
+          # - target: x86_64-apple-darwin
+          #   artifact: rushdino-macos-x86_64
+          #   runner: macos-15-intel
+          # - target: aarch64-unknown-linux-gnu
+          #   artifact: rushdino-linux-aarch64
+          #   runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-cli-${{ matrix.target }}
+          cache-on-failure: true
+      - name: Build CLI
+        run: |
+          cargo build --locked --release --target "${{ matrix.target }}" -p rushdino-cli
+          "target/${{ matrix.target }}/release/rushdino" --version
+      - name: Stage artifact and checksum
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          mkdir -p dist
+          cp "target/${TARGET}/release/rushdino" "dist/${ARTIFACT}"
+          if [[ "$TARGET" == *apple* ]]; then
+            codesign --force --sign - "dist/${ARTIFACT}"
+          fi
+          python3 - "dist/${ARTIFACT}" <<'PY'
+          import hashlib, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          digest = hashlib.sha256(path.read_bytes()).hexdigest()
+          path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="ascii")
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          retention-days: 14
+
+  docker:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: rushdino-linux-x86_64
+          path: prebuilt-raw
+      - name: Verify binary and stage Docker context
+        run: |
+          set -euo pipefail
+          (cd prebuilt-raw && sha256sum -c rushdino-linux-x86_64.sha256)
+          mkdir -p docker-ctx/prebuilt docker-ctx/deploy/railway
+          cp prebuilt-raw/rushdino-linux-x86_64 docker-ctx/prebuilt/rushdino-amd64
+          chmod +x docker-ctx/prebuilt/rushdino-amd64
+          cp deploy/railway/entrypoint.sh docker-ctx/deploy/railway/entrypoint.sh
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Docker image
+        env:
+          IMAGE_TAG: ${{ needs.verify.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64 \
+            --load \
+            --provenance=false \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${IMAGE_TAG}" \
+            -t "haminhkien98/dinobot:${IMAGE_TAG}" \
+            -f deploy/railway/Dockerfile.prebuilt \
+            docker-ctx
+      - name: Smoke test Docker image
+        env:
+          IMAGE_TAG: ${{ needs.verify.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          container="$(docker create --platform linux/amd64 --network none -v /data \
+            -e TAILSCALE_ENABLED=false "haminhkien98/dinobot:${IMAGE_TAG}")"
+          cleanup() {
+            docker rm -fv "$container" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          wait_for_server() {
+            local deadline=$((SECONDS + 90))
+            local url="http://127.0.0.1:28847/healthz"
+            while ((SECONDS < deadline)); do
+              if [[ "$(docker inspect --format '{{.State.Running}}' "$container")" != "true" ]]; then
+                echo "Smoke test failed: the container exited during startup." >&2
+                docker logs "$container" >&2 || true
+                return 1
+              fi
+              if docker exec "$container" curl -fs --max-time 2 "$url" | python3 -c '
+          import json, sys
+          try:
+              health = json.load(sys.stdin)
+          except ValueError:
+              sys.exit(1)
+          sys.exit(not (health.get("status") == "ok" and health.get("service") == "rushdino"))
+          '; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "Smoke test timed out waiting for $url." >&2
+            docker logs "$container" >&2 || true
+            return 1
+          }
+
+          docker start "$container" >/dev/null
+          wait_for_server
+          database="/data/rushdino/data.db"
+          docker exec "$container" test -s "$database"
+          inode="$(docker exec "$container" stat -c %i "$database")"
+          docker restart "$container" >/dev/null
+          wait_for_server
+          docker exec "$container" test -s "$database"
+          if [[ "$(docker exec "$container" stat -c %i "$database")" != "$inode" ]]; then
+            echo "Smoke test failed: the SQLite file was replaced during restart." >&2
+            exit 1
+          fi
+      - name: Check Docker Hub credentials
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DOCKERHUB_USERNAME}" || -z "${DOCKERHUB_TOKEN}" ]]; then
+            echo "Missing DOCKERHUB_USERNAME or DOCKERHUB_TOKEN repository secrets." >&2
+            exit 1
+          fi
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push to Docker Hub
+        env:
+          IMAGE_TAG: ${{ needs.verify.outputs.image_tag }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          docker push "haminhkien98/dinobot:${IMAGE_TAG}"
+          if [[ "$PRERELEASE" != "true" ]]; then
+            docker tag "haminhkien98/dinobot:${IMAGE_TAG}" "haminhkien98/dinobot:latest"
+            docker push "haminhkien98/dinobot:latest"
+          fi
+
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          pattern: rushdino-*
+          merge-multiple: true
+      - name: Verify checksums
+        run: |
+          cd dist
+          for f in *.sha256; do
+            sha256sum -c "$f"
+          done
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            extra_args=(--latest=true)
+            if [[ "$PRERELEASE" == "true" ]]; then
+              extra_args=(--prerelease --latest=false)
+            fi
+            gh release create "$TAG" dist/* \
+              --verify-tag \
+              --title "RushDino CLI $TAG" \
+              --generate-notes \
+              "${extra_args[@]}"
+          fi

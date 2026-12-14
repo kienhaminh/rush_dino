@@ -1,32 +1,15 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement, SharedString,
+    Stateful, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable, button::Button, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::theme::{
-    self, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, grouped_list, section_label,
-};
+use crate::theme::TypeScale as _;
+use crate::theme::{self, RushTheme, TYPE_MICRO, TYPE_SECONDARY, grouped_list, section_label};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DotTone {
-    Ok,
-    Idle,
-    Live,
-    Bad,
-}
-
-impl DotTone {
-    pub fn color(self, rush: &RushTheme) -> Hsla {
-        match self {
-            Self::Ok => rush.success_fill,
-            Self::Idle => rush.icon,
-            Self::Live => rush.accent,
-            Self::Bad => rush.danger,
-        }
-    }
-}
+pub use crate::theme::{DotTone, status_dot};
 
 /// Space between a page's title and its groups, and between groups.
 pub const GROUP_GAP: gpui::Pixels = px(28.0);
@@ -93,8 +76,7 @@ pub fn settings_group(
         outer = outer.child(
             div()
                 .px(px(2.0))
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(foot.to_owned()),
         );
@@ -129,8 +111,7 @@ pub fn settings_row_with_leading(
 ) -> Div {
     let mut left_text = v_flex().flex_1().min_w_0().gap_0p5().child(
         div()
-            .text_size(TYPE_SECONDARY)
-            .line_height(px(18.0))
+            .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
             .child(label.into()),
     );
@@ -142,8 +123,7 @@ pub fn settings_row_with_leading(
     if let Some(det) = detail.filter(|d| !d.trim().is_empty()) {
         left_text = left_text.child(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(det),
         );
@@ -177,6 +157,34 @@ pub fn settings_row_with_leading(
         .child(right)
 }
 
+/// A group's last row that adds an item: a plus where row logos sit, then the label in
+/// `textMuted`, brightening on hover. The caller handles the click.
+pub fn settings_add_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .w_full()
+        .min_h(ROW_MIN_HEIGHT)
+        .items_center()
+        .gap_3()
+        .cursor_pointer()
+        .type_size(TYPE_SECONDARY)
+        .text_color(rush.text_muted)
+        .hover(|s| s.text_color(rush.text))
+        .child(
+            div()
+                .size(px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD)),
+        )
+        .child(label.into())
+}
+
 /// One line under a row's label: a 6px state dot (a ring while idle), the state in `textMuted`,
 /// then an optional `textSubtle` detail that truncates rather than wrapping.
 pub fn status_line(
@@ -191,8 +199,7 @@ pub fn status_line(
         .min_w_0()
         .items_center()
         .gap_1p5()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .child(status_dot(tone, rush))
         .child(
             div()
@@ -219,71 +226,31 @@ pub fn status_line(
         .into_any_element()
 }
 
-/// A state as a 6px dot: filled, or a ring while idle.
-pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
-    let dot = div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL);
-    if tone == DotTone::Idle {
-        dot.border_1().border_color(rush.text_subtle)
-    } else {
-        dot.bg(tone.color(rush))
-    }
-    .into_any_element()
-}
-
-/// Status text in `fg` with an optional leading dot.
-pub fn pill_badge(text: impl Into<SharedString>, fg: Hsla, dot_color: Option<Hsla>) -> AnyElement {
-    h_flex()
-        .items_center()
-        .gap_1p5()
-        .when_some(dot_color, |this, dot| {
-            this.child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot))
-        })
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .text_color(fg)
-                .child(text.into()),
-        )
-        .into_any_element()
-}
-
-/// Plain `textSubtle` meta text (12px; mono for machine-authored values). No chip face.
-pub fn neutral_chip(text: impl Into<SharedString>, mono: bool, rush: &RushTheme) -> AnyElement {
-    div()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_subtle)
-        .when(mono, |this| this.font_family(MONO_FONT_FAMILY))
-        .child(text.into())
-        .into_any_element()
-}
-
-pub fn using_credits_pill(rush: &RushTheme) -> AnyElement {
-    pill_badge("Using credits", rush.attention, Some(rush.attention_fill))
-}
-
+/// A short result under a form or list: a success line in `success`, or the shared
+/// [`theme::error_line`].
 pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
-    let fg = if is_error { rush.danger } else { rush.success };
-    let icon = if is_error {
-        IconName::CircleAlert
-    } else {
-        IconName::CircleCheck
-    };
+    if is_error {
+        return theme::error_line(message, rush).into_any_element();
+    }
+    // A long message wraps beside the icon, which stays on the first line.
     h_flex()
-        .items_center()
+        .items_start()
         .gap_1p5()
-        .child(Icon::new(icon).small().text_color(fg))
+        .child(
+            div().h(px(16.0)).flex().items_center().child(
+                Icon::new(IconName::CircleCheck)
+                    .size(crate::theme::ICON_MD)
+                    .text_color(rush.success),
+            ),
+        )
         .child(
             div()
-                .text_size(TYPE_MICRO)
-                .text_color(fg)
+                .min_w_0()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.success)
                 .child(message.to_owned()),
         )
         .into_any_element()
-}
-
-/// Secondary button. See [`crate::theme::secondary_button`].
-pub fn soft_button(id: impl Into<ElementId>, _cx: &App, _rush: &RushTheme) -> Button {
-    theme::secondary_button(id)
 }
 
 pub use crate::theme::segmented_control;

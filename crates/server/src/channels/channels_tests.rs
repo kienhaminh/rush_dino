@@ -10,6 +10,7 @@ fn seat(bot: &str, role: &str, username: &str) -> SeatAccount {
     SeatAccount {
         bot_id: bot.to_owned(),
         bot_name: bot.to_uppercase(),
+        slug: bot.to_owned(),
         role: role.to_owned(),
         username: Some(username.to_owned()),
     }
@@ -28,6 +29,7 @@ fn inbound(text: &str, reply_to: Option<&str>) -> InboundMessage {
         sender_name: "Anna".to_owned(),
         sender_username: Some("anna".to_owned()),
         sender_is_operator: false,
+        indirect: false,
         text: text.to_owned(),
         mentions: mentioned_usernames(text),
         reply_to_username: reply_to.map(str::to_owned),
@@ -69,6 +71,10 @@ fn a_mention_beats_a_reply_and_a_reply_beats_the_lead() {
     );
     assert_eq!(
         pick("@supportbot hi", None),
+        Some(("support".into(), Attention::Mention))
+    );
+    assert_eq!(
+        pick("@support hi", None),
         Some(("support".into(), Attention::Mention))
     );
     // An observer is never chosen, even when addressed.
@@ -222,6 +228,7 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
     let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
         .await
         .unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO channels (id, platform, external_chat_id, external_thread_id, kind, title, state, conversation_id, created_at, updated_at) \
          VALUES ('c1', 'telegram', '100', '', 'group', 'VIP', 'active', 'conv-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
@@ -229,16 +236,16 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO channel_seats(channel_id, bot_id, role) VALUES ('c1','main','lead')")
+    sqlx::query("INSERT INTO channel_seats(channel_id, bot_id, role) VALUES ('c1',(SELECT id FROM bots WHERE is_main=1),'lead')")
         .execute(&pool)
         .await
         .unwrap();
     sqlx::query(
         "INSERT INTO channel_messages (id, channel_id, direction, bot_id, text, state, source_ref, created_at, updated_at) \
          VALUES \
-         ('m-flaky', 'c1', 'out', 'main', 'flaky', 'pending', 'ref-1', '2026-01-01T00:00:01Z', '2026-01-01T00:00:01Z'), \
-         ('m-ready', 'c1', 'out', 'main', 'ready', 'pending', 'ref-2', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'), \
-         ('m-stuck', 'c1', 'out', 'main', 'stuck', 'sending', 'ref-3', '2026-01-01T00:00:03Z', '2026-01-01T00:00:03Z')",
+         ('m-flaky', 'c1', 'out', (SELECT id FROM bots WHERE is_main=1), 'flaky', 'pending', 'ref-1', '2026-01-01T00:00:01Z', '2026-01-01T00:00:01Z'), \
+         ('m-ready', 'c1', 'out', (SELECT id FROM bots WHERE is_main=1), 'ready', 'pending', 'ref-2', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'), \
+         ('m-stuck', 'c1', 'out', (SELECT id FROM bots WHERE is_main=1), 'stuck', 'sending', 'ref-3', '2026-01-01T00:00:03Z', '2026-01-01T00:00:03Z')",
     )
     .execute(&pool)
     .await
@@ -281,7 +288,7 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
     // Even if another newer message arrives while m-flaky is backed off, m-flaky is skipped by SQL.
     sqlx::query(
         "INSERT INTO channel_messages (id, channel_id, direction, bot_id, text, state, source_ref, created_at, updated_at) \
-         VALUES ('m-newer', 'c1', 'out', 'main', 'newer', 'pending', 'ref-4', '2026-01-01T00:00:04Z', '2026-01-01T00:00:04Z')",
+         VALUES ('m-newer', 'c1', 'out', (SELECT id FROM bots WHERE is_main=1), 'newer', 'pending', 'ref-4', '2026-01-01T00:00:04Z', '2026-01-01T00:00:04Z')",
     )
     .execute(&pool)
     .await
@@ -320,13 +327,13 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
     }
 
     // A reply queued after its sender left cannot be delivered by that account.
-    sqlx::query("DELETE FROM channel_seats WHERE channel_id='c1' AND bot_id='main'")
+    sqlx::query("DELETE FROM channel_seats WHERE channel_id='c1' AND bot_id=(SELECT id FROM bots WHERE is_main=1)")
         .execute(&pool)
         .await
         .unwrap();
     super::records::Outbound {
         channel_id: "c1",
-        bot_id: "main",
+        bot_id: &main_id,
         text: "after leaving",
         ..Default::default()
     }

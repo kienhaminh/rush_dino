@@ -96,16 +96,43 @@ pub struct TelegramMessage {
     pub sender_chat: Option<serde_json::Value>,
     pub text: Option<String>,
     #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub document: Option<TelegramFile>,
+    #[serde(default)]
+    pub photo: Option<Vec<TelegramFile>>,
+    #[serde(default)]
+    pub voice: Option<TelegramFile>,
+    #[serde(default)]
+    pub audio: Option<TelegramFile>,
+    pub forward_origin: Option<serde_json::Value>,
+    #[serde(default)]
     pub reply_to_message: Option<Box<TelegramMessage>>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramFile {
+    pub file_id: String,
+    #[serde(default)]
+    pub file_size: Option<u64>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub file_name: Option<String>,
+}
+
 impl TelegramMessage {
+    pub(super) fn is_human(&self) -> bool {
+        self.sender_chat.is_none() && self.from.as_ref().is_some_and(|sender| !sender.is_bot)
+    }
+
     pub(super) fn human_text(&self) -> Option<&str> {
-        if self.sender_chat.is_some() || self.from.as_ref().is_some_and(|sender| sender.is_bot) {
+        if !self.is_human() {
             return None;
         }
         self.text
             .as_deref()
+            .or(self.caption.as_deref())
             .map(str::trim)
             .filter(|text| !text.is_empty())
     }
@@ -337,6 +364,16 @@ impl TelegramManager {
         text: &str,
     ) -> std::result::Result<Option<i64>, DeliveryError> {
         self.check_outgoing_text(text)?;
+        let rendered;
+        let text = if text.contains('|') && text.contains('\n') {
+            rendered = super::table_text::render_tables(text);
+            if rendered != text {
+                self.check_outgoing_text(&rendered)?;
+            }
+            rendered.as_str()
+        } else {
+            text
+        };
         let mut first = None;
         for (index, chunk) in chunk_telegram_text(text, TELEGRAM_MAX_MESSAGE_CHARS)
             .into_iter()
@@ -545,7 +582,7 @@ async fn parse_telegram_api_body<T: serde::de::DeserializeOwned>(
     })
 }
 
-async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
+pub(super) async fn parse_telegram_response<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T> {
     parse_telegram_api_body(response)

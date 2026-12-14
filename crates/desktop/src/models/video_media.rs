@@ -1,0 +1,595 @@
+//! FFmpeg-backed composition shared by video previews and exports.
+//!
+//! Source paths are staged by the caller. No project text is passed to a shell.
+pub mod strip;
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
+
+use rushdino_video::{Aspect, Project};
+use serde_json::Value;
+
+// Do not allow playlist or concat demuxers to open additional local files.
+const MEDIA_FORMATS: &str = "mov,matroska,avi,mpegts,image2,png_pipe,jpeg_pipe,webp_pipe";
+
+/// Locate command-line media tools for desktop apps launched without a shell PATH.
+pub(crate) fn tool(name: &str) -> Command {
+    if std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+    {
+        return Command::new(name);
+    }
+    #[cfg(target_os = "macos")]
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let path = Path::new(dir).join(name);
+        if path.is_file() {
+            return Command::new(path);
+        }
+    }
+    Command::new(name)
+}
+
+fn metadata(path: &Path) -> Result<Value, String> {
+    let output = tool("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-format_whitelist",
+            MEDIA_FORMATS,
+            "-show_entries",
+            "format=duration:stream=codec_type,width,height,duration,nb_frames",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|e| format!("Could not start ffprobe: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Could not inspect media: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("Invalid ffprobe output: {e}"))
+}
+
+// Audio tracks often end a few frames before or after the picture. Base the
+// editable range on the actual video stream, padding shorter audio with silence.
+fn video_seconds(info: &Value) -> Result<f64, String> {
+    let video = info["streams"]
+        .as_array()
+        .and_then(|streams| streams.iter().find(|s| s["codec_type"] == "video"))
+        .ok_or("Source has no video stream")?;
+    [&video["duration"], &info["format"]["duration"]]
+        .into_iter()
+        .filter_map(|v| v.as_str()?.parse::<f64>().ok())
+        .find(|n| n.is_finite() && *n > 0.0)
+        .ok_or_else(|| "Video has no usable duration".into())
+}
+
+pub fn probe(path: &Path) -> Result<u64, String> {
+    let seconds = video_seconds(&metadata(path)?)?;
+    if seconds > u64::MAX as f64 / 1_000_000.0 {
+        return Err("Media duration is too large".into());
+    }
+    Ok((seconds * 1_000_000.0).round() as u64)
+}
+
+fn has_audio(info: &Value) -> bool {
+    info["streams"]
+        .as_array()
+        .is_some_and(|streams| streams.iter().any(|stream| stream["codec_type"] == "audio"))
+}
+
+fn seconds(frames: u64) -> f64 {
+    frames as f64 / 30.0
+}
+fn ass_time(frames: u64) -> String {
+    let cs = (frames.saturating_mul(100) + 15) / 30;
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        cs / 360_000,
+        cs / 6000 % 60,
+        cs / 100 % 60,
+        cs % 100
+    )
+}
+fn ass_text(text: &str) -> String {
+    // Neutralize ASS override blocks; preserve Unicode and intentional line breaks.
+    text.replace('\\', "\\\\")
+        .replace('{', "\\{")
+        .replace('}', "\\}")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\\N")
+}
+fn atempo(mut speed: f64) -> String {
+    let mut parts = Vec::new();
+    while speed > 2.0 {
+        parts.push("atempo=2".to_string());
+        speed /= 2.0;
+    }
+    while speed < 0.5 {
+        parts.push("atempo=0.5".to_string());
+        speed /= 0.5;
+    }
+    parts.push(format!("atempo={speed:.9}"));
+    parts.join(",")
+}
+
+/// Compose a project to a new MP4. The caller supplies already-staged local inputs.
+pub fn render(
+    project: &Project,
+    sources: &HashMap<String, PathBuf>,
+    output: &Path,
+    preview: bool,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    project
+        .validate()
+        .map_err(|e| format!("Invalid project: {e}"))?;
+    if project.clips.is_empty() {
+        return Err("Add a clip before rendering".into());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Render cancelled".into());
+    }
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temp = tempfile::Builder::new()
+        .prefix(".rushdino-video-")
+        .tempdir_in(parent)
+        .map_err(|e| format!("Could not create render workspace: {e}"))?;
+    let rendered = fs::canonicalize(temp.path())
+        .map_err(|e| e.to_string())?
+        .join("output.mp4");
+    let log = fs::File::create(temp.path().join("ffmpeg.log")).map_err(|e| e.to_string())?;
+    let (width, height) = match (&project.aspect, preview) {
+        (Aspect::Portrait, true) => (360, 640),
+        (Aspect::Landscape, true) => (640, 360),
+        (Aspect::Square, true) => (640, 640),
+        (Aspect::Portrait, false) => (1080, 1920),
+        (Aspect::Landscape, false) => (1920, 1080),
+        (Aspect::Square, false) => (1080, 1080),
+    };
+    let mut command = tool("ffmpeg");
+    command.current_dir(temp.path());
+    command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
+    let mut audio = Vec::new();
+    let mut cached = HashMap::new();
+    for clip in &project.clips {
+        let path = sources
+            .get(&clip.path)
+            .ok_or_else(|| format!("Missing source: {}", clip.path))?;
+        if !cached.contains_key(path) {
+            cached.insert(path.clone(), metadata(path)?);
+        }
+        let info = &cached[path];
+        let actual_duration = video_seconds(info)?;
+        let required_end = clip.source_us as f64 / 1_000_000.0 + seconds(clip.frames) * clip.speed;
+        if required_end > actual_duration + 0.002 {
+            return Err(format!("Source is shorter than clip: {}", clip.path));
+        }
+        audio.push(has_audio(info));
+        command
+            .args([
+                "-ss",
+                &format!("{:.9}", clip.source_us as f64 / 1_000_000.0),
+            ])
+            .args([
+                "-threads",
+                "2",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-format_whitelist",
+                MEDIA_FORMATS,
+                "-i",
+            ])
+            .arg(fs::canonicalize(path).map_err(|e| format!("Could not open source: {e}"))?);
+    }
+    for overlay in &project.overlays {
+        let path = sources
+            .get(&overlay.path)
+            .ok_or_else(|| format!("Missing overlay: {}", overlay.path))?;
+        command
+            .args([
+                "-stream_loop",
+                "-1",
+                "-threads",
+                "2",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-format_whitelist",
+                MEDIA_FORMATS,
+                "-i",
+            ])
+            .arg(fs::canonicalize(path).map_err(|e| format!("Could not open overlay: {e}"))?);
+    }
+    let mut graph = Vec::new();
+    // Landscape and portrait share framing settings. Keep coordinates even for
+    // 4:2:0 chroma and center the crop only when the user requests it.
+    let framing = if project.fill_frame {
+        format!(
+            "scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{height}"
+        )
+    } else {
+        format!(
+            "scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+        )
+    };
+    for (i, clip) in project.clips.iter().enumerate() {
+        let start = 0.0;
+        let duration = seconds(clip.frames);
+        let end = start + duration * clip.speed;
+        graph.push(format!("[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{speed:.9},fps=30,{framing},setsar=1,eq=brightness={brightness:.6}:saturation={saturation:.6}:contrast={contrast:.6},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]", speed=clip.speed, frames=clip.frames, brightness=clip.exposure / 100.0, saturation=1.0 + clip.saturation / 100.0, contrast=1.0 + clip.contrast / 100.0));
+        let mut filters = if audio[i] {
+            format!(
+                "[{i}:a]atrim=start={start:.9}:end={end:.9},asetpts=PTS-STARTPTS,{},aresample=48000",
+                atempo(clip.speed)
+            )
+        } else {
+            "anullsrc=r=48000:cl=stereo".to_string()
+        };
+        if clip.denoise && audio[i] {
+            filters.push_str(",afftdn");
+        }
+        filters.push_str(&format!(",volume={:.9},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration={duration:.9}", clip.volume));
+        let fade = (clip.fade_ms as f64 / 1000.0).min(duration / 2.0);
+        if fade > 0.0 {
+            filters.push_str(&format!(
+                ",afade=t=in:st=0:d={fade:.9},afade=t=out:st={:.9}:d={fade:.9}",
+                duration - fade
+            ));
+        }
+        graph.push(format!("{filters},asetpts=PTS-STARTPTS[a{i}]"));
+    }
+    let mut concat = String::new();
+    for i in 0..project.clips.len() {
+        concat.push_str(&format!("[v{i}][a{i}]"));
+    }
+    graph.push(format!(
+        "{concat}concat=n={}:v=1:a=1[base][sound]",
+        project.clips.len()
+    ));
+    let mut current = "base".to_string();
+    for (i, overlay) in project.overlays.iter().enumerate() {
+        let input = project.clips.len() + i;
+        graph.push(format!("[{input}:v]setpts=PTS-STARTPTS+{:.9}/TB,scale={width}:{height}:force_original_aspect_ratio=decrease[ov{i}]", seconds(overlay.start)));
+        graph.push(format!("[{current}][ov{i}]overlay=(W-w)/2:(H-h)/2:enable='between(n,{},{})':shortest=0[out{i}]", overlay.start, overlay.end.saturating_sub(1)));
+        current = format!("out{i}");
+    }
+    if !project.captions.is_empty() || !project.titles.is_empty() {
+        let font = project.caption_style.font.replace([',', '\n', '\r'], " ");
+        let color = project
+            .caption_style
+            .color
+            .strip_prefix('#')
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .filter(|_| project.caption_style.color.len() == 7)
+            .ok_or("Invalid caption color")?;
+        let ass_color = format!(
+            "&H00{:02X}{:02X}{:02X}",
+            color & 255,
+            color >> 8 & 255,
+            color >> 16 & 255
+        );
+        let (ass_width, ass_height) = match project.aspect {
+            Aspect::Portrait => (1080, 1920),
+            Aspect::Landscape => (1920, 1080),
+            Aspect::Square => (1080, 1080),
+        };
+        let width = ass_width;
+        let height = ass_height;
+        let mut ass = format!(
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{},{},&H000000FF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{},0,2,20,20,{},1\nStyle: Title,Arial,{},&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,{},0,8,20,20,{},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            font,
+            height / 22,
+            ass_color,
+            height / 320,
+            height / 12,
+            height / 18,
+            height / 150,
+            height / 12
+        );
+        for cue in &project.captions {
+            ass.push_str(&format!(
+                "Dialogue: 0,{},{},Caption,,0,0,0,,{}\n",
+                ass_time(cue.start),
+                ass_time(cue.end),
+                ass_text(&cue.text)
+            ));
+        }
+        for title in &project.titles {
+            ass.push_str(&format!(
+                "Dialogue: 1,{},{},Title,,0,0,0,,{}\n",
+                ass_time(title.start),
+                ass_time(title.end),
+                ass_text(&title.text)
+            ));
+        }
+        let subtitles = temp.path().join("captions.ass");
+        fs::write(&subtitles, ass).map_err(|e| format!("Could not write subtitles: {e}"))?;
+        graph.push(format!(
+            "[{current}]ass=filename='{}'[subtitled]",
+            "captions.ass"
+        ));
+        current = "subtitled".to_string();
+    }
+    let script = fs::canonicalize(temp.path())
+        .map_err(|e| e.to_string())?
+        .join("filter.txt");
+    fs::write(&script, graph.join(";\n"))
+        .map_err(|e| format!("Could not write render plan: {e}"))?;
+    command
+        .arg("-filter_complex_script")
+        .arg(&script)
+        .args([
+            "-map",
+            &format!("[{current}]"),
+            "-map",
+            "[sound]",
+            "-t",
+            &format!("{:.9}", seconds(project.frames())),
+            "-c:v",
+            "libx264",
+            "-preset",
+            if preview { "ultrafast" } else { "medium" },
+            "-crf",
+            if preview { "26" } else { "18" },
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&rendered)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log));
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Could not start ffmpeg: {e}"))?;
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Render cancelled".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Could not wait for ffmpeg: {e}"));
+            }
+        }
+    };
+    if !status.success() {
+        let detail = fs::read_to_string(temp.path().join("ffmpeg.log")).unwrap_or_default();
+        return Err(format!("Render failed: {}", detail.trim()));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Render cancelled".into());
+    }
+    let result = metadata(&rendered)?;
+    let streams = result["streams"]
+        .as_array()
+        .ok_or("Rendered file has no streams")?;
+    let video = streams
+        .iter()
+        .find(|stream| stream["codec_type"] == "video")
+        .ok_or("Rendered file has no video")?;
+    let audio = streams
+        .iter()
+        .find(|stream| stream["codec_type"] == "audio")
+        .ok_or("Rendered file has no audio")?;
+    let frames = video["nb_frames"]
+        .as_str()
+        .and_then(|s| s.parse::<u64>().ok())
+        .ok_or("Could not verify rendered frames")?;
+    if frames != project.frames() {
+        return Err(format!(
+            "Rendered {frames} frames; expected {}",
+            project.frames()
+        ));
+    }
+    let expected = seconds(project.frames());
+    let duration = audio["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite())
+        .ok_or("Could not verify rendered audio duration")?;
+    if (duration - expected).abs() > 0.025 {
+        return Err(format!(
+            "Rendered audio duration {duration:.3}s differs from video {expected:.3}s"
+        ));
+    }
+    if video["width"] != width || video["height"] != height {
+        return Err("Rendered dimensions differ from the selected video mode".into());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Render cancelled".into());
+    }
+    // Hard linking is atomic and fails rather than replacing an existing export.
+    fs::hard_link(&rendered, output).map_err(|e| format!("Could not save render: {e}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rushdino_video::{Edit, Project};
+
+    #[test]
+    fn trim_to_last_video_frame_even_when_audio_continues() {
+        let info = serde_json::json!({
+            "format": {"duration":"3.000000"},
+            "streams":[{"codec_type":"audio","duration":"3.000000"},
+                       {"codec_type":"video","duration":"2.900000"}]
+        });
+        assert_eq!(video_seconds(&info).unwrap(), 2.9);
+        let audio_only =
+            serde_json::json!({"format":{"duration":"2"},"streams":[{"codec_type":"audio"}]});
+        assert!(video_seconds(&audio_only).is_err());
+    }
+
+    #[test]
+    fn renders_silent_and_audio_clips_and_refuses_overwrite() {
+        if Command::new("ffmpeg").arg("-version").output().is_err()
+            || Command::new("ffprobe").arg("-version").output().is_err()
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let silent = dir.path().join("silent.mp4");
+        let voiced = dir.path().join("voiced.mp4");
+        assert!(
+            Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=160x90:r=30:d=2",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p"
+                ])
+                .arg(&silent)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=160x90:r=30:d=2",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:sample_rate=48000:duration=2",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-shortest"
+                ])
+                .arg(&voiced)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut project = Project::new("test");
+        project.aspect = Aspect::Landscape;
+        project
+            .apply(Edit::Append {
+                path: "silent.mp4".into(),
+                duration_us: 2_000_000,
+            })
+            .unwrap();
+        project
+            .apply(Edit::Append {
+                path: "voiced.mp4".into(),
+                duration_us: 2_000_000,
+            })
+            .unwrap();
+        project
+            .apply(Edit::AddCaption {
+                start: 59,
+                end: 61,
+                text: "Tiếng Việt".into(),
+            })
+            .unwrap();
+        project
+            .apply(Edit::AddOverlay {
+                path: "voiced.mp4".into(),
+                start: 59,
+                end: 61,
+            })
+            .unwrap();
+        let sources = HashMap::from([("silent.mp4".into(), silent), ("voiced.mp4".into(), voiced)]);
+        let output = dir.path().join("out.mp4");
+        render(&project, &sources, &output, true, &AtomicBool::new(false)).unwrap();
+        assert!((probe(&output).unwrap() as i64 - 4_000_000).abs() < 50_000);
+        let info = metadata(&output).unwrap();
+        let video = info["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stream| stream["codec_type"] == "video")
+            .unwrap();
+        assert_eq!(video["width"], 640);
+        assert_eq!(video["height"], 360);
+        let playlist = dir.path().join("unsafe.m3u8");
+        fs::write(&playlist, "#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n").unwrap();
+        assert!(probe(&playlist).is_err());
+        let apostrophe = dir.path().join("it's a render");
+        fs::create_dir(&apostrophe).unwrap();
+        let mut one = Project::new("one frame");
+        one.clips.push(project.clips[1].clone());
+        one.clips[0].source_us = 1_000_000;
+        one.clips[0].frames = 1;
+        one.clips[0].fade_ms = 0;
+        one.captions.push(rushdino_video::Cue {
+            id: "short".into(),
+            start: 0,
+            end: 1,
+            text: "Một".into(),
+            locked: false,
+        });
+        let short = apostrophe.join("one.mp4");
+        render(&one, &sources, &short, true, &AtomicBool::new(false)).unwrap();
+        let result = metadata(&short).unwrap();
+        let audio = result["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["codec_type"] == "audio")
+            .unwrap();
+        assert!(audio["duration"].as_str().unwrap().parse::<f64>().unwrap() > 0.02);
+        let decoded = tool("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&short)
+            .args(["-map", "0:a", "-f", "f32le", "-"])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success());
+        assert!(
+            decoded
+                .stdout
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|sample| f32::from_le_bytes(*sample).abs() > 0.001)
+        );
+        let before = fs::read(&output).unwrap();
+        assert!(render(&project, &sources, &output, true, &AtomicBool::new(false)).is_err());
+        assert_eq!(fs::read(&output).unwrap(), before);
+        let cancelled = dir.path().join("cancelled.mp4");
+        assert!(render(&project, &sources, &cancelled, true, &AtomicBool::new(true)).is_err());
+        assert!(!cancelled.exists());
+    }
+}

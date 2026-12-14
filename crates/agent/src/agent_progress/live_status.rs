@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    lanes::humanize_agent_name,
+    humanize_agent_name,
     types::{
         ActiveMessageSignal, ActiveRunSignal, AgentActivity, AgentLiveStatus, AgentMood,
         AgentOutcome,
@@ -31,6 +31,7 @@ pub async fn derive_agent_statuses(
         return Ok(HashMap::new());
     }
 
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let (health_map, run_rows, msg_rows, completed_run_rows, processed_msg_rows) = tokio::try_join!(
         auto_pause.health_map(ItemKind::Agent),
         async {
@@ -134,7 +135,13 @@ pub async fn derive_agent_statuses(
             AgentOutcome::Success
         };
         for agent_id in agent_ids {
-            if !run_matches_agent(conv.as_deref(), sess.as_deref(), src.as_deref(), agent_id) {
+            if !run_matches_agent(
+                conv.as_deref(),
+                sess.as_deref(),
+                src.as_deref(),
+                agent_id,
+                &main_id,
+            ) {
                 continue;
             }
             outcomes
@@ -171,13 +178,14 @@ pub async fn derive_agent_statuses(
         .filter_map(|(id, health)| health.paused().then_some(id.as_str()))
         .collect();
     for agent_id in agent_ids {
-        let status = derive_agent_live_status(
+        let status = derive_agent_live_status_with_main(
             agent_id,
             health_map.get(agent_id).cloned().unwrap_or_default(),
             &runs,
             &messages,
             pending_input_requests,
             &HashSet::new(),
+            &main_id,
         );
         if status.mood == AgentMood::WaitingApproval {
             unavailable_agents.insert(agent_id.as_str());
@@ -186,13 +194,14 @@ pub async fn derive_agent_statuses(
     let mut statuses = HashMap::with_capacity(agent_ids.len());
     for agent_id in agent_ids {
         let health = health_map.get(agent_id).cloned().unwrap_or_default();
-        let mut status = derive_agent_live_status(
+        let mut status = derive_agent_live_status_with_main(
             agent_id,
             health,
             &runs,
             &messages,
             pending_input_requests,
             &unavailable_agents,
+            &main_id,
         );
         status.last_completed_at = last_completed_map.remove(agent_id);
         if let Some((outcome, at)) = latest_outcome(outcomes.remove(agent_id).unwrap_or_default()) {
@@ -211,6 +220,7 @@ pub(crate) fn latest_outcome(
     finished.into_iter().max_by(|a, b| a.1.cmp(&b.1))
 }
 
+#[cfg(test)]
 pub(crate) fn derive_agent_live_status(
     agent_id: &str,
     health: ItemHealth,
@@ -219,6 +229,26 @@ pub(crate) fn derive_agent_live_status(
     pending_input_requests: &[InputRequest],
     paused_agents: &HashSet<&str>,
 ) -> AgentLiveStatus {
+    derive_agent_live_status_with_main(
+        agent_id,
+        health,
+        runs,
+        messages,
+        pending_input_requests,
+        paused_agents,
+        "main",
+    )
+}
+
+pub(super) fn derive_agent_live_status_with_main(
+    agent_id: &str,
+    health: ItemHealth,
+    runs: &[ActiveRunSignal],
+    messages: &[ActiveMessageSignal],
+    pending_input_requests: &[InputRequest],
+    paused_agents: &HashSet<&str>,
+    main_id: &str,
+) -> AgentLiveStatus {
     let mut status = derive_mood(
         agent_id,
         health,
@@ -226,6 +256,7 @@ pub(crate) fn derive_agent_live_status(
         messages,
         pending_input_requests,
         paused_agents,
+        main_id,
     );
     let running = runs.iter().find(|run| {
         run.state == RunState::Running
@@ -234,6 +265,7 @@ pub(crate) fn derive_agent_live_status(
                 run.session_id.as_deref(),
                 run.source.as_deref(),
                 agent_id,
+                main_id,
             )
     });
     status.activity = running.map(|run| AgentActivity::from_tool(run.active_tool.as_deref()));
@@ -248,6 +280,7 @@ fn derive_mood(
     messages: &[ActiveMessageSignal],
     pending_input_requests: &[InputRequest],
     paused_agents: &HashSet<&str>,
+    main_id: &str,
 ) -> AgentLiveStatus {
     let pending_inbox_count = messages
         .iter()
@@ -262,6 +295,7 @@ fn derive_mood(
                 run.session_id.as_deref(),
                 run.source.as_deref(),
                 agent_id,
+                main_id,
             )
         })
         .collect();
@@ -273,7 +307,7 @@ fn derive_mood(
         .collect();
     let matching_inputs: Vec<&InputRequest> = pending_input_requests
         .iter()
-        .filter(|req| input_request_matches_agent(req, agent_id, &run_ids, &other_run_ids))
+        .filter(|req| input_request_matches_agent(req, agent_id, &run_ids, &other_run_ids, main_id))
         .collect();
     let pending_approval_count = matching_inputs.len();
 
@@ -368,7 +402,7 @@ fn derive_mood(
     }
     if let Some(collab_msg) = messages
         .iter()
-        .find(|msg| is_collaborating_message(agent_id, msg, paused_agents))
+        .find(|msg| is_collaborating_message(agent_id, msg, paused_agents, main_id))
     {
         return AgentLiveStatus {
             mood: AgentMood::Collaborating,
@@ -438,10 +472,12 @@ fn is_collaborating_message(
     agent_id: &str,
     msg: &ActiveMessageSignal,
     paused_agents: &HashSet<&str>,
+    main_id: &str,
 ) -> bool {
     if msg.to_agent == agent_id && msg.state == AgentMessageState::Processing {
         return matches!(msg.kind.as_str(), "handoff" | "question" | "review_request")
-            || !matches!(msg.from_agent.as_str(), "operator" | "main" | "loop");
+            || (msg.from_agent != main_id
+                && !matches!(msg.from_agent.as_str(), "operator" | "main" | "loop"));
     }
     // A bot's own reply is a finished deliverable, and a blocker says it stopped: it is not
     // working while the recipient has yet to read either.
@@ -472,8 +508,15 @@ fn run_matches_agent(
     session_id: Option<&str>,
     source: Option<&str>,
     agent_id: &str,
+    main_id: &str,
 ) -> bool {
-    if agent_id == crate::agent_manager::MAIN_BOT_ID {
+    if agent_id == main_id {
+        if source.is_some_and(|s| s.starts_with("agent:") && !matches_agent_key(s, main_id))
+            || conversation_id
+                .is_some_and(|s| s.starts_with("inbox-") && !matches_agent_key(s, main_id))
+        {
+            return false;
+        }
         let is_main_conv = conversation_id.is_some_and(|val| {
             val == rushdino_common::models::DESKTOP_CONVERSATION_ID
                 || matches_agent_key(val, agent_id)
@@ -497,8 +540,16 @@ fn input_request_matches_agent(
     agent_id: &str,
     agent_run_ids: &HashSet<&str>,
     other_run_ids: &HashSet<&str>,
+    main_id: &str,
 ) -> bool {
-    let humanized = humanize_agent_name(agent_id);
+    if let Some(owner) = req.agent_id.as_deref().filter(|id| !id.is_empty()) {
+        return owner == agent_id;
+    }
+    let humanized = if agent_id == main_id {
+        "Main".to_owned()
+    } else {
+        humanize_agent_name(agent_id)
+    };
     if matches_agent_key(&req.conversation_id, agent_id)
         || matches_agent_key(&req.session_id, agent_id)
         || req
@@ -510,7 +561,7 @@ fn input_request_matches_agent(
     {
         return true;
     }
-    if agent_id == crate::agent_manager::MAIN_BOT_ID {
+    if agent_id == main_id {
         let is_peer_title = (req.payload.spec.title.ends_with(" needs your approval")
             || req
                 .payload

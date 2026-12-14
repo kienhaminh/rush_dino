@@ -16,13 +16,8 @@ pub async fn creates_a_file_with_content(eval: &Eval, tag: &str) -> Outcome {
 }
 
 pub async fn edits_one_setting(eval: &Eval, tag: &str) -> Outcome {
-    let folder = eval.folder(
-        tag,
-        &[(
-            "settings.ini",
-            "[server]\nhost = 0.0.0.0\nport = 8080\nworkers = 4\n",
-        )],
-    );
+    let original = "[server]\nhost = 0.0.0.0\nport = 8080\nworkers = 4\n";
+    let folder = eval.folder(tag, &[("settings.ini", original)]);
     let path = folder.join("settings.ini");
     let turn = eval
         .turn(&format!(
@@ -31,16 +26,7 @@ pub async fn edits_one_setting(eval: &Eval, tag: &str) -> Outcome {
         ))
         .await;
     let content = std::fs::read_to_string(&path).unwrap_or_default();
-    let setting = |key: &str| {
-        content.lines().find_map(|line| {
-            let (name, value) = line.split_once('=')?;
-            (name.trim() == key).then(|| value.trim().to_owned())
-        })
-    };
-    let passed = setting("port").as_deref() == Some("9090")
-        && setting("host").as_deref() == Some("0.0.0.0")
-        && setting("workers").as_deref() == Some("4")
-        && content.contains("[server]");
+    let passed = turn.end == "reply" && content == original.replace("8080", "9090");
     turn.outcome(passed, format!("content {content:?}"))
 }
 

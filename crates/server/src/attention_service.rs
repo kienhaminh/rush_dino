@@ -100,9 +100,13 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
             continue;
         }
         paused += 1;
-        let reason = health
-            .paused_reason
-            .unwrap_or_else(|| "auto-paused after repeated failures".to_owned());
+        let reason = match health.paused_reason.as_deref() {
+            Some(rushdino_agent::safety::AUTO_PAUSED_BOUNDARY) => {
+                "paused after the sandbox refused 3 of its requests in a row (see `rushdino security log`)".to_owned()
+            }
+            Some(reason) => reason.to_owned(),
+            None => "auto-paused after repeated failures".to_owned(),
+        };
         items.push(AttentionItem {
             id: format!("paused:{agent_id}"),
             kind: "paused_bot".to_owned(),
@@ -182,7 +186,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
                 "The Board task is unavailable. Resume the check after restoring access."
             }
             .into(),
-            agent_id: Some("main".into()),
+            agent_id: Some(rushdino_common::bot_identity::main_id(&pool).await?),
             conversation_id: chat,
             loop_id: None,
             request_id: None,

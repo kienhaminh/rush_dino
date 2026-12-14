@@ -212,6 +212,14 @@ impl BotTaskStore {
     }
 
     pub async fn create(&self, input: CreateBotTaskInput) -> Result<BotTask> {
+        self.create_in_group(input, None).await
+    }
+
+    pub async fn create_in_group(
+        &self,
+        input: CreateBotTaskInput,
+        group: Option<&str>,
+    ) -> Result<BotTask> {
         let title = normalize_title(&input.title)?;
         let description = input.description.trim().to_owned();
         let status = match input.status.as_deref() {
@@ -244,6 +252,15 @@ impl BotTaskStore {
         let completed_at = (status == BotTaskStatus::Done).then(|| now.clone());
 
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(group) = group {
+            crate::group_work::check_task_members(
+                &mut tx,
+                group,
+                &created_by,
+                assigned_agent.as_deref(),
+            )
+            .await?;
+        }
         let next_pos: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM bot_tasks WHERE status = ?1",
         )
@@ -255,9 +272,9 @@ impl BotTaskStore {
             "INSERT INTO bot_tasks ( \
              id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, completed_at, \
-             origin_channel_id, parent_id, areas_json \
+             origin_channel_id, parent_id, areas_json, origin_group_id \
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?11, ?12, \
-             (SELECT id FROM channels WHERE id = ?13), (SELECT id FROM bot_tasks WHERE id = ?14), ?15)",
+             (SELECT id FROM channels WHERE id = ?13), (SELECT id FROM bot_tasks WHERE id = ?14), ?15, ?16)",
         )
         .bind(&id)
         .bind(&title)
@@ -274,6 +291,7 @@ impl BotTaskStore {
         .bind(input.origin_channel_id.as_deref())
         .bind(parent_id.as_deref())
         .bind(&areas_json)
+        .bind(group)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -303,13 +321,23 @@ impl BotTaskStore {
         let row = sqlx::query(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at, parent_id, areas_json FROM bot_tasks WHERE id = ?1",
+             completed_at, parent_id, areas_json, origin_group_id FROM bot_tasks WHERE id = ?1",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
+        let group: Option<String> = row.try_get("origin_group_id")?;
         let existing = row_to_task(row)?;
+        if let (Some(group), Some(assigned)) = (
+            group.as_deref(),
+            normalize_optional_agent(input.assigned_agent.as_deref()),
+        ) {
+            if existing.assigned_agent.as_deref() != Some(assigned.as_str()) {
+                crate::group_work::check_task_members(&mut tx, group, "operator", Some(&assigned))
+                    .await?;
+            }
+        }
 
         let title = match input.title.as_deref() {
             Some(raw) => normalize_title(raw)?,
@@ -424,25 +452,49 @@ impl BotTaskStore {
         agent_id: &str,
         message_id: &str,
     ) -> Result<BotTask> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        Self::mark_dispatched_in(&mut tx, id, agent_id, message_id).await?;
+        tx.commit().await?;
+
+        self.get(id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))
+    }
+
+    pub(crate) async fn mark_dispatched_in(
+        conn: &mut sqlx::SqliteConnection,
+        id: &str,
+        agent_id: &str,
+        message_id: &str,
+    ) -> Result<()> {
         let now = now_rfc3339();
         let normalized_agent = normalize_agent_name(agent_id);
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let existing = sqlx::query("SELECT id, status FROM bot_tasks WHERE id = ?1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
+        let existing =
+            sqlx::query("SELECT id, status, origin_group_id FROM bot_tasks WHERE id = ?1")
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
+        if let Some(group) = existing.try_get::<Option<String>, _>("origin_group_id")? {
+            crate::group_work::check_task_members(
+                conn,
+                &group,
+                "operator",
+                Some(&normalized_agent),
+            )
+            .await?;
+        }
         let current_status = BotTaskStatus::parse(existing.get::<&str, _>("status"))?;
         let next_pos: i64 = if current_status == BotTaskStatus::InProgress {
             sqlx::query_scalar("SELECT position FROM bot_tasks WHERE id = ?1")
                 .bind(id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut *conn)
                 .await?
         } else {
             sqlx::query_scalar(
                 "SELECT COALESCE(MAX(position), -1) + 1 FROM bot_tasks WHERE status = 'in_progress'",
             )
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *conn)
             .await?
         };
 
@@ -457,13 +509,9 @@ impl BotTaskStore {
         .bind(next_pos)
         .bind(message_id)
         .bind(&now)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
-        tx.commit().await?;
-
-        self.get(id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))
+        Ok(())
     }
 
     /// Updates any in-progress board task linked to `message_id` after the bot run finishes.
@@ -592,13 +640,11 @@ impl BotTaskStore {
         rows.into_iter().map(row_to_task).collect()
     }
 
-    /// The next backlog task on `agent`'s own board: most urgent first, then board order. Tasks
-    /// of a team room are left out: the room starts them once the tasks they wait for are done.
+    /// The next backlog task on `agent`'s own board: most urgent first, then board order.
     pub async fn next_backlog_for(&self, agent: &str) -> Result<Option<BotTask>> {
         let row = sqlx::query(&format!(
             "SELECT {TASK_COLUMNS} FROM bot_tasks \
              WHERE assigned_agent = ?1 AND status = 'backlog' \
-             AND NOT EXISTS (SELECT 1 FROM team_room_tasks r WHERE r.task_id = bot_tasks.id) \
              ORDER BY {PRIORITY_ORDER}, position ASC, created_at ASC LIMIT 1"
         ))
         .bind(normalize_agent_name(agent))
@@ -693,31 +739,26 @@ impl BotTaskStore {
         Ok(rows.into_iter().map(row_to_note).collect())
     }
 
-    /// Notes others left on `agent`'s open tasks since it last looked; marks them seen.
-    pub async fn take_unseen_notes(&self, agent: &str) -> Result<Vec<(BotTaskNote, String)>> {
+    /// Mark only the notes delivered alongside this board assignment.
+    pub async fn take_unseen_notes(&self, agent: &str, task: &str) -> Result<Vec<BotTaskNote>> {
         let agent = normalize_agent_name(agent);
         let rows = sqlx::query(
-            "SELECT n.id, n.task_id, n.author, n.body, n.created_at, n.seen_at, t.title \
+            "SELECT n.id, n.task_id, n.author, n.body, n.created_at, n.seen_at \
              FROM bot_task_notes n JOIN bot_tasks t ON t.id = n.task_id \
-             WHERE t.assigned_agent = ?1 AND n.seen_at IS NULL AND n.author <> ?1 \
+             WHERE t.assigned_agent = ?1 AND n.seen_at IS NULL AND n.author <> ?1 AND t.id = ?2 \
              ORDER BY n.created_at ASC LIMIT 20",
         )
         .bind(&agent)
+        .bind(task)
         .fetch_all(self.pool.as_ref())
         .await?;
-        let out: Vec<(BotTaskNote, String)> = rows
-            .into_iter()
-            .map(|row| {
-                let title: String = row.get("title");
-                (row_to_note(row), title)
-            })
-            .collect();
+        let out: Vec<_> = rows.into_iter().map(row_to_note).collect();
         if !out.is_empty() {
             let now = now_rfc3339();
             let mut qb = QueryBuilder::<Sqlite>::new("UPDATE bot_task_notes SET seen_at = ");
             qb.push_bind(now).push(" WHERE id IN (");
             let mut sep = qb.separated(", ");
-            for (note, _) in &out {
+            for note in &out {
                 sep.push_bind(note.id.clone());
             }
             qb.push(")");

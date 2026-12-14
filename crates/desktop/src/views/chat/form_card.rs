@@ -2,15 +2,23 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Styled as _, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{Disableable as _, checkbox::Checkbox, h_flex, input::Input, v_flex};
+use gpui_component::{
+    Disableable as _,
+    checkbox::Checkbox,
+    h_flex,
+    input::Input,
+    radio::{Radio, RadioGroup},
+    v_flex,
+};
 use serde_json::Value;
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_CONTROL_SM, RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area,
-    field_control, ghost_button,
+    RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control,
+    ghost_button, segmented_control,
 };
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, RequestDraft, request_action_button};
@@ -53,8 +61,7 @@ pub fn render_form_card(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(TYPE_HEADLINE)
-                        .line_height(px(22.0))
+                        .type_size(TYPE_HEADLINE)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(req.payload.spec.title.clone()),
@@ -62,8 +69,7 @@ pub fn render_form_card(
                 .when_some(req.payload.spec.description.as_ref(), |this, desc| {
                     this.child(
                         div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
                             .child(desc.clone()),
                     )
@@ -112,6 +118,23 @@ pub fn render_form_card(
                 ),
         )
         .into_any_element()
+}
+
+/// Most segments a single-choice field shows as a segmented control; more become radio rows.
+const SEGMENTED_MAX_OPTIONS: usize = 4;
+/// Most label characters, all segments together, that fit one segmented track in the ask box.
+const SEGMENTED_MAX_LABEL_CHARS: usize = 48;
+
+/// A short single choice reads as one segmented control (the same one Settings uses); longer or
+/// wordier choices fall back to a radio list, like multiselect's checkbox list.
+fn fits_segmented(field: &InputFieldSpec) -> bool {
+    let count = field.options.len();
+    let chars: usize = field
+        .options
+        .iter()
+        .map(|opt| opt.label.chars().count())
+        .sum();
+    (2..=SEGMENTED_MAX_OPTIONS).contains(&count) && chars <= SEGMENTED_MAX_LABEL_CHARS
 }
 
 fn render_form_field(
@@ -167,44 +190,52 @@ fn render_form_field(
                 .get(&field.name)
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            h_flex()
-                .flex_wrap()
-                .gap_2()
-                .children(field.options.iter().map(|opt| {
-                    let is_sel = current == opt.value;
-                    let req_id = req.request_id.clone();
-                    let field_name = field.name.clone();
-                    let val = opt.value.clone();
-                    div()
-                        .id(SharedString::from(format!(
-                            "form-radio-{}-{}-{}",
-                            req.request_id, field.name, opt.value
-                        )))
-                        .h(px(24.0))
-                        .px_2p5()
-                        .flex()
-                        .items_center()
-                        .rounded(RADIUS_CONTROL_SM)
-                        .cursor_pointer()
-                        .border_1()
-                        .border_color(rush.hair2)
-                        .bg(if is_sel { rush.selection } else { rush.surface })
-                        .when(!is_sel, |this| this.hover(|s| s.bg(rush.fill)))
-                        .active(|s| s.bg(rush.selection))
-                        .text_size(TYPE_MICRO)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_form_value(
-                                &req_id,
-                                &field_name,
-                                Value::String(val.clone()),
-                                cx,
-                            );
-                        }))
-                        .child(opt.label.clone())
-                }))
-                .into_any_element()
+            let selected = field.options.iter().position(|opt| opt.value == current);
+            let values: Vec<String> = field.options.iter().map(|opt| opt.value.clone()).collect();
+            let view = cx.weak_entity();
+            let req_id = req.request_id.clone();
+            let field_name = field.name.clone();
+            let choose = move |index: usize, cx: &mut gpui::App| {
+                let Some(value) = values.get(index).cloned() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    this.set_form_value(&req_id, &field_name, Value::String(value), cx);
+                })
+                .ok();
+            };
+            let id = format!("form-choice-{}-{}", req.request_id, field.name);
+            if fits_segmented(field) {
+                let options: Vec<(usize, SharedString)> = field
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(index, opt)| (index, SharedString::from(opt.label.clone())))
+                    .collect();
+                // Wrapped so the column does not stretch the track to the card's width.
+                h_flex()
+                    .child(segmented_control(
+                        id,
+                        &options,
+                        selected.unwrap_or(usize::MAX),
+                        &rush,
+                        move |index, _, cx| choose(index, cx),
+                    ))
+                    .into_any_element()
+            } else {
+                RadioGroup::vertical(SharedString::from(id))
+                    .gap_2()
+                    .selected_index(selected)
+                    .children(
+                        field
+                            .options
+                            .iter()
+                            .enumerate()
+                            .map(|(index, opt)| Radio::new(index).label(opt.label.clone())),
+                    )
+                    .on_change(move |index, _, cx| choose(*index, cx))
+                    .into_any_element()
+            }
         }
         InputFieldType::Multiselect => {
             let current: HashSet<String> = draft
@@ -250,8 +281,7 @@ fn render_form_field(
             |this| {
                 this.child(
                     div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child(label_text),
                 )
@@ -261,8 +291,7 @@ fn render_form_field(
         .when_some(field.description.as_ref(), |this, desc| {
             this.child(
                 div()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(desc.clone()),
             )

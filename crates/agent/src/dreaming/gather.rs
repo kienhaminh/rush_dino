@@ -15,9 +15,8 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
 use super::{messages_of, runs, Checkpoint, CONVERSATIONS};
-use crate::{
-    observations::{self, split_quotes, Evidence, NewObservation, ObservationKind, Provenance},
-    tracing::{traced, Purpose},
+use crate::observations::{
+    self, split_quotes, Evidence, NewObservation, ObservationKind, Provenance,
 };
 
 /// Minimum probability that a follow-up carries feedback.
@@ -221,7 +220,7 @@ impl Gatherer<'_> {
             return Ok((Vec::new(), 0, false));
         };
         let owner = super::idle_gate::inbox_bot_id(&turn.reply.conversation_id)
-            .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+            .unwrap_or(self.routes.main_id());
         let route = match self.routes.get(owner) {
             Ok(route) => route,
             Err(error) => {
@@ -390,7 +389,9 @@ impl Gatherer<'_> {
             cli_sandbox: Default::default(),
         };
         let response =
-            match traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await {
+            match crate::dreaming::telemetry::chat(&route.choice.provider, request, "gather", None)
+                .await
+            {
                 Ok(response) => response,
                 Err(error) => return Ok(Err((format!("extraction unavailable: {error}"), 0))),
             };

@@ -134,7 +134,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-mod imp {
+pub(crate) mod imp {
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
@@ -176,8 +176,11 @@ mod imp {
         _delegate: Retained<FrameDelegate>,
     }
 
+    type RuleResult = Result<Retained<WKContentRuleList>, String>;
+    type Pending = Box<dyn FnOnce(RuleResult)>;
+
     enum Rules {
-        Compiling(Vec<Job>),
+        Compiling(Vec<Pending>),
         Ready(Retained<WKContentRuleList>),
         Failed(String),
     }
@@ -345,31 +348,38 @@ mod imp {
             pixels_wide,
             reply,
         };
-        // The rule list compiles once; jobs wait for it, and none starts without it.
-        let ready = RULES.with(|rules| {
-            let mut rules = rules.borrow_mut();
+        with_rules(mtm, move |result| match result {
+            Ok(list) => start(job, &list, mtm),
+            Err(err) => {
+                let _ = job.reply.send(Err(err));
+            }
+        });
+    }
+
+    /// Share only the immutable resource filter. Each caller creates its own WebKit context.
+    pub(crate) fn with_rules(mtm: MainThreadMarker, callback: impl FnOnce(RuleResult) + 'static) {
+        let callback: Pending = Box::new(callback);
+        RULES.with(|state| {
+            let mut rules = state.borrow_mut();
             match rules.as_mut() {
-                Some(Rules::Ready(list)) => Some(Some((job, Ok(list.clone())))),
-                Some(Rules::Failed(err)) => Some(Some((job, Err(err.clone())))),
-                Some(Rules::Compiling(waiting)) => {
-                    waiting.push(job);
-                    None
+                Some(Rules::Ready(list)) => {
+                    let list = list.clone();
+                    drop(rules);
+                    callback(Ok(list));
                 }
+                Some(Rules::Failed(err)) => {
+                    let error = err.clone();
+                    drop(rules);
+                    callback(Err(error));
+                }
+                Some(Rules::Compiling(waiting)) => waiting.push(callback),
                 None => {
-                    *rules = Some(Rules::Compiling(vec![job]));
-                    Some(None)
+                    *rules = Some(Rules::Compiling(vec![callback]));
+                    drop(rules);
+                    compile_rules(mtm);
                 }
             }
         });
-        // `Some(None)`: this job is the first, so it starts the compile; `None`: it waits.
-        match ready {
-            Some(Some((job, Ok(list)))) => start(job, &list, mtm),
-            Some(Some((job, Err(err)))) => {
-                let _ = job.reply.send(Err(err));
-            }
-            Some(None) => compile_rules(mtm),
-            None => {}
-        }
     }
 
     fn compile_rules(mtm: MainThreadMarker) {
@@ -387,10 +397,8 @@ mod imp {
                             _ => Vec::new(),
                         }
                     });
-                    if let Some(mtm) = MainThreadMarker::new() {
-                        for job in waiting {
-                            start(job, &list, mtm);
-                        }
+                    for callback in waiting {
+                        callback(Ok(list.clone()));
                     }
                 }
                 None => fail_rules(unsafe { error.as_ref() }.map_or_else(
@@ -419,8 +427,8 @@ mod imp {
                     _ => Vec::new(),
                 },
             );
-        for job in waiting {
-            let _ = job.reply.send(Err(err.clone()));
+        for callback in waiting {
+            callback(Err(err.clone()));
         }
     }
 

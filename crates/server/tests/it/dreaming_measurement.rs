@@ -1,5 +1,5 @@
 //! Guidance measurement and retirement (ADR 0035, #317): each dream judges, with Jev, every
-//! Main turn whose prompt carried an active item: whether the item's condition applied
+//! Main turn that retrieved an active item: whether the item's condition applied
 //! (an opportunity), whether the reply took its action (compliance), and whether the user
 //! corrected that reply (harm). Harm counts against an item only when it was the sole newly
 //! admitted item that complied on the turn; otherwise the turn is flagged for review.
@@ -171,6 +171,16 @@ async fn two_applied_items(env: &DreamEnv) {
     env.api()
         .post("/api/sessions/desktop/reset", json!({}))
         .await;
+    // Every subsequent work turn explicitly recalls the learned summaries, so its
+    // outcome can be measured against a real memory tool result.
+    *env.llm.tool_responder.lock().unwrap() = Some(std::sync::Arc::new(|body| {
+        let messages = body["messages"].as_array()?;
+        let last = messages.last()?;
+        if last["role"] != "user" || body["tools"].as_array().is_none_or(Vec::is_empty) {
+            return None;
+        }
+        Some(json!({"tool":"memory", "args":{"action":"search_memory", "query":"summaries"}}))
+    }));
 }
 
 fn record<'r>(records: &'r [Value], text: &str) -> &'r Value {

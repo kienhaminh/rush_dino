@@ -7,6 +7,26 @@ use crate::state_transfer::export::open_copy;
 
 async fn database(path: &Path, rows: &[&str]) {
     let pool = rushdino_common::db::open_and_migrate(path).await.unwrap();
+    // DDL and the identity update must use the same connection; SQLite's
+    // prepared schema statements are connection-local.
+    {
+        let mut conn = pool.acquire().await.unwrap();
+        let trigger: String = sqlx::query_scalar(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='bot_identity_fixed'",
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        sqlx::query("DROP TRIGGER bot_identity_fixed")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE bots SET id='00000000-0000-4000-8000-000000000001' WHERE is_main=1")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(&trigger).execute(&mut *conn).await.unwrap();
+    }
     for sql in rows {
         sqlx::query(sql)
             .execute(&pool)
@@ -83,7 +103,7 @@ async fn every_table_numbering_its_own_rows_is_renumbered_or_kept_as_is() {
 async fn every_column_naming_a_matched_row_follows_the_match() {
     let (_dir, pool) = schema().await;
     // Column names that always name a row some match finds under another id.
-    let named = |table: &str, column: &str| -> Option<&'static str> {
+    let named = |_table: &str, column: &str| -> Option<&'static str> {
         if column == "conversation_id" || column.ends_with("_conversation_id") {
             Some("conversation")
         } else if column == "space_id" {
@@ -94,9 +114,6 @@ async fn every_column_naming_a_matched_row_follows_the_match() {
             Some("record")
         } else if column == "channel_id" || column.ends_with("_channel_id") {
             Some("channel")
-        } else if column == "account_id" && !table.starts_with("telegram_") {
-            // A Telegram table's account_id is the Telegram bot account, not this one.
-            Some("account")
         } else {
             None
         }
@@ -133,9 +150,9 @@ async fn every_column_naming_a_matched_row_follows_the_match() {
 }
 
 const TARGET: &[&str] = &[
-    "INSERT INTO bots (id, display_name, account_id) VALUES ('writer', 'Writer here', 'acct-here')",
+    "INSERT INTO bots (id, slug, display_name) VALUES ('11111111-1111-4111-8111-111111111111', 'writer', 'Writer here')",
     "INSERT INTO bot_service_identities (account_id, service_key, service_identity_id) VALUES \
-     ('acct-here', 'telegram', 'sid-here')",
+     ('11111111-1111-4111-8111-111111111111', 'telegram', 'sid-here')",
     "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
      ('c-shared', 'Shared here', 'desktop', '2026-12-01', '2026-12-01'), \
      ('c-target', 'Only here', 'desktop', '2026-12-01', '2026-12-01'), \
@@ -155,7 +172,7 @@ const TARGET: &[&str] = &[
     "INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id) VALUES \
      ('ch-target', 'telegram', '100', 'dm', 'tg-target')",
     "INSERT INTO bot_task_log (bot_id, task, outcome, created_at) VALUES \
-     ('writer', 'Draft', 'done', '2026-12-01')",
+     ('11111111-1111-4111-8111-111111111111', 'Draft', 'done', '2026-12-01')",
     "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) VALUES \
      ('o-target', 'msg-9', 'user', 'feedback', 'Shorter, please', '2026-12-01')",
     "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES \
@@ -165,12 +182,12 @@ const TARGET: &[&str] = &[
 ];
 
 const SOURCE: &[&str] = &[
-    "INSERT INTO bots (id, display_name, account_id) VALUES \
-     ('writer', 'Writer there', 'acct-there'), ('scout', 'Scout', 'acct-scout')",
+    "INSERT INTO bots (id, slug, display_name) VALUES \
+     ('11111111-1111-4111-8111-111111111111', 'writer', 'Writer there'), ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout')",
     "INSERT INTO bot_service_identities (account_id, service_key, service_identity_id) VALUES \
-     ('acct-there', 'github', 'sid-there'), ('acct-scout', 'github', 'sid-scout')",
+     ('11111111-1111-4111-8111-111111111111', 'github', 'sid-there'), ('22222222-2222-4222-8222-222222222222', 'github', 'sid-scout')",
     "INSERT INTO trace_bot_services (trace_id, account_id, service_key, service_identity_id) \
-     VALUES ('t1', 'acct-there', 'github', 'sid-there')",
+     VALUES ('t1', '11111111-1111-4111-8111-111111111111', 'github', 'sid-there')",
     "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
      ('c-shared', 'Shared there', 'desktop', '2026-12-01', '2026-12-01'), \
      ('c-source', 'Only there', 'desktop', '2026-12-02', '2026-12-02'), \
@@ -181,6 +198,9 @@ const SOURCE: &[&str] = &[
      ('ms', 'c-source', 'user', 'only there', '2026-12-02T01:00:00Z'), \
      ('tm1', 'tg-source', 'user', 'hello from Telegram', '2026-12-02T01:00:00Z')",
     "INSERT INTO spaces (id, name, path, managed) VALUES ('s-space', 'Notes there', '/x/notes', 1)",
+    "INSERT INTO group_chats (id, title, lead, space_id, created_at, updated_at) VALUES \
+     ('notes-team', 'Notes team', '22222222-2222-4222-8222-222222222222', 's-space', '2026-12-02', '2026-12-02')",
+    "INSERT INTO group_members (group_id, bot_id) VALUES ('notes-team', '22222222-2222-4222-8222-222222222222')",
     "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
      ('sf1', 's-space', 'a.md', 'c-source', 'm-1')",
     "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, text, \
@@ -202,7 +222,7 @@ const SOURCE: &[&str] = &[
     "INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES \
      ('cm1', 'ch-source', 'in', 'hello from Telegram', 'received')",
     "INSERT INTO bot_task_log (bot_id, task, outcome, created_at) VALUES \
-     ('writer', 'Draft', 'done', '2026-12-01'), ('scout', 'Look around', 'done', '2026-12-02')",
+     ('11111111-1111-4111-8111-111111111111', 'Draft', 'done', '2026-12-01'), ('22222222-2222-4222-8222-222222222222', 'Look around', 'done', '2026-12-02')",
     "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) VALUES \
      ('o-source', 'msg-9', 'user', 'feedback', 'Shorter, please', '2026-12-01'), \
      ('o-new', 'msg-10', 'user', 'feedback', 'Use tables', '2026-12-02')",
@@ -240,6 +260,34 @@ async fn merge(target: &[&str], source: &[&str]) -> (tempfile::TempDir, SqlitePo
     (dir, pool, merged)
 }
 
+#[tokio::test]
+async fn telegram_merge_preserves_receipts_without_importing_pending_sends() {
+    let (_dir, pool, _) = merge(&[], &[
+        "INSERT INTO telegram_inbound_messages(bot_id,account_id,chat_id,thread_id,message_id)
+         VALUES ('00000000-0000-4000-8000-000000000001','123',42,'','17')",
+        "INSERT INTO telegram_interactive_messages(bot_id,account_id,chat_id,thread_id,message_id)
+         VALUES ('00000000-0000-4000-8000-000000000001','123',42,'','18')",
+        "INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,created_at,updated_at)
+         VALUES ('scheduled','00000000-0000-4000-8000-000000000001','123',42,'request','test reminder',1893456000000,'2030-01-01T00:00:00Z','now','now')",
+    ]).await;
+    assert_eq!(
+        text(&pool, "SELECT message_id FROM telegram_inbound_messages").await,
+        "17"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT message_id FROM telegram_interactive_messages"
+        )
+        .await,
+        "18"
+    );
+    assert_eq!(
+        number(&pool, "SELECT COUNT(*) FROM telegram_scheduled_messages").await,
+        0
+    );
+}
+
 async fn text(pool: &SqlitePool, sql: &str) -> String {
     sqlx::query_scalar(sql)
         .fetch_one(pool)
@@ -260,7 +308,7 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 
     // The same ids: this server's rows stay as they are.
     assert_eq!(
-        text(&pool, "SELECT display_name FROM bots WHERE id = 'writer'").await,
+        text(&pool, "SELECT display_name FROM bots WHERE slug = 'writer'").await,
         "Writer here"
     );
     assert_eq!(
@@ -277,8 +325,8 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
     );
     // A bot both have keeps this server's account; the source's services for it follow.
     assert_eq!(
-        text(&pool, "SELECT account_id FROM bots WHERE id = 'writer'").await,
-        "acct-here"
+        text(&pool, "SELECT id FROM bots WHERE slug = 'writer'").await,
+        "11111111-1111-4111-8111-111111111111"
     );
     assert_eq!(
         text(
@@ -287,7 +335,7 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
              (SELECT * FROM bot_service_identities ORDER BY account_id, service_key)"
         )
         .await,
-        "acct-here/github acct-here/telegram acct-scout/github"
+        "11111111-1111-4111-8111-111111111111/github 11111111-1111-4111-8111-111111111111/telegram 22222222-2222-4222-8222-222222222222/github"
     );
     assert_eq!(
         text(
@@ -295,11 +343,11 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
             "SELECT account_id FROM trace_bot_services WHERE trace_id = 't1'"
         )
         .await,
-        "acct-here"
+        "11111111-1111-4111-8111-111111111111"
     );
     // What it lacked came in, the shared chat with the source's later message.
     assert_eq!(
-        text(&pool, "SELECT display_name FROM bots WHERE id = 'scout'").await,
+        text(&pool, "SELECT display_name FROM bots WHERE slug = 'scout'").await,
         "Scout"
     );
     assert_eq!(
@@ -332,6 +380,14 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM spaces").await, 1);
     assert_eq!(
         text(&pool, "SELECT space_id FROM space_files WHERE id = 'sf1'").await,
+        "t-space"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT g.space_id FROM group_chats g JOIN group_members m ON m.group_id=g.id AND m.bot_id=g.lead WHERE g.id='notes-team'"
+        )
+        .await,
         "t-space"
     );
     // The same prompt is this server's epoch.
@@ -500,6 +556,42 @@ async fn merging_conflicting_personal_pins_keeps_both_sources_private() {
 }
 
 #[tokio::test]
+async fn merging_dream_reviews_matches_signals_and_renumbers_pending_work() {
+    let issue = |id: &str| {
+        format!(
+        "INSERT INTO dream_issues(id,agent_id,detector,signature,model,cohort,priority,status,
+           tasks,occurrences,created_at,updated_at)
+         VALUES('{id}','main','tool_failure','sig','m','c',1,'watching',1,1,'2026-12-01','2026-12-01')"
+    )
+    };
+    let (_dir, pool, _) = merge(
+        &[
+            &issue("local"),
+            "INSERT INTO dream_task_refresh(trace_id) VALUES('local-trace')",
+        ],
+        &[
+            &issue("other"),
+            "INSERT INTO dream_task_refresh(trace_id) VALUES('other-trace'),('local-trace')",
+            "INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('run','schedule','completed','2026-12-01')",
+            "INSERT INTO dream_reviews(issue_id,dream_id,verdict,created_at)
+             VALUES('other','run','watching','2026-12-01')",
+        ],
+    ).await;
+    assert_eq!(
+        number(&pool, "SELECT count(*) FROM dream_task_refresh").await,
+        2
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT issue_id FROM dream_reviews WHERE dream_id='run'"
+        )
+        .await,
+        "local"
+    );
+}
+
+#[tokio::test]
 async fn dreaming_that_had_not_caught_up_reads_the_merged_rows_too() {
     let mut target = TARGET.to_vec();
     target.pop();
@@ -655,5 +747,90 @@ async fn hub_scope_references_follow_matched_spaces_and_conversations() {
         )
         .await,
         "ch-target:t-space"
+    );
+}
+
+#[tokio::test]
+async fn merge_rejects_different_main_and_slug_lifetimes() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let source = dir.path().join("source.db");
+    database(&main, &[]).await;
+    database(&source, &[]).await;
+    let pool = rushdino_common::db::open_and_migrate(&source)
+        .await
+        .unwrap();
+    {
+        let mut conn = pool.acquire().await.unwrap();
+        let trigger: String = sqlx::query_scalar(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='bot_identity_fixed'",
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        sqlx::query("DROP TRIGGER bot_identity_fixed")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE bots SET id='33333333-3333-4333-8333-333333333333' WHERE is_main=1")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(&trigger).execute(&mut *conn).await.unwrap();
+    }
+    pool.close().await;
+    let mut conn = open_copy(&main).await.unwrap();
+    sqlx::query("ATTACH DATABASE ? AS src")
+        .bind(source.to_string_lossy().as_ref())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let error = merge_database(&mut conn).await.unwrap_err().to_string();
+    assert!(error.contains("different Main bot identities"), "{error}");
+    sqlx::query("DETACH DATABASE src")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    sqlx::Connection::close(conn).await.unwrap();
+
+    database(
+        &main,
+        &["INSERT INTO bots(id,slug) VALUES('11111111-1111-4111-8111-111111111111','writer')"],
+    )
+    .await;
+    // The source is reset to the same Main but contains a different bot with the same slug.
+    std::fs::remove_file(&source).unwrap();
+    database(
+        &source,
+        &["INSERT INTO bots(id,slug) VALUES('22222222-2222-4222-8222-222222222222','WRITER')"],
+    )
+    .await;
+    let mut conn = open_copy(&main).await.unwrap();
+    sqlx::query("ATTACH DATABASE ? AS src")
+        .bind(source.to_string_lossy().as_ref())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let error = merge_database(&mut conn).await.unwrap_err().to_string();
+    assert!(error.contains("conflicting bot slugs"), "{error}");
+}
+
+#[tokio::test]
+async fn merge_rejects_divergent_service_identity_for_the_same_bot() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let source = dir.path().join("source.db");
+    database(&main, &["INSERT INTO bot_service_identities(account_id,service_key,service_identity_id) VALUES ('00000000-0000-4000-8000-000000000001','telegram','service-a')"]).await;
+    database(&source, &["INSERT INTO bot_service_identities(account_id,service_key,service_identity_id) VALUES ('00000000-0000-4000-8000-000000000001','telegram','service-b')"]).await;
+    let mut conn = open_copy(&main).await.unwrap();
+    sqlx::query("ATTACH DATABASE ? AS src")
+        .bind(source.to_string_lossy().as_ref())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let error = merge_database(&mut conn).await.unwrap_err().to_string();
+    assert!(
+        error.contains("conflicting bot service identities"),
+        "{error}"
     );
 }

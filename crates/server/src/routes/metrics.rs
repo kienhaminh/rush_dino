@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     Json,
 };
 use rushdino_agent::tracing::bottlenecks::{self, Bottlenecks};
@@ -23,6 +23,30 @@ pub async fn get_metrics(
     Query(query): Query<MetricsQuery>,
 ) -> Result<Json<MetricsResponse>> {
     Ok(Json(metrics_service::collect_metrics(&state, query).await?))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TaskQuery {
+    agent_id: String,
+    range: String,
+    #[serde(default)]
+    tz_offset_minutes: i32,
+}
+
+pub(crate) async fn recent_tasks(
+    State(state): State<AppState>,
+    Query(query): Query<TaskQuery>,
+) -> Result<Json<Vec<metrics_service::work_log::BotTask>>> {
+    Ok(Json(
+        metrics_service::recent_tasks(
+            &state,
+            &crate::agent_workspace_service::bot_filter(&state, &query.agent_id).await?,
+            &query.range,
+            query.tz_offset_minutes,
+        )
+        .await?,
+    ))
 }
 
 pub async fn get_prompt_cache(
@@ -53,4 +77,31 @@ pub async fn bottlenecks(
 
 pub async fn get_usage(State(state): State<AppState>) -> Result<Json<Vec<SubscriptionMetrics>>> {
     Ok(Json(subscriptions::read_cached(&state.runtime).await?))
+}
+
+pub async fn get_dreaming(
+    State(state): State<AppState>,
+    Query(query): Query<MetricsQuery>,
+) -> Result<Json<metrics_service::dreaming::Response>> {
+    Ok(Json(
+        metrics_service::dreaming::collect(&state, query).await?,
+    ))
+}
+
+pub async fn dreaming_proposals(
+    State(state): State<AppState>,
+    Query(query): Query<metrics_service::dreaming::proposals::PageQuery>,
+) -> Result<Json<metrics_service::dreaming::proposals::Page>> {
+    Ok(Json(
+        metrics_service::dreaming::proposals::page(&state, query).await?,
+    ))
+}
+
+pub async fn dreaming_proposal(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<metrics_service::dreaming::proposals::Detail>> {
+    Ok(Json(
+        metrics_service::dreaming::proposals::detail(&state, &id).await?,
+    ))
 }

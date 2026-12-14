@@ -10,8 +10,8 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     channels::{
-        channel_activity, channel_operator_ids, channel_people, channel_work, get_channel,
-        list_channel_messages, list_channels, update_channel, ChannelActivityItem,
+        channel_memory, channel_operator_ids, channel_people, channel_work, get_channel,
+        list_channel_messages, list_channels, update_channel, ChannelMemoryView,
         ChannelMessageView, ChannelPersonView, ChannelUpdate, ChannelView, ChannelWorkItem,
         PendingQuestion,
     },
@@ -74,15 +74,12 @@ pub async fn update(
     Ok(Json(view))
 }
 
-/// GET /api/channels/:id/activity — what the bots did in the chat, newest first.
-pub async fn activity(
+/// GET /api/channels/:id/memory — the chat's memory its bots keep: headline and items.
+pub async fn memory(
     Path(id): Path<String>,
-    Query(query): Query<LimitQuery>,
     State(state): State<AppState>,
-) -> Result<Json<Vec<ChannelActivityItem>>> {
-    Ok(Json(
-        channel_activity(state.pool().as_ref(), &id, query.limit.unwrap_or(50)).await?,
-    ))
+) -> Result<Json<ChannelMemoryView>> {
+    Ok(Json(channel_memory(state.pool().as_ref(), &id).await?))
 }
 
 /// GET /api/channels/:id/tasks — what needs the operator from the chat, then tasks started there.

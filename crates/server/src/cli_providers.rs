@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::{Output, Stdio},
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -17,7 +17,8 @@ use rushdino_common::{
 };
 use rushdino_providers::{
     catalog::{
-        context_window_for_model, get_static_models, DEFAULT_ANTHROPIC_MODEL, DEFAULT_MAIN_MODEL,
+        context_window_for_model, get_static_models, is_choosable, DEFAULT_ANTHROPIC_MODEL,
+        DEFAULT_MAIN_MODEL,
     },
     subscription_quota::{QuotaCredits, QuotaWindow, SubscriptionQuotaSnapshot},
     types::{CliBackendKind, ModelInfo, ProviderConfig},
@@ -67,6 +68,17 @@ pub struct CliProviderStatus {
     pub account: Option<String>,
     pub plan: Option<String>,
     pub login_command: String,
+    /// The vendor's official install command, the one `POST /api/providers/clis/:cli/install`
+    /// runs; none where the server cannot install it (Windows).
+    #[serde(default)]
+    pub install_command: Option<String>,
+    /// The vendor's page on installing and signing in to it.
+    #[serde(default)]
+    pub install_guide: Option<String>,
+    /// The server can run its sign-in and hand the desktop the page to open
+    /// (`POST /api/providers/clis/:cli/sign-in`).
+    #[serde(default)]
+    pub sign_in_from_app: bool,
     pub note: Option<String>,
     pub models: Vec<CliModelEntry>,
     pub observed_at: String,
@@ -306,6 +318,9 @@ fn base_status(
         account: None,
         plan: None,
         login_command: login_command.to_owned(),
+        install_command: crate::cli_setup::install_command(id),
+        install_guide: crate::cli_setup::install_guide(id).map(str::to_owned),
+        sign_in_from_app: crate::cli_setup::signs_in_from_app(id),
         note: None,
         models: Vec::new(),
         observed_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
@@ -428,6 +443,9 @@ pub(crate) fn parse_codex_model_list(result: &Value) -> Vec<CliModelEntry> {
                 .map(str::trim)
                 .filter(|id| !id.is_empty())?
                 .to_owned();
+            if !is_choosable(&Provider::OpenAI, &id) {
+                return None;
+            }
             let label = m
                 .get("displayName")
                 .or_else(|| m.get("display_name"))
@@ -1494,12 +1512,6 @@ pub(crate) async fn check_ready_for_quota(probe: &LocalCliProbe) -> (bool, bool,
     (codex, claude, agy)
 }
 
-/// Keeps `Arc` import used only by tests/runtime callers cleanly scoped.
-#[allow(dead_code)]
-pub(crate) fn new_cache() -> Arc<CliProvidersCache> {
-    Arc::new(CliProvidersCache::default())
-}
-
 pub(crate) fn cli_id_from_profile_id(profile_id: &str) -> Option<&str> {
     match profile_id {
         "cli:codex" => Some("codex"),
@@ -1570,7 +1582,8 @@ fn cli_profile_models_for_status(
             name: entry.label.clone(),
             description: None,
             context_window: context_window_for_model(&entry.id),
-            is_reasoning: None,
+            is_reasoning: (cli_id == "codex" && is_choosable(&Provider::OpenAI, &entry.id))
+                .then_some(true),
             openrouter: None,
             is_free: None,
             released_at: None,
@@ -1657,6 +1670,7 @@ fn resolve_from_status(
         }
         None => config
             .chat_model_for(profile_id)
+            .filter(|id| cli_id != "codex" || catalog.iter().any(|m| m.id == *id))
             .map(str::to_owned)
             .or_else(|| default_model_for_cli(cli_id, &catalog))
             .ok_or_else(|| {
@@ -1758,7 +1772,7 @@ fn resolve_available_from_status(
                     .filter(|id| listed(id))
                     .map(str::to_owned)
                     .or_else(|| {
-                        if matches!(cli_id, "codex" | "claude") && !status.models.is_empty() {
+                        if cli_id == "claude" && !status.models.is_empty() {
                             catalog.first().map(|entry| entry.id.clone())
                         } else {
                             default_model_for_cli(cli_id, &catalog).filter(|id| listed(id))

@@ -197,7 +197,7 @@ async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills()
         )
         .await;
     assert_eq!(created["usedBy"], json!([]), "{created}");
-    let (status, _) = h
+    let (status, bot) = h
         .api
         .call(
             Method::POST,
@@ -223,7 +223,7 @@ async fn selected_skill_admission_rejects_missing_disabled_and_too_many_skills()
             }),
         )
         .await;
-    assert_eq!(saved["usedBy"][0]["id"], "catalog-user", "{saved}");
+    assert_eq!(saved["usedBy"][0]["id"], bot["id"], "{saved}");
     let (status, _) = h
         .api
         .call(Method::DELETE, "/api/skills/catalog", None)

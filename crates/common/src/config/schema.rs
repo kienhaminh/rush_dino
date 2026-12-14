@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use super::{AutoCompactionConfig, ProviderModelConfig, ProviderProfile};
 use crate::init;
 
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6.3-astra";
+
 /// Security settings for the SSRF allowlist and reverse-proxy rate limiting.
 /// Retired keys (`allowed_origins`, `permission_policy`, `sandbox`, `tls_mode`, `tls_cert`,
 /// `tls_key`) in older configs are ignored on load; a certificate of your own now goes in
@@ -598,7 +600,7 @@ impl Default for AppConfig {
             tinyfish_search_endpoint: default_tinyfish_search_endpoint(),
             opencode_metadata_url: default_opencode_metadata_url(),
             openai: ProviderModelConfig {
-                model: "gpt-6.2-sol".to_owned(),
+                model: DEFAULT_OPENAI_MODEL.to_owned(),
             },
             anthropic: ProviderModelConfig {
                 model: "claude-opus-5-5".to_owned(),

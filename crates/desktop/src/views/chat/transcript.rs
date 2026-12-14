@@ -16,9 +16,10 @@ use gpui_component::{
 use crate::client::LiveStreamDraft;
 use crate::models::{
     AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
-    TeamRoom, turn_senders,
+    turn_senders,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     ghost_button,
@@ -26,15 +27,14 @@ use crate::theme::{
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
-    group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, is_system_wake,
-    paginate_turns,
+    group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, paginate_turns,
+    shows_in_peer_chat,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::motion::{EnterMotion, animate_enter};
 use crate::views::chat::presence::{
     BotPresence, render_presence_avatar, repaint_after, settle_presence,
 };
-use crate::views::chat::team_room_card::{render_team_room_card, room_slots};
 use crate::views::chat::turn_cards::{
     render_agent_message_note, render_agent_turn, render_direct_bot_reply,
     render_direct_operator_message, render_failed_run_notice, render_live_stream_bubble,
@@ -69,8 +69,6 @@ pub(crate) struct TranscriptCacheKey {
     pub agents_version: u64,
     pub activity_version: u64,
     pub direct_messages_version: u64,
-    pub rooms_version: u64,
-    pub rooms_expanded_version: u64,
     pub conv_state_version: u64,
     pub live_draft_version: u64,
     pub connection_generation: u64,
@@ -153,12 +151,6 @@ pub(crate) enum TranscriptRow {
         primary: bool,
         extra_top: Pixels,
     },
-    /// A team room opened from this chat: its step, members and tasks, and opened, its posts.
-    TeamRoom {
-        room: TeamRoom,
-        expanded: bool,
-        extra_top: Pixels,
-    },
 }
 
 impl TranscriptRow {
@@ -174,8 +166,7 @@ impl TranscriptRow {
             | Self::PeerWorking { extra_top }
             | Self::ActiveRun { extra_top, .. }
             | Self::FailedRun { extra_top, .. }
-            | Self::PendingInputRequest { extra_top, .. }
-            | Self::TeamRoom { extra_top, .. } => *extra_top,
+            | Self::PendingInputRequest { extra_top, .. } => *extra_top,
         }
     }
 
@@ -191,8 +182,7 @@ impl TranscriptRow {
             | Self::PeerWorking { extra_top }
             | Self::ActiveRun { extra_top, .. }
             | Self::FailedRun { extra_top, .. }
-            | Self::PendingInputRequest { extra_top, .. }
-            | Self::TeamRoom { extra_top, .. } => Some(extra_top),
+            | Self::PendingInputRequest { extra_top, .. } => Some(extra_top),
         }
     }
 
@@ -325,8 +315,6 @@ pub(crate) fn build_transcript_plan(
         bot_is_working,
         developer_mode,
         false,
-        &[],
-        &std::collections::HashSet::new(),
     )
 }
 
@@ -344,14 +332,13 @@ pub(crate) fn build_transcript_plan_with_older(
     bot_is_working: bool,
     developer_mode: bool,
     has_older_server: bool,
-    rooms: &[TeamRoom],
-    expanded_rooms: &std::collections::HashSet<String>,
 ) -> TranscriptPlan {
     let mut rows = Vec::new();
     let mut keys = Vec::new();
     let is_live = active_bot.is_main && active_run.is_some_and(ConversationRun::is_active);
     let has_pending_requests = !pending_requests.is_empty();
     let today = Local::now().date_naive();
+    let main_id = agents.iter().find(|a| a.is_main()).map(|a| a.id.as_str());
 
     if active_bot.is_main {
         let turns = group_messages_into_turns(combined_messages);
@@ -365,8 +352,7 @@ pub(crate) fn build_transcript_plan_with_older(
         let first_day_label = visible_turns
             .first()
             .and_then(|t| format_day_label_with_today(t.created_at(), today));
-        let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity);
-        let room_slots = room_slots(visible_turns, rooms, hidden_turns > 0 || has_older_server);
+        let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity, main_id);
 
         if hidden_turns > 0 || has_older_server {
             rows.push(TranscriptRow::LoadOlder { hidden_turns });
@@ -471,25 +457,14 @@ pub(crate) fn build_transcript_plan_with_older(
                     });
                 }
             }
-            for room in room_slots.get(&ix).into_iter().flatten() {
-                let expanded = expanded_rooms.contains(&room.id);
-                // The key changes with the room, so the card is measured again when it grows.
-                keys.push(format!(
-                    "room:{}:{}:{expanded}",
-                    room.id,
-                    room.version_key()
-                ));
-                rows.push(TranscriptRow::TeamRoom {
-                    room: (*room).clone(),
-                    expanded,
-                    extra_top: SENDER_CHANGE_EXTRA,
-                });
-            }
         }
     } else {
         let mut prev_day: Option<String> = None;
         let mut prev_side: Option<&'static str> = None;
-        for item in direct_messages.iter().filter(|item| !is_system_wake(item)) {
+        for item in direct_messages
+            .iter()
+            .filter(|item| shows_in_peer_chat(item))
+        {
             let day = format_day_label_with_today(Some(item.created_at.as_str()), today);
             let show_day = day.is_some() && day != prev_day;
             if let Some(label) = day {
@@ -501,8 +476,8 @@ pub(crate) fn build_transcript_plan_with_older(
             }
             let from_this_bot = item.from_agent == active_bot.id;
             let to_this_bot = item.to_agent == active_bot.id;
-            let is_operator_side = to_this_bot && is_human_or_main(&item.from_agent);
-            let is_direct_reply = from_this_bot && is_human_or_main(&item.to_agent);
+            let is_operator_side = to_this_bot && is_human_or_main(&item.from_agent, main_id);
+            let is_direct_reply = from_this_bot && is_human_or_main(&item.to_agent, main_id);
             if !is_operator_side && !is_direct_reply {
                 let target_id = if from_this_bot {
                     item.to_agent.clone()
@@ -702,11 +677,6 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             request.request_id.hash(hasher);
             primary.hash(hasher);
         }
-        TranscriptRow::TeamRoom { room, expanded, .. } => {
-            room.id.hash(hasher);
-            room.version_key().hash(hasher);
-            expanded.hash(hasher);
-        }
         _ => {}
     }
 }
@@ -827,7 +797,7 @@ fn render_transcript_row(
             trace_id,
             ..
         } => {
-            let agent = agents.iter().find(|a| a.id == "main");
+            let agent = agents.iter().find(|a| a.is_main());
             let bubble = render_live_stream_bubble(
                 run,
                 live_text.as_ref(),
@@ -852,9 +822,6 @@ fn render_transcript_row(
         TranscriptRow::PendingInputRequest {
             request, primary, ..
         } => render_pending_input_request(view, request, *primary, rush, cx),
-        TranscriptRow::TeamRoom { room, expanded, .. } => {
-            render_team_room_card(room, *expanded, agents, rush, cx)
-        }
     };
 
     let top_pad = if ix == 0 {
@@ -921,7 +888,7 @@ pub(crate) fn should_show_active_run_bubble(
     is_main && !has_pending_requests && active_run.is_some_and(ConversationRun::is_active)
 }
 
-fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyElement {
+pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyElement {
     h_flex()
         .w_full()
         .justify_center()
@@ -929,8 +896,7 @@ fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyElement {
         .pb_1()
         .child(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(label),
         )
@@ -964,17 +930,13 @@ pub fn render_transcript_area(
         let active_agent = app_state
             .agents
             .iter()
-            .find(|a| a.id == active_bot.id)
+            .find(|a| a.matches_id(&active_bot.id))
             .cloned();
         let active_run = app_state
             .conversation_state
             .as_ref()
             .and_then(|s| s.active_run.clone());
-        let pending_requests = app_state
-            .conversation_state
-            .as_ref()
-            .map(|s| s.pending_input_requests.clone())
-            .unwrap_or_default();
+        let pending_requests = app_state.selected_input_requests().to_vec();
         let is_live =
             active_bot.is_main && active_run.as_ref().is_some_and(ConversationRun::is_active);
         let has_live_draft = active_bot.is_main
@@ -1000,7 +962,7 @@ pub fn render_transcript_area(
                 && !is_live
                 && !has_live_draft
         } else {
-            app_state.direct_bot_messages.is_empty()
+            !app_state.direct_bot_messages.iter().any(shows_in_peer_chat)
                 && pending_requests.is_empty()
                 && !bot_is_working
         };
@@ -1013,8 +975,6 @@ pub fn render_transcript_area(
             agents_version: app_state.agents_version,
             activity_version: app_state.activity_version,
             direct_messages_version: app_state.direct_messages_version,
-            rooms_version: app_state.rooms_version,
-            rooms_expanded_version: view.rooms_expanded_version,
             conv_state_version: app_state.conv_state_version,
             live_draft_version: app_state.live_draft_version,
             connection_generation: app_state.connection_generation,
@@ -1048,6 +1008,7 @@ pub fn render_transcript_area(
         view.transcript_agents = arc;
     }
 
+    let header_lead = crate::shell::row_start(px(16.0), view.app_state().read(cx), window);
     let header = render_transcript_header(
         view,
         active_agent.as_ref(),
@@ -1058,6 +1019,7 @@ pub fn render_transcript_area(
         } else {
             None
         },
+        header_lead,
         rush,
         cx,
     );
@@ -1103,8 +1065,6 @@ pub fn render_transcript_area(
                 bot_is_working,
                 cache_key.developer_mode,
                 cache_key.has_older_messages,
-                &app_state.team_rooms,
-                &view.expanded_rooms,
             )
         };
 
@@ -1251,12 +1211,12 @@ pub fn render_transcript_area(
                                     .active(|s| s.bg(rush.selection))
                                     .child(
                                         Icon::new(IconName::ArrowDown)
-                                            .size(px(14.0))
+                                            .size(crate::theme::ICON_MD)
                                             .text_color(rush.icon),
                                     )
                                     .child(
                                         div()
-                                            .text_size(TYPE_SECONDARY)
+                                            .type_size(TYPE_SECONDARY)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rush.text)
                                             .child("Jump to latest"),
@@ -1309,12 +1269,14 @@ pub(super) const HEADER_PILL_TOP: f32 = 10.0;
 /// Centred bot header (mock `.who`): avatar + name on a 44px frosted `surface` pill that toggles the
 /// "About bot" inspector, so the pill is a real control rather than a decorative chip. While
 /// the inspector is hidden, hovering the pill reveals a › chevron.
+#[allow(clippy::too_many_arguments)]
 fn render_transcript_header(
     view: &ChatView,
     agent: Option<&crate::models::AgentSummary>,
     bot_id: &str,
     bot_name: &str,
     active_run: Option<&ConversationRun>,
+    lead: gpui::Pixels,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
@@ -1333,7 +1295,8 @@ fn render_transcript_header(
         .h(WINDOW_HEADER_HEIGHT + px(HEADER_PILL_TOP))
         .flex_shrink_0()
         .pt(px(HEADER_PILL_TOP))
-        .px_4()
+        .pl(lead)
+        .pr_4()
         .items_center()
         .justify_center()
         .child(
@@ -1364,27 +1327,30 @@ fn render_transcript_header(
                     this.toggle_inspector(cx);
                 }))
                 .child({
-                    let raw = if bot_id == "main" {
-                        BotPresence::of_run(
-                            active_run.filter(|r| r.is_active() || r.is_failed()),
-                            false,
+                    let app = view.app_state().read(cx);
+                    let (raw, work) = if bot_id == "main" {
+                        (
+                            BotPresence::of_main(app, agent),
+                            super::presence::Work::main(app),
                         )
                     } else {
-                        BotPresence::Idle
+                        (
+                            agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false)),
+                            Default::default(),
+                        )
                     };
                     let (presence, wake) = settle_presence(&format!("header:{bot_id}"), raw);
-                    repaint_after(wake, cx);
-                    render_presence_avatar(
+                    let avatar = render_presence_avatar(
                         "chat-header-avatar",
                         agent,
                         bot_id,
                         36.0,
                         presence,
-                        active_run
-                            .and_then(|r| r.active_tool.as_deref())
-                            .filter(|_| bot_id == "main"),
+                        work,
                         false,
-                    )
+                    );
+                    repaint_after(wake, cx);
+                    avatar
                 })
                 .child({
                     let label = crate::theme::toolbar_title(div())
@@ -1421,8 +1387,7 @@ fn render_transcript_header(
                             .when(waiting, |row| {
                                 row.child(
                                     div()
-                                        .text_size(TYPE_SECONDARY)
-                                        .line_height(px(20.0))
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_subtle)
                                         .child("Waiting on you"),
                                 )
@@ -1438,7 +1403,7 @@ fn render_transcript_header(
                             .group_hover("chat-header-bot", |s| s.w(px(16.0)).ml_1())
                             .child(
                                 Icon::new(IconName::ChevronRight)
-                                    .size(px(16.0))
+                                    .size(crate::theme::ICON_LG)
                                     .text_color(rush.icon),
                             ),
                     )

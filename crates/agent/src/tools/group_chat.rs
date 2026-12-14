@@ -1,0 +1,278 @@
+//! Long-lived group chats. Bot authorship and access always come from the turn.
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use rushdino_common::{AppError, Result};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::require_non_empty;
+use crate::{
+    agent_manager::AgentManager,
+    agent_message_store::AgentMessageStore,
+    board_work::{BoardWork, NewTask},
+    groups::{wakes::group_of_conversation, CreateGroup, Groups, PostMessage, UpdateGroup},
+    team_ops::{is_main_operator_turn, is_peer_operator_turn},
+    tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+};
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    List,
+    Get,
+    Create,
+    Update,
+    SendMessage,
+    CreateTask,
+    /// Record the outcome of the currently dispatched group card only.
+    CompleteTask,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GroupChatArgs {
+    action: Action,
+    /// Required except when creating, listing or working inside the current group.
+    group_id: Option<String>,
+    /// Group or task title.
+    title: Option<String>,
+    /// Task details.
+    description: Option<String>,
+    /// A member's bot ID or slug, subject to normal board permissions.
+    assignee: Option<String>,
+    /// Bot managing membership and group settings. Defaults to the creator.
+    lead: Option<String>,
+    /// Initial members, by bot ID or slug.
+    members: Option<Vec<String>>,
+    /// Members to invite on update.
+    add: Option<Vec<String>>,
+    /// Members to remove on update. Transfer leadership before removing the lead.
+    remove: Option<Vec<String>>,
+    /// Shared Space ID. An empty string unlinks it on update.
+    space_id: Option<String>,
+    /// Required for complete_task: done, review or blocked.
+    status: Option<String>,
+    /// Message to send, or a one-line result for complete_task.
+    body: Option<String>,
+    /// Message ID when posting a reply.
+    parent_id: Option<String>,
+    /// Read messages older than this sequence number.
+    before: Option<i64>,
+    limit: Option<i64>,
+}
+
+pub struct GroupChatTool {
+    groups: Groups,
+    board: BoardWork,
+}
+
+impl GroupChatTool {
+    pub fn new(messages: Arc<AgentMessageStore>, manager: Arc<AgentManager>) -> Self {
+        Self {
+            groups: Groups::new(messages.clone()),
+            board: BoardWork::new(messages.pool().clone(), messages, manager),
+        }
+    }
+}
+
+fn current_group(ctx: &ToolContext) -> Option<&str> {
+    ctx.conversation_id
+        .as_deref()
+        .and_then(group_of_conversation)
+}
+
+fn internal_assignment(ctx: &ToolContext) -> bool {
+    ctx.internal_peer_assignment
+        && ctx.turn == crate::caller::Turn::Agent
+        && !ctx.actor_id.is_empty()
+        && !ctx.is_main()
+        && ctx.delegation_depth == 0
+        && ctx.channel_receipt_id.is_none()
+        && !ctx.channel_group
+        && ctx.telegram_card_dm_id.is_none()
+        && crate::channel_turn::channel_of_context(ctx).is_none()
+}
+
+#[async_trait]
+impl TypedTool for GroupChatTool {
+    type Args = GroupChatArgs;
+    type Output = Value;
+
+    fn name(&self) -> &str {
+        "group_chat"
+    }
+
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin("group_chat", ToolCategory::Agents)
+    }
+
+    fn description(&self) -> &str {
+        "Use a group when a shared conversation helps. Reuse a suitable group or create one and send the opening message yourself. Use get for history, members and linked work. Use send_message for the group, @slug to address someone, or parent_id to reply to the author. Share only information appropriate for all members. On a card, omit group_id to use its group. In a group reply, use your final answer to post and @mention teammates. Only a lead can update the group. Use create_task for a Kanban card. Creating a card does not dispatch it."
+    }
+
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        matches!(
+            args.get("action").and_then(Value::as_str),
+            Some("get" | "list")
+        )
+    }
+
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        is_main_operator_turn(ctx)
+            || is_peer_operator_turn(ctx)
+            || internal_assignment(ctx)
+            || ((current_group(ctx).is_some() || ctx.group_task_receipt.is_some())
+                && ctx.delegation_depth == 0
+                && ctx.turn != crate::caller::Turn::Background
+                && ctx.channel_receipt_id.is_none()
+                && !ctx.channel_group
+                && ctx.telegram_card_dm_id.is_none()
+                && crate::channel_turn::channel_of_context(ctx).is_none())
+    }
+
+    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {
+        let current = current_group(ctx);
+        let receipt = ctx.group_task_receipt.as_deref();
+        if !self.offered(ctx)
+            || (internal_assignment(ctx)
+                && !is_main_operator_turn(ctx)
+                && !is_peer_operator_turn(ctx)
+                && receipt.is_none()
+                && current.is_none()
+                && !matches!(
+                    args.action,
+                    Action::List | Action::Get | Action::Create | Action::SendMessage
+                ))
+            || (receipt.is_some()
+                && !matches!(
+                    args.action,
+                    Action::Get | Action::SendMessage | Action::CompleteTask
+                ))
+            || current.is_some_and(|group| {
+                (matches!(args.action, Action::SendMessage)
+                    || (receipt.is_none() && matches!(args.action, Action::Create)))
+                    || args.group_id.as_deref().is_some_and(|id| id != group)
+            })
+        {
+            return Err(AppError::forbidden(
+                "group_scope",
+                "In a group, post through your final answer. A group card only allows get, send_message and complete_task.",
+            ));
+        }
+        let actor =
+            rushdino_common::bot_identity::resolve(self.groups.pool(), ctx.actor_or_main()).await?;
+        let card = if let Some(receipt) = receipt {
+            let card = crate::group_work::active_group_card(self.groups.pool(), &actor, receipt)
+                .await?
+                .filter(|(id, _)| {
+                    args.group_id
+                        .as_ref()
+                        .is_none_or(|requested| requested == id)
+                })
+                .ok_or_else(|| {
+                    AppError::forbidden("group_scope", "Use the active card's group only")
+                })?;
+            Some(card)
+        } else {
+            None
+        };
+        let current = current.or_else(|| card.as_ref().map(|(group, _)| group.as_str()));
+        let id = || {
+            require_non_empty(
+                args.group_id.clone().or_else(|| current.map(str::to_owned)),
+                "group_id",
+            )
+        };
+        let value = match args.action {
+            Action::List => {
+                let items = match current {
+                    Some(group) => vec![self.groups.get(&actor, group, None, 1).await?.group],
+                    None => self.groups.list(&actor).await?,
+                };
+                json!({"items":items})
+            }
+            Action::Get => {
+                self.groups
+                    .detail(
+                        &actor,
+                        &id()?,
+                        args.before,
+                        args.limit.unwrap_or(20).clamp(1, 50),
+                    )
+                    .await?
+            }
+            Action::Create => json!(
+                self.groups
+                    .create(
+                        &actor,
+                        CreateGroup {
+                            title: require_non_empty(args.title, "title")?,
+                            lead: args.lead.unwrap_or_else(|| actor.clone()),
+                            members: args.members.unwrap_or_default(),
+                            space_id: args.space_id,
+                        }
+                    )
+                    .await?
+            ),
+            Action::Update => json!(
+                self.groups
+                    .update(
+                        &actor,
+                        &id()?,
+                        UpdateGroup {
+                            title: args.title,
+                            lead: args.lead,
+                            add: args.add.unwrap_or_default(),
+                            remove: args.remove.unwrap_or_default(),
+                            space_id: args.space_id,
+                        }
+                    )
+                    .await?
+            ),
+            Action::SendMessage => {
+                let group = id()?;
+                let message = PostMessage {
+                    body: require_non_empty(args.body, "body")?,
+                    parent_id: args.parent_id,
+                    silent: false,
+                    request_id: ctx.tool_call_id.as_ref().map(|id| format!("tool:{id}")),
+                };
+                json!(self.groups.post(&actor, &group, message).await?)
+            }
+            Action::CompleteTask => {
+                let (_, task_id) = card.ok_or_else(|| {
+                    AppError::forbidden(
+                        "group_scope",
+                        "Only the active assignee can finish this card",
+                    )
+                })?;
+                let status = require_non_empty(args.status, "status")?;
+                let note = require_non_empty(args.body, "body")?;
+                let (task, _) = self
+                    .board
+                    .for_turn(ctx)
+                    .await?
+                    .complete(Some(task_id), Some(&status), Some(note))
+                    .await?;
+                json!({"id":task.id, "status":task.status})
+            }
+            Action::CreateTask => json!(
+                self.board
+                    .for_turn(ctx)
+                    .await?
+                    .create_in_group(
+                        NewTask {
+                            title: args.title,
+                            description: args.description,
+                            assigned_agent: args.assignee,
+                            ..Default::default()
+                        },
+                        Some(&id()?)
+                    )
+                    .await?
+            ),
+        };
+        Ok(snake_case_keys(value))
+    }
+}

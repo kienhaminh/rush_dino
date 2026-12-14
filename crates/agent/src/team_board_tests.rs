@@ -4,6 +4,7 @@ use crate::bot_tasks::{CreateBotTaskInput, UpdateBotTaskInput};
 struct Fixture {
     _dir: tempfile::TempDir,
     pool: Arc<SqlitePool>,
+    main_id: String,
     tasks: BotTaskStore,
     messages: AgentMessageStore,
 }
@@ -15,13 +16,18 @@ async fn fixture(bots: &[(&str, Option<&str>)]) -> Fixture {
             .await
             .unwrap(),
     );
+    let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main = 1")
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
     for (id, to) in bots {
         sqlx::query(
-            "INSERT INTO bots (id, reports_to) VALUES (?1, ?2) \
+            "INSERT INTO bots (id, reports_to, slug) VALUES (?1, ?2, ?3) \
              ON CONFLICT(id) DO UPDATE SET reports_to = excluded.reports_to",
         )
         .bind(id)
         .bind(to)
+        .bind(id)
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -30,6 +36,7 @@ async fn fixture(bots: &[(&str, Option<&str>)]) -> Fixture {
         tasks: BotTaskStore::new(pool.clone()),
         messages: AgentMessageStore::new(pool.clone()),
         pool,
+        main_id,
         _dir: dir,
     }
 }
@@ -42,7 +49,7 @@ impl Fixture {
                 assigned_agent: Some(agent.to_owned()),
                 priority: Some(priority.to_owned()),
                 areas: areas.iter().map(|a| (*a).to_owned()).collect(),
-                created_by: Some("pm".to_owned()),
+                created_by: Some("00000000-0000-4000-8000-000000000003".to_owned()),
                 ..CreateBotTaskInput::default()
             })
             .await
@@ -86,41 +93,78 @@ impl Fixture {
 }
 
 const TEAM: &[(&str, Option<&str>)] = &[
-    ("main", None),
-    ("pm", None),
-    ("dev", Some("pm")),
-    ("qa", Some("pm")),
-    ("writer", None),
+    ("00000000-0000-4000-8000-000000000003", None),
+    (
+        "00000000-0000-4000-8000-000000000001",
+        Some("00000000-0000-4000-8000-000000000003"),
+    ),
+    (
+        "00000000-0000-4000-8000-000000000002",
+        Some("00000000-0000-4000-8000-000000000003"),
+    ),
+    ("00000000-0000-4000-8000-000000000004", None),
 ];
 
 #[tokio::test]
 async fn done_task_hands_the_bot_its_most_urgent_backlog_task() {
     let f = fixture(TEAM).await;
-    let first = f.task("Build login", "dev", "medium", &[]).await;
-    let _low = f.task("Polish copy", "dev", "low", &[]).await;
-    let urgent = f.task("Fix crash", "dev", "urgent", &[]).await;
-    let msg = f.dispatch(&first, "pm").await;
+    let first = f
+        .task(
+            "Build login",
+            "00000000-0000-4000-8000-000000000001",
+            "medium",
+            &[],
+        )
+        .await;
+    let _low = f
+        .task(
+            "Polish copy",
+            "00000000-0000-4000-8000-000000000001",
+            "low",
+            &[],
+        )
+        .await;
+    let urgent = f
+        .task(
+            "Fix crash",
+            "00000000-0000-4000-8000-000000000001",
+            "urgent",
+            &[],
+        )
+        .await;
+    let msg = f
+        .dispatch(&first, "00000000-0000-4000-8000-000000000003")
+        .await;
     f.mark(&first, "done").await;
 
-    let after = settle_and_pull(f.pool.clone(), &f.messages, "dev", &msg)
-        .await
-        .unwrap();
+    let after = settle_and_pull(
+        f.pool.clone(),
+        &f.messages,
+        "00000000-0000-4000-8000-000000000001",
+        &msg,
+    )
+    .await
+    .unwrap();
     let AfterTurn::Pulled { next, message_id } = after else {
         panic!("expected a pull, got {after:?}");
     };
     assert_eq!(next.id, urgent.id);
     assert_eq!(next.status, BotTaskStatus::InProgress);
-    let inbox = f.messages.inbox("dev", true).await.unwrap();
+    let inbox = f
+        .messages
+        .inbox("00000000-0000-4000-8000-000000000001", true)
+        .await
+        .unwrap();
     let handed = inbox.iter().find(|m| m.id == message_id).unwrap();
     assert_eq!(
-        handed.from_agent, "pm",
+        handed.from_agent, "00000000-0000-4000-8000-000000000003",
         "the next task comes from the bot's manager"
     );
     assert!(handed.content.contains(&urgent.id));
     assert!(handed.content.contains("`complete`"));
     assert_eq!(
         HierarchyStore::new(f.pool.clone())
-            .autopull_streak("dev")
+            .autopull_streak("00000000-0000-4000-8000-000000000001")
             .await
             .unwrap(),
         1
@@ -130,13 +174,33 @@ async fn done_task_hands_the_bot_its_most_urgent_backlog_task() {
 #[tokio::test]
 async fn unmarked_task_goes_to_review_and_nothing_is_pulled() {
     let f = fixture(TEAM).await;
-    let first = f.task("Build login", "dev", "medium", &[]).await;
-    f.task("Next thing", "dev", "medium", &[]).await;
-    let msg = f.dispatch(&first, "pm").await;
+    let first = f
+        .task(
+            "Build login",
+            "00000000-0000-4000-8000-000000000001",
+            "medium",
+            &[],
+        )
+        .await;
+    f.task(
+        "Next thing",
+        "00000000-0000-4000-8000-000000000001",
+        "medium",
+        &[],
+    )
+    .await;
+    let msg = f
+        .dispatch(&first, "00000000-0000-4000-8000-000000000003")
+        .await;
 
-    let after = settle_and_pull(f.pool.clone(), &f.messages, "dev", &msg)
-        .await
-        .unwrap();
+    let after = settle_and_pull(
+        f.pool.clone(),
+        &f.messages,
+        "00000000-0000-4000-8000-000000000001",
+        &msg,
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         after,
         AfterTurn::Settled(TurnTaskOutcome::Unmarked(_))
@@ -148,7 +212,13 @@ async fn unmarked_task_goes_to_review_and_nothing_is_pulled() {
     assert!(f.tasks.notes(&first.id).await.unwrap()[0]
         .body
         .contains("without marking"));
-    assert_eq!(f.tasks.in_progress_count("dev").await.unwrap(), 0);
+    assert_eq!(
+        f.tasks
+            .in_progress_count("00000000-0000-4000-8000-000000000001")
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -156,87 +226,164 @@ async fn blocked_paused_or_long_streak_stops_the_pull() {
     let f = fixture(TEAM).await;
     let hierarchy = HierarchyStore::new(f.pool.clone());
 
-    let a = f.task("A", "dev", "medium", &[]).await;
-    f.task("B", "dev", "medium", &[]).await;
-    let msg = f.dispatch(&a, "pm").await;
+    let a = f
+        .task("A", "00000000-0000-4000-8000-000000000001", "medium", &[])
+        .await;
+    f.task("B", "00000000-0000-4000-8000-000000000001", "medium", &[])
+        .await;
+    let msg = f.dispatch(&a, "00000000-0000-4000-8000-000000000003").await;
     f.mark(&a, "blocked").await;
-    let after = settle_and_pull(f.pool.clone(), &f.messages, "dev", &msg)
-        .await
-        .unwrap();
+    let after = settle_and_pull(
+        f.pool.clone(),
+        &f.messages,
+        "00000000-0000-4000-8000-000000000001",
+        &msg,
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         after,
         AfterTurn::Settled(TurnTaskOutcome::Stopped(_))
     ));
 
-    let c = f.task("C", "qa", "medium", &[]).await;
-    f.task("D", "qa", "medium", &[]).await;
-    hierarchy.set_autopull_paused("qa", true).await.unwrap();
-    let msg = f.dispatch(&c, "pm").await;
-    f.mark(&c, "done").await;
-    let after = settle_and_pull(f.pool.clone(), &f.messages, "qa", &msg)
+    let c = f
+        .task("C", "00000000-0000-4000-8000-000000000002", "medium", &[])
+        .await;
+    f.task("D", "00000000-0000-4000-8000-000000000002", "medium", &[])
+        .await;
+    hierarchy
+        .set_autopull_paused("00000000-0000-4000-8000-000000000002", true)
         .await
         .unwrap();
+    let msg = f.dispatch(&c, "00000000-0000-4000-8000-000000000003").await;
+    f.mark(&c, "done").await;
+    let after = settle_and_pull(
+        f.pool.clone(),
+        &f.messages,
+        "00000000-0000-4000-8000-000000000002",
+        &msg,
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         after,
         AfterTurn::Settled(TurnTaskOutcome::Done(_))
     ));
 
-    let e = f.task("E", "writer", "medium", &[]).await;
-    let next = f.task("F", "writer", "medium", &[]).await;
+    let e = f
+        .task("E", "00000000-0000-4000-8000-000000000004", "medium", &[])
+        .await;
+    let next = f
+        .task("F", "00000000-0000-4000-8000-000000000004", "medium", &[])
+        .await;
     for _ in 0..MAX_AUTOPULL_STREAK {
-        hierarchy.bump_autopull_streak("writer").await.unwrap();
+        hierarchy
+            .bump_autopull_streak("00000000-0000-4000-8000-000000000004")
+            .await
+            .unwrap();
     }
-    let msg = f.dispatch(&e, "main").await;
+    let msg = f.dispatch(&e, &f.main_id).await;
     f.mark(&e, "done").await;
-    let after = settle_and_pull(f.pool.clone(), &f.messages, "writer", &msg)
-        .await
-        .unwrap();
+    let after = settle_and_pull(
+        f.pool.clone(),
+        &f.messages,
+        "00000000-0000-4000-8000-000000000004",
+        &msg,
+    )
+    .await
+    .unwrap();
     assert!(matches!(after, AfterTurn::Settled(_)));
     let notes = f.tasks.notes(&next.id).await.unwrap();
     assert!(notes[0].body.starts_with("Auto-pull paused"));
 }
 
 #[tokio::test]
-async fn board_context_shows_manager_notes_once_and_the_rest_of_the_team() {
+async fn only_the_assigned_turn_reads_its_manager_notes() {
     let f = fixture(TEAM).await;
     let mine = f
-        .task("Build login", "dev", "medium", &["desktop/auth"])
+        .task(
+            "Build login",
+            "00000000-0000-4000-8000-000000000001",
+            "medium",
+            &["desktop/auth"],
+        )
         .await;
-    let msg = f.dispatch(&mine, "pm").await;
-    f.task("Write tests", "dev", "high", &[]).await;
-    let theirs = f.task("Release notes", "writer", "medium", &[]).await;
+    let msg = f
+        .dispatch(&mine, "00000000-0000-4000-8000-000000000003")
+        .await;
+    f.task(
+        "Write tests",
+        "00000000-0000-4000-8000-000000000001",
+        "high",
+        &[],
+    )
+    .await;
+    let theirs = f
+        .task(
+            "Release notes",
+            "00000000-0000-4000-8000-000000000004",
+            "medium",
+            &[],
+        )
+        .await;
     f.mark(&theirs, "in_progress").await;
     f.tasks
-        .add_note(&mine.id, "pm", "Use the new token API")
+        .add_note(
+            &mine.id,
+            "00000000-0000-4000-8000-000000000003",
+            "Use the new token API",
+        )
         .await
         .unwrap();
     f.tasks
-        .add_note(&mine.id, "dev", "my own progress note")
+        .add_note(
+            &mine.id,
+            "00000000-0000-4000-8000-000000000001",
+            "my own progress note",
+        )
         .await
         .unwrap();
 
-    let ctx = board_context(f.pool.clone(), &f.messages, "dev", &msg.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(ctx.contains("You report to pm."));
+    assert!(board_context(
+        f.pool.clone(),
+        "00000000-0000-4000-8000-000000000001",
+        "unrelated"
+    )
+    .await
+    .unwrap()
+    .is_none());
+    let ctx = board_context(
+        f.pool.clone(),
+        "00000000-0000-4000-8000-000000000001",
+        &msg.id,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(ctx.contains("You report to 00000000-0000-4000-8000-000000000003."));
     assert!(
         !ctx.contains(&format!("(task {})", mine.id)),
         "the task brief already names this turn's task and says to mark it complete"
     );
-    assert!(ctx.contains("pm: Use the new token API"));
+    assert!(ctx.contains("00000000-0000-4000-8000-000000000003: Use the new token API"));
     assert!(!ctx.contains("my own progress note"));
-    assert!(ctx.contains("\"Write tests\" (high"));
-    assert!(ctx.contains("- writer: in progress \"Release notes\""));
+    assert!(!ctx.contains("Write tests"));
+    assert!(!ctx.contains("Release notes"));
+    let team = team_now_lines(&f.tasks, &f.messages).await.unwrap();
+    assert!(team.iter().any(|line| line.contains("Release notes")));
     assert!(
-        !ctx.contains("- dev: in progress"),
+        !ctx.contains("- 00000000-0000-4000-8000-000000000001: in progress"),
         "own work is not listed as team work"
     );
 
-    let again = board_context(f.pool.clone(), &f.messages, "dev", &msg.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let again = board_context(
+        f.pool.clone(),
+        "00000000-0000-4000-8000-000000000001",
+        &msg.id,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(
         !again.contains("Use the new token API"),
         "a note is shown once"
@@ -247,15 +394,30 @@ async fn board_context_shows_manager_notes_once_and_the_rest_of_the_team() {
 async fn overlapping_work_is_flagged_once_to_both_bots_and_their_manager() {
     let f = fixture(TEAM).await;
     let qa = f
-        .task("Login flow checks", "qa", "medium", &["desktop/auth"])
+        .task(
+            "Login flow checks",
+            "00000000-0000-4000-8000-000000000002",
+            "medium",
+            &["desktop/auth"],
+        )
         .await;
     f.mark(&qa, "in_progress").await;
     let dev = f
-        .task("Rework login", "dev", "medium", &["desktop/auth/token"])
+        .task(
+            "Rework login",
+            "00000000-0000-4000-8000-000000000001",
+            "medium",
+            &["desktop/auth/token"],
+        )
         .await;
     f.mark(&dev, "in_progress").await;
     let unrelated = f
-        .task("Music player", "writer", "medium", &["desktop/music"])
+        .task(
+            "Music player",
+            "00000000-0000-4000-8000-000000000004",
+            "medium",
+            &["desktop/music"],
+        )
         .await;
     f.mark(&unrelated, "in_progress").await;
 
@@ -267,9 +429,17 @@ async fn overlapping_work_is_flagged_once_to_both_bots_and_their_manager() {
         found.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
         vec![qa.id.clone()]
     );
-    assert!(f.tasks.notes(&dev.id).await.unwrap()[0].body.contains("qa"));
-    assert!(f.tasks.notes(&qa.id).await.unwrap()[0].body.contains("dev"));
-    let pm_inbox = f.messages.inbox("pm", true).await.unwrap();
+    assert!(f.tasks.notes(&dev.id).await.unwrap()[0]
+        .body
+        .contains("00000000-0000-4000-8000-000000000002"));
+    assert!(f.tasks.notes(&qa.id).await.unwrap()[0]
+        .body
+        .contains("00000000-0000-4000-8000-000000000001"));
+    let pm_inbox = f
+        .messages
+        .inbox("00000000-0000-4000-8000-000000000003", true)
+        .await
+        .unwrap();
     assert_eq!(pm_inbox.len(), 1);
     assert!(pm_inbox[0].content.contains("Possible overlap"));
 
@@ -277,7 +447,11 @@ async fn overlapping_work_is_flagged_once_to_both_bots_and_their_manager() {
         .await
         .unwrap();
     assert_eq!(
-        f.messages.inbox("pm", true).await.unwrap().len(),
+        f.messages
+            .inbox("00000000-0000-4000-8000-000000000003", true)
+            .await
+            .unwrap()
+            .len(),
         1,
         "flagged once"
     );
@@ -332,18 +506,37 @@ fn paths_match_work_areas_by_whole_segments() {
 #[tokio::test]
 async fn writing_in_another_bots_area_warns_without_blocking() {
     let f = fixture(TEAM).await;
-    let qa = f.task("Auth checks", "qa", "medium", &["src/auth"]).await;
+    let qa = f
+        .task(
+            "Auth checks",
+            "00000000-0000-4000-8000-000000000002",
+            "medium",
+            &["src/auth"],
+        )
+        .await;
     f.mark(&qa, "in_progress").await;
-    let warning = area_warning(f.pool.clone(), "dev", "/ws/src/auth/token.rs")
-        .await
-        .unwrap();
-    assert!(warning.contains("qa is working on \"Auth checks\""));
-    assert!(area_warning(f.pool.clone(), "qa", "/ws/src/auth/token.rs")
-        .await
-        .is_none());
-    assert!(area_warning(f.pool.clone(), "dev", "/ws/src/ui/app.rs")
-        .await
-        .is_none());
+    let warning = area_warning(
+        f.pool.clone(),
+        "00000000-0000-4000-8000-000000000001",
+        "/ws/src/auth/token.rs",
+    )
+    .await
+    .unwrap();
+    assert!(warning.contains("00000000-0000-4000-8000-000000000002 is working on \"Auth checks\""));
+    assert!(area_warning(
+        f.pool.clone(),
+        "00000000-0000-4000-8000-000000000002",
+        "/ws/src/auth/token.rs"
+    )
+    .await
+    .is_none());
+    assert!(area_warning(
+        f.pool.clone(),
+        "00000000-0000-4000-8000-000000000001",
+        "/ws/src/ui/app.rs"
+    )
+    .await
+    .is_none());
 }
 
 #[tokio::test]
@@ -355,23 +548,28 @@ async fn handoff_keeps_the_operator_chat_and_root_run() {
             f.tasks
                 .create(CreateBotTaskInput {
                     title: title.into(),
-                    assigned_agent: Some("dev".into()),
+                    assigned_agent: Some("00000000-0000-4000-8000-000000000001".into()),
                     ..Default::default()
                 })
                 .await
                 .unwrap(),
         );
     }
-    let mut message = f.dispatch(&items[0], "pm").await;
+    let mut message = f
+        .dispatch(&items[0], "00000000-0000-4000-8000-000000000003")
+        .await;
     message.root_chat_conversation_id = Some("chat-a".into());
     message.root_run_id = Some("run-a".into());
     message.mission_id = Some("mission-a".into());
     f.mark(&items[0], "done").await;
-    let AfterTurn::Pulled { next, message_id } =
-        settle_and_pull(f.pool.clone(), &f.messages, "dev", &message)
-            .await
-            .unwrap()
-    else {
+    let AfterTurn::Pulled { next, message_id } = settle_and_pull(
+        f.pool.clone(),
+        &f.messages,
+        "00000000-0000-4000-8000-000000000001",
+        &message,
+    )
+    .await
+    .unwrap() else {
         panic!("the next backlog task should be dispatched");
     };
     assert_eq!(next.id, items[1].id);

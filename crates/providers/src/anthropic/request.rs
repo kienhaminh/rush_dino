@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 
 use crate::types::{ChatRequest, ThinkingLevel};
@@ -223,8 +224,16 @@ pub(super) fn to_anthropic_body(
         }
 
         let native = if matches!(m.role, rushdino_common::models::Role::Tool) {
+            let content = if let Some(image) = &m.tool_image {
+                json!([
+                    {"type": "text", "text": &m.content},
+                    {"type": "image", "source": {"type": "base64", "media_type": image.mime_type, "data": STANDARD.encode(&image.data)}}
+                ])
+            } else {
+                json!(&m.content)
+            };
             Some(vec![
-                json!({"type":"tool_result", "tool_use_id":m.id, "content":m.content}),
+                json!({"type":"tool_result", "tool_use_id":m.id, "content":content}),
             ])
         } else if matches!(m.role, rushdino_common::models::Role::Assistant) {
             m.anthropic_content.clone().or_else(|| {

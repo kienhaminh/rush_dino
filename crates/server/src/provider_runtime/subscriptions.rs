@@ -6,7 +6,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use futures::{stream, StreamExt};
 use rushdino_common::{
-    config::{AuthMethod, CredentialsConfig, Provider, ProviderProfile},
+    config::{AuthMethod, Provider, ProviderProfile, RemoteMode},
     digest::sha256_null_delimited,
     AppError, Result,
 };
@@ -22,6 +22,7 @@ use crate::{
         check_ready_for_quota, fetch_antigravity_quota, fetch_claude_quota, fetch_codex_quota,
     },
     local_cli::LocalCliProbe,
+    provider_profiles::{leftover_sign_ins, saved_access_token},
     provider_runtime::provider_config_from_profile_with_cache,
     runtime_state::RuntimeState,
     state::AppState,
@@ -84,18 +85,6 @@ fn entry_for_profile(profile: &ProviderProfile) -> SubscriptionMetrics {
         windows: Vec::new(),
         credits: None,
     }
-}
-
-fn non_empty_access_token<'a>(
-    credentials: &'a CredentialsConfig,
-    profile_id: &str,
-) -> Option<&'a str> {
-    credentials
-        .profiles
-        .get(profile_id)
-        .and_then(|secrets| secrets.access_token.as_deref())
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
 }
 
 struct CachedQuotaRow {
@@ -237,8 +226,12 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
     let config = runtime.config();
     let credentials = runtime.config_store().load_credentials_cached()?;
     let pool = runtime.pool();
-    let probe = runtime.local_cli_cache().probe(&config.local_clis);
-    let candidates = cli_quota_candidates(&config.profiles, &probe);
+    let candidates = if config.remote.mode == RemoteMode::Off {
+        let probe = runtime.local_cli_cache().probe(&config.local_clis);
+        cli_quota_candidates(&config.profiles, &probe)
+    } else {
+        Vec::new()
+    };
     let has_oauth = config
         .profiles
         .iter()
@@ -250,13 +243,14 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
     };
 
     let now = Utc::now();
+    let leftovers = leftover_sign_ins(&config.profiles, &credentials);
     let mut output = Vec::new();
     for profile in &config.profiles {
-        if profile.auth_method != AuthMethod::OAuth {
+        if profile.auth_method != AuthMethod::OAuth || leftovers.contains(&profile.id) {
             continue;
         }
         let mut entry = entry_for_profile(profile);
-        let Some(token) = non_empty_access_token(&credentials, &profile.id) else {
+        let Some(token) = saved_access_token(&credentials, &profile.id) else {
             output.push(entry);
             continue;
         };
@@ -297,6 +291,7 @@ pub(crate) async fn collect_for_runtime(
     let credentials_path = runtime.credentials_path();
     let credentials = runtime.config_store().load_credentials_cached()?;
     let pool = runtime.pool();
+    let leftovers = leftover_sign_ins(&config.profiles, &credentials);
     let mut pending = Vec::new();
     let mut output = Vec::new();
     for profile in &config.profiles {
@@ -304,12 +299,14 @@ pub(crate) async fn collect_for_runtime(
             continue;
         }
         let entry = entry_for_profile(profile);
-        let Some(token) = non_empty_access_token(&credentials, &profile.id) else {
+        let Some(token) = saved_access_token(&credentials, &profile.id) else {
             sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
                 .bind(&profile.id)
                 .execute(pool.as_ref())
                 .await?;
-            output.push(entry);
+            if !leftovers.contains(&profile.id) {
+                output.push(entry);
+            }
             continue;
         };
         let stored_fingerprint = stored_token_fingerprint(&entry.provider, token, profile);
@@ -355,35 +352,37 @@ pub(crate) async fn collect_for_runtime(
         output.push(result?);
     }
 
-    let probe = runtime.local_cli_cache().probe(&config.local_clis);
-    let candidates = cli_quota_candidates(&config.profiles, &probe);
-    if !candidates.is_empty() {
-        let (codex_ready, claude_ready, agy_ready) = check_ready_for_quota(&probe).await;
-        let mut cli_pending = Vec::new();
-        for (profile_id, profile_name, provider, bin) in candidates {
-            let ready = match profile_id {
-                "cli:codex" => codex_ready,
-                "cli:claude" => claude_ready,
-                "cli:antigravity" => agy_ready,
-                _ => false,
-            };
-            if !ready {
-                sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
-                    .bind(profile_id)
-                    .execute(pool.as_ref())
-                    .await?;
-                continue;
+    if config.remote.mode == RemoteMode::Off {
+        let probe = runtime.local_cli_cache().probe(&config.local_clis);
+        let candidates = cli_quota_candidates(&config.profiles, &probe);
+        if !candidates.is_empty() {
+            let (codex_ready, claude_ready, agy_ready) = check_ready_for_quota(&probe).await;
+            let mut cli_pending = Vec::new();
+            for (profile_id, profile_name, provider, bin) in candidates {
+                let ready = match profile_id {
+                    "cli:codex" => codex_ready,
+                    "cli:claude" => claude_ready,
+                    "cli:antigravity" => agy_ready,
+                    _ => false,
+                };
+                if !ready {
+                    sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
+                        .bind(profile_id)
+                        .execute(pool.as_ref())
+                        .await?;
+                    continue;
+                }
+                cli_pending.push((cli_entry(profile_id, profile_name, provider), bin));
             }
-            cli_pending.push((cli_entry(profile_id, profile_name, provider), bin));
-        }
-        let home = probe.home.clone();
-        let cli_results = stream::iter(cli_pending)
-            .map(|(entry, bin)| refresh_cli_quota(pool.as_ref(), entry, bin, home.clone()))
-            .buffered(3)
-            .collect::<Vec<_>>()
-            .await;
-        for result in cli_results {
-            output.push(result?);
+            let home = probe.home.clone();
+            let cli_results = stream::iter(cli_pending)
+                .map(|(entry, bin)| refresh_cli_quota(pool.as_ref(), entry, bin, home.clone()))
+                .buffered(3)
+                .collect::<Vec<_>>()
+                .await;
+            for result in cli_results {
+                output.push(result?);
+            }
         }
     }
 

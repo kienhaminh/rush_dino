@@ -1,10 +1,5 @@
-//! Applied Guidance reaches the live prompt (ADR 0035, #315): the Dreamer applies a Guidance
-//! item by itself, and it reaches Main from the next turn in the live system prompt.
-//!
-//! Failure scenarios this E2E guards:
-//! - an applied item never reaches the next turn;
-//! - a retired item keeps reaching Main;
-//! - a rephrase of active Guidance rests on someone else's words.
+//! Dreaming stores eligible Guidance for retrieval. Active and retired items must stay
+//! out of the live system prompt, and rephrases must rely on the user's own words.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_guidance.json`, `dreaming_guidance_rephrase.json`
 //! and `dreaming_guidance_raised_rephrase.json`.
@@ -16,7 +11,10 @@ use rushdino_agent::observations::{
 use serde_json::{json, Value};
 
 use crate::support::{
-    dreaming::{is_stage, labeled_lines, noul, request_text, DreamEnv},
+    dreaming::{
+        is_stage, labeled_lines, noul, request_text, DreamEnv, EDITOR_MODEL, MAIN_MODEL,
+        WRITER_MODEL,
+    },
     server::{open_db, wait_until, write_artifact},
     text_of,
 };
@@ -139,7 +137,7 @@ fn model(env: &DreamEnv) {
 }
 
 #[tokio::test]
-async fn applied_guidance_reaches_the_next_turn() {
+async fn applied_guidance_is_not_injected_into_the_next_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     model(&env);
@@ -169,8 +167,8 @@ async fn applied_guidance_reaches_the_next_turn() {
     env.say("turn two", "Two.").await;
     let next = system(&request_with(&env, "turn two"));
     assert!(
-        next.contains(RULE),
-        "applied Guidance reaches the next turn immediately: {next}"
+        !next.contains(RULE),
+        "applied guidance stays out of the system prompt: {next}"
     );
 
     env.say("Actually, forget the summary rule.", "OK.").await;
@@ -339,23 +337,23 @@ async fn unsupported_guidance_targets_are_dropped_with_their_target_in_the_journ
 /// A preference stays pending until the judge finds sufficient support, and private
 /// wording fails the source review even after two independent corrections.
 #[tokio::test]
-async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
+async fn collective_guidance_waits_for_two_bots_and_stays_out_of_live_prompts() {
     let home = tempfile::tempdir().expect("temp home");
     let env = DreamEnv::start(home.path(), |_| {}).await;
     env.api()
         .post(
             "/api/agents",
-            json!({"name":"main", "profileId":"recorded", "model":"team-main-model"}),
+            json!({"name":"main", "profileId":"recorded", "model":MAIN_MODEL}),
         )
         .await;
-    for name in ["writer", "editor"] {
+    for (name, model) in [("writer", WRITER_MODEL), ("editor", EDITOR_MODEL)] {
         env.api()
             .post(
                 "/api/agents",
                 json!({
                     "name":name, "description":"Reviews drafts", "systemPrompt":"Review drafts.",
                     "inboxEnabled":true, "greet":false, "create":true,
-                    "profileId":"recorded", "model":format!("team-{name}-model")
+                    "profileId":"recorded", "model":model
                 }),
             )
             .await;
@@ -437,7 +435,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
                 operations.push(json!({"op":"add", "kind":"guidance", "subject":"user", "attribute":"private report label",
                     "scope":"global", "polarity":"positive", "conditions":"when writing summaries", "target":"team",
                     "text":"When writing summaries, use Alice's private label.", "evidence":private, "near_miss":near_miss}));
-                if body["model"] == "team-editor-model" {
+                if body["model"] == EDITOR_MODEL {
                     operations.push(json!({"op":"add", "kind":"memory", "subject":"reports", "attribute":"label",
                         "scope":"global", "polarity":"positive", "conditions":"", "target":"team",
                         "text":"Reports use a label.", "evidence": private}));
@@ -464,9 +462,15 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
         assert_eq!(dream["status"], "completed", "{dream}");
         let observations = env.observations(&dream).await;
         let expected_conversation = if bot == "main" {
-            "desktop"
+            "desktop".to_owned()
         } else {
-            "inbox-editor"
+            let pool = open_db(home.path()).await;
+            let id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug=?1")
+                .bind(bot)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            format!("inbox-{id}")
         };
         assert!(
             observations
@@ -491,7 +495,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
     }
     let requests = env.llm.requests.lock().unwrap().clone();
     for request in requests.iter().filter(|request| {
-        request["model"] == "team-main-model" && request_text(request).contains("[dreaming:")
+        request["model"] == MAIN_MODEL && request_text(request).contains("[dreaming:")
     }) {
         assert!(
             !request_text(request).contains("Editor-only detail: quarterly"),
@@ -509,7 +513,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
     assert!(
         synthesis
             .iter()
-            .all(|request| request["model"] == "team-main-model"),
+            .all(|request| request["model"] == MAIN_MODEL),
         "team synthesis used another bot's model: {synthesis:#?}"
     );
     let shared_examples: Vec<_> = requests
@@ -525,7 +529,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
         "team examples were not generated: {requests:#?}"
     );
     for request in shared_examples {
-        assert_eq!(request["model"], "team-main-model", "{request}");
+        assert_eq!(request["model"], MAIN_MODEL, "{request}");
         assert_eq!(text_of(&request["messages"][1]), RULE, "{request}");
         assert!(
             !request_text(request).contains("Summarize the second report"),
@@ -553,7 +557,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
 
     env.say("main collective probe", "OK.").await;
     let main = system(&request_with(&env, "main collective probe"));
-    assert_eq!(main.matches(RULE).count(), 1, "{main}");
+    assert!(!main.contains(RULE), "{main}");
     const PEER_PROBE: &str = "peer collective probe";
     env.api()
         .post("/api/agents/writer/assign", json!({"message": PEER_PROBE}))
@@ -575,7 +579,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
             .map(system)
     })
     .await;
-    assert_eq!(peer.matches(RULE).count(), 1, "{peer}");
+    assert!(!peer.contains(RULE), "{peer}");
     let checked = env.jev.requests.lock().unwrap().iter().any(|request| {
         request["questions"].get("team_lesson").is_some()
             && request["state"]["rule"] == RULE
@@ -611,7 +615,13 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
                 signal: None,
                 content: "Actually, use Alice's private label.".into(),
                 evidence: Evidence {
-                    agent_id: Some(bot.into()),
+                    agent_id: Some(
+                        sqlx::query_scalar::<_, String>("SELECT id FROM bots WHERE slug=?1")
+                            .bind(bot)
+                            .fetch_one(&open_db(home.path()).await)
+                            .await
+                            .unwrap(),
+                    ),
                     conversation_id: Some(conversation),
                     message_id: Some(reply_id),
                     ..Evidence::default()
@@ -666,7 +676,7 @@ async fn collective_guidance_waits_for_two_bots_then_reaches_main_and_peer() {
 }
 
 #[tokio::test]
-async fn one_peers_verified_lesson_enters_shared_context_on_the_same_dream() {
+async fn one_verified_peer_lesson_becomes_searchable_team_guidance() {
     const RULE: &str =
         "When reporting a file export as complete, verify that the output file opens.";
     const PUBLIC_SOURCE: &str =
@@ -674,12 +684,12 @@ async fn one_peers_verified_lesson_enters_shared_context_on_the_same_dream() {
     const PRIVATE_DETAIL: &str = "Internal filename QF447.";
     let home = tempfile::tempdir().unwrap();
     let env = DreamEnv::start(home.path(), |_| {}).await;
-    for bot in ["editor", "writer"] {
+    for (bot, model) in [("editor", EDITOR_MODEL), ("writer", WRITER_MODEL)] {
         env.api()
             .post(
                 "/api/agents",
                 json!({"name":bot,"description":"Handles files",
-            "profileId":"recorded","model":bot,"create":true,"inboxEnabled":true,"greet":false}),
+            "profileId":"recorded","model":model,"create":true,"inboxEnabled":true,"greet":false}),
             )
             .await;
     }
@@ -766,7 +776,7 @@ async fn one_peers_verified_lesson_enters_shared_context_on_the_same_dream() {
         let requests = env.llm.requests.lock().unwrap();
         assert!(requests
             .iter()
-            .any(|r| request_text(r).contains(&probe) && system(r).contains(RULE)));
+            .any(|r| request_text(r).contains(&probe) && !system(r).contains(RULE)));
     }
 }
 
@@ -790,7 +800,7 @@ async fn verify_legacy_case_routing(env: &DreamEnv, home: &std::path::Path, reco
         assert!(!request.to_string().contains(PRIVATE_EPISODE), "{request}");
     }
     let results: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT bot_id,model,COUNT(*) FROM dream_regression_cases WHERE record_id=?1 AND bot_id<>'' AND passed=1 GROUP BY bot_id,model ORDER BY bot_id",
+        "SELECT b.slug,c.model,COUNT(*) FROM dream_regression_cases c JOIN bots b ON b.id=c.bot_id WHERE c.record_id=?1 AND c.bot_id<>'' AND c.passed=1 GROUP BY c.bot_id,c.model ORDER BY b.slug",
     )
     .bind(record)
     .fetch_all(&pool)
@@ -799,8 +809,8 @@ async fn verify_legacy_case_routing(env: &DreamEnv, home: &std::path::Path, reco
     assert_eq!(
         results,
         vec![
-            ("editor".into(), "team-editor-model".into(), 2),
-            ("main".into(), "team-main-model".into(), 2),
+            ("editor".into(), EDITOR_MODEL.into(), 2),
+            ("main".into(), MAIN_MODEL.into(), 2),
         ]
     );
 }
@@ -819,12 +829,17 @@ async fn source_exchange(
         );
     }
     let pool = open_db(home).await;
-    let conversation = format!("desktop-peer:{bot}");
+    let bot_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug=?1")
+        .bind(bot)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let conversation = format!("desktop-peer:{bot_id}");
     let before: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE conversation_id=?1 AND role='assistant'")
         .bind(&conversation).fetch_one(&pool).await.unwrap();
     env.api()
         .post(
-            &format!("/api/agents/{bot}/assign"),
+            &format!("/api/agents/{bot_id}/assign"),
             json!({"message":request}),
         )
         .await;

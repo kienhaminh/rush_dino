@@ -55,7 +55,7 @@ async fn paired_channel_grant_is_scoped_to_the_live_seat_and_revocable() {
     let grant_id = grant["id"].as_str().unwrap().to_owned();
     let (status, bot) = api.call(Method::POST,"/api/agents",Some(json!({"name":"unseated","description":"not in the channel","greet":false,"create":true}))).await;
     assert!(status.is_success(), "{bot}");
-    body["recipientAgent"] = json!("unseated");
+    body["recipientAgent"] = bot["id"].clone();
     let (status, _) = api
         .call(Method::POST, "/api/context-hub/source-grants", Some(body))
         .await;

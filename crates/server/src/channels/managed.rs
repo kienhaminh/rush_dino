@@ -1,9 +1,8 @@
-//! What bots may change about a channel (docs/features/channels.md): the lead's headline and
-//! summary from its own channel's turns, and seat and people roles from Main's operator turns.
+//! What bots may change about a channel (docs/features/channels.md): seat and people roles from
+//! Main's operator turns, and the turn checks the chat's memory (`super::memory`) shares.
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
@@ -19,22 +18,12 @@ use super::{
 };
 
 pub const HEADLINE_MAX_CHARS: usize = 80;
-pub const SUMMARY_MAX_CHARS: usize = 600;
 
 /// Names and titles from outside, as Main sees them in an operator turn: one line, short.
 const OUTSIDE_NAME_CHARS: usize = 64;
 const ROLES_ACTION: &str = "list or change channel roles";
 
-/// A channel's headline and summary: untrusted text the lead wrote from the chat.
-#[derive(Debug, Clone, Serialize)]
-pub struct ChannelSummaryView {
-    pub channel_id: String,
-    pub headline: String,
-    pub summary: String,
-    pub updated_at: Option<String>,
-}
-
-/// A channel as Main sees it when managing roles: no headline or summary, which strangers shape.
+/// A channel as Main sees it when managing roles: no headline or memory, which strangers shape.
 #[derive(Debug, Clone, Serialize)]
 pub struct ManagedChannel {
     pub channel_id: String,
@@ -61,12 +50,12 @@ pub struct ManagedPerson {
     pub role: String,
 }
 
-/// Only Main in an operator conversation reads or changes channel roles; never a channel turn.
+/// Only Main in a direct desktop conversation reads or changes channel roles.
 pub(crate) fn ensure_roles_caller(ctx: &ToolExecutionContext) -> Result<()> {
     ensure_main_operator_turn_to(ctx, ROLES_ACTION)
 }
 
-fn refused(code: &'static str, message: &str) -> AppError {
+pub(super) fn refused(code: &'static str, message: &str) -> AppError {
     AppError::Refused {
         kind: RefusalKind::Forbidden,
         code,
@@ -101,23 +90,27 @@ fn is_invisible_format(c: char) -> bool {
     )
 }
 
-/// The channel whose summary a turn may touch: only a turn that came from that channel.
-fn own_channel(ctx: &ToolExecutionContext) -> Result<String> {
+/// The channel whose memory a turn may touch: only a turn that came from that channel.
+pub(super) fn own_channel(ctx: &ToolExecutionContext) -> Result<String> {
     if ctx.turn == Turn::Background {
         return Err(refused(
             "background_turn_read_only",
-            "a background session cannot read or write channel summaries",
+            "a background session cannot read or write a channel's memory",
         ));
     }
     channel_of_context(ctx).ok_or_else(|| {
         refused(
             "channel_turn_required",
-            "only a turn from an outside channel can read or write that channel's summary",
+            "only a turn from an outside channel can read or write that channel's memory",
         )
     })
 }
 
-async fn seat_of(pool: &SqlitePool, channel_id: &str, bot_id: &str) -> Result<Option<String>> {
+pub(super) async fn seat_of(
+    pool: &SqlitePool,
+    channel_id: &str,
+    bot_id: &str,
+) -> Result<Option<String>> {
     Ok(
         sqlx::query_scalar("SELECT role FROM channel_seats WHERE channel_id = ?1 AND bot_id = ?2")
             .bind(channel_id)
@@ -125,82 +118,6 @@ async fn seat_of(pool: &SqlitePool, channel_id: &str, bot_id: &str) -> Result<Op
             .fetch_optional(pool)
             .await?,
     )
-}
-
-async fn summary_of(pool: &SqlitePool, channel_id: &str) -> Result<ChannelSummaryView> {
-    let row =
-        sqlx::query("SELECT headline, summary, summary_updated_at FROM channels WHERE id = ?1")
-            .bind(channel_id)
-            .fetch_optional(pool)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("channel '{channel_id}' not found")))?;
-    Ok(ChannelSummaryView {
-        channel_id: channel_id.to_owned(),
-        headline: row.get("headline"),
-        summary: row.get("summary"),
-        updated_at: row.get("summary_updated_at"),
-    })
-}
-
-/// The summary of the channel a turn came from, for any bot seated there.
-pub(crate) async fn read_summary(
-    pool: &SqlitePool,
-    ctx: &ToolExecutionContext,
-) -> Result<ChannelSummaryView> {
-    let channel_id = own_channel(ctx)?;
-    if seat_of(pool, &channel_id, ctx.actor_id.trim())
-        .await?
-        .is_none()
-    {
-        return Err(refused(
-            "channel_seat_required",
-            "you hold no seat in this channel",
-        ));
-    }
-    summary_of(pool, &channel_id).await
-}
-
-/// Writes the headline and summary of the channel a turn came from; only its lead may.
-pub(crate) async fn write_summary(
-    pool: &SqlitePool,
-    ctx: &ToolExecutionContext,
-    headline: &str,
-    summary: &str,
-) -> Result<ChannelSummaryView> {
-    let channel_id = own_channel(ctx)?;
-    if seat_of(pool, &channel_id, ctx.actor_id.trim())
-        .await?
-        .as_deref()
-        != Some("lead")
-    {
-        return Err(refused(
-            "channel_lead_required",
-            "only the lead seat writes this channel's summary",
-        ));
-    }
-    let headline = plain_text(headline);
-    let summary = plain_text(summary);
-    for (field, text, max) in [
-        ("headline", &headline, HEADLINE_MAX_CHARS),
-        ("summary", &summary, SUMMARY_MAX_CHARS),
-    ] {
-        let count = text.chars().count();
-        if count == 0 || count > max {
-            return Err(AppError::Validation(format!(
-                "{field} must be 1 to {max} characters of plain text (got {count})"
-            )));
-        }
-    }
-    sqlx::query(
-        "UPDATE channels SET headline = ?2, summary = ?3, summary_updated_at = ?4 WHERE id = ?1",
-    )
-    .bind(&channel_id)
-    .bind(&headline)
-    .bind(&summary)
-    .bind(Utc::now().to_rfc3339())
-    .execute(pool)
-    .await?;
-    summary_of(pool, &channel_id).await
 }
 
 async fn seats_of(
@@ -304,7 +221,7 @@ pub(crate) async fn set_seat_for_main(
     role: &str,
 ) -> Result<ManagedChannel> {
     ensure_roles_caller(ctx)?;
-    let bot_id = rushdino_agent::team_ops::normalize_agent_name(bot_id);
+    let bot_id = rushdino_common::bot_identity::resolve(pool, bot_id).await?;
     change_seat_role(pool, channel_id, &bot_id, role.trim()).await?;
     let row = sqlx::query("SELECT id, platform, kind, title, state FROM channels WHERE id = ?1")
         .bind(channel_id)

@@ -1,6 +1,6 @@
 //! Requests signed by a desktop's own Ed25519 device key, and one-time connect codes.
 //!
-//! A desktop keeps its private key in the OS keychain; the server stores only the public key
+//! A desktop stores its private key locally; the server stores only the public key
 //! (`operator_devices`). Each request is signed over the same canonical message as the operator
 //! HMAC (`auth_hmac::canonical_message`), prefixed with a scheme tag and the device id, so a leaked
 //! `data.db` or `credentials.toml` cannot sign for a desktop, and one device can be revoked alone.

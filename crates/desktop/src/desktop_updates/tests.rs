@@ -9,7 +9,7 @@ fn metadata(tag: &str, digest: &str, url: &str) -> Release {
 fn selects_only_newer_stable_release_with_trusted_metadata() {
     let url = format!("{RELEASE_BASE}/desktop-v1.2.3/app.zip");
     let digest = format!("sha256:{}", "aa".repeat(32));
-    let select = |r| select_release(vec![r], "1.0.0", "app.zip", ".zip");
+    let select = |r| select_release(vec![r], "1.0.0", &["app.zip"], ".zip");
     assert_eq!(
         select(metadata("desktop-v1.2.3", &digest, &url))
             .unwrap()
@@ -73,17 +73,44 @@ fn selects_highest_stable_desktop_version_with_platform_asset() {
         release("desktop-v2.0.0"),
     ];
     assert_eq!(
-        select_release(releases, "1.0.0", "app.zip", ".zip")
+        select_release(releases, "1.0.0", &["app.zip"], ".zip")
             .unwrap()
             .unwrap()
             .version,
         "2.0.0"
     );
     assert!(
-        select_release(vec![release("desktop-v1.5.0")], "2.0.0", "app.zip", ".zip")
-            .unwrap()
-            .is_none()
+        select_release(
+            vec![release("desktop-v1.5.0")],
+            "2.0.0",
+            &["app.zip"],
+            ".zip"
+        )
+        .unwrap()
+        .is_none()
     );
+}
+
+#[test]
+fn prefers_friendly_asset_on_newest_release_and_falls_back_for_older_releases() {
+    let digest = format!("sha256:{}", "aa".repeat(32));
+    let legacy = |tag: &str| metadata(tag, &digest, &format!("{RELEASE_BASE}/{tag}/app.zip"));
+    let mut both = legacy("desktop-v1.2.3");
+    both.assets.push(Asset {
+        name: "Friendly.zip".into(),
+        browser_download_url: format!("{RELEASE_BASE}/desktop-v1.2.3/Friendly.zip"),
+        digest: Some(digest.clone()),
+        size: 3,
+    });
+    let names = &["Friendly.zip", "app.zip"];
+    let selected = select_release(vec![both], "1.0.0", names, ".zip")
+        .unwrap()
+        .unwrap();
+    assert!(selected.url.ends_with("/Friendly.zip"));
+    let selected = select_release(vec![legacy("desktop-v1.2.4")], "1.0.0", names, ".zip")
+        .unwrap()
+        .unwrap();
+    assert!(selected.url.ends_with("/app.zip"));
 }
 
 #[tokio::test]

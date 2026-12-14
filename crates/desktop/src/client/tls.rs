@@ -86,15 +86,36 @@ pub fn pin_for(base_url: &str) -> Option<String> {
 
 /// A client builder for requests to `base_url`: held to its pin when it has one.
 pub fn client_builder(base_url: &str) -> reqwest::ClientBuilder {
-    let builder = reqwest::Client::builder();
+    let mut builder = reqwest::Client::builder();
+    if is_loopback_http(base_url) {
+        builder = builder
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none());
+    }
     match pin_for(base_url) {
         Some(pin) => builder.use_preconfigured_tls(pinned_config(&pin)),
         None => builder,
     }
 }
 
+fn is_loopback_http(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url).is_ok_and(|url| {
+        url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "::1"))
+    })
+}
+
 /// A shared client for short requests to `base_url` (health checks, pairing): one per pin.
 pub fn client_for(base_url: &str) -> reqwest::Client {
+    static LOCAL: OnceLock<reqwest::Client> = OnceLock::new();
+    if is_loopback_http(base_url) {
+        return LOCAL
+            .get_or_init(|| {
+                client_builder(base_url)
+                    .build()
+                    .expect("failed to build local HTTP client")
+            })
+            .clone();
+    }
     static PLAIN: OnceLock<reqwest::Client> = OnceLock::new();
     static PINNED: LazyLock<RwLock<HashMap<String, reqwest::Client>>> =
         LazyLock::new(Default::default);

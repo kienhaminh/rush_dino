@@ -81,28 +81,8 @@ pub async fn get_system_prompt(
     State(state): State<AppState>,
 ) -> Result<Json<SystemPromptResponse>> {
     let engine = state.runtime.engine()?;
-    let skills = engine
-        .skill_manager()
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| rushdino_agent::system_prompt::SkillEntry {
-            name: s.name,
-            description: s.description,
-        })
-        .collect();
-    let main_bot = engine.agent_manager().get_main();
-    let agents = engine.list_agent_templates();
-    let msg = rushdino_agent::engine_bootstrap::system_message(
-        engine.config(),
-        engine.home_dir(),
-        skills,
-        engine.session_ctx(),
-        Some(&main_bot),
-        &agents,
-    );
-    let content = msg.content.clone();
-    let token_estimate = content.len() / 4;
+    let content = rushdino_agent::system_prompt::bot_prompt(&engine.agent_manager().get_main());
+    let token_estimate = rushdino_providers::estimate_tokens(&content);
     Ok(Json(SystemPromptResponse {
         content,
         token_estimate,
@@ -167,6 +147,7 @@ pub async fn healthz(
         "min_client_api_version": crate::devices::MIN_CLIENT_API_VERSION,
         "schema_version": rushdino_common::db::latest_schema_version(),
         "state_format": crate::state_transfer::FORMAT,
+        "state_fast_move": true,
         "automatic_updates_supported": std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|v| v=="1"),
         "managed_service": std::env::var("RUSHDINO_MANAGED_SERVICE").is_ok_and(|v| v=="1"),
         "version": env!("CARGO_PKG_VERSION"),

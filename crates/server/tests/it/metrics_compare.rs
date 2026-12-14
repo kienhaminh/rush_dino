@@ -5,9 +5,8 @@
 //!   command through bash, then the answer) return per-turn figures and deltas equal to the mock
 //!   usage; `groupBy=model` returns the same figures; after retention rolls the
 //!   days up and deletes the spans, the figures are unchanged;
-//! - two Epochs of one conversation, the second with an added skill, return a
-//!   mean prompt breakdown delta equal to the spans' own, with `skillIndex` and
-//!   `l2Slow` grown;
+//! - two conversations, the second with an added skill, return a
+//!   mean prompt breakdown delta equal to the spans' own, with no static or skill index growth;
 //! - an empty cohort returns zero counts and null rates.
 //!
 //! Failure modes this guards:
@@ -359,7 +358,7 @@ fn part(breakdown: &Value, name: &str) -> f64 {
 }
 
 #[tokio::test]
-async fn two_conversations_with_an_added_skill_show_the_breakdown_delta() {
+async fn adding_an_unselected_skill_keeps_the_static_breakdown_stable() {
     let home = tempfile::tempdir().expect("temp home");
     let api = start(home.path(), Usage::Estimated).await;
     let pool = open_db(home.path()).await;
@@ -376,7 +375,7 @@ async fn two_conversations_with_an_added_skill_show_the_breakdown_delta() {
         "/api/skills",
         json!({
             "name": "compare-probe",
-            "description": "Probe skill that grows the live skill index for cohort comparison",
+            "description": "An unselected skill",
             "instructions": "Probe.",
         }),
     )
@@ -406,8 +405,8 @@ async fn two_conversations_with_an_added_skill_show_the_breakdown_delta() {
         let expected = part(&second.breakdown, name) - part(&first.breakdown, name);
         assert_close(&delta[name], expected, &format!("{name} in {response}"));
     }
-    assert!(delta["skillIndex"].as_f64().unwrap() > 0.0, "{response}");
-    assert!(delta["l1Static"].as_f64().unwrap() > 0.0, "{response}");
+    assert_close(&delta["skillIndex"], 0.0, "skillIndex");
+    assert_close(&delta["l1Static"], 0.0, "l1Static");
 
     write_artifact("metrics_compare_conversations.json", &response);
 }

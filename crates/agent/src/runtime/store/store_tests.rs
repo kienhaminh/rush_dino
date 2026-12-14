@@ -1,11 +1,14 @@
 use super::*;
-use rushdino_common::db::run_migrations;
-use sqlx::SqlitePool;
+
+async fn test_pool() -> SqlitePool {
+    rushdino_common::test_db::memory_pool()
+        .await
+        .expect("memory db")
+}
 
 #[tokio::test]
 async fn insert_run_persists_trace_id() {
-    let pool = SqlitePool::connect(":memory:").await.expect("memory db");
-    run_migrations(&pool).await.expect("migrations");
+    let pool = test_pool().await;
     let store = RunStore::new(Arc::new(pool));
 
     let trace_id = Uuid::new_v4().to_string();
@@ -38,8 +41,7 @@ async fn insert_run_persists_trace_id() {
 async fn a_plan_is_kept_on_a_live_run_and_frozen_once_it_ends() {
     use crate::runtime::{current_plan_step, RunPlanStep, RunPlanStepStatus};
 
-    let pool = SqlitePool::connect(":memory:").await.expect("memory db");
-    run_migrations(&pool).await.expect("migrations");
+    let pool = test_pool().await;
     let store = RunStore::new(Arc::new(pool));
     let run = store
         .insert_run(NewRunRecord {

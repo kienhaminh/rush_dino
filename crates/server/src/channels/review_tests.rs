@@ -12,38 +12,16 @@ async fn pool() -> (tempfile::TempDir, SqlitePool) {
         .await
         .unwrap();
     for sql in [
-        "INSERT INTO bots (id, display_name) VALUES ('sales', 'Sales'), ('research', 'Researcher')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('00000000-0000-4000-8000-000000000011', 'sales', 'Sales'), ('00000000-0000-4000-8000-000000000015', 'research', 'Researcher')",
         "INSERT INTO channels (id, platform, external_chat_id, kind, title, state, conversation_id) \
          VALUES ('vip', 'telegram', '-100', 'group', 'VIP', 'active', 'channel-vip'), \
                 ('other', 'telegram', '-200', 'group', 'Other', 'active', 'channel-other'), \
                 ('new', 'telegram', '-300', 'group', 'New', 'pending', 'channel-new')",
-        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', 'sales', 'lead'), ('vip', 'research', 'member'), ('new', 'sales', 'observer')",
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('vip', '00000000-0000-4000-8000-000000000011', 'lead'), ('vip', '00000000-0000-4000-8000-000000000015', 'member'), ('new', '00000000-0000-4000-8000-000000000011', 'observer')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
     (dir, pool)
-}
-
-async fn out(
-    pool: &SqlitePool,
-    id: &str,
-    state: &str,
-    source: &str,
-    error: Option<&str>,
-    at: &str,
-) {
-    sqlx::query(
-        "INSERT INTO channel_messages (id, channel_id, direction, bot_id, text, state, error, source_ref, created_at, updated_at) \
-         VALUES (?1, 'vip', 'out', 'sales', 'SECRET-CONTENT', ?2, ?3, ?4, ?5, ?5)",
-    )
-    .bind(id)
-    .bind(state)
-    .bind(error)
-    .bind(source)
-    .bind(at)
-    .execute(pool)
-    .await
-    .unwrap();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -89,7 +67,7 @@ async fn task(
 ) {
     sqlx::query(
         "INSERT INTO bot_tasks (id, title, status, assigned_agent, created_by, origin_channel_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, 'sales', ?5, ?6, ?6)",
+         VALUES (?1, ?2, ?3, ?4, '00000000-0000-4000-8000-000000000011', ?5, ?6, ?6)",
     )
     .bind(id)
     .bind(title)
@@ -102,240 +80,17 @@ async fn task(
     .unwrap();
 }
 
-#[test]
-fn failures_read_as_fixed_labels_and_unknown_text_never_echoes() {
-    for (raw, code) in [
-        ("Telegram API rate limit exceeded (429).", "rate_limited"),
-        ("Telegram API returned HTTP 429.", "rate_limited"),
-        ("provider rate_limited error (HTTP 429)", "rate_limited"),
-        ("Telegram API connection failed. Check network access and try again.", "unreachable"),
-        ("Telegram API request failed. Check network access and try again.", "unreachable"),
-        ("Telegram API returned transient error 503.", "unavailable"),
-        ("Telegram API returned HTTP 502.", "unavailable"),
-        ("Telegram API returned error 403.", "not_allowed"),
-        ("Telegram API returned error 400.", "message_refused"),
-        ("Telegram rejected the bot token. Check or replace the token.", "account_rejected"),
-        ("provider rejected error (HTTP 400)", "provider_refused"),
-        ("bot 'sales' has no Telegram account", "no_account"),
-        ("no adapter for platform discord", "no_account"),
-        ("the sending bot no longer exists", "bot_removed"),
-        ("channel is paused", "chat_inactive"),
-        ("interrupted before delivery was confirmed", "interrupted"),
-        ("provider timeout error", "timed_out"),
-        ("assignment blocked to stop a loop: sales and research already traded 4 consecutive messages", "loop_stopped"),
-        ("reached the per-run tool-call limit", "work_limit"),
-    ] {
-        assert_eq!(friendly_error(raw).0, code, "{raw}");
-    }
-    let (code, label) = friendly_error("Weird failure: token sk-live-1234 leaked at /Users/x");
-    assert_eq!((code, label), ("failed", "Something went wrong"));
-    assert_eq!(friendly_error("").1, "Something went wrong");
-}
-
-#[tokio::test]
-async fn activity_lists_what_the_bots_did_newest_first_without_message_text() {
-    let (_dir, pool) = pool().await;
-    out(
-        &pool,
-        "o-sent",
-        "sent",
-        "agent_message:a1",
-        None,
-        "2026-12-01T10:00:01Z",
-    )
-    .await;
-    out(
-        &pool,
-        "o-fail",
-        "failed",
-        "notification:n1",
-        Some("Telegram API rate limit exceeded (429)."),
-        "2026-12-01T10:00:02Z",
-    )
-    .await;
-    out(
-        &pool,
-        "o-post",
-        "sent",
-        "tool:t1",
-        None,
-        "2026-12-01T10:00:03Z",
-    )
-    .await;
-    // Not activity: nothing to say, a retry still pending, and an incoming message.
-    out(
-        &pool,
-        "o-skip",
-        "skipped",
-        "agent_message:a2",
-        None,
-        "2026-12-01T10:00:09Z",
-    )
-    .await;
-    out(
-        &pool,
-        "o-retry",
-        "pending",
-        "agent_message:a3",
-        Some("rate limited"),
-        "2026-12-01T10:00:09Z",
-    )
-    .await;
-    sqlx::query(
-        "INSERT INTO channel_messages (id, channel_id, direction, sender_user_id, text, state, created_at, updated_at) \
-         VALUES ('in-1', 'vip', 'in', '5', 'hello', 'routed', '2026-12-01T10:00:09Z', '2026-12-01T10:00:09Z')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    // The chat's own inbox message and final answer are not peer activity.
-    agent_message(
-        &pool,
-        "m-in",
-        "channel:vip",
-        "sales",
-        "request",
-        "processed",
-        "channel-vip",
-        None,
-        None,
-        "2026-12-01T10:00:08Z",
-    )
-    .await;
-    agent_message(
-        &pool,
-        "m-final",
-        "sales",
-        "channel:vip",
-        "deliverable",
-        "processed",
-        "channel-vip",
-        Some("m-in"),
-        None,
-        "2026-12-01T10:00:08Z",
-    )
-    .await;
-    // Mixed timestamp styles inside one second order by instant, not as strings.
-    agent_message(
-        &pool,
-        "m-ask",
-        "sales",
-        "research",
-        "question",
-        "processed",
-        "channel-vip",
-        None,
-        None,
-        "2026-12-01T10:00:04Z",
-    )
-    .await;
-    agent_message(
-        &pool,
-        "m-answer",
-        "research",
-        "sales",
-        "deliverable",
-        "processed",
-        "channel-vip",
-        Some("m-ask"),
-        None,
-        "2026-12-01T10:00:04.500+00:00",
-    )
-    .await;
-    agent_message(
-        &pool,
-        "m-failed",
-        "sales",
-        "research",
-        "request",
-        "failed",
-        "channel-vip",
-        None,
-        Some("provider rate_limited error (HTTP 429)"),
-        "2026-12-01T10:00:05Z",
-    )
-    .await;
-    agent_message(
-        &pool,
-        "m-elsewhere",
-        "sales",
-        "research",
-        "question",
-        "processed",
-        "channel-other",
-        None,
-        None,
-        "2026-12-01T10:00:09Z",
-    )
-    .await;
-
-    task(
-        &pool,
-        "t-vip",
-        "Quote for Anna",
-        Some("vip"),
-        Some("research"),
-        "in_progress",
-        "2026-12-01T10:00:06Z",
-    )
-    .await;
-    task(
-        &pool,
-        "t-office",
-        "Office work",
-        None,
-        None,
-        "backlog",
-        "2026-12-01T10:00:09Z",
-    )
-    .await;
-
-    let items = channel_activity(&pool, "vip", 50).await.unwrap();
-    let rows: Vec<(&str, &str, &str)> = items
-        .iter()
-        .map(|item| (item.id.as_str(), item.bot_name.as_str(), item.text.as_str()))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            ("task:t-vip", "Sales", "started a task for Researcher"),
-            ("peer:m-failed", "Sales", "asked Researcher for help"),
-            ("peer:m-answer", "Researcher", "answered Sales"),
-            ("peer:m-ask", "Sales", "asked Researcher a question"),
-            ("out:o-post", "Sales", "posted a message in the chat"),
-            ("out:o-fail", "Sales", "couldn't send a reply"),
-            ("out:o-sent", "Sales", "replied in the chat"),
-        ]
-    );
-    let failed = &items[1];
-    assert!(failed.failed);
-    assert_eq!(failed.error, Some("Too many requests"));
-    assert_eq!(items[5].error_code, Some("rate_limited"));
-    assert_eq!(items[0].task_title.as_deref(), Some("Quote for Anna"));
-    assert_eq!(items[0].peer_bot_id.as_deref(), Some("research"));
-    assert!(items.iter().all(|item| item.at.ends_with('Z')));
-    let json = serde_json::to_string(&items).unwrap();
-    assert!(!json.contains("SECRET-CONTENT"), "{json}");
-    assert!(!json.contains("429"), "{json}");
-
-    assert_eq!(channel_activity(&pool, "vip", 2).await.unwrap().len(), 2);
-    assert!(matches!(
-        channel_activity(&pool, "missing", 10).await,
-        Err(AppError::NotFound(_))
-    ));
-}
-
 #[tokio::test]
 async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     let (_dir, pool) = pool().await;
     let now = Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     // Still pending, however old.
     agent_message(
         &pool,
         "q-pending",
-        "sales",
-        "main",
+        "00000000-0000-4000-8000-000000000011",
+        &main_id,
         "question",
         "pending",
         "channel-vip",
@@ -348,8 +103,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "b-recent",
-        "research",
-        "main",
+        "00000000-0000-4000-8000-000000000015",
+        &main_id,
         "blocker",
         "processed",
         "channel-vip",
@@ -362,8 +117,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "r-old",
-        "research",
-        "main",
+        "00000000-0000-4000-8000-000000000015",
+        &main_id,
         "review_request",
         "processed",
         "channel-vip",
@@ -376,8 +131,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "req",
-        "sales",
-        "research",
+        "00000000-0000-4000-8000-000000000011",
+        "00000000-0000-4000-8000-000000000015",
         "request",
         "pending",
         "channel-vip",
@@ -389,8 +144,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     agent_message(
         &pool,
         "q-other",
-        "sales",
-        "main",
+        "00000000-0000-4000-8000-000000000011",
+        &main_id,
         "question",
         "pending",
         "channel-other",
@@ -405,7 +160,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
         "t-old",
         "First task",
         Some("vip"),
-        Some("research"),
+        Some("00000000-0000-4000-8000-000000000015"),
         "done",
         "2026-12-01T10:00:00Z",
     )
@@ -434,7 +189,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     let questions = [
         PendingQuestion {
             request_id: "in-1".to_owned(),
-            conversation_id: "inbox-research@channel-vip".to_owned(),
+            conversation_id: "inbox-00000000-0000-4000-8000-000000000015@channel-vip".to_owned(),
             title: "Which\ndate works?".to_owned(),
             created_at: "2026-12-04T11:30:00Z".to_owned(),
         },
@@ -467,7 +222,10 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
             ("task:t-old", "task", "done", false),
         ]
     );
-    assert_eq!(items[0].bot_id.as_deref(), Some("research"));
+    assert_eq!(
+        items[0].bot_id.as_deref(),
+        Some("00000000-0000-4000-8000-000000000015")
+    );
     assert_eq!(items[0].title, "Which date works?");
     assert_eq!(items[0].request_id.as_deref(), Some("in-1"));
     assert_eq!(items[1].title, "SECRET-CONTENT");
@@ -516,7 +274,7 @@ async fn people_lists_the_operator_first_then_who_wrote_with_platform_roles() {
 }
 
 #[tokio::test]
-async fn the_channel_view_carries_the_summary_and_held_count() {
+async fn the_channel_view_carries_the_headline_and_held_count() {
     let (_dir, pool) = pool().await;
     sqlx::query(
         "INSERT INTO channel_messages (id, channel_id, direction, sender_user_id, text, state, error, created_at, updated_at) VALUES \
@@ -527,13 +285,10 @@ async fn the_channel_view_carries_the_summary_and_held_count() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query(
-        "UPDATE channels SET headline = 'Delivery date', summary = 'Anna wants Friday.', \
-         summary_updated_at = '2026-12-01T10:00:00Z' WHERE id = 'vip'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE channels SET headline = 'Delivery date' WHERE id = 'vip'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let views = list_channels(&pool, &ChannelPlatformRegistry::new())
         .await
         .unwrap();
@@ -544,9 +299,4 @@ async fn the_channel_view_carries_the_summary_and_held_count() {
     let vip = views.iter().find(|view| view.id == "vip").unwrap();
     assert_eq!(vip.held_count, 0);
     assert_eq!(vip.headline, "Delivery date");
-    assert_eq!(vip.summary, "Anna wants Friday.");
-    assert_eq!(
-        vip.summary_updated_at.as_deref(),
-        Some("2026-12-01T10:00:00Z")
-    );
 }

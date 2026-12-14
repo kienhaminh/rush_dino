@@ -42,15 +42,6 @@ pub struct AssistantRunParams<'a> {
 }
 
 #[derive(Debug, Clone)]
-pub struct RunCounts {
-    pub total: usize,
-    pub active: usize,
-    pub queued: usize,
-    pub blocked: usize,
-    pub failed: usize,
-}
-
-#[derive(Debug, Clone)]
 pub struct AbortRunOutcome {
     pub snapshot: RunSnapshot,
     pub removed_from_queue: bool,
@@ -85,6 +76,9 @@ pub struct AgentRuntime {
     pub(super) run_tokens: std::sync::Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
     inbox_notify: Arc<Notify>,
     pub(super) commit_notifier: Arc<crate::ConversationCommitNotifier>,
+    /// Queued runs' jobs; lives here, with the lanes, so every engine built on this runtime
+    /// finds the runs any of them admitted.
+    pub(crate) held_runs: Arc<crate::engine::assistant_runs::PendingAssistantRuns>,
 }
 
 impl AgentRuntime {
@@ -139,6 +133,7 @@ impl AgentRuntime {
             run_tokens: std::sync::Mutex::new(HashMap::new()),
             inbox_notify: Arc::new(Notify::new()),
             commit_notifier: Arc::new(crate::ConversationCommitNotifier::new()),
+            held_runs: Default::default(),
         }
     }
 

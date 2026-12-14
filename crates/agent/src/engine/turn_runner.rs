@@ -7,7 +7,6 @@ use crate::{
     agent_manager::AgentManager,
     conversation::ConversationManager,
     engine::AgentConfig,
-    skill_manager::SkillManager,
     tool_registry::{SessionToolContext, ToolRegistry},
     tracing::SpanOpener,
 };
@@ -19,7 +18,6 @@ pub struct AgentTurnCtx {
     pub provider: Arc<Provider>,
     pub registry: Weak<ToolRegistry>,
     pub session_ctx: Weak<SessionToolContext>,
-    pub skill_manager: Arc<SkillManager>,
     pub config: AgentConfig,
     pub spans: SpanOpener,
 }

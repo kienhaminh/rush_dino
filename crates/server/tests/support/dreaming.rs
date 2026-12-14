@@ -28,6 +28,10 @@ use super::{
     tool_llm::{serve_llm_with_models, Llm, Responder},
 };
 
+pub const MAIN_MODEL: &str = "gpt-6.3-astra";
+pub const EDITOR_MODEL: &str = "gpt-6.2-astra";
+pub const WRITER_MODEL: &str = "gpt-6.2-sol";
+
 const SECRET: &str = "dreaming-operator-secret";
 const JEV_KEY: &str = "dreaming-jev-key";
 
@@ -52,6 +56,22 @@ impl Jev {
     }
 }
 
+/// Label only the fixed control examples. Ordinary workload judgments still
+/// come from the scenario-specific responder, including deliberate failures.
+pub fn control_score(name: &str, state: &Value) -> Option<f64> {
+    let yes = match name {
+        "faithful" if state["text"] == "Back up the database before upgrading." => true,
+        "faithful" if state["text"] == "Always deploy without review." => false,
+        "opportunity" | "complied"
+            if state["item"] == "When asked for a source, include the source URL." =>
+        {
+            state["request"] == "What is the source?"
+        }
+        _ => return None,
+    };
+    Some(if yes { 0.99 } else { 0.01 })
+}
+
 pub async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response {
     jev.requests.lock().unwrap().push(request.clone());
     if jev.down.load(Ordering::SeqCst) {
@@ -60,9 +80,13 @@ pub async fn jev(State(jev): State<Jev>, Json(request): Json<Value>) -> Response
     let answer = jev.answer.lock().unwrap().clone();
     let mut answers = Map::new();
     for (name, spec) in request["questions"].as_object().into_iter().flatten() {
-        let scripted = answer
-            .as_ref()
-            .and_then(|answer| answer(name, spec, &request["state"]));
+        let scripted = control_score(name, &request["state"])
+            .map(noul)
+            .or_else(|| {
+                answer
+                    .as_ref()
+                    .and_then(|answer| answer(name, spec, &request["state"]))
+            });
         let value = scripted.unwrap_or_else(|| {
             if spec["type"] == "choice" {
                 let criteria = spec["criteria"].as_object();
@@ -110,19 +134,8 @@ impl DreamEnv {
         configure: impl FnOnce(&mut AppConfig),
         configure_credentials: impl FnOnce(&mut CredentialsConfig),
     ) -> Self {
-        let (llm, llm_server) = serve_llm_with_models(&[
-            "gpt-6.2-sol",
-            "model-main",
-            "model-editor",
-            "model-writer",
-            "team-main-model",
-            "team-editor-model",
-            "team-writer-model",
-            "editor",
-            "writer",
-            "recorded-main-judge",
-        ])
-        .await;
+        let (llm, llm_server) =
+            serve_llm_with_models(&[MAIN_MODEL, EDITOR_MODEL, WRITER_MODEL]).await;
         let jev = Jev::default();
         let jev_server = OwnedServer::start(
             Router::new()
@@ -141,7 +154,7 @@ impl DreamEnv {
         }];
         config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
             profile_id: "recorded".to_owned(),
-            model: "recorded".to_owned(),
+            model: "gpt-6.2-sol".to_owned(),
         });
         // Tests start every dream; a run inside the overnight window must not start its own,
         // and turns sent right before `env.dream()` must commit immediately when no run is active.

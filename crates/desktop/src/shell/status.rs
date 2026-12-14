@@ -7,19 +7,20 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, secondary_button,
 };
 
-use super::rail::RAIL_WIDTH;
-
-/// Width of the floating status card: it fits over the bottom of a page sidebar, so it never
-/// covers the composer or the traffic lights.
+/// Width of the floating status card: it fits over the bottom of the app sidebar, so it
+/// never covers the composer or the traffic lights.
 const STATUS_CARD_WIDTH: f32 = 244.0;
-/// Gap between the card and the rail / window bottom.
+/// Gap between the card and the window's left edge and bottom.
 const STATUS_CARD_MARGIN: f32 = 12.0;
+/// The app sidebar's footer height, which the card stays above.
+const FOOTER_CLEARANCE: gpui::Pixels = px(44.0);
 
-/// A floating status card at the bottom-left of the work area, beside the rail, when action
+/// A floating status card at the bottom-left of the window, above the app sidebar's footer, when action
 /// or patience is needed; `None` when connected and healthy. The status colour always pairs
 /// with an icon; the raw error stays one hover away.
 pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
@@ -95,7 +96,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             }
             .into(),
             Some(err),
-            Some(("Retry", CardAction::Reconnect)),
+            Some((crate::theme::TRY_AGAIN, CardAction::Reconnect)),
         ),
         BannerKind::Stopped => (
             rush.attention,
@@ -107,7 +108,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             rush.attention,
             "Live updates paused".into(),
             Some(err),
-            Some(("Retry", CardAction::Reconnect)),
+            Some((crate::theme::TRY_AGAIN, CardAction::Reconnect)),
         ),
         BannerKind::ApiError(err) => (
             rush.attention,
@@ -118,7 +119,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             }
             .into(),
             Some(err),
-            Some(("Refresh", CardAction::Refresh)),
+            Some((crate::theme::TRY_AGAIN, CardAction::Refresh)),
         ),
         BannerKind::Sending => (
             rush.icon,
@@ -147,12 +148,12 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             Spinner::new().small().color(tone).into_any_element()
         } else if is_note {
             Icon::new(IconName::Info)
-                .small()
+                .size(crate::theme::ICON_MD)
                 .text_color(tone)
                 .into_any_element()
         } else {
             Icon::new(IconName::TriangleAlert)
-                .small()
+                .size(crate::theme::ICON_MD)
                 .text_color(tone)
                 .into_any_element()
         })
@@ -161,8 +162,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .type_size(TYPE_SECONDARY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
                 .child(label),
@@ -190,8 +190,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                     .pl(px(22.0))
                     // A note reads in full; an error keeps one line and shows the rest on hover.
                     .when(!is_note, |this| this.truncate())
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child(detail)
                     .when_some(raw.filter(|_| !is_note), |this, raw| {
@@ -239,11 +238,18 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         );
     }
 
+    // With the sidebar showing the card clears its footer; hidden, it sits at the corner.
+    let footer_room =
+        if state.sidebar.visible() && !matches!(state.server_status, ServerStatus::Unconfigured) {
+            FOOTER_CLEARANCE
+        } else {
+            px(0.0)
+        };
     Some(
         div()
             .absolute()
-            .left(RAIL_WIDTH + px(STATUS_CARD_MARGIN))
-            .bottom(px(STATUS_CARD_MARGIN))
+            .left(px(STATUS_CARD_MARGIN))
+            .bottom(px(STATUS_CARD_MARGIN) + footer_room)
             .child(card)
             .into_any_element(),
     )

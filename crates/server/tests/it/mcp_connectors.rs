@@ -363,10 +363,32 @@ async fn connectors_refuse_bad_input() {
         assert!(status.is_client_error(), "{body}: {status}");
         assert_eq!(error["code"], code, "{body}: {error}");
     }
-    h.api
+    let plain = h
+        .api
         .post(
             "/api/mcp/servers",
             json!({ "name": "plain", "url": "https://example.invalid/mcp", "auth_header": "Bearer x" }),
+        )
+        .await;
+    // The status says a header is sent, never what it is.
+    assert_eq!(plain["header"], true);
+    assert!(!plain.to_string().contains("Bearer x"), "{plain}");
+    let (status, moved) = h
+        .api
+        .call(
+            reqwest::Method::PATCH,
+            "/api/mcp/servers/plain",
+            Some(json!({ "url": "https://example.invalid/v2/mcp", "auth_header": null })),
+        )
+        .await;
+    assert!(status.is_success(), "{moved}");
+    assert_eq!(moved["url"], "https://example.invalid/v2/mcp");
+    assert_eq!(moved["header"], false);
+    h.api
+        .call(
+            reqwest::Method::PATCH,
+            "/api/mcp/servers/plain",
+            Some(json!({ "url": "https://example.invalid/mcp", "auth_header": "Bearer x" })),
         )
         .await;
     let (status, error) = h

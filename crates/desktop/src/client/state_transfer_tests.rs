@@ -8,6 +8,7 @@ fn health(format: Option<u32>, schema: Option<i64>, version: &str) -> TransferHe
         version: Some(version.to_owned()),
         schema_version: schema,
         state_format: format,
+        state_fast_move: false,
     }
 }
 
@@ -74,7 +75,7 @@ fn a_new_key_is_32_random_bytes_in_base64() {
 }
 
 #[test]
-fn clis_signed_in_on_the_source_are_next_steps_on_the_target() {
+fn cli_differences_are_informational_and_do_not_require_installation() {
     let source = [
         cli("codex", "ready"),
         cli("claude", "ready"),
@@ -88,14 +89,14 @@ fn clis_signed_in_on_the_source_are_next_steps_on_the_target() {
         cli("opencode", "not_installed"),
     ];
     assert_eq!(
-        next_steps(&source, &target, "Railway"),
+        cli_notes(&source, &target, "Railway"),
         vec![
-            "Install and sign in agy on Railway (Settings › Providers).".to_owned(),
-            "Sign in codex and claude on Railway (Settings › Providers).".to_owned(),
+            "Not installed on Railway — agy.".to_owned(),
+            "Not signed in on Railway — codex and claude.".to_owned(),
         ]
     );
     let ready = [cli("codex", "ready"), cli("claude", "ready")];
-    assert!(next_steps(&ready, &ready, "Railway").is_empty());
+    assert!(cli_notes(&ready, &ready, "Railway").is_empty());
 }
 
 #[test]
@@ -183,5 +184,19 @@ fn modes_are_sent_as_the_server_reads_them() {
     assert_eq!(
         serde_json::to_value(linked).expect("json"),
         json!({ "a": "clone", "b": "copy", "c": "leave" })
+    );
+}
+
+#[test]
+fn old_servers_default_to_full_legacy_moves_and_only_common_paths_are_disclosed() {
+    let legacy: TransferHealth = serde_json::from_value(json!({"state_format":1})).unwrap();
+    assert!(!legacy.state_fast_move);
+    let shared = "A".repeat(43);
+    assert_eq!(
+        common_files(
+            vec![shared.clone(), "B".repeat(43)],
+            vec!["C".repeat(43), shared.clone()]
+        ),
+        vec![shared]
     );
 }

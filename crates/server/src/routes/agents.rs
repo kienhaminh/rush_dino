@@ -25,6 +25,7 @@ pub async fn list_service_identities(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<BotAccountServices>> {
+    let id = rushdino_common::bot_identity::resolve(&state.pool(), &id).await?;
     Ok(Json(
         bot_service_identity::list_for_bot(state.pool().as_ref(), &id).await?,
     ))
@@ -74,7 +75,7 @@ pub async fn update_agent(
         name: id.clone(),
         display_name: payload.display_name,
         description: payload.description,
-        system_prompt: payload.system_prompt.unwrap_or_default(),
+        system_prompt: payload.system_prompt,
         rules: payload.rules,
         icon: payload.icon,
         skills: payload.skills,
@@ -111,6 +112,7 @@ pub async fn set_agent_team(
     State(state): State<AppState>,
     Json(payload): Json<SetAgentTeamRequest>,
 ) -> Result<Json<AgentListItem>> {
+    let id = rushdino_common::bot_identity::resolve(&state.pool(), &id).await?;
     let hierarchy = rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool());
     if let Some(manager) = payload.reports_to.as_deref() {
         hierarchy.set_reports_to(&id, Some(manager)).await?;
@@ -141,7 +143,7 @@ pub async fn get_agent_runtime(
 }
 
 pub async fn delete_main_agent(State(state): State<AppState>) -> Result<Json<DeleteAck>> {
-    let id = rushdino_agent::agent_manager::MAIN_BOT_ID;
+    let id = rushdino_agent::agent_manager::MAIN_BOT_SLUG;
     agent_workspace_service::delete_agent(&state, id).await?;
     Ok(Json(DeleteAck::new(id)))
 }

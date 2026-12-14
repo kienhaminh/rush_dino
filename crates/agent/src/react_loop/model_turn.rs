@@ -141,6 +141,11 @@ impl ModelTurns<'_> {
         messages: &mut Vec<Message>,
     ) -> Result<ChatResponse> {
         // Closing text is the reply unless it adds nothing; then the sent message stands.
+        if let Some(correction) =
+            crate::action_review::unconfirmed_memory(self.exec_ctx, &response.content)
+        {
+            response.content = correction.to_owned();
+        }
         let sent = current_sent_reply(&self.sent_reply);
         let mut rich_content = match presented {
             Some(presented) if closing_text_is_silent(sent.as_ref(), &response.content) => {

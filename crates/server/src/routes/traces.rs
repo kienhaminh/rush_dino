@@ -52,7 +52,11 @@ pub async fn list_traces(
         &TraceListFilter {
             status: params.status,
             conversation_id: params.conversation_id,
-            agent_id: params.agent_id,
+            agent_id: crate::agent_workspace_service::optional_bot_filter(
+                &state,
+                params.agent_id.as_deref(),
+            )
+            .await?,
             service_identity_id: params.service_identity_id,
             service_key: params.service_key,
             from: params.from,

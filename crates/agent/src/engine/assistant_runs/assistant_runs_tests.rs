@@ -66,21 +66,9 @@ async fn assistant_usage_metrics_record_the_execution_provider_and_model() {
 
 #[test]
 fn main_and_background_sessions_keep_their_rules() {
-    assert!(accepts_new_work(
-        "desktop",
-        DESKTOP_CONVERSATION_ID,
-        DESKTOP_CONVERSATION_ID,
-        false
-    ));
-    assert!(!accepts_new_work(
-        "desktop",
-        "old-desktop",
-        "old-desktop",
-        false
-    ));
-    assert!(accepts_new_work("background", "bg-1", "bg-1", true));
-    assert!(!accepts_new_work("background", "bg-1", "bg-1", false));
-    assert!(!accepts_new_work("background", "bg-1", "other", true));
+    assert!(accepts_new_work("desktop", DESKTOP_CONVERSATION_ID, "main"));
+    assert!(!accepts_new_work("desktop", "old-desktop", "main"));
+    assert!(!accepts_new_work("background", "bg-1", "main"));
 }
 
 #[tokio::test]
@@ -368,6 +356,64 @@ mod recovery {
         assert!(started);
     }
 
+    /// A rebuilt engine shares the old one's lanes: the engine that ends the active run
+    /// finds the run the new engine queued behind it, and gives it back to that engine.
+    #[tokio::test]
+    async fn a_run_queued_on_a_rebuilt_engine_is_found_when_the_old_engine_moves_the_lane() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let runtime = std::sync::Arc::new(AgentRuntime::new(pool.clone()));
+        let old = super::authority::engine_on(home.path(), pool.clone(), runtime.clone()).await;
+        let new = super::authority::engine_on(home.path(), pool, runtime.clone()).await;
+
+        insert(&runtime, "active").await;
+        let (active, _active_reply) = job("active");
+        old.pending_assistant_runs
+            .hold(active, Some(old.clone()))
+            .await;
+        let (_, started) = runtime
+            .start_admitted_run("active", "conv-1")
+            .await
+            .expect("admit the active run");
+        assert!(started);
+        old.pending_assistant_runs
+            .take("active")
+            .await
+            .expect("the old engine's worker takes it");
+
+        insert(&runtime, "queued").await;
+        let (queued, _queued_reply) = job("queued");
+        new.pending_assistant_runs
+            .hold(queued, Some(new.clone()))
+            .await;
+        let (_, started) = runtime
+            .start_admitted_run("queued", "conv-1")
+            .await
+            .expect("queue behind the active run");
+        assert!(!started);
+
+        runtime
+            .mark_completed("active", "done")
+            .await
+            .expect("complete");
+        let moved_to = runtime
+            .finish_assistant_run("active")
+            .await
+            .expect("finish");
+        let held = old
+            .pending_assistant_runs
+            .next_job(&runtime, moved_to)
+            .await
+            .expect("the old engine finds the run the new engine queued");
+        assert_eq!(held.job.run_id, "queued");
+        assert!(std::sync::Arc::ptr_eq(
+            held.engine.as_ref().expect("its engine"),
+            &new
+        ));
+        let queued = runtime.get_run("queued").await.expect("queued run");
+        assert_eq!(queued.state, RunState::Running);
+    }
+
     #[tokio::test]
     async fn the_lane_fails_and_passes_a_run_without_a_job() {
         let runtime = AgentRuntime::in_memory().await.0;
@@ -393,7 +439,7 @@ mod recovery {
             .next_job(&runtime, moved_to)
             .await
             .expect("a job to run");
-        assert_eq!(next.run_id, "next");
+        assert_eq!(next.job.run_id, "next");
         let orphan = runtime.get_run("orphan").await.expect("orphan run");
         assert_eq!(orphan.state, RunState::Failed);
     }
@@ -445,9 +491,18 @@ mod authority {
     impl ImageGenerator for TestBroker {}
 
     async fn test_engine(home: &std::path::Path) -> Arc<AgentEngine> {
-        rushdino_common::init::ensure_rushdino_dir_at(home).unwrap();
         let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
         let runtime = Arc::new(AgentRuntime::new(pool.clone()));
+        engine_on(home, pool, runtime).await
+    }
+
+    /// An engine over `runtime`, as the server builds one each time settings change.
+    pub(super) async fn engine_on(
+        home: &std::path::Path,
+        pool: Arc<sqlx::SqlitePool>,
+        runtime: Arc<AgentRuntime>,
+    ) -> Arc<AgentEngine> {
+        rushdino_common::init::ensure_rushdino_dir_at(home).unwrap();
         let provider = Arc::new(Provider::OpenRouter(CompletionsProvider::new(
             "http://127.0.0.1:0".to_owned(),
             "mock-model".to_owned(),
@@ -482,6 +537,7 @@ mod authority {
             AuthMethod::ApiKey,
         )
         .unwrap();
+        engine.hydrate_bots().await.unwrap();
         Arc::new(engine)
     }
 
@@ -537,7 +593,7 @@ mod authority {
             Turn::Background
         );
         assert_eq!(
-            resolve_turn(AdmissionOrigin::Background, None, Some("background")),
+            resolve_turn(AdmissionOrigin::Untrusted, None, Some("background")),
             Turn::Background
         );
     }
@@ -565,6 +621,9 @@ mod authority {
             .await
             .unwrap();
 
+        let main_id = rushdino_common::bot_identity::main_id(engine.pool.as_ref())
+            .await
+            .unwrap();
         PinnedInstructions::new(engine.pool.clone(), 2000)
             .create_scoped(
                 NewPin {
@@ -572,11 +631,11 @@ mod authority {
                     ..Default::default()
                 },
                 TrustedPinSource {
-                    bot_id: "main".into(),
+                    bot_id: main_id.clone(),
                     message_id: "operator-message".into(),
                     conversation_id: "desktop".into(),
                 },
-                PinScope::Personal("main".into()),
+                PinScope::Personal(main_id),
             )
             .await
             .unwrap();

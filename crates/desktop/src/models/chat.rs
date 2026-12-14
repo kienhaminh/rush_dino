@@ -140,9 +140,10 @@ const AGENT_TURN_END: &str = ", not the user]\n\n";
 const BATCH_SENDER_MARK: &str = "### Message from `";
 /// Actors that are the app itself, not a bot: a retry after a failure and a routine.
 const APP_ACTORS: [&str; 2] = ["recovery", "loop"];
-/// Prefixes of the app's own senders: an outside chat, an event trigger, and a team room step
-/// (the room's card in the chat shows it instead).
-const APP_SENDER_PREFIXES: [&str; 3] = ["channel:", "trigger:", "system:room"];
+/// How the server names an outside chat as a sender or recipient: `channel:<id>`.
+pub const OUTSIDE_CHAT_PREFIX: &str = "channel:";
+/// Prefixes of app-generated turns, including legacy room steps in saved conversations.
+const APP_SENDER_PREFIXES: [&str; 3] = [OUTSIDE_CHAT_PREFIX, "trigger:", "system:room"];
 
 /// The bots whose message started a turn of Dino's, or `None` when `content` is the
 /// operator's own words. A batch names each sender once, in order; a turn the app itself
@@ -512,6 +513,8 @@ pub struct InputRequestPayload {
 #[serde(rename_all = "camelCase")]
 pub struct InputRequest {
     pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<crate::client::computer::ClientTask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default)]

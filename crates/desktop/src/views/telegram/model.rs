@@ -16,6 +16,12 @@ pub struct TelegramConnection {
     pub token_configured: bool,
 }
 
+impl TelegramConnection {
+    pub fn can_enable(&self) -> bool {
+        self.token_configured && self.state == "disconnected"
+    }
+}
+
 impl std::fmt::Debug for TelegramConnection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TelegramConnection")

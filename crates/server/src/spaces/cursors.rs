@@ -181,8 +181,9 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
             .and_then(|raw| relative(Path::new(""), raw))
     };
     match call.arg("action").unwrap_or_default() {
-        "read_file" | "read_canvas" => (CursorAction::View, path(call.arg("path"))),
-        "write_file" => (CursorAction::Edit, path(call.arg("path"))),
+        "read_file" | "read_canvas" | "read_timeline" | "read_transcript" | "compare_takes"
+        | "preview_edit" => (CursorAction::View, path(call.arg("path"))),
+        "write_file" | "apply_edit" => (CursorAction::Edit, path(call.arg("path"))),
         "import_artifact" => {
             let target = call
                 .arg("path")

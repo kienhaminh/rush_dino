@@ -1,12 +1,4 @@
-//! Main's default harness (ADR 0045): a real HTTP turn sends only the basic tools, every schema
-//! at once, and a system prompt that points at the `rushdino` CLI instead of RushDino tools.
-//!
-//! Failure modes this guards:
-//! - Main still receives `task`, `project`, `command` or `tool_search` schemas;
-//! - the prompt still asks Main to discover schemas with `tool_search`;
-//! - Memory is imported into the turn instead of loading passively: a related Memory record must
-//!   reach the model only as a short recall hint just before the user's message (ADR 0051).
-
+//! Main offers the expected workspace tools and leaves stored Memory on demand.
 use crate::support;
 use crate::support::signed::serve;
 
@@ -80,7 +72,7 @@ async fn main_turns_send_the_basic_tools() {
             ..Default::default()
         },
     );
-    // An old MEMORY.md is imported into SQLite when the app starts, then recalled from there.
+    // Import a matching record at startup.
     std::fs::write(
         home.path().join("MEMORY.md"),
         "The price page lists every plan in euros. PRIVATE_TAIL_MARKER\n",
@@ -93,7 +85,7 @@ async fn main_turns_send_the_basic_tools() {
 
     let turn = client
         .post(format!("{base}/api/chat"))
-        .json(&json!({"message": "Create a task to write the price page."}))
+        .json(&json!({"message": "Tạo nhiệm vụ viết trang giá trong tài liệu “price page”."}))
         .send()
         .await
         .expect("chat");
@@ -106,66 +98,39 @@ async fn main_turns_send_the_basic_tools() {
         .cloned()
         .expect("provider request");
     let names = tool_names(&request);
-    for basic in [
-        "bash",
-        "edit",
-        "glob",
-        "grep",
-        "read",
-        "write",
-        "request_user_input",
-        "team_tasks",
-        "manage_bots",
-        "memory",
-        "background_process",
-        "generate_image",
-        "space",
-        "capabilities",
-        "browser",
-        "channel_send",
-        "channel_roles",
-    ] {
-        assert!(
-            names.iter().any(|name| name == basic),
-            "{basic} missing: {names:?}"
-        );
-    }
-    // Tools that work only in a channel turn stay out of an operator chat.
-    for channel_only in [
-        "channel_history",
-        "channel_react",
-        "channel_delivery",
-        "channel_summary",
-    ] {
-        assert!(
-            !names.iter().any(|name| name == channel_only),
-            "{channel_only} offered outside a channel turn: {names:?}"
-        );
-    }
-    for gone in [
-        "task",
-        "project",
-        "command",
-        "tool_search",
-        "agent_team",
-        "build_space",
-        "research_space",
-        "office_space",
-        "design_space",
-    ] {
-        assert!(
-            !names.iter().any(|name| name == gone),
-            "{gone} still sent: {names:?}"
-        );
-    }
+    assert_eq!(
+        names,
+        ["bash", "memory", "read", "send_user", "tool_search"]
+    );
+    let description = |name: &str| {
+        let tool = request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["function"]["name"] == name)
+            .unwrap();
+        tool["function"]["description"].as_str().unwrap()
+    };
+    let search = description("tool_search");
+    assert!(search.contains("exact name") && !search.contains("English"));
+    let bash = description("bash");
+    assert!(bash.contains("Never run coding CLIs") && bash.contains("through scripts"));
+    assert!(bash.contains("target=client") && bash.contains("approval"));
     let system = system_text(&request);
+    assert_eq!(system.matches("search installed skills").count(), 1);
+    assert_eq!(system.matches("look up teammates early").count(), 1);
+    assert!(!system.contains("target=client"), "{system}");
+    assert!(
+        system.contains("Reply in the user's language")
+            && system.contains("Use English for internal work")
+    );
     assert!(
         !system.contains("Tool name index") && !system.contains("operator-only"),
         "the tool schemas list the tools and the server refuses operator-only actions: {system}"
     );
     assert!(!system.contains("Use tool_search"), "{system}");
 
-    // Memory loads passively: only a recall hint, right before the user's message.
+    // Even a matching memory stays out of the request until explicitly searched.
     assert!(
         !system.contains("PRIVATE_TAIL_MARKER"),
         "Memory was imported: {system}"
@@ -174,21 +139,262 @@ async fn main_turns_send_the_basic_tools() {
     let text = |message: &Value| message["content"].as_str().unwrap_or_default().to_owned();
     let last = messages.last().unwrap();
     assert!(
-        text(last).contains("price page"),
+        text(last).contains("Tạo nhiệm vụ viết trang giá trong tài liệu “price page”."),
         "the user's message stays last: {last}"
     );
-    let hint = messages
+    let sent = messages.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(!sent.contains("## Recall hint"));
+    assert!(!sent.contains("The price page lists every plan in euros."));
+    assert!(!sent.contains("PRIVATE_TAIL_MARKER"));
+    assert!(system.contains("You are Dino."));
+    assert!(!system.contains("## Peer Bots"));
+}
+
+#[tokio::test]
+async fn main_uses_the_same_guidance_before_and_after_discovery_in_a_session() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |_| {}).await;
+    let (status, session) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/conversations",
+            Some(json!({"source": "session", "title": "Analysis"})),
+        )
+        .await;
+    assert!(status.is_success(), "{session}");
+    let chat = session["id"].as_str().unwrap();
+    let (_, first) = h
+        .tool_request(
+            chat,
+            "tool_search",
+            json!({"query": "skill_search, skill_load, team_tasks"}),
+        )
+        .await;
+    let (_, next) = h
+        .tool_request(chat, "tool_search", json!({"query": "group_chat"}))
+        .await;
+    let guide = system_text(&first);
+    assert_eq!(guide.matches("look up teammates early").count(), 1);
+    assert_eq!(guide.matches("the main implementation").count(), 1);
+    assert!(!guide.contains("team_room"));
+    assert!(guide.contains("reuse a suitable group"));
+    assert_eq!(guide.matches("When seeking review").count(), 1);
+    assert_eq!(guide.matches("search installed skills").count(), 1);
+    assert_eq!(guide, system_text(&next));
+    assert!(tool_names(&first).iter().any(|name| name == "team_tasks"));
+    assert!(tool_names(&next).iter().any(|name| name == "group_chat"));
+    assert!(!guide.contains("## Peer Bots"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn disabled_discovery_does_not_direct_main_to_unavailable_tools() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["skill_load".into(), "team_tasks".into()];
+    })
+    .await;
+    let (_, request) = h
+        .tool_request("desktop", "tool_search", json!({"query":"*"}))
+        .await;
+    let guide = system_text(&request);
+    assert!(!guide.contains("look up teammates early"));
+    assert!(!guide.contains("my_board"));
+    assert!(!guide.contains("search installed skills"));
+    let search = request["tools"]
+        .as_array()
+        .unwrap()
         .iter()
-        .find(|message| text(message).contains("## Recall hint"))
-        .unwrap_or_else(|| panic!("no recall hint: {request}"));
-    assert!(
-        text(hint).contains("- Memory: \"The price page lists every plan in euros."),
-        "{hint}"
-    );
-    assert!(text(hint).contains("`memory` tool"), "{hint}");
-    let hint_at = messages.iter().position(|message| message == hint).unwrap();
-    assert!(
-        hint_at + 3 >= messages.len(),
-        "the hint sits at the tail: {request}"
-    );
+        .find(|t| t["function"]["name"] == "tool_search")
+        .unwrap();
+    let hint = search["function"]["description"].as_str().unwrap();
+    assert!(!hint.contains("skill_load") && !hint.contains("list_agents"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn main_can_delegate_without_group_chat() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["group_chat".into()];
+    })
+    .await;
+    let (_, request) = h
+        .tool_request("desktop", "tool_search", json!({"query":"team_tasks"}))
+        .await;
+    let guide = system_text(&request);
+    assert!(guide.contains("the main implementation"));
+    assert!(!guide.contains("team_room"));
+    assert!(!guide.contains("reuse a suitable group"));
+    assert!(guide.contains("When seeking review"));
+    assert!(tool_names(&request).iter().any(|name| name == "team_tasks"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn workspace_discovers_and_loads_bundled_guidance_on_demand() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |_| {}).await;
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"skill_search, skill_load"}))],
+                vec![("skill_search", json!({"query":"typography accessibility"}))],
+                vec![("skill_load", json!({"name":"visual-design"}))],
+                vec![("skill_search", json!({"query":"positioning"}))],
+                vec![("skill_load", json!({"name":"product-marketing"}))],
+            ],
+        )
+        .await;
+    let found: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
+    let loaded: Value = serde_json::from_str(results[2]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(found["skills"][0]["name"], "visual-design");
+    assert_eq!(loaded["name"], found["skills"][0]["name"]);
+    assert!(loaded["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("design system"));
+    let found: Value = serde_json::from_str(results[3]["content"].as_str().unwrap()).unwrap();
+    let loaded: Value = serde_json::from_str(results[4]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(found["skills"][0]["name"], "product-marketing");
+    assert_eq!(loaded["name"], found["skills"][0]["name"]);
+    assert!(loaded["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("audience"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["browser".into()];
+    })
+    .await;
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"*"}))],
+                vec![("tool_search", json!({"query":"team_tasks"}))],
+                vec![("tool_search", json!({"query":"team_tasks, space"}))],
+                vec![("tool_search", json!({"query":"write, edit, glob"}))],
+                vec![("tool_search", json!({"query":"grep, background_process"}))],
+            ],
+        )
+        .await;
+    let listing: Value = serde_json::from_str(results[0]["content"].as_str().unwrap()).unwrap();
+    let available = listing["available"].as_array().unwrap();
+    for name in [
+        "team_tasks",
+        "space",
+        "skill_search",
+        "skill_load",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "background_process",
+    ] {
+        assert!(available.contains(&json!(name)), "{listing}");
+    }
+    for name in ["browser", "channel_history", "tool_search"] {
+        assert!(!available.contains(&json!(name)), "{listing}");
+    }
+    let requests = h.requests.lock().unwrap();
+    let menus: Vec<_> = requests
+        .iter()
+        .filter_map(|r| r["tools"].as_array())
+        .collect();
+    assert_eq!(menus.len(), 6);
+    assert_eq!(menus[0], menus[1]);
+    for (step, name) in [(2, "team_tasks"), (3, "space")] {
+        let menu = menus[step];
+        assert!(menu.starts_with(menus[step - 1]));
+        assert_eq!(menu.len(), menus[step - 1].len() + 1);
+        assert_eq!(menu.last().unwrap()["function"]["name"], name);
+    }
+    for (step, expected) in [
+        (4, vec!["write", "edit", "glob"]),
+        (5, vec!["grep", "background_process"]),
+    ] {
+        assert!(menus[step].starts_with(menus[step - 1]));
+        let added = &menus[step][menus[step - 1].len()..];
+        assert_eq!(
+            added
+                .iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn discovery_abstains_before_loading_an_explicit_choice_and_traces_misses() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["manage_bots".into()];
+    })
+    .await;
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"manage_bots"}))],
+                vec![("tool_search", json!({"query":"web"}))],
+                vec![("tool_search", json!({"query":"web_fetch"}))],
+                vec![("tool_search", json!({"query":"create image"}))],
+            ],
+        )
+        .await;
+    let value =
+        |i: usize| serde_json::from_str::<Value>(results[i]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(value(0)["loaded"], json!([]));
+    assert!(!value(0)["hint"].as_str().unwrap().contains("English"));
+    let choices = value(1);
+    let candidates = choices["candidates"].as_array().unwrap();
+    assert!((2..=3).contains(&candidates.len()));
+    assert!(candidates.iter().any(|c| c["name"] == "web_fetch"));
+    assert!(candidates
+        .iter()
+        .all(|c| c["summary"].is_string() && c.get("parameters").is_none()));
+    assert_eq!(value(2)["loaded"], json!(["web_fetch"]));
+    assert_eq!(value(3)["loaded"], json!(["generate_image"]));
+    {
+        let requests = h.requests.lock().unwrap();
+        let menus: Vec<_> = requests
+            .iter()
+            .filter_map(|r| r["tools"].as_array())
+            .collect();
+        let discovery = menus[0]
+            .iter()
+            .find(|t| t["function"]["name"] == "tool_search")
+            .unwrap();
+        let description = discovery["function"]["description"].as_str().unwrap();
+        assert!(description.contains("list_agents"));
+        assert!(!description.contains("manage_bots"));
+        assert_eq!(menus.len(), 5);
+        assert_eq!(menus[0], menus[1]);
+        assert_eq!(menus[1], menus[2]);
+        assert_eq!(menus[3].len(), menus[0].len() + 1);
+        assert_eq!(menus[4].len(), menus[0].len() + 2);
+    }
+    let outcomes = support::eventually(
+        || async {
+            sqlx::query_scalar::<_, String>(
+                "SELECT json_extract(attributes_json,'$.discoveryOutcome') FROM trace_spans
+             WHERE name='tool_search' AND kind='tool_call' ORDER BY 1",
+            )
+            .fetch_all(h.state.pool().as_ref())
+            .await
+            .unwrap()
+        },
+        |rows| rows.len() >= 4,
+    )
+    .await;
+    assert_eq!(outcomes, ["candidates", "loaded", "loaded", "miss"]);
 }

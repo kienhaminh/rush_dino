@@ -74,6 +74,11 @@ async fn a_connect_code_from_the_cli_registers_one_desktop() {
     assert_eq!(registered["apiVersion"], 3);
     assert!(registered.get("apiSecret").is_none());
 
+    // Retrying a lost response with the same key recovers the same registration.
+    let (status, recovered) = register(&server.base, &token, "Kien's MacBook", 1).await;
+    assert_eq!(status, StatusCode::CREATED, "{recovered}");
+    assert_eq!(recovered["deviceId"], device_id);
+
     let (status, again) = register(&server.base, &token, "Second", 3).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{again}");
     assert_eq!(again["code"], "connect_code_invalid");

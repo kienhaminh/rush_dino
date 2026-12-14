@@ -30,9 +30,10 @@ use super::{SERVER_NOT_READY, request, snapshot_mode};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::ConversationMetrics;
 use crate::state::{AppState, NavSection};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, dialog_entrance, dialog_surface, ghost_button, secondary_button, segmented,
+    action_icon, ghost_button, secondary_button, segmented,
 };
 use crate::views::metrics::model::Slot;
 
@@ -429,13 +430,13 @@ impl DevPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(r.title()),
                     )
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(r.amount()),
                     ),
@@ -457,7 +458,7 @@ impl DevPanel {
                     .child(
                         div()
                             .size(px(8.0))
-                            .rounded(px(2.0))
+                            .rounded(crate::theme::RADIUS_MARK)
                             .when(color > 0, |this| {
                                 this.bg(crate::views::metrics::series(rush, color))
                             })
@@ -470,7 +471,7 @@ impl DevPanel {
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .text_right()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text)
                             .child(amount),
                     )
@@ -490,7 +491,6 @@ impl DevPanel {
                 this.child(
                     h_flex().child(
                         ghost_button("context-retry-breakdown")
-                            .small()
                             .label("Retry breakdown")
                             .on_click(cx.listener(|p, _, _, cx| p.ensure_trace(true, cx))),
                     ),
@@ -534,7 +534,6 @@ impl DevPanel {
                     .gap_2()
                     .child(
                         secondary_button("context-compact")
-                            .small()
                             .label(label)
                             .loading(self.compacting)
                             .disabled(blocked.is_some() || self.compacting || done || compacted)
@@ -588,7 +587,7 @@ impl DevPanel {
                     .child(
                         h_flex().justify_between().child(muted(label, rush)).child(
                             div()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text)
                                 .child(value),
                         ),
@@ -605,7 +604,7 @@ impl DevPanel {
                                         .h_full()
                                         .w(relative(frac))
                                         .rounded(RADIUS_PILL)
-                                        .bg(rush.series.indigo),
+                                        .bg(rush.series.slate),
                                 ),
                         )
                     })
@@ -627,24 +626,14 @@ impl DevPanel {
     }
 
     fn host_error(&self, has_sample: bool, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        v_flex()
-            .gap_1()
-            .items_start()
-            .child(
-                div()
-                    .w_full()
-                    .text_size(TYPE_MICRO)
-                    .text_color(rush.danger)
-                    .child(host_error_line(has_sample)),
-            )
-            .child(
-                secondary_button("host-retry")
-                    .small()
-                    .label("Retry")
-                    .disabled(self.host.loading)
-                    .on_click(cx.listener(|p, _, _, cx| p.read_host(cx))),
-            )
-            .into_any_element()
+        crate::theme::section_error(
+            &host_error_line(has_sample),
+            crate::theme::retry_button("host-retry")
+                .disabled(self.host.loading)
+                .on_click(cx.listener(|p, _, _, cx| p.read_host(cx))),
+            rush,
+        )
+        .into_any_element()
     }
 }
 
@@ -667,14 +656,14 @@ fn item(
                 .px_2()
                 .gap_2()
                 .items_center()
-                .rounded(px(7.0))
+                .rounded(crate::theme::RADIUS_SM)
                 .cursor_pointer()
                 .hover(|s| s.bg(rush.fill))
                 .on_click(on_toggle)
                 .child(
                     div()
                         .flex_1()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(title),
                 )
@@ -685,7 +674,7 @@ fn item(
                     } else {
                         IconName::ChevronDown
                     })
-                    .size(px(14.0))
+                    .size(crate::theme::ICON_MD)
                     .text_color(rush.icon),
                 ),
         )
@@ -721,7 +710,7 @@ impl Render for DevPanel {
                                     .h_full()
                                     .w(relative((p / 100.0).clamp(0.0, 1.0) as f32))
                                     .rounded(RADIUS_PILL)
-                                    .bg(rush.series.indigo),
+                                    .bg(rush.series.slate),
                             ),
                     )
                     .child(muted(format!("{p:.1}%"), &rush))
@@ -748,7 +737,7 @@ impl Render for DevPanel {
         v_flex()
             .w_full()
             .p(px(3.0))
-            .rounded(px(10.0))
+            .rounded(crate::theme::RADIUS_MD)
             .border_1()
             .border_color(rush.hair)
             .bg(rush.canvas)
@@ -800,7 +789,7 @@ impl DevPanel {
 
 fn muted(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
     div()
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_muted)
         .child(text.into())
         .into_any_element()
@@ -868,18 +857,18 @@ fn open_context(
     };
     window.open_dialog(cx, move |d, window, cx| {
         let h = (f32::from(window.viewport_size().height) - 200.0).clamp(300.0, 640.0);
-        d.title(
-            v_flex().child("Context details").child(
-                div()
-                    .text_size(TYPE_MICRO)
-                    .font_weight(FontWeight::NORMAL)
-                    .child(subtitle.clone()),
-            ),
-        )
-        .w(px(760.0))
-        .child(div().h(px(h)).child(view.clone()))
-        .entrance(dialog_entrance())
-        .map(|d| dialog_surface(d, cx.rush_theme()))
+        let titled = d.title(
+            v_flex()
+                .child(crate::theme::dialog_title("Context details"))
+                .child(
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .font_weight(FontWeight::NORMAL)
+                        .child(subtitle.clone()),
+                ),
+        );
+        crate::theme::dialog_frame(titled, crate::theme::DialogWidth::Viewer(px(760.0)), cx)
+            .child(div().h(px(h)).child(view.clone()))
     });
 }
 
@@ -918,15 +907,13 @@ impl Render for ContextDetails {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child("Could not load context."),
                 )
                 .child(
                     h_flex().child(
-                        secondary_button("context-details-retry")
-                            .small()
-                            .label("Try again")
+                        crate::theme::retry_button("context-details-retry")
                             .disabled(self.snapshot.loading)
                             .on_click(cx.listener(|d, _, _, cx| d.load(cx))),
                     ),
@@ -943,7 +930,7 @@ impl Render for ContextDetails {
                 .when_some(self.excerpt.clone().filter(|e| !e.is_empty()), |this, e| {
                     this.child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child("Saved input excerpt"),
                     )
@@ -961,7 +948,6 @@ impl Render for ContextDetails {
                     .cloned()
                     .unwrap_or_default();
                 let picker = secondary_button("context-section")
-                    .small()
                     .label(label)
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {
@@ -1012,7 +998,7 @@ impl Render for ContextDetails {
                                         .when_some(b.heading, |this, h| {
                                             this.child(
                                                 div()
-                                                    .text_size(TYPE_SECONDARY)
+                                                    .type_size(TYPE_SECONDARY)
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rush.text)
                                                     .child(h),
@@ -1021,7 +1007,7 @@ impl Render for ContextDetails {
                                         .when(!b.body.is_empty(), |this| {
                                             this.child(
                                                 div()
-                                                    .text_size(TYPE_SECONDARY)
+                                                    .type_size(TYPE_SECONDARY)
                                                     .text_color(rush.text)
                                                     .child(b.body),
                                             )
@@ -1069,7 +1055,7 @@ fn code(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
         .rounded(RADIUS_SM)
         .bg(rush.sunken)
         .font_family(MONO_FONT_FAMILY)
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(rush.text)
         .child(text.into())
         .into_any_element()

@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable as _, h_flex,
+    Disableable, Sizable as _, h_flex,
     input::{Input, InputEvent, InputState},
     scroll::ScrollableElement as _,
     spinner::Spinner,
@@ -23,6 +23,8 @@ use crate::client::pairing::{self, ActivePairing, ConnectedServer, PairingPollRe
 use crate::client::profiles::{ServerKind, ServerProfile, normalize_server_url};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, ServerStatus};
+use crate::theme::TypeScale as _;
+use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     TYPE_TITLE, field_control, ghost_button, grouped_list, primary_button, secondary_button,
@@ -37,6 +39,7 @@ pub mod snapshot {
 
     thread_local! {
         static WAITING_CODE: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+        static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     pub fn set_waiting(fixture: Option<(String, String)>) {
@@ -45,6 +48,15 @@ pub mod snapshot {
 
     pub(super) fn current_waiting() -> Option<(String, String)> {
         WAITING_CODE.with(|f| f.borrow().clone())
+    }
+
+    /// The form's error line, as a failed connect would leave it.
+    pub fn set_error(fixture: Option<String>) {
+        ERROR.with(|f| *f.borrow_mut() = fixture);
+    }
+
+    pub(super) fn current_error() -> Option<String> {
+        ERROR.with(|f| f.borrow().clone())
     }
 }
 
@@ -81,6 +93,7 @@ pub struct ServerConnectView {
     /// A used connect code is cleared at the next render (clearing needs the window).
     clear_code: bool,
     poll_task: Option<Task<()>>,
+    code_attempt: Option<(String, Option<String>, ed25519_dalek::SigningKey)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -194,6 +207,7 @@ impl ServerConnectView {
             tailnet_available: discovery::tailscale_installed(),
             clear_code: false,
             poll_task: None,
+            code_attempt: None,
             _subscriptions: vec![code_sub, url_sub, device_sub, state_sub],
         }
     }
@@ -208,6 +222,9 @@ impl ServerConnectView {
         if matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. }) {
             return;
         }
+        #[cfg(target_os = "macos")]
+        self.app_state
+            .update(cx, |state, _| state.cancel_local_attempt());
         let raw_code = self.code_input.read(cx).value().to_string();
         let code = if raw_code.trim().is_empty() {
             None
@@ -244,15 +261,36 @@ impl ServerConnectView {
 
         let runtime = self.app_state.read(cx).runtime().clone();
         if let Some(code) = code {
+            let key = if let Some((url, pin, key)) = &self.code_attempt
+                && url == &base_url
+                && pin == &code.cert_sha256
+            {
+                key.clone()
+            } else {
+                match self
+                    .app_state
+                    .read(cx)
+                    .saved_device_key(&base_url, code.cert_sha256.as_deref())
+                {
+                    Ok(key) => key.unwrap_or_else(crate::client::credential::new_device_key),
+                    Err(error) => {
+                        self.phase = PairPhase::Error(error);
+                        cx.notify();
+                        return;
+                    }
+                }
+            };
+            self.code_attempt = Some((base_url.clone(), code.cert_sha256.clone(), key.clone()));
             cx.spawn(async move |this, cx| {
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let url = base_url.clone();
                 runtime.spawn(async move {
-                    let res = pairing::connect_with_code(
+                    let res = pairing::connect_with_device_key(
                         &url,
                         &code.token,
                         code.cert_sha256.as_deref(),
                         &device_name,
+                        key,
                     )
                     .await;
                     let _ = tx.send(res);
@@ -264,6 +302,7 @@ impl ServerConnectView {
                     view.phase = match result {
                         Ok(connected) => match view.save_server(connected, base_url, cx) {
                             Ok(()) => {
+                                view.code_attempt = None;
                                 view.clear_code = true;
                                 PairPhase::Idle
                             }
@@ -457,10 +496,27 @@ impl Render for ServerConnectView {
         let state = self.app_state.read(cx);
         let can_close = !matches!(state.server_status, ServerStatus::Unconfigured);
         let padding = crate::theme::page_content_padding(window);
-        let saved_profiles = state.saved_servers.profiles.clone();
+        let saved_profiles: Vec<_> = state
+            .saved_servers
+            .profiles
+            .iter()
+            .filter(|p| !cfg!(target_os = "macos") || p.kind != ServerKind::Local)
+            .cloned()
+            .collect();
         let active_id = state.saved_servers.active_profile_id.clone();
+        #[cfg(target_os = "macos")]
+        let local_available = state.local_discovered.is_some();
+        #[cfg(target_os = "macos")]
+        let local_busy = state.local_connecting
+            || matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. });
+        #[cfg(not(target_os = "macos"))]
         let local_available = state.local_binary_available;
+        #[cfg(not(target_os = "macos"))]
+        let local_busy = false;
         let active_from_env = state.active_server.as_ref().is_some_and(|s| s.from_env);
+        let local_error = state.last_error.clone();
+        #[cfg(target_os = "macos")]
+        let local_folder = state.local_data_folder.clone();
 
         #[cfg(feature = "visual-snapshot")]
         let snapshot_waiting = snapshot::current_waiting();
@@ -477,7 +533,16 @@ impl Render for ServerConnectView {
                 &rush,
             )
         });
-        let local_group = render_local_group(self.app_state.clone(), local_available, &rush);
+        let local_group = render_local_group(
+            self.app_state.clone(),
+            local_available,
+            local_busy,
+            #[cfg(target_os = "macos")]
+            local_folder.as_deref(),
+            local_error.as_deref(),
+            compat_action(&self.app_state, local_error.as_deref(), cx),
+            &rush,
+        );
 
         let app_for_esc = self.app_state.clone();
         let app_for_close = self.app_state.clone();
@@ -496,7 +561,7 @@ impl Render for ServerConnectView {
                     app_for_esc.update(cx, |s, cx| s.close_server_connect(cx));
                 }
             }))
-            // The page's blank top drags the window (the first-run screen has no rail); it
+            // The page's blank top drags the window (the first-run screen has no sidebar); it
             // scrolls away with the page.
             .child(crate::shell::window_drag(div().id("server-connect-top")).w_full().h(padding))
             .child(
@@ -547,11 +612,10 @@ impl Render for ServerConnectView {
                             )
                             .child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
-                                    .line_height(px(18.0))
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text_subtle)
                                     .child(
-                                        "Paste a connect code from your server, or run RushDino locally on this computer.",
+                                        "Paste a connect code from your server, or connect to one running on this computer.",
                                     ),
                             ),
                     )
@@ -568,10 +632,15 @@ fn render_remote_group(
     snapshot_waiting: Option<(String, String)>,
     cx: &mut Context<ServerConnectView>,
 ) -> gpui::Div {
+    // The waiting panel is a status card; the pairing form sits on the page itself, since fields
+    // never go inside a list's `item` fill.
     let content = if let Some((url, code)) = snapshot_waiting {
-        vec![render_waiting_panel(
-            view, &url, &code, 114, false, rush, cx,
-        )]
+        grouped_list(
+            [render_waiting_panel(
+                view, &url, &code, 114, false, rush, cx,
+            )],
+            rush,
+        )
     } else {
         match &view.phase {
             PairPhase::Waiting {
@@ -581,15 +650,18 @@ fn render_remote_group(
             } => {
                 let elapsed = started_at.elapsed().as_secs();
                 let remaining = pairing.expires_in_secs.saturating_sub(elapsed);
-                vec![render_waiting_panel(
-                    view,
-                    &pairing.base_url,
-                    &pairing.code,
-                    remaining,
-                    *copied,
+                grouped_list(
+                    [render_waiting_panel(
+                        view,
+                        &pairing.base_url,
+                        &pairing.code,
+                        remaining,
+                        *copied,
+                        rush,
+                        cx,
+                    )],
                     rush,
-                    cx,
-                )]
+                )
             }
             _ => {
                 let starting = matches!(view.phase, PairPhase::Starting);
@@ -597,13 +669,15 @@ fn render_remote_group(
                     PairPhase::Error(msg) => Some(msg.clone()),
                     _ => None,
                 };
-                vec![render_form_panel(
+                #[cfg(feature = "visual-snapshot")]
+                let error_msg = error_msg.or_else(snapshot::current_error);
+                div().w_full().child(render_form_panel(
                     view,
                     starting,
                     error_msg.as_deref(),
                     rush,
                     cx,
-                )]
+                ))
             }
         }
     };
@@ -616,7 +690,7 @@ fn render_remote_group(
                 .px(px(2.0))
                 .child(section_label("Remote server", rush)),
         )
-        .child(grouped_list(content, rush))
+        .child(content)
 }
 
 fn render_form_panel(
@@ -652,7 +726,7 @@ fn render_form_panel(
 
     v_flex()
         .w_full()
-        .p_4()
+        .pt_1()
         .gap_3()
         .child(field_row(
             "Connect code",
@@ -673,7 +747,10 @@ fn render_form_panel(
             field_control(Input::new(&view.device_name_input)),
             rush,
         ))
-        .when_some(error, |this, msg| this.child(error_line(msg, rush)))
+        .when_some(error, |this, msg| {
+            let action = compat_action(&view.app_state, Some(msg), cx);
+            this.child(error_block(&view.app_state, msg, action, rush))
+        })
         .child(
             h_flex()
                 .w_full()
@@ -685,7 +762,7 @@ fn render_form_panel(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(if with_code {
                             SharedString::from(format!(
@@ -702,23 +779,40 @@ fn render_form_panel(
         .into_any_element()
 }
 
-fn error_line(msg: &str, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .items_center()
+/// The update button for an error message `check_server_compat` wrote, if it is one.
+fn compat_action(
+    app_state: &Entity<AppState>,
+    msg: Option<&str>,
+    cx: &gpui::App,
+) -> Option<crate::updates::decide::ButtonSpec> {
+    let issue = crate::client::backend::CompatIssue::from_message(msg?)?;
+    app_state.read(cx).compat_button(issue)
+}
+
+/// The error line; for a message `check_server_compat` wrote it adds the same button the
+/// footer's update popover offers (update the app, or copy the server's update command).
+fn error_block(
+    app_state: &Entity<AppState>,
+    msg: &str,
+    action: Option<crate::updates::decide::ButtonSpec>,
+    rush: &RushTheme,
+) -> gpui::AnyElement {
+    v_flex()
+        .w_full()
         .gap_1p5()
-        .child(
-            Icon::new(IconName::CircleAlert)
-                .small()
-                .text_color(rush.danger),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(TYPE_MICRO)
-                .text_color(rush.danger)
-                .child(msg.to_owned()),
-        )
+        .child(error_line(msg, rush))
+        .when_some(action, |this, spec| {
+            this.child(
+                h_flex()
+                    .pl(px(20.0))
+                    .child(crate::shell::updates::action_button(
+                        app_state,
+                        SharedString::from("server-connect-update"),
+                        &spec,
+                    )),
+            )
+        })
+        .into_any_element()
 }
 
 /// What looking on the tailnet found: each server fills in the address when picked.
@@ -729,7 +823,7 @@ fn render_discovery(
 ) -> Option<gpui::AnyElement> {
     let note = |text: String, color| {
         div()
-            .text_size(TYPE_MICRO)
+            .type_size(TYPE_MICRO)
             .text_color(color)
             .child(text)
             .into_any_element()
@@ -765,7 +859,7 @@ fn render_discovery(
                         }))
                         .child(
                             div()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text)
                                 .child(server.name.clone()),
                         )
@@ -775,7 +869,7 @@ fn render_discovery(
                                 .min_w_0()
                                 .truncate()
                                 .font_family(MONO_FONT_FAMILY)
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(server.url.clone()),
                         )
@@ -814,7 +908,7 @@ fn render_waiting_panel(
                         .child(Spinner::new().small().color(rush.accent))
                         .child(
                             div()
-                                .text_size(TYPE_SECONDARY)
+                                .type_size(TYPE_SECONDARY)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rush.text)
                                 .child("Approve this device on the server"),
@@ -822,7 +916,7 @@ fn render_waiting_panel(
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(format!("{remaining_secs}s left")),
                 ),
@@ -839,7 +933,7 @@ fn render_waiting_panel(
                 .child(
                     div()
                         .font_family(MONO_FONT_FAMILY)
-                        .text_size(TYPE_TITLE)
+                        .type_size(TYPE_TITLE)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(code.to_owned()),
@@ -847,7 +941,7 @@ fn render_waiting_panel(
                 .child(
                     div()
                         .font_family(MONO_FONT_FAMILY)
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(base_url.to_owned()),
                 ),
@@ -858,22 +952,22 @@ fn render_waiting_panel(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child("Run on your server:"),
                 )
                 .child(
                     div()
                         .font_family(MONO_FONT_FAMILY)
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text)
                         .child(approve_cmd),
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
-                        .child("Or approve it in Settings › Devices on a desktop that is already connected."),
+                        .child("Or approve it in Settings › Server on a desktop that is already connected."),
                 ),
         )
         .child(
@@ -955,14 +1049,14 @@ fn render_saved_group(
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text)
                                     .truncate()
                                     .child(profile.name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .truncate()
                                     .child(subtitle),
@@ -974,7 +1068,7 @@ fn render_saved_group(
         if is_active {
             actions = actions.child(
                 div()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.success)
                     .child("Connected"),
             );
@@ -1015,8 +1109,30 @@ fn render_saved_group(
 fn render_local_group(
     app_state: Entity<AppState>,
     local_available: bool,
+    local_busy: bool,
+    #[cfg(target_os = "macos")] folder: Option<&std::path::Path>,
+    error: Option<&str>,
+    error_action: Option<crate::updates::decide::ButtonSpec>,
     rush: &RushTheme,
 ) -> gpui::Div {
+    #[cfg(target_os = "macos")]
+    let subtitle = if local_available {
+        match folder {
+            Some(folder) => format!(
+                "A server is running on this computer. Local data folder: {}",
+                folder.display()
+            ),
+            None => "A server is running on this computer. Connect to it?".to_owned(),
+        }
+    } else if let Some(folder) = folder {
+        format!(
+            "Found the data folder at {}. Waiting for the local server. Run rushdino start to bring it online.",
+            folder.display()
+        )
+    } else {
+        "Install the RushDino CLI and run rushdino start, or use rushdino start --foreground to see logs.".to_owned()
+    };
+    #[cfg(not(target_os = "macos"))]
     let subtitle = if local_available {
         "Run a managed RushDino server directly on this computer."
     } else {
@@ -1038,13 +1154,13 @@ fn render_local_group(
                 .gap_0p5()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child("Local server"),
                 )
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(subtitle),
                 ),
@@ -1052,9 +1168,12 @@ fn render_local_group(
         .child(
             secondary_button("server-use-local")
                 .label("Use local server")
-                .disabled(!local_available)
-                .on_click(move |_, _, cx| {
-                    app_state.update(cx, |s, cx| s.use_local_server(cx));
+                .disabled(!local_available || local_busy)
+                .on_click({
+                    let app_state = app_state.clone();
+                    move |_, _, cx| {
+                        app_state.update(cx, |s, cx| s.use_local_server(cx));
+                    }
                 }),
         )
         .into_any_element();
@@ -1068,6 +1187,9 @@ fn render_local_group(
                 .child(section_label("This computer", rush)),
         )
         .child(grouped_list([row], rush))
+        .when_some(error, |this, msg| {
+            this.child(error_block(&app_state, msg, error_action, rush))
+        })
 }
 
 fn field_row(
@@ -1078,18 +1200,13 @@ fn field_row(
 ) -> gpui::Div {
     v_flex()
         .w_full()
-        .gap_1()
+        .gap_1p5()
         .child(
             h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .child(label),
-                )
+                .child(crate::theme::form_label(label, rush))
                 .children(trailing),
         )
         .child(input)

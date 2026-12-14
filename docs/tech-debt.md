@@ -8,11 +8,11 @@ Order of work: the core first, following the adopted list in [Fast local chat](a
 
 ## Agent runs
 
-- **The static prompt layers use the default Anthropic cache lifetime**; the one-hour lifetime is unmeasured.
+- **The system prompt uses the default Anthropic cache lifetime**; the one-hour lifetime is unmeasured.
 
-## Memory read on every chat turn
+## Memory search
 
-- **Recall hints and memory search match keywords via SQLite FTS5 BM25 rather than semantic similarity**, missing paraphrases without shared stemmed tokens.
+- **Memory search matches keywords via SQLite FTS5 BM25 rather than semantic similarity**, missing paraphrases without shared stemmed tokens.
 
 ## Providers and auth
 

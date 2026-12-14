@@ -1,5 +1,5 @@
 //! Deliver an addressed, confirmed public post to a peer through the same channel inbox.
-use rushdino_agent::{agent_manager::MAIN_BOT_ID, ChannelTurnInput};
+use rushdino_agent::ChannelTurnInput;
 use rushdino_common::Result;
 use sqlx::{Row, SqlitePool};
 
@@ -23,18 +23,23 @@ pub(super) async fn addressed_question(
     if !text.contains(['?', '？', '؟']) {
         return Ok(None);
     }
-    let seats: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT b.id,b.display_name,t.bot_username FROM channel_seats s
+    let seats: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT b.id,b.slug,b.display_name,t.bot_username FROM channel_seats s
          JOIN bots b ON b.id=s.bot_id JOIN bot_telegram_connections t ON t.agent_id=b.id AND t.enabled=1
          WHERE s.channel_id=?1 AND s.bot_id<>?2 AND s.role IN ('lead','member')",
     )
     .bind(channel).bind(speaker).fetch_all(pool).await?;
     let text = text.to_lowercase();
-    let mut named = seats.iter().filter(|(id, name, handle)| {
-        [Some(id.as_str()), Some(name.as_str()), handle.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|name| directly_addressed(&text, name))
+    let mut named = seats.iter().filter(|(id, slug, name, handle)| {
+        [
+            Some(id.as_str()),
+            Some(slug.as_str()),
+            Some(name.as_str()),
+            handle.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|name| directly_addressed(&text, name))
     });
     let first = named.next();
     Ok(first
@@ -92,7 +97,8 @@ pub(super) async fn dispatch(
             records::seats_with_accounts(&pool, platforms, &channel.id, &channel.platform).await?;
         let sender_id: Option<&str> = row.get("bot_id");
         let sender = seats.iter().find(|s| Some(s.bot_id.as_str()) == sender_id);
-        let known = target == MAIN_BOT_ID || engine.agent_manager().get(&target).is_some();
+        let known = engine.agent_manager().is_main(&target)
+            || engine.agent_manager().get(&target).is_some();
         if let (Some(sender), Some(message_id)) =
             (sender, row.get::<Option<&str>, _>("platform_message_id"))
         {
@@ -154,23 +160,38 @@ mod tests {
             .await
             .unwrap();
         for sql in [
-            "INSERT INTO bots (id,display_name) VALUES ('egg','Egg'),('zu','Zulius'),('ann','Ann')",
+            "INSERT INTO bots (id,slug,display_name) VALUES ('00000000-0000-4000-8000-000000000001','egg','Egg'),('00000000-0000-4000-8000-000000000002','zu','Zulius'),('00000000-0000-4000-8000-000000000003','ann','Ann')",
             "INSERT INTO channels (id,platform,kind,external_chat_id,conversation_id,state) VALUES ('group','telegram','group','-12','channel-group','active')",
-            "INSERT INTO channel_seats (channel_id,bot_id,role) VALUES ('group','egg','lead'),('group','zu','member'),('group','ann','member')",
-            "INSERT INTO bot_telegram_connections (agent_id,enabled,bot_username) VALUES ('zu',1,'zulius_bot'),('ann',1,'ann_bot')",
+            "INSERT INTO channel_seats (channel_id,bot_id,role) VALUES ('group','00000000-0000-4000-8000-000000000001','lead'),('group','00000000-0000-4000-8000-000000000002','member'),('group','00000000-0000-4000-8000-000000000003','member')",
+            "INSERT INTO bot_telegram_connections (agent_id,enabled,bot_username) VALUES ('00000000-0000-4000-8000-000000000002',1,'zulius_bot'),('00000000-0000-4000-8000-000000000003',1,'ann_bot')",
         ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
         for (message, expected) in [
-            ("Còn Zulius, bạn thích gì?", Some("zu")),
-            ("ý @zulius_bot thì sao?", Some("zu")),
+            (
+                "@zu, bạn thích gì?",
+                Some("00000000-0000-4000-8000-000000000002"),
+            ),
+            (
+                "Còn Zulius, bạn thích gì?",
+                Some("00000000-0000-4000-8000-000000000002"),
+            ),
+            (
+                "ý @zulius_bot thì sao?",
+                Some("00000000-0000-4000-8000-000000000002"),
+            ),
             ("Rất vui được biết Zulius!", None),
             ("@zulius_bot, @ann_bot, cả hai nghĩ sao?", None),
             ("Anna, bạn nghĩ sao?", None),
         ] {
             assert_eq!(
-                addressed_question(&pool, "group", "egg", message)
-                    .await
-                    .unwrap()
-                    .as_deref(),
+                addressed_question(
+                    &pool,
+                    "group",
+                    "00000000-0000-4000-8000-000000000001",
+                    message
+                )
+                .await
+                .unwrap()
+                .as_deref(),
                 expected
             );
         }

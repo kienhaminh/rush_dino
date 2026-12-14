@@ -51,6 +51,8 @@ mod operator;
 pub mod parent_lifeline;
 mod pending_map;
 mod pending_oauth;
+#[cfg(unix)]
+mod process_group;
 mod provider_profiles;
 mod provider_runtime;
 mod remote;
@@ -181,7 +183,9 @@ async fn build_app_with_endpoint(
             rate_limit_middleware,
         ))
         .layer(compression)
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+            tracing::debug_span!("request", method = %request.method(), path = %request.uri().path())
+        }))
         .with_state(state.clone());
 
     Ok((app, state))
@@ -243,13 +247,13 @@ async fn run_server_with_state(
     let credentials_path = home.join("credentials.toml");
     apply_staged_state(&home, &config_path).await?;
     let config = Arc::new(AppConfig::load_from_path(&config_path)?);
+    let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
     let mut credentials = CredentialsConfig::load()?;
     if api_secret.is_some() {
         credentials.api_secret = api_secret;
     }
     let credentials = Arc::new(credentials);
 
-    let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
     // Logs once whether bot shells get the Landlock guard, so a host that blocks it shows.
     #[cfg(target_os = "linux")]
     tokio::task::spawn_blocking(rushdino_security::landlock_guard::available);

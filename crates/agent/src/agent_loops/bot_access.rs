@@ -7,7 +7,7 @@ use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput};
 use crate::{
-    agent_manager::{AgentManager, MAIN_BOT_ID},
+    agent_manager::AgentManager,
     caller::{Caller, Turn},
     team_ops::normalize_agent_name,
     tool_contract::ToolContext,
@@ -44,8 +44,8 @@ impl<'a> BotRoutines<'a> {
         ctx: &ToolContext,
     ) -> Self {
         let actor_id = normalize_agent_name(ctx.actor_or_main());
-        let actor_id = if actor_id.is_empty() {
-            MAIN_BOT_ID.to_owned()
+        let actor_id = if actor_id.is_empty() || ctx.is_main() {
+            agent_manager.get_main().id
         } else {
             actor_id
         };
@@ -77,6 +77,8 @@ impl<'a> BotRoutines<'a> {
         let requested = agent_id.map(normalize_agent_name).filter(|s| !s.is_empty());
         let filter = if self.is_main {
             requested
+                .map(|id| self.agent_manager.resolve(&id))
+                .transpose()?
         } else {
             Some(self.actor_id.clone())
         };
@@ -104,7 +106,9 @@ impl<'a> BotRoutines<'a> {
             .agent_id
             .as_deref()
             .map(normalize_agent_name)
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(|id| self.agent_manager.resolve(&id))
+            .transpose()?;
         let agent_id = match requested {
             Some(id) if !self.is_main && id != self.actor_id => {
                 return Err(forbidden(

@@ -238,7 +238,10 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('observed','assistant','running','desktop','test','test','test','2026-01-01','2026-01-01')")
         .execute(state.pool().as_ref()).await.unwrap();
     let caller = rushdino_agent::caller::Caller {
-        actor: "main".into(),
+        actor: rushdino_common::bot_identity::main_id(state.pool().as_ref())
+            .await
+            .unwrap(),
+        actor_is_main: true,
         turn: rushdino_agent::caller::Turn::Main,
         ..Default::default()
     };

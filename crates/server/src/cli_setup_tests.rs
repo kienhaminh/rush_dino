@@ -3,7 +3,9 @@
 //! - a pasted code never reaches the CLI, or one with a line break smuggles a second line in;
 //! - a cancelled or failed sign-in leaves its CLI running, or reads done;
 //! - an install that put its binary somewhere RushDino never looks reads done;
-//! - a second click starts a second sign-in for the same CLI.
+//! - a second click starts a second sign-in for the same CLI;
+//! - the command shown for installing by hand differs from the script Install runs, or a
+//!   CLI has no page to learn how to install it.
 use std::{
     path::Path,
     sync::{
@@ -84,6 +86,43 @@ fn reads_the_page_and_code_out_of_a_colored_prompt() {
         None
     );
     assert_eq!(first_url("no link here"), None);
+}
+
+#[test]
+fn the_hand_install_command_runs_the_script_install_runs() {
+    for recipe in RECIPES {
+        let command = install_command(recipe.id);
+        if cfg!(windows) {
+            assert_eq!(command, None);
+            continue;
+        }
+        let (url, shell) = recipe.installer;
+        assert_eq!(command, Some(format!("curl -fsSL {url} | {shell}")));
+    }
+    assert_eq!(install_command("gh"), None);
+}
+
+#[test]
+fn every_cli_links_a_guide_page() {
+    for recipe in RECIPES {
+        let guide = install_guide(recipe.id).expect("a guide");
+        assert!(guide.starts_with("https://"), "{guide}");
+    }
+    assert_eq!(install_guide("gh"), None);
+}
+
+#[test]
+fn only_clis_with_a_sign_in_recipe_sign_in_from_the_app() {
+    for recipe in RECIPES {
+        assert_eq!(
+            signs_in_from_app(recipe.id),
+            recipe.sign_in.is_some(),
+            "{}",
+            recipe.id
+        );
+    }
+    assert!(signs_in_from_app("codex") && signs_in_from_app("claude"));
+    assert!(!signs_in_from_app("opencode") && !signs_in_from_app("gh"));
 }
 
 #[tokio::test]

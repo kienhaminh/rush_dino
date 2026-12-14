@@ -19,6 +19,13 @@ fn main() {
     let result = runtime.block_on(rushdino_server::run_server_for_tests(
         api_secret,
         |app, state, addr| {
+            // Install the mock before starting any poller, including on restart.
+            if let Some(port) = std::env::var_os("RUSHDINO_TEST_TELEGRAM_PORT") {
+                let port: u16 = port.to_str().unwrap().parse().expect("loopback test port");
+                futures::executor::block_on(
+                    state.set_telegram_api_base_for_tests(&format!("http://127.0.0.1:{port}")),
+                );
+            }
             if let Some(path) = std::env::var_os("RUSHDINO_TEST_ENDPOINT_FILE") {
                 let path = std::path::PathBuf::from(path);
                 let pending = path.with_extension("tmp");

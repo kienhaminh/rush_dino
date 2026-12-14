@@ -3,11 +3,9 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, Window,
-    div, px,
+    div,
 };
-use gpui_component::{
-    Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex,
-};
+use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::brain::{
@@ -20,6 +18,7 @@ use crate::theme::{
 
 use super::parts;
 use super::{BrainContext, BrainView, Selected};
+use crate::theme::TypeScale as _;
 
 pub(super) fn render(
     view: &mut BrainView,
@@ -32,19 +31,13 @@ pub(super) fn render(
 ) -> AnyElement {
     let padding = crate::theme::page_content_padding(window);
     let main_name = context.main_name.as_str();
-    let with_header = |body: AnyElement| {
+    let top_row = view.top_row(data, rush, window, cx);
+    let with_header = move |body: AnyElement| {
         v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(view.header_row(
-                "brain-skills-drag",
-                Vec::new(),
-                Vec::new(),
-                view.collapsed_title(&context.names),
-                rush,
-                window,
-            ))
+            .child(top_row)
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     };
@@ -102,7 +95,7 @@ pub(super) fn render(
         let mut sections: Vec<AnyElement> = Vec::new();
         if !pending.is_empty() {
             let count = pending.len();
-            let rows: Vec<AnyElement> = pending
+            let rows: Vec<_> = pending
                 .iter()
                 .map(|proposal| {
                     let is_selected = selected_proposal.as_deref() == Some(proposal.id.as_str());
@@ -116,7 +109,7 @@ pub(super) fn render(
                 continue;
             }
             let count = items.len();
-            let rows: Vec<AnyElement> = items
+            let rows: Vec<_> = items
                 .into_iter()
                 .map(|skill| {
                     let is_selected = selected_skill.as_deref() == Some(skill.name.as_str());
@@ -172,7 +165,7 @@ fn proposal_row(
     selected: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     parts::list_row(
         format!("brain-proposal-{}", proposal.id),
         Selected::SkillProposal(proposal.id.clone()),
@@ -185,7 +178,6 @@ fn proposal_row(
         proposal_status_label(&proposal.status),
         rush.accent_text,
     ))
-    .into_any_element()
 }
 
 fn skill_row(
@@ -194,7 +186,7 @@ fn skill_row(
     selected: bool,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let name = skill.name.clone();
     let mut meta = Vec::new();
     if !skill.description.is_empty() {
@@ -210,7 +202,6 @@ fn skill_row(
     )
     .child(parts::row_title(skill.name.clone(), rush))
     .child(parts::row_meta(meta.join(" · "), rush.text_subtle))
-    .into_any_element()
 }
 
 fn used_by(skill: &SkillRecord, main_name: &str) -> String {
@@ -263,8 +254,7 @@ fn render_proposal_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(proposal.diff.trim().to_owned())
                     .into_any_element(),
@@ -275,8 +265,7 @@ fn render_proposal_inspector(
     if let Some(UndoState::Failed(err)) = action_state {
         body.push(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.danger)
                 .child(err.clone())
                 .into_any_element(),
@@ -294,7 +283,6 @@ fn render_proposal_inspector(
                 .pt_1()
                 .child(
                     primary_button("brain-proposal-apply")
-                        .small()
                         .label(if busy { "Applying…" } else { "Apply update" })
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
@@ -304,7 +292,6 @@ fn render_proposal_inspector(
                 )
                 .child(
                     secondary_button("brain-proposal-dismiss")
-                        .small()
                         .label("Dismiss")
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
@@ -396,8 +383,7 @@ fn render_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(skill.instructions.trim().to_owned())
                     .into_any_element(),

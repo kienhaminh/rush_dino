@@ -1,43 +1,18 @@
-//! In-process discovery tool reporting installed Layer B local CLIs and active Layer A providers.
-
-use std::path::PathBuf;
+//! Guidance for coding CLI requests from bot turns.
 
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
-use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool};
-use rushdino_common::{config::Provider, AppError, Result};
-
-use crate::capabilities_service::build_capabilities_response;
+use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_common::Result;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilitiesArgs {}
 
-pub struct CapabilitiesTool {
-    config_path: PathBuf,
-    credentials_path: PathBuf,
-    effective_profile_id: Option<String>,
-    effective_provider_kind: Option<Provider>,
-}
-
-impl CapabilitiesTool {
-    pub fn new(
-        config_path: PathBuf,
-        credentials_path: PathBuf,
-        effective_profile_id: Option<String>,
-        effective_provider_kind: Option<Provider>,
-    ) -> Self {
-        Self {
-            config_path,
-            credentials_path,
-            effective_profile_id,
-            effective_provider_kind,
-        }
-    }
-}
+pub struct CapabilitiesTool;
 
 #[async_trait]
 impl TypedTool for CapabilitiesTool {
@@ -49,8 +24,7 @@ impl TypedTool for CapabilitiesTool {
     }
 
     fn description(&self) -> &str {
-        "Report installed coding agent CLIs (`codex`, `claude`, `agy`, `opencode`) \
-         and configured RushDino provider transport layers before external CLI delegation."
+        "Explain how to request coding CLI work on the operator's client."
     }
 
     fn metadata(&self) -> ToolMetadata {
@@ -59,16 +33,9 @@ impl TypedTool for CapabilitiesTool {
     }
 
     async fn call(&self, _ctx: &ToolContext, _args: Self::Args) -> Result<Self::Output> {
-        let report = build_capabilities_response(
-            &self.config_path,
-            &self.credentials_path,
-            self.effective_profile_id.as_deref(),
-            self.effective_provider_kind.as_ref(),
-        )?;
-        // The same report the HTTP API serializes in camelCase.
-        serde_json::to_value(report)
-            .map(snake_case_keys)
-            .map_err(|e| AppError::Agent(e.to_string()))
+        Ok(serde_json::json!({
+            "guidance": "In direct desktop chat, use bash with target=client and command=capabilities to check for Codex. If available, request codex exec <plain text task> on that client. Each request needs approval. Codex can only inspect a verified linked desktop folder. Do not retry on another host. Use server tools for server files."
+        }))
     }
 }
 

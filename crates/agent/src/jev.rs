@@ -114,45 +114,6 @@ impl JevClient {
         self.evaluate(state, &questions).await
     }
 
-    /// Chance that `follow_up`, the user's next message after `reply`, carries feedback a dream
-    /// should learn from: it corrects or contradicts the reply, restates the request, or gives
-    /// an instruction.
-    pub async fn feedback_chance(&self, reply: &str, follow_up: &str) -> Result<f64> {
-        let questions = feedback_questions();
-        let answers = self
-            .evaluate(json!({"reply": reply, "follow_up": follow_up}), &questions)
-            .await?;
-        Ok(answers["feedback"])
-    }
-
-    /// Chances that a Guidance `item` ("When <condition>, <action>.") applied to the user's
-    /// `request` (an opportunity) and that `reply` took its action (complied).
-    pub async fn guidance_use_chances(
-        &self,
-        item: &str,
-        request: &str,
-        reply: &str,
-    ) -> Result<(f64, f64)> {
-        let questions = guidance_questions();
-        let answers = self
-            .evaluate(
-                json!({"item": item, "request": request, "reply": reply}),
-                &questions,
-            )
-            .await?;
-        Ok((answers["opportunity"], answers["complied"]))
-    }
-
-    /// Chance that `text` says only what `sources` say, keeping their subject, every negation
-    /// and every condition.
-    pub async fn faithful_chance(&self, text: &str, sources: &[String]) -> Result<f64> {
-        let questions = faithfulness_questions();
-        let answers = self
-            .evaluate(json!({"text": text, "sources": sources}), &questions)
-            .await?;
-        Ok(answers["faithful"])
-    }
-
     async fn rank_candidates(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
         let mut scores = Vec::with_capacity(candidates.len());
         for batch in candidates.chunks(MAX_QUESTIONS) {

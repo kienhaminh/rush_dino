@@ -13,19 +13,43 @@ use crate::{
     background_processes::{reason, BackgroundProcesses},
     engine::{
         assistant_runs::forward_runtime_events,
-        bootstrap::{bot_system_prompt_params, resolve_skills_for_prompt, title_from},
+        bootstrap::{title_from, Audience, TurnContext, TurnScope},
         turn_pipeline::{
-            assemble_turn_messages, build_recall_hint, prepare_prior_history,
-            run_and_complete_turn, TurnExecutionInput,
+            assemble_turn_messages, prepare_prior_history, run_and_complete_turn,
+            TurnExecutionInput,
         },
         AgentConfig,
     },
     runtime_context::{RootChat, ToolExecutionContext},
-    system_prompt::build_system_prompt,
     team_inbox::MAX_MISSION_HOPS,
     tracing::{Attribution, ModelIdentity, SpanKind, SpanStart},
     usage_metrics_store::UsageMetricsStore,
 };
+
+async fn direct_peer_desktop(
+    pool: &sqlx::SqlitePool,
+    agent: &str,
+    message: &AgentMessage,
+    operator_chat: Option<&str>,
+) -> Result<bool> {
+    let home = crate::operator_chat::home_id(agent);
+    if operator_chat != Some(home.as_str())
+        || message.from_agent != crate::team_ops::OPERATOR_ID
+        || message.to_agent != agent
+        || message.kind != "request"
+        || message.reply_to_message_id.is_some()
+        || message.root_chat_conversation_id.is_some()
+        || message.root_run_id.is_some()
+        || message.loop_id.is_some()
+        || message.hop_count != 0
+        || !message.outside_sources.is_empty()
+        || crate::caller::agent_turn(&message.content).is_some()
+    {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND kind='user' AND owner_id='local' AND source='desktop_peer' AND archived_at IS NULL)")
+        .bind(home).fetch_one(pool).await?)
+}
 
 impl InboxDispatcher {
     pub(super) async fn process_message(
@@ -34,7 +58,7 @@ impl InboxDispatcher {
         queue_key: &str,
         message: AgentMessage,
     ) -> Result<()> {
-        if agent_name == "main" {
+        if self.turn.agent_manager.is_main(agent_name) {
             return self.process_main_message(message).await;
         }
 
@@ -47,7 +71,7 @@ impl InboxDispatcher {
         let template = self
             .turn
             .agent_manager
-            .get(agent_name)
+            .get_by_id(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
         let registry = self
             .turn
@@ -72,13 +96,28 @@ impl InboxDispatcher {
             .join("workspace");
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
-        let conv_id = if message.loop_id.is_some() {
+        let group_input = if crate::groups::wakes::is_group_sender(&message.from_agent) {
+            match crate::groups::wakes::turn_input(self.store.pool().as_ref(), &message.id).await? {
+                Some(input) => Some(input),
+                None => {
+                    crate::groups::wakes::skip(&self.store, &message.id).await?;
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        let conv_id = if let Some((id, _)) = &group_input {
+            id.clone()
+        } else if message.loop_id.is_some() {
             format!("routine:{}", message.id)
         } else {
             crate::agent_message_store::inbox_conversation_id(agent_name, queue_key)
         };
         let from_channel = crate::channel_turn::channel_of_sender(&message.from_agent).is_some()
             || crate::channel_turn::channel_of_conversation(&conv_id).is_some();
+        let outside =
+            from_channel || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER;
         let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent).is_some()
             || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
         let scoped_ctx = Arc::new(scoped_ctx);
@@ -111,45 +150,12 @@ impl InboxDispatcher {
                     .root_chat_conversation_id
                     .as_deref()
                     .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id)));
+        let desktop_turn =
+            direct_peer_desktop(&pool, agent_name, &message, operator_chat_id.as_deref()).await?;
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (folder_res, guidance, private_memory, recent_task_log, prior_res, other_channel) = tokio::join!(
-            crate::mission_folders::folder_for(pool.as_ref(), message.mission_id.as_deref(),),
-            crate::dreaming::records::prompt_guidance_section(
-                pool.as_ref(),
-                agent_name,
-                !from_channel
-            ),
-            async {
-                if from_channel {
-                    return (None, None);
-                }
-                let pins = crate::pinned_instructions::PinnedInstructions::new(
-                    pool.clone(),
-                    self.turn.config.pinned_instructions_max_chars,
-                );
-                let (pins, notes) = tokio::join!(
-                    async {
-                        if from_trigger {
-                            pins.brief().await
-                        } else {
-                            pins.brief_for(agent_name).await
-                        }
-                    },
-                    self.task_memory.load_bot_memory(agent_name),
-                );
-                (pins, notes)
-            },
-            async {
-                // The general task log includes private message excerpts from other chats.
-                if paired_dm || from_channel {
-                    None
-                } else {
-                    self.task_memory
-                        .load_recent_task_log(agent_name, 2000)
-                        .await
-                }
-            },
+        let (folder_res, prior_res, other_channel) = tokio::join!(
+            crate::mission_folders::folder_for(&pool, message.mission_id.as_deref()),
             async {
                 self.turn
                     .conversation
@@ -177,60 +183,8 @@ impl InboxDispatcher {
             ),
             ..child_config
         };
-        let agent_guidance = guidance?;
-        let (pins, self_notes) = private_memory;
         let mut prior_history = prior_res?;
         prior_history.extend(other_channel?);
-
-        let loaded_skills: Vec<_> = template
-            .skills
-            .as_deref()
-            .unwrap_or("")
-            .split(',')
-            .map(str::trim)
-            .filter(|name| !name.is_empty() && !self.turn.skill_manager.is_disabled(name))
-            .filter_map(|name| self.turn.skill_manager.load(name).ok())
-            .collect();
-        let assigned_skills = (!loaded_skills.is_empty()).then(|| {
-            loaded_skills
-                .iter()
-                .map(|skill| format!("### {}\n{}", skill.name, skill.instructions.trim()))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        });
-
-        let prompt_skills = if scoped_ctx
-            .active_definitions()
-            .iter()
-            .any(|t| t.name == "skill_search")
-        {
-            Vec::new()
-        } else {
-            resolve_skills_for_prompt(self.turn.skill_manager.as_ref()).await
-        };
-        let mut peers = vec![self.turn.agent_manager.get_main()];
-        peers.extend(self.turn.agent_manager.list());
-        let mut params = bot_system_prompt_params(
-            &self.turn.config.system_prompt,
-            &agent_workspace,
-            prompt_skills,
-            scoped_ctx.active_prompt_guides(),
-            Some(&template),
-            &peers,
-        );
-        params.self_notes = self_notes;
-        params.assigned_skills = assigned_skills;
-        if !agent_guidance.trim().is_empty() {
-            params.guidance = Some(agent_guidance);
-        }
-        if let Some(body) = pins {
-            params.pinned_instructions = Some(crate::pinned_instructions::titled(&body));
-        }
-        let mut system_msg = Message::new(
-            Uuid::new_v4().to_string(),
-            Role::System,
-            build_system_prompt(params),
-        );
         // Channel inbox receipts identify their own public conversation. Never inherit an
         // unrelated root chat for an outside-channel delivery.
         let channel_chat = crate::channel_turn::channel_of_sender(&message.from_agent)
@@ -241,85 +195,65 @@ impl InboxDispatcher {
             .or(message.root_chat_conversation_id.as_deref())
             .unwrap_or(&conv_id);
         let delivery_key = format!("inbox:{}", message.id);
-        let hub_timing = rushdino_common::timing::Stage::new("context_hub", "prepare");
-        let handoff = crate::context_handoff::snapshot_with_receipt(
+        let system_msg = TurnContext {
+            bot: &template,
+            tools: &scoped_ctx,
+            scope: TurnScope {
+                event: &delivery_key,
+                policy_key: &delivery_key,
+                chat: handoff_chat,
+                mission: message.mission_id.as_deref(),
+                receipt: (message.loop_id.is_none() && channel_chat.is_some())
+                    .then_some(message.id.as_str()),
+                audience: if outside {
+                    Audience::Outside
+                } else if from_trigger {
+                    Audience::Team
+                } else {
+                    Audience::Personal
+                },
+            },
+            source: if paired_dm {
+                Some(rushdino_common::models::TELEGRAM_DM_SOURCE)
+            } else if desktop_turn {
+                Some("desktop_peer")
+            } else if group_input.is_some() {
+                Some("group")
+            } else {
+                None
+            },
+            selected: &[],
+            project: workspace_fenced.then_some(agent_workspace.as_path()),
+        }
+        .prepare(
             &pool,
-            &delivery_key,
-            agent_name,
-            Some(handoff_chat),
-            message.mission_id.as_deref(),
-            (message.loop_id.is_none()
-                && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
-            .then_some(message.id.as_str()),
+            crate::pinned_instructions::PinnedInstructions::new(
+                pool.clone(),
+                self.turn.config.pinned_instructions_max_chars,
+            ),
+            &mut prior_history,
         )
         .await?;
-        if !handoff.is_empty() {
-            let mut data = Message::new(format!("handoff:{}", message.id), Role::User, handoff);
-            data.is_ephemeral = Some(true);
-            prior_history.push(data);
-        }
-        system_msg.content.push_str(
-            &crate::context_policy::for_turn(
-                &pool,
-                &delivery_key,
-                agent_name,
-                handoff_chat,
-                message.mission_id.as_deref(),
-            )
-            .await?,
-        );
-        hub_timing.finish();
-        if paired_dm {
-            system_msg.content.push_str("\n\n");
-            system_msg
-                .content
-                .push_str(crate::reply_surface::TELEGRAM_DM_HINT);
-        }
-        if let Some(channel_id) = crate::channel_turn::channel_of_sender(&message.from_agent) {
-            if let Some(discussion) =
-                crate::channel_discussion::recent_discussion(&pool, channel_id, &message.id).await?
-            {
-                system_msg
-                    .content
-                    .push_str(crate::channel_turn::GROUP_PARTICIPATION);
-                prior_history.push(discussion);
-            }
-        }
-        system_msg.cache_breakpoint = Some(true);
 
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
-        let append_task_log = |mut text: String| {
-            if let Some(log) = recent_task_log
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            {
-                text.push_str("\n\n## Recent Task Log\n\n");
-                text.push_str(log);
-            }
-            text
-        };
-        let room_wake = crate::team_room::is_room_sender(&message.from_agent);
-        let user_content = if is_operator_direct {
-            append_task_log(message.content.clone())
+        let mut user_content = if is_operator_direct {
+            message.content.clone()
         } else if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
             crate::bot_greeting::turn_input()
-        } else if room_wake {
-            crate::team_room::turn_input(&pool, &message.id)
-                .await?
-                .unwrap_or_else(|| message.content.clone())
+        } else if let Some((_, input)) = &group_input {
+            input.clone()
         } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
             crate::agent_message_store::telegram_card_input(&message.content)
         } else if from_channel {
-            append_task_log(crate::channel_turn::channel_turn_input(
+            crate::channel_turn::channel_turn_input(
                 message.channel_card.as_deref(),
                 &message.content,
-            ))
+            )
         } else if from_trigger {
-            append_task_log(crate::event_triggers::trigger_turn_input(
+            crate::event_triggers::trigger_turn_input(
                 message.channel_card.as_deref(),
                 &message.content,
-            ))
+            )
         } else {
             let reply_hint = if message.reply_to_message_id.is_some() {
                 format!(
@@ -361,13 +295,6 @@ impl InboxDispatcher {
                     .join("\n");
                 extra_blocks.push(format!("## Attached Artifacts\n\n{list}"));
             }
-            if let Some(log) = recent_task_log
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            {
-                extra_blocks.push(format!("## Recent Task Log\n\n{log}"));
-            }
             let extra_suffix = if extra_blocks.is_empty() {
                 String::new()
             } else {
@@ -406,47 +333,35 @@ impl InboxDispatcher {
                 reply_hint
             )
         };
-        // The bot's board (current task, notes its manager left since its last turn, what is
-        // next, what the team is doing) is read here, at the start of the turn, so board edits
-        // never reach into a turn that is already running.
-        let user_content = match crate::team_board::board_context(
-            self.turn.conversation.pool().clone(),
-            &self.store,
-            agent_name,
-            &message.id,
-        )
-        .await
+        let group_task = !outside
+            && group_input.is_none()
+            && !from_trigger
+            && crate::group_work::attach_discussion(&pool, &message, &mut user_content).await?;
+        if !outside
+            && !is_operator_direct
+            && group_input.is_none()
+            && !from_trigger
+            && message.loop_id.is_none()
         {
-            Ok(Some(board)) => format!("{user_content}\n\n{board}"),
-            Ok(None) => user_content,
-            Err(error) => {
-                tracing::warn!(agent = agent_name, %error, "could not read the bot's board");
-                user_content
-            }
-        };
-        // Open rooms the bot is in, on its other turns, so it knows where else it is expected.
-        let user_content = if room_wake {
-            user_content
-        } else {
-            match crate::team_room::Rooms::new(self.store.clone())
-                .context_block(agent_name)
-                .await
-            {
-                Ok(Some(block)) => format!("{user_content}\n\n{block}"),
-                Ok(None) => user_content,
+            match crate::team_board::board_context(pool.clone(), agent_name, &message.id).await {
+                Ok(Some(board)) => {
+                    let mut notes =
+                        Message::new(format!("board:{}", message.id), Role::User, board);
+                    notes.is_ephemeral = Some(true);
+                    prior_history.push(notes);
+                }
+                Ok(None) => {}
                 Err(error) => {
-                    tracing::warn!(agent = agent_name, %error, "could not read the bot's team rooms");
-                    user_content
+                    tracing::warn!(agent = agent_name, %error, "could not read task notes")
                 }
             }
-        };
-        let user_msg = Message::new(user_msg_id, Role::User, user_content.clone());
+        }
+        let user_msg = Message::new(user_msg_id.clone(), Role::User, user_content.clone());
         self.turn
             .conversation
             .save_message_idempotent(&conv_id, &user_msg)
             .await?;
 
-        let pool_arc = self.turn.conversation.pool();
         use crate::bot_identity::TurnService;
         let service = if let Some(channel_id) =
             crate::channel_turn::channel_of_sender(&message.from_agent)
@@ -460,30 +375,8 @@ impl InboxDispatcher {
         } else {
             TurnService::Internal
         };
-        let (personal, recall_hint) = tokio::join!(
-            crate::engine::turn_pipeline::add_personal_context(
-                &pool_arc,
-                agent_name,
-                service,
-                &mut system_msg,
-                &mut prior_history
-            ),
-            async {
-                if from_channel {
-                    return None;
-                }
-                build_recall_hint(
-                    pool_arc.as_ref(),
-                    agent_name,
-                    message.mission_id.as_deref(),
-                    &user_content,
-                )
-                .await
-            },
-        );
-        let service_identity = personal?;
-        let (messages, opening) =
-            assemble_turn_messages(system_msg, prior_history, recall_hint, user_msg);
+        let service_identity = service.resolve(&pool, agent_name).await?;
+        let (messages, opening) = assemble_turn_messages(system_msg, prior_history, user_msg);
 
         let provisional = if message.loop_id.is_some() {
             crate::agent_loops::quiet_for_message(pool.as_ref(), &message.id).await?
@@ -505,7 +398,7 @@ impl InboxDispatcher {
                     conversation_id: conversation_id.to_owned(),
                 })
         };
-        let span_name = format!("inbox: {agent_name}");
+        let span_name = format!("inbox: {}", template.slug);
         let metrics_identity = identity.clone().unwrap_or_else(|| ModelIdentity {
             provider: provider_label.clone(),
             model: active_model.to_owned(),
@@ -545,7 +438,7 @@ impl InboxDispatcher {
         let (tracked_run_id, event_tx, forwarder) = if let Some(runtime) = self.runtime.as_ref() {
             let run_id = Uuid::new_v4().to_string();
             let registered = runtime
-                .insert_assistant_run(
+                .insert_traced_assistant_run(
                     &run_id,
                     crate::runtime::AssistantRunParams {
                         session_id: &conv_id,
@@ -569,12 +462,12 @@ impl InboxDispatcher {
                         parent_run_id: message.root_run_id.as_deref(),
                         selected_skills: &[],
                     },
+                    trace.trace_id.clone(),
                 )
                 .await
                 .is_ok();
             if registered {
-                if !room_wake
-                    && message.loop_id.is_none()
+                if message.loop_id.is_none()
                     && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
                     && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
                 {
@@ -644,6 +537,7 @@ impl InboxDispatcher {
             source_reads.record_outside(&message.from_agent);
         }
         let mut child_ctx = ToolExecutionContext {
+            desktop_turn,
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
             source_reads: source_reads.clone(),
             tool_call_id: None,
@@ -652,6 +546,20 @@ impl InboxDispatcher {
                 .as_ref()
                 .map(|_| Arc::from(message.content.as_str())),
             generated_channel_images: None,
+            internal_peer_assignment: !group_task
+                && group_input.is_none()
+                && !outside
+                && !from_trigger
+                && message.loop_id.is_none()
+                && message.outside_sources.is_empty()
+                && message.reply_to_message_id.is_none()
+                && matches!(message.kind.as_str(), "request" | "handoff")
+                && self
+                    .turn
+                    .agent_manager
+                    .get_by_id(&message.from_agent)
+                    .is_some(),
+            group_task_receipt: group_task.then(|| message.id.clone()),
             channel_receipt_id: (message.loop_id.is_none()
                 && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
             .then(|| message.id.clone()),
@@ -714,10 +622,12 @@ impl InboxDispatcher {
             opening_ids: &opening,
             usage_metrics: &usage_metrics,
             metrics_identity: &metrics_identity,
-            tracer: None,
+            // Preserve the exact inbox receipt and reply for later, owner-scoped attribution.
+            tracer: (!outside && !from_trigger && message.outside_sources.is_empty())
+                .then_some(trace.store.as_ref()),
             trace: &trace,
             trace_purpose: Some(crate::tracing::Purpose::Inbox),
-            user_msg_id_to_link: None,
+            user_msg_id_to_link: Some(&user_msg_id),
         })
         .await;
         process_guard.finish().await;
@@ -740,19 +650,8 @@ impl InboxDispatcher {
             let _ = runtime.mark_completed(rid, &response.content).await;
         }
 
-        if room_wake {
-            // The answer is the bot's post in the room, not a reply to the sender. The room hears
-            // of the turn before the message is marked processed (team_room::Rooms::after_turn).
-            self.settle_board_task(agent_name, &message).await;
-            if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
-                .after_turn(&message, agent_name, &response.content)
-                .await
-            {
-                tracing::warn!(agent = agent_name, message_id = %message.id, %error, "team room could not take the turn's post");
-            }
-            self.store.mark_processed(&message.id).await?;
-            self.log_task(agent_name, &message, &user_content, &response.content)
-                .await;
+        if group_input.is_some() {
+            crate::groups::wakes::after_turn(&self.store, &message.id, &response.content).await?;
             return Ok(());
         }
         let mut quiet_routine = false;
@@ -801,14 +700,14 @@ impl InboxDispatcher {
             return Ok(());
         }
         self.settle_board_task(agent_name, &message).await;
-        let sender_is_enabled_teammate = message.from_agent != crate::agent_manager::MAIN_BOT_ID
+        let sender_is_enabled_teammate = !self.turn.agent_manager.is_main(&message.from_agent)
             && self
                 .turn
                 .agent_manager
-                .get(&message.from_agent)
+                .get_by_id(&message.from_agent)
                 .is_some_and(|agent| agent.inbox_enabled);
         let should_wake_sender = message.reply_to_message_id.is_none()
-            && ((message.from_agent == "main" && self.has_engine())
+            && ((self.turn.agent_manager.is_main(&message.from_agent) && self.has_engine())
                 || (sender_is_enabled_teammate && message.hop_count < MAX_MISSION_HOPS));
         let reply_state = if should_wake_sender {
             AgentMessageState::Pending
@@ -902,6 +801,15 @@ impl InboxDispatcher {
         if messages.len() == 1 && self.block_unavailable_routine(&messages[0]).await? {
             return Ok(());
         }
+        if messages.len() == 1
+            && crate::groups::wakes::is_group_sender(&messages[0].from_agent)
+            && crate::groups::wakes::turn_input(self.store.pool().as_ref(), &messages[0].id)
+                .await?
+                .is_none()
+        {
+            crate::groups::wakes::skip(&self.store, &messages[0].id).await?;
+            return Ok(());
+        }
         let Some(engine) = self.upgrade_engine() else {
             for message in &messages {
                 self.store.requeue(&message.id).await?;
@@ -922,7 +830,7 @@ impl InboxDispatcher {
                     .complete_channel_request(
                         &message.id,
                         SendMessageOptions {
-                            from: crate::agent_manager::MAIN_BOT_ID.to_owned(),
+                            from: self.turn.agent_manager.get_main().id,
                             to: message.from_agent.clone(),
                             content: reply.clone(),
                             state: AgentMessageState::Processed,
@@ -976,18 +884,13 @@ impl InboxDispatcher {
                     )
                     .await?;
             }
-            if crate::team_room::is_room_sender(&message.from_agent) {
-                if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
-                    .after_turn(message, crate::agent_manager::MAIN_BOT_ID, &reply)
-                    .await
-                {
-                    tracing::warn!(message_id = %message.id, %error, "team room could not take Main's post");
-                }
+            if crate::groups::wakes::is_group_sender(&message.from_agent) {
+                crate::groups::wakes::after_turn(&self.store, &message.id, &reply).await?;
             }
-            if !from_channel {
+            if !from_channel && !crate::groups::wakes::is_group_sender(&message.from_agent) {
                 self.store.mark_processed(&message.id).await?;
             }
-            self.settle_board_task(crate::agent_manager::MAIN_BOT_ID, message)
+            self.settle_board_task(&self.turn.agent_manager.get_main().id, message)
                 .await;
         }
         Ok(())
@@ -1131,4 +1034,69 @@ async fn stopped_by_abort(pool: &sqlx::SqlitePool, run_id: &str) -> bool {
     .fetch_one(pool)
     .await
     .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod direct_desktop_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_direct_local_peer_home_can_request_desktop_work() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        sqlx::query("INSERT INTO conversations (id, title, kind, owner_id, source, created_at, updated_at) VALUES ('desktop-peer:peer','peer','user','local','desktop_peer','now','now')")
+            .execute(&pool).await.unwrap();
+        let mut message: AgentMessage = serde_json::from_value(serde_json::json!({
+            "id":"m", "from_agent":"operator", "to_agent":"peer", "content":"work",
+            "read":false, "created_at":"now", "state":"pending", "kind":"request",
+            "artifact_refs":[], "hop_count":0, "outside_sources":[]
+        }))
+        .unwrap();
+        let home = Some("desktop-peer:peer");
+        assert!(direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        assert!(
+            !direct_peer_desktop(&pool, "peer", &message, Some("telegram-dm:peer:1:2"))
+                .await
+                .unwrap()
+        );
+        message.outside_sources.push("channel".into());
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.outside_sources.clear();
+        message.loop_id = Some("routine".into());
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.loop_id = None;
+        message.root_run_id = Some("delegated".into());
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.root_run_id = None;
+        message.from_agent = "other".into();
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.from_agent = "operator".into();
+        message.content = crate::caller::turn_input(
+            Some(&crate::caller::Caller {
+                actor: "other".into(),
+                ..Default::default()
+            }),
+            "forwarded work",
+        );
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.content = "work".into();
+        sqlx::query("UPDATE conversations SET owner_id='other' WHERE id='desktop-peer:peer'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+    }
 }

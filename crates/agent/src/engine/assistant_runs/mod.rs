@@ -13,7 +13,7 @@ use rushdino_providers::Provider;
 #[cfg(test)]
 use crate::runtime::RunSnapshot;
 use crate::{
-    engine::{live_stream::LiveStreamBus, AssistantRunJob},
+    engine::{live_stream::LiveStreamBus, AgentEngine, AssistantRunJob},
     react_loop::StreamingEvent,
     runtime::AgentRuntime,
 };
@@ -32,20 +32,36 @@ pub(crate) enum AdmissionOrigin {
     TelegramCardSelection,
     /// A gateway receipt. Keep its anchor with the queued job until its lane is ready.
     ChannelMessage(uuid::Uuid),
-    Background,
+    GroupTask(uuid::Uuid),
     Routine(bool),
 }
 
-/// Assistant runs queued in a conversation lane and not yet executing, by run ID.
+/// Assistant runs queued in a conversation lane and not yet executing, by run ID. The
+/// runtime keeps one for every engine built on it: a rebuilt engine shares the old one's
+/// lanes, so the engine that moves a lane on must find a run the other one admitted.
 #[derive(Default)]
-pub(crate) struct PendingAssistantRuns(Mutex<HashMap<String, AssistantRunJob>>);
+pub(crate) struct PendingAssistantRuns(Mutex<HashMap<String, HeldRun>>);
+
+/// A queued run's job and the engine that admitted it, which runs it with the provider and
+/// tools it was admitted under. Tests hold jobs without an engine.
+pub(crate) struct HeldRun {
+    pub(crate) job: AssistantRunJob,
+    pub(crate) engine: Option<Arc<AgentEngine>>,
+}
 
 impl PendingAssistantRuns {
-    pub(crate) async fn hold(&self, job: AssistantRunJob) {
-        self.0.lock().await.insert(job.run_id.clone(), job);
+    pub(crate) async fn hold(&self, job: AssistantRunJob, engine: Option<Arc<AgentEngine>>) {
+        self.0
+            .lock()
+            .await
+            .insert(job.run_id.clone(), HeldRun { job, engine });
     }
 
     pub(crate) async fn take(&self, run_id: &str) -> Option<AssistantRunJob> {
+        self.take_held(run_id).await.map(|held| held.job)
+    }
+
+    async fn take_held(&self, run_id: &str) -> Option<HeldRun> {
         self.0.lock().await.remove(run_id)
     }
 
@@ -60,7 +76,7 @@ impl PendingAssistantRuns {
     ) -> Result<(RunSnapshot, bool)> {
         let run_id = job.run_id.clone();
         let conversation_id = job.conversation_id.clone();
-        self.hold(job).await;
+        self.hold(job, None).await;
         let admitted = runtime.start_admitted_run(&run_id, &conversation_id).await;
         if admitted.is_err() {
             self.take(&run_id).await;
@@ -80,16 +96,16 @@ impl PendingAssistantRuns {
         }
     }
 
-    /// The job of the run the lane moved to. A run without a held job has no
+    /// The held run the lane moved to. A run without a held job has no
     /// worker to end it, so it is failed and the lane moves past it.
     pub(crate) async fn next_job(
         &self,
         runtime: &AgentRuntime,
         mut next_run_id: Option<String>,
-    ) -> Option<AssistantRunJob> {
+    ) -> Option<HeldRun> {
         while let Some(run_id) = next_run_id {
-            if let Some(job) = self.take(&run_id).await {
-                return Some(job);
+            if let Some(held) = self.take_held(&run_id).await {
+                return Some(held);
             }
             tracing::error!(run_id = %run_id, "lane moved to a run with no held job");
             if let Err(error) = runtime
@@ -122,8 +138,10 @@ pub(super) struct PreparedTurn {
     pub(super) messages: Vec<Message>,
     pub(super) opening_ids: Vec<String>,
     pub(super) user_msg_id: String,
-    pub(super) background: Option<crate::background_scope::BackgroundKind>,
+    pub(super) session_ctx: Arc<crate::tool_registry::SessionToolContext>,
+    pub(super) project_folder: Option<std::path::PathBuf>,
     pub(super) turn: crate::caller::Turn,
+    pub(super) desktop_turn: bool,
     pub(super) operator_chat_id: Option<String>,
 }
 
@@ -235,17 +253,11 @@ pub(crate) async fn forward_runtime_events_with_live_stream(
 }
 
 /// Whether a conversation takes a new Run.
-pub(super) fn accepts_new_work(
-    source: &str,
-    conversation_id: &str,
-    session_id: &str,
-    background: bool,
-) -> bool {
+pub(super) fn accepts_new_work(source: &str, conversation_id: &str, primary: &str) -> bool {
     !(source == "desktop_peer"
         || (source == rushdino_common::models::TELEGRAM_DM_SOURCE
-            && !crate::operator_chat::is_dm(crate::agent_manager::MAIN_BOT_ID, conversation_id))
-        || (source == "background" && !background)
-        || (background && (source != "background" || conversation_id != session_id))
+            && !crate::operator_chat::is_dm(primary, conversation_id))
+        || source == "background"
         || (source == "desktop"
             && conversation_id != rushdino_common::models::DESKTOP_CONVERSATION_ID))
 }

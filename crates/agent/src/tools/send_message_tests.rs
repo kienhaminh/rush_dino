@@ -6,6 +6,10 @@ use crate::{
 use serde_json::json;
 use std::sync::Arc;
 
+async fn test_pool() -> Arc<sqlx::SqlitePool> {
+    Arc::new(rushdino_common::test_db::memory_pool().await.unwrap())
+}
+
 fn context() -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: "main".into(),
@@ -24,9 +28,7 @@ fn context() -> ToolExecutionContext {
 }
 #[tokio::test]
 async fn send_user_records_notification_and_returns_presentation_envelope() {
-    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let pool = Arc::new(pool);
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-desktop-1','assistant','running','desktop','test','p','m','now','now')")
         .execute(&*pool).await.unwrap();
 
@@ -78,8 +80,7 @@ async fn send_user_records_notification_and_returns_presentation_envelope() {
 
 #[tokio::test]
 async fn channel_notification_matches_the_plain_text_final_with_its_source() {
-    let pool = Arc::new(sqlx::SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = test_pool().await;
     let ctx = ToolExecutionContext {
         conversation_id: Some("channel-group".into()),
         ..context()
@@ -107,9 +108,7 @@ async fn channel_notification_matches_the_plain_text_final_with_its_source() {
 
 #[tokio::test]
 async fn send_user_works_for_peer_bots_and_rejects_background_turns() {
-    let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
-    let pool = Arc::new(pool);
+    let pool = test_pool().await;
     sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES('inbox:writer:op','writer: inbox','agent','inbox','now','now')")
         .execute(&*pool)
         .await

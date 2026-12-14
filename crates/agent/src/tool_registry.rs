@@ -20,6 +20,8 @@ pub struct ToolRegistry {
     /// Registered tools grouped by [`ToolSource`]. `BTreeMap` iteration guarantees deterministic
     /// precedence: `BuiltIn` < `ServerCore` < `Mcp(_)`.
     entries: RwLock<BTreeMap<ToolSource, Vec<Arc<dyn Tool>>>>,
+    /// Whether this scoped turn can use the background process facility through bash.
+    background_process_available: bool,
     /// Installed tools the live configuration leaves out.
     disabled: Arc<RwLock<Vec<String>>>,
     /// Cached full definitions, invalidated whenever entries or disabled tools change.
@@ -36,12 +38,18 @@ impl ToolRegistry {
     pub fn new() -> Self {
         Self {
             entries: RwLock::new(BTreeMap::new()),
+            background_process_available: false,
             disabled: Arc::new(RwLock::new(Vec::new())),
             cached_defs: RwLock::new(None),
             cached_external_defs: RwLock::new(None),
             activity: Arc::new(crate::tool_activity::ToolActivityLog::new()),
             repo_context: Arc::new(crate::repo_context::RepoContextNotes::new()),
         }
+    }
+
+    /// Whether this turn has the enabled background process facility.
+    pub fn background_process_available(&self) -> bool {
+        self.background_process_available && !self.is_disabled("background_process")
     }
 
     /// The repository context a tool result carries the first time a bot reaches into a git
@@ -69,11 +77,14 @@ impl ToolRegistry {
     }
 
     pub fn is_disabled(&self, name: &str) -> bool {
+        // Background starts execute shell commands and must not bypass a disabled bash.
         self.disabled
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .any(|disabled| disabled == name)
+            .any(|disabled| {
+                disabled == name || (name == "background_process" && disabled == "bash")
+            })
     }
 
     /// Registers all tools from `contributor`, replacing any previous entries for its source.
@@ -242,7 +253,15 @@ fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn To
         .collect()
 }
 
-fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
+pub(crate) fn is_workspace_work_tool(tool: &dyn Tool) -> bool {
+    matches!(tool.metadata().source, ToolSource::BuiltIn)
+        && matches!(
+            tool.name(),
+            "write" | "edit" | "glob" | "grep" | "background_process"
+        )
+}
+
+pub(crate) fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
     ToolDefinition {
         name: tool.name().to_owned(),
         description: tool.description().to_owned(),
@@ -255,6 +274,8 @@ pub struct SessionToolContext {
     external: Option<Arc<ToolRegistry>>,
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
     cached_base_defs: OnceLock<Vec<ToolDefinition>>,
+    workspace_catalog: bool,
+    group_operator: bool,
 }
 
 impl SessionToolContext {
@@ -264,6 +285,8 @@ impl SessionToolContext {
             external: None,
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: false,
+            group_operator: false,
         }
     }
 
@@ -274,10 +297,12 @@ impl SessionToolContext {
             external: Some(registry),
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: false,
+            group_operator: false,
         }
     }
 
-    /// The shared workspace catalog: registered core tools and live external sources.
+    /// The normal workspace catalog: current core tools and live external sources.
     pub fn workspace(&self) -> Self {
         let tools = self
             .external
@@ -288,6 +313,8 @@ impl SessionToolContext {
             external: self.external.clone(),
             tool_metrics: self.tool_metrics.clone(),
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: true,
+            group_operator: false,
         }
     }
 
@@ -304,6 +331,8 @@ impl SessionToolContext {
             external: None,
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
+            workspace_catalog: false,
+            group_operator: false,
         }
     }
 
@@ -368,13 +397,24 @@ impl SessionToolContext {
         observer.tools = self.tool_sources();
     }
 
+    fn visible_tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
+        self.tools.iter()
+    }
+
+    pub(crate) fn has_workspace_tool(&self, name: &str) -> bool {
+        self.workspace_catalog
+            && self.visible_tools().any(|tool| {
+                tool.name() == name && matches!(tool.metadata().source, ToolSource::BuiltIn)
+            })
+    }
+
     fn tool_sources(&self) -> HashMap<String, (String, String)> {
         let external = self
             .external
             .as_ref()
             .map(|registry| registry.enabled_external_tools())
             .unwrap_or_default();
-        dedup_tools(self.tools.iter().cloned().chain(external))
+        dedup_tools(self.visible_tools().cloned().chain(external))
             .into_iter()
             .map(|tool| {
                 let source = tool.metadata().source.source_label().to_owned();
@@ -392,12 +432,17 @@ impl SessionToolContext {
         scoped.disabled = registry.disabled.clone();
         scoped.activity = registry.activity.clone();
         scoped.repo_context = registry.repo_context.clone();
+        scoped.background_process_available = self.tools.iter().any(|tool| {
+            tool.name() == "background_process"
+                && matches!(tool.metadata().source, ToolSource::BuiltIn)
+                && !registry.is_disabled(tool.name())
+        });
         let external = self
             .external
             .as_ref()
             .map(|registry| registry.enabled_external_tools())
             .unwrap_or_default();
-        for tool in self.tools.iter().chain(&external) {
+        for tool in self.visible_tools().chain(&external) {
             if !registry.is_disabled(tool.name()) && scoped.get(tool.name()).is_none() {
                 scoped.insert(tool.clone());
             }
@@ -410,19 +455,41 @@ impl SessionToolContext {
                 external: None,
                 tool_metrics: self.tool_metrics.clone(),
                 cached_base_defs: OnceLock::new(),
+                workspace_catalog: self.workspace_catalog,
+                group_operator: false,
             },
         )
     }
 
-    /// Returns the tools available in this context.
-    pub fn pool_tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
+    /// Snapshot visibility once per run. Keep dispatch independent of the prompt:
+    /// stale calls, even from an earlier turn, must still pass live action review.
+    pub(crate) async fn for_audience(mut self, ctx: &ToolContext) -> Self {
+        let channel = crate::channel_turn::channel_of_context(ctx);
+        let card = ctx.telegram_card_dm_id.is_some();
+        if channel.is_some() || card {
+            let operator = match channel.as_deref() {
+                Some(id) if !card && ctx.channel_group => {
+                    crate::action_origin::channel_request_is_from_operator(ctx, id).await
+                }
+                _ => false,
+            };
+            self.group_operator = operator;
+            self.tools
+                .retain(|t| crate::action_review::visible_outside(t.as_ref(), operator, card));
+            self.external = None;
+            self.cached_base_defs.take();
+        }
+        self
     }
 
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
     pub fn active_prompt_guides(&self) -> Vec<String> {
-        let mut tools = dedup_tools(self.tools.iter().cloned());
+        let mut tools = dedup_tools(
+            self.visible_tools()
+                .filter(|tool| !self.workspace_catalog || !is_workspace_work_tool(tool.as_ref()))
+                .cloned(),
+        );
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         tools
             .iter()
@@ -433,7 +500,7 @@ impl SessionToolContext {
     /// Definitions of this context's tools and the enabled external ones, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
         let base_defs = self.cached_base_defs.get_or_init(|| {
-            let mut defs: Vec<ToolDefinition> = dedup_tools(self.tools.iter().cloned())
+            let mut defs: Vec<ToolDefinition> = dedup_tools(self.visible_tools().cloned())
                 .into_iter()
                 .map(tool_to_definition)
                 .collect();
@@ -458,10 +525,23 @@ impl SessionToolContext {
         defs
     }
 
+    /// Interactive workspace chats can fetch more schemas between model calls.
+    /// Outside chats and fixed review scopes keep their tailored menus.
+    pub(crate) fn turn_tools(
+        &self,
+        ctx: &ToolContext,
+        registry: &ToolRegistry,
+    ) -> crate::tool_search::TurnTools {
+        let discover = self.workspace_catalog
+            && ctx.telegram_card_dm_id.is_none()
+            && crate::channel_turn::channel_of_context(ctx).is_none();
+        crate::tool_search::TurnTools::new(self.offered_definitions(ctx), registry, discover)
+    }
+
     /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without
     /// the tools that leave themselves out of such a turn ([`Tool::offered`]).
     pub fn offered_definitions(&self, ctx: &ToolContext) -> Vec<ToolDefinition> {
-        let withheld: HashSet<String> = dedup_tools(self.tools.iter().cloned())
+        let withheld: HashSet<String> = dedup_tools(self.visible_tools().cloned())
             .into_iter()
             .filter(|tool| !tool.offered(ctx))
             .map(|tool| tool.name().to_owned())
@@ -469,6 +549,65 @@ impl SessionToolContext {
         let mut defs = self.active_definitions();
         if !withheld.is_empty() {
             defs.retain(|def| !withheld.contains(def.name.as_str()));
+        }
+        if crate::team_ops::is_peer_operator_turn(ctx) {
+            if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
+                crate::tools::manage_bots::peer_actions(bots);
+            }
+        }
+        let outside = ctx.telegram_card_dm_id.is_some()
+            || crate::channel_turn::channel_of_context(ctx).is_some();
+        // The shared channel prompt omits private tool guides. Keep the Git
+        // safeguards with the shell when this specific sender may use it.
+        if self.group_operator {
+            if let Some(shell) = defs.iter_mut().find(|t| t.name == "bash") {
+                if let Some(guide) = self
+                    .visible_tools()
+                    .find(|t| t.name() == "bash")
+                    .and_then(|t| t.prompt_guide())
+                {
+                    shell.description.push('\n');
+                    shell.description.push_str(guide);
+                }
+            }
+        }
+        if let Some(send) = defs.iter_mut().find(|t| t.name == "channel_send") {
+            let direct = ctx.telegram_card_dm_id.is_none() && ctx.delegation_depth == 0;
+            let paired_dm = ctx
+                .operator_chat_id
+                .as_deref()
+                .is_some_and(|id| crate::operator_chat::is_dm(&ctx.actor_id, id));
+            if let Some(fields) = send.parameters["properties"].as_object_mut() {
+                if outside {
+                    fields.remove("list_channels");
+                    fields.remove("channel_id");
+                }
+                if !self.group_operator {
+                    fields.remove("pin_message_id");
+                    fields.remove("unpin_message_id");
+                }
+                if !direct || !ctx.channel_group || ctx.channel_receipt_id.is_none() {
+                    fields.remove("poll_options");
+                }
+                if !direct || !(outside || paired_dm) {
+                    fields.remove("deliver_now");
+                    fields.remove("reply_to_message_id");
+                    fields.remove("edit_message_id");
+                }
+            }
+        }
+        if outside {
+            if let Some(memory) = defs.iter_mut().find(|t| t.name == "memory") {
+                memory.description = "Find lessons from your past conversations that apply to this chat. Personal memory is unavailable here.".to_owned();
+                memory.parameters = serde_json::json!({
+                    "type":"object", "additionalProperties":false, "required":["action","query"],
+                    "properties":{
+                        "action":{"type":"string","enum":["search_experience"]},
+                        "query":{"type":"string","minLength":1},
+                        "limit":{"type":"integer","minimum":1,"maximum":50}
+                    }
+                });
+            }
         }
         defs
     }

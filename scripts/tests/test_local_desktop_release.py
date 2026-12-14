@@ -39,6 +39,8 @@ python3 - "$out" <<'PY'
 import hashlib,pathlib,sys
 p=pathlib.Path(sys.argv[1])/'rushdino-desktop-linux-x86_64.tar.gz'
 p.with_name(p.name+'.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\\n')
+a=p.with_name('RushDino-Linux-x64.tar.gz'); a.write_bytes(p.read_bytes())
+a.with_name(a.name+'.sha256').write_text(hashlib.sha256(a.read_bytes()).hexdigest()+'  '+a.name+'\\n')
 PY
 ''', executable=True)
         self.run_git('add', '.')
@@ -119,7 +121,7 @@ else: sys.exit('Unexpected gh action')
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         release = json.loads(self.state.read_text())
         self.assertFalse(release['draft'])
-        self.assertEqual(len(release['assets']), 2)
+        self.assertEqual(len(release['assets']), 4)
         before = self.log.read_text()
         self.assertIn('repos/owner/repo/releases/17', before)
         self.assertIn('--draft=false --latest=false', before)
@@ -128,7 +130,7 @@ else: sys.exit('Unexpected gh action')
         after = self.log.read_text()[len(before):]
         self.assertNotIn('release upload', after)
         self.assertNotIn('release create', after)
-        self.assertEqual(after.count('release download'), 2)
+        self.assertEqual(after.count('release download'), 4)
 
     def test_resume_draft_after_interrupted_upload(self):
         self.env['GH_FAIL_UPLOAD'] = '1'
@@ -141,7 +143,7 @@ else: sys.exit('Unexpected gh action')
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         release = json.loads(self.state.read_text())
         self.assertFalse(release['draft'])
-        self.assertEqual(len(release['assets']), 2)
+        self.assertEqual(len(release['assets']), 4)
 
     def test_version_mismatch_fails_before_publication(self):
         result = self.run_release('v0.1.5')

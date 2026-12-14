@@ -38,8 +38,7 @@ fn home_like_path() -> PathBuf {
 
 #[tokio::test]
 async fn a_pinned_mission_resolves_its_folder_until_unpinned_or_gone() {
-    let pool = SqlitePool::connect(":memory:").await.unwrap();
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("project");
     std::fs::create_dir_all(&folder).unwrap();

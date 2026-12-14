@@ -52,6 +52,19 @@ mod tests {
             manager.send_to_classified("", target, &message).await,
             Err(DeliveryError::Permanent(blocked.into()))
         );
+        // An escaped table pipe can join a credential only after rendering.
+        redactor.update_secrets(vec!["rotated-fixture|credential".into()]);
+        assert_eq!(
+            manager
+                .send_to_classified(
+                    "",
+                    target,
+                    "| value | other |\n|---|---|\n| rotated-fixture\\|credential | x |",
+                )
+                .await,
+            Err(DeliveryError::Permanent(blocked.into()))
+        );
+        redactor.update_secrets(vec![secret.into()]);
         let media = |source| TelegramMedia {
             kind: TelegramMediaKind::Document,
             source,

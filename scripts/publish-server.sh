@@ -40,9 +40,32 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 echo "Building linux/amd64 from origin/dev at $revision"
-git archive "$revision" | docker buildx build --platform linux/amd64 --load \
-  --provenance=false --iidfile "$scratch/image-id" \
-  --label "org.opencontainers.image.revision=$revision" -f deploy/railway/Dockerfile -
+if [[ "${RUSHDINO_DOCKER_BUILD:-0}" != 1 ]] &&
+  command -v cargo-zigbuild >/dev/null 2>&1 &&
+  command -v zig >/dev/null 2>&1 &&
+  git cat-file -e "$revision:Cargo.toml" 2>/dev/null; then
+  repo_root=$PWD
+  mkdir -p "$scratch/src" "$scratch/docker-ctx/prebuilt" "$scratch/docker-ctx/deploy/railway"
+  git archive "$revision" | tar -x -C "$scratch/src"
+  (
+    cd "$scratch/src"
+    RUSTC_WRAPPER="${RUSHDINO_RUSTC_WRAPPER:-}" \
+      CARGO_TARGET_DIR="$repo_root/target" \
+      CARGO_PROFILE_RELEASE_LTO=off \
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+      cargo zigbuild --locked --release --target x86_64-unknown-linux-gnu.2.36 -p rushdino-cli
+  )
+  cp "$repo_root/target/x86_64-unknown-linux-gnu/release/rushdino" "$scratch/docker-ctx/prebuilt/rushdino-amd64"
+  cp "$scratch/src/deploy/railway/entrypoint.sh" "$scratch/docker-ctx/deploy/railway/entrypoint.sh"
+  docker buildx build --platform linux/amd64 --load \
+    --provenance=false --iidfile "$scratch/image-id" \
+    --label "org.opencontainers.image.revision=$revision" \
+    -f deploy/railway/Dockerfile.prebuilt "$scratch/docker-ctx"
+else
+  git archive "$revision" | docker buildx build --platform linux/amd64 --load \
+    --provenance=false --iidfile "$scratch/image-id" \
+    --label "org.opencontainers.image.revision=$revision" -f deploy/railway/Dockerfile -
+fi
 image_id=$(cat "$scratch/image-id")
 
 # Docker keeps this anonymous volume across the restart and removes it with the container.

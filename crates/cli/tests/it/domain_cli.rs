@@ -259,10 +259,19 @@ async fn domain_commands_drive_skills_config_and_runs() {
     ]);
     // `agent get` reads SQLite `bots` for both peer bots and `main`.
     let got_probe = call!(&["agent", "get", "probe", "--json"]).json();
-    assert_eq!(got_probe["id"], "probe", "{got_probe}");
+    assert_eq!(got_probe["slug"], "probe", "{got_probe}");
+    let probe_id = got_probe["id"].as_str().unwrap();
+    assert_eq!(
+        uuid::Uuid::parse_str(probe_id).unwrap().get_version_num(),
+        4
+    );
     assert_eq!(got_probe["description"], "probe", "{got_probe}");
     let got_main = call!(&["agent", "get", "main", "--json"]).json();
-    assert_eq!(got_main["id"], "main", "{got_main}");
+    assert_eq!(got_main["slug"], "main", "{got_main}");
+    let main_id = got_main["id"].as_str().unwrap();
+    assert_eq!(uuid::Uuid::parse_str(main_id).unwrap().get_version_num(), 4);
+    assert_ne!(probe_id, main_id);
+    assert_eq!(got_probe["reportsTo"], main_id);
 
     let deleted = call!(&["agent", "delete", "probe", "--json"]).json();
     assert_eq!(deleted["deleted"], true, "{deleted}");
@@ -272,7 +281,7 @@ async fn domain_commands_drive_skills_config_and_runs() {
     assert!(
         !agents["items"]
             .as_array()
-            .is_some_and(|items| items.iter().any(|agent| agent["id"] == "probe")),
+            .is_some_and(|items| items.iter().any(|agent| agent["id"] == probe_id)),
         "{agents}"
     );
 

@@ -11,7 +11,7 @@ The operator works with RushDino through one conversation with Main. Main answer
 
 ### One conversation
 
-- Main can accept a Board follow-up in a private operator conversation. A scheduled check runs separately from foreground chat. The result reaches the originating chat only when the requested condition is satisfied. An explicit pause, cancellation or change of time invalidates the older check. Chat-created routines also remember their destination. Quiet routine runs retain a receipt without inserting their prompt, progress or empty result into the user chat. Run history includes the execution and trace IDs when available. It shows token counts when the provider reported them for every successful model call and the totals agree. While a quiet run is deciding whether to report, its tools cannot send to users, teammates or channels, ask for input, change a Team Room, dispatch Board work or start a background process. Normal Board edits remain available. A routine that needs explicit outbound actions can run with quiet mode off.
+- Main can accept a Board follow-up in a private operator conversation. A scheduled check runs separately from foreground chat. The result reaches the originating chat only when the requested condition is satisfied. An explicit pause, cancellation or change of time invalidates the older check. Chat-created routines also remember their destination. Quiet routine runs retain a receipt without inserting their prompt, progress or empty result into the user chat. Run history includes the execution and trace IDs when available. It shows token counts when the provider reported them for every successful model call and the totals agree. While a quiet run is deciding whether to report, its tools cannot send to users, teammates or channels, ask for input, dispatch Board work or start a background process. Normal Board edits remain available. A routine that needs explicit outbound actions can run with quiet mode off.
 
 - **Main plus deliberately opened general sessions.** The operator types in one Main conversation; what the operator sees there is those requests and their results. The operator can open a separate general session through the API (`POST /api/conversations` with source `session`). Main may start a turn in it with `rushdino run start --conversation-id`, and only Main among agents lists or opens it. No app screen opens one yet. Paired Telegram DMs accept new messages from Telegram. Other historical user conversations are read-only.
 - **Agent transcripts are execution state,** not conversations the operator joins.
@@ -26,15 +26,21 @@ The operator works with RushDino through one conversation with Main. Main answer
 
 Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. General sessions keep separate work, such as CLI runs and evaluation trials, out of Main's transcript while Home allows talking directly to any teammate when desired.
 
+### Group conversations
+
+Open **Groups** in the sidebar to talk to several bots in one place. The group transcript contains shared posts and replies. Each direct chat keeps its own history. A message can show pending, processing, completed or failed delivery for each recipient. See [group chats](team.md#group-chats) for mention routing and limits.
+
 ### When agents ask
 
-- **Tools run without approval.** Tools and shell commands run autonomously inside the runtime guardrails without per-command approval prompts.
+- **Routine tools run autonomously.** Browser consent and a one-time request to run outside the macOS shell guard follow the [safety rules](safety.md#runtime-guardrails).
 - **A question only when the answer changes the work.** An agent asks through a question or form card while the run waits. Progress messages never ask and never capture an answer. A teammate working for the operator's chat asks in that chat, and its request names the asking bot (`agentId`). If a request fails before an answer arrives, the run records it as cancelled.
 - **A secret is never typed into chat,** because the value would reach the model. Credentials are entered in Settings.
 
 Why: approving every tool call makes the operator an inbox. Runtime guardrails protect credentials, mission folders, and runtime state instead, and agents stay bounded by tool scope, cancellation, and execution limits.
 
 ### Display feed
+
+- **The request determines the reply format.** Desktop supports Markdown. A simple answer can stand alone. Longer work can use `update_plan` to show a meaningful current milestone without posting the full plan.
 
 - **A bounded display feed, not the transcript.** Main chat reads a bounded snapshot of the newest messages and then deltas. Older messages load as pages, and a failed page keeps the transcript and can be retried. The feed synchronizes current display state, not every intermediate transition.
 - **Notices over a stream, state over HTTP.** A server-sent stream only says that a conversation changed; it carries no transcript and no recovery cursor. HTTP owns chat admission, steering, question answers, and the snapshot and delta reads. A client reconciles from its last applied delta, so a dropped or reconnected stream loses nothing, and it falls back to polling when the stream fails.
@@ -67,5 +73,5 @@ The bot reads a revision with `context_source`. It returns bounded byte ranges a
 | `crates/agent/src/engine/assistant_runs/` | Assistant run admission, preparation, and execution |
 | `crates/agent/src/run_recovery.rs` | Server-owned run failure classification, recovery prompts and bounded wake-up rules |
 | `crates/agent/src/tools/request_user_input.rs` | Question and form cards |
-| `crates/desktop/src/views/chat` | The chat screen: sidebar, transcript, cards and the Bot Info panel |
+| `crates/desktop/src/views/chat` | The chat screen: the bot roster the app sidebar shows, the New bot editor, transcript, cards and the Bot Info panel |
 | `crates/desktop/src/client/feed.rs`, `crates/desktop/src/models/chat.rs` | Client conversation event sync and chat state |

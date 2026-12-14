@@ -1,13 +1,13 @@
 //! Tool calls from one response that write run alone, in the order the model
 //! made them; calls that only read may run together.
 //!
-//! - Two `edit` calls on one file both land, and a `read` after them sees both.
-//! - A `read` of a file an earlier `write` in the same response creates sees it.
+//! - Two `bash` edits on one file both land, and a `read` after them sees both.
+//! - A `read` of a file an earlier `bash` write in the same response creates sees it.
 //! - The calls keep the order the model streamed them in, and their results
 //!   reach the model in that order, each under its call's id.
 //!
 //! Failure modes this guards:
-//! - concurrent edits of one file read the same original, so the last write drops the other edit;
+//! - concurrent shell edits of one file read the same original, so the last write drops the other edit;
 //! - a read starts before the write it follows, and misses the file or the edit;
 //! - the provider stream parser reorders the calls before they run;
 //! - results come back out of order or under the wrong `tool_call_id`.
@@ -47,8 +47,8 @@ async fn writes_in_one_response_run_in_call_order() {
     let written = h
         .tool(
             "desktop",
-            "write",
-            json!({"path": "order/notes.md", "content": "alpha\nbeta\n"}),
+            "bash",
+            json!({"command": "mkdir -p order && printf 'alpha\\nbeta\\n' > order/notes.md"}),
         )
         .await;
     assert!(!written.starts_with("[tool_error"), "{written}");
@@ -58,12 +58,12 @@ async fn writes_in_one_response_run_in_call_order() {
             "desktop",
             vec![
                 (
-                    "edit",
-                    json!({"path": "order/notes.md", "oldText": "alpha", "newText": "ALPHA"}),
+                    "bash",
+                    json!({"command": "sed 's/alpha/ALPHA/' order/notes.md > order/tmp && mv order/tmp order/notes.md"}),
                 ),
                 (
-                    "edit",
-                    json!({"path": "order/notes.md", "oldText": "beta", "newText": "BETA"}),
+                    "bash",
+                    json!({"command": "sed 's/beta/BETA/' order/notes.md > order/tmp && mv order/tmp order/notes.md"}),
                 ),
                 ("read", json!({"path": "order/notes.md"})),
             ],
@@ -71,7 +71,7 @@ async fn writes_in_one_response_run_in_call_order() {
         .await;
     let edits = results(&edit_messages);
     assert_eq!(edits.len(), 3, "{edits:?}");
-    assert_in_call_order(&edit_calls, &["edit", "edit", "read"], &edits);
+    assert_in_call_order(&edit_calls, &["bash", "bash", "read"], &edits);
     for edit in &edits[..2] {
         let content = edit["content"].as_str().unwrap_or_default();
         assert!(!content.starts_with("[tool_error"), "{content}");
@@ -87,8 +87,8 @@ async fn writes_in_one_response_run_in_call_order() {
             "desktop",
             vec![
                 (
-                    "write",
-                    json!({"path": "order/fresh.md", "content": "freshly written"}),
+                    "bash",
+                    json!({"command": "printf 'freshly written' > order/fresh.md"}),
                 ),
                 ("read", json!({"path": "order/fresh.md"})),
             ],
@@ -96,7 +96,7 @@ async fn writes_in_one_response_run_in_call_order() {
         .await;
     let created = results(&create_messages);
     assert_eq!(created.len(), 2, "{created:?}");
-    assert_in_call_order(&create_calls, &["write", "read"], &created);
+    assert_in_call_order(&create_calls, &["bash", "read"], &created);
     let seen_fresh = created[1]["content"].as_str().unwrap_or_default();
     assert!(seen_fresh.contains("freshly written"), "{seen_fresh}");
 

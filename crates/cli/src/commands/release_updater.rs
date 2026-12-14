@@ -145,6 +145,7 @@ mod tests {
         let home = Path::new("/home/operator");
         for path in [
             "/opt/homebrew/Cellar/rushdino/0.1.3/bin/rushdino",
+            "/nix/store/package/bin/rushdino",
             "/usr/local/Caskroom/rushdino/0.1.3/rushdino",
             "/Applications/RushDino.app/Contents/MacOS/rushdino",
             "/opt/homebrew/bin/rushdino",

@@ -9,6 +9,8 @@ use crate::runtime_context::{RootChat, ToolExecutionContext};
 #[serde(rename_all = "camelCase")]
 pub struct Caller {
     pub actor: String,
+    #[serde(default)]
+    pub actor_is_main: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,6 +89,7 @@ impl Caller {
             .map(|path| path.display().to_string());
         Some(Self {
             actor: context.actor_id.clone(),
+            actor_is_main: context.is_main(),
             session: context.session_id.clone(),
             conversation: context.conversation_id.clone(),
             run: context.run_id.clone(),
@@ -109,18 +112,13 @@ impl Caller {
         Some((self.trace.as_deref()?, self.span.as_deref()?))
     }
 
-    /// An agent working for another agent's run.
-    pub fn delegated(&self) -> bool {
-        self.depth > 0
-    }
-
-    /// Main itself: actor `main` at delegation depth 0 in a turn started as Main's in one of the
+    /// The server-identified primary bot at delegation depth 0 in a turn started as Main's in one of the
     /// operator's chats (`Turn::Main`). Only Main reaches the routes marked `Main` and starts turns
     /// (ADR 0064); a teammate, a delegate, an inbox turn, a
     /// background session, and a Background process another agent started never
     /// are Main.
     pub fn is_main(&self) -> bool {
-        self.actor == MAIN && self.depth == 0 && self.turn == Turn::Main
+        self.actor_is_main && self.depth == 0 && self.turn == Turn::Main
     }
 
     /// A general background session's call (ADR 0013): it may only read.
@@ -131,6 +129,7 @@ impl Caller {
     pub fn context(&self) -> ToolExecutionContext {
         ToolExecutionContext {
             actor_id: self.actor.clone(),
+            actor_is_main: self.actor_is_main,
             session_id: self.session.clone(),
             conversation_id: self.conversation.clone(),
             run_id: self.run.clone(),
@@ -168,9 +167,6 @@ pub fn author(caller: Option<&Caller>) -> String {
 
 /// The author name of an operator action.
 pub const OPERATOR: &str = "operator";
-
-/// Main's actor id.
-pub const MAIN: &str = "main";
 
 /// The sessions a caller reads, with their transcripts and runs (ADR 0064): the operator and Main
 /// every session; any other agent none of the operator's sessions. History recall is ADR 0047's

@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, State},
-    Json,
+    Extension, Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -8,7 +8,34 @@ use serde_json::{json, Value};
 use rushdino_agent::{InputRequestResult, InputRequestStatus};
 use rushdino_common::{AppError, Result};
 
-use crate::state::AppState;
+use crate::{request_auth::AuthenticatedDevice, state::AppState};
+
+#[derive(Deserialize)]
+pub struct ComputerClaim {
+    claim: String,
+}
+
+#[derive(Serialize)]
+pub struct ComputerClaimResponse {
+    computer: rushdino_agent::ClientTask,
+}
+
+pub async fn claim_input_request(
+    State(state): State<AppState>,
+    Path(request_id): Path<String>,
+    caller: Option<Extension<AuthenticatedDevice>>,
+    Json(body): Json<ComputerClaim>,
+) -> Result<Json<ComputerClaimResponse>> {
+    let claim = uuid::Uuid::parse_str(&body.claim)
+        .ok()
+        .filter(|id| id.get_version_num() == 4)
+        .ok_or_else(|| AppError::Validation("claim must be a UUID v4".to_owned()))?;
+    let device = caller.map(|Extension(AuthenticatedDevice(id))| id);
+    let computer = state
+        .input_gate
+        .claim_computer(&request_id, claim, device)?;
+    Ok(Json(ComputerClaimResponse { computer }))
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

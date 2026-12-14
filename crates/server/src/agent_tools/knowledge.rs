@@ -85,6 +85,15 @@ impl TypedTool for KnowledgeTool {
             crate::knowledge_bundle::selection::for_tool(&self.pool, &id, ctx).await?
         };
         let release_id = selected.as_ref().map(|(id, _)| id);
+        // Memory recall authorizes project scope by mission, not merely by folder access.
+        // A selected release stays frozen and never picks up this live index.
+        let internal_allowed = !team
+            && selected.is_none()
+            && ctx.telegram_card_dm_id.is_none()
+            && rushdino_agent::memory_scope::project_for(&self.pool, ctx.mission_id.as_deref())
+                .await?
+                .as_deref()
+                == Some(id.as_str());
         match args.action.as_str() {
             "search" => {
                 let mut items = if team {
@@ -115,6 +124,21 @@ impl TypedTool for KnowledgeTool {
                 for item in &mut items {
                     item.content.clear();
                 }
+                let mut items = serde_json::to_value(items)
+                    .map_err(|error| AppError::Agent(error.to_string()))?;
+                if internal_allowed {
+                    let remaining = 50usize.saturating_sub(items.as_array().map_or(0, Vec::len));
+                    let hits = knowledge::internal::search(
+                        &self.pool,
+                        &id,
+                        args.query.as_deref(),
+                        remaining,
+                    )
+                    .await?;
+                    if let Some(array) = items.as_array_mut() {
+                        array.extend(hits);
+                    }
+                }
                 Ok(json!({"items":items,"releaseId":release_id}))
             }
             "open" => {
@@ -122,6 +146,30 @@ impl TypedTool for KnowledgeTool {
                     .path
                     .as_deref()
                     .ok_or_else(|| AppError::Validation("path is required".into()))?;
+                if let Some(promotion_id) = path.strip_prefix("@dream-memory/") {
+                    if !internal_allowed {
+                        return Err(AppError::NotFound("Knowledge page".into()));
+                    }
+                    let mut page = knowledge::internal::open(
+                        &self.pool,
+                        &id,
+                        promotion_id,
+                        args.revision.as_deref(),
+                    )
+                    .await?;
+                    let text = page["content"].as_str().unwrap_or_default().to_owned();
+                    let offset = args.offset.unwrap_or(0);
+                    let limit = args.limit.unwrap_or(8000);
+                    let count = text.chars().count();
+                    if !(1..=16000).contains(&limit) || (offset >= count && offset > 0) {
+                        return Err(AppError::Validation("Invalid page range".into()));
+                    }
+                    page["content"] =
+                        json!(text.chars().skip(offset).take(limit).collect::<String>());
+                    page["nextOffset"] = json!((offset + limit < count).then_some(offset + limit));
+                    page["releaseId"] = Value::Null;
+                    return Ok(page);
+                }
                 let revision = if team {
                     let pin = knowledge::shared_revision(&self.pool, &id, path)
                         .await?

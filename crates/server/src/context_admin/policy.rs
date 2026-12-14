@@ -35,7 +35,6 @@ async fn valid_scope(pool: &SqlitePool, kind: &str, id: &str) -> Result<bool> {
             let Some(account)=id.strip_prefix("telegram:").filter(|s|s.parse::<u64>().is_ok()) else{return Ok(false);};
             return Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_channel_accounts WHERE connection_id=?) OR EXISTS(SELECT 1 FROM conversations JOIN bots WHERE source='telegram_dm' AND owner_id='local' AND conversations.id GLOB 'telegram-dm:'||bots.id||':'||?||':*')").bind(id).bind(account).fetch_one(pool).await?);
         }
-        "room" => "SELECT EXISTS(SELECT 1 FROM team_rooms WHERE id=?)",
         "bot" => "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)",
         "space" => "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?)",
         "conversation" => "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND archived_at IS NULL)",
@@ -47,9 +46,13 @@ async fn valid_scope(pool: &SqlitePool, kind: &str, id: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(query).bind(id).fetch_one(pool).await?)
 }
 
-pub(crate) async fn activate(state: &AppState, req: Activation) -> Result<Value> {
+pub(crate) async fn activate(state: &AppState, mut req: Activation) -> Result<Value> {
     let pool = state.pool();
-    if !matches!(req.subject_kind.as_str(), "team" | "room" | "bot")
+    if req.subject_kind == "bot" {
+        req.subject_id =
+            crate::agent_workspace_service::validate_assigned_agent(state, &req.subject_id).await?;
+    }
+    if !matches!(req.subject_kind.as_str(), "team" | "bot")
         || !matches!(
             req.scope_kind.as_str(),
             "all"
@@ -165,13 +168,11 @@ pub struct Grant {
     publish_to_channel: bool,
 }
 
-pub(crate) async fn grant(state: &AppState, req: Grant) -> Result<Value> {
+pub(crate) async fn grant(state: &AppState, mut req: Grant) -> Result<Value> {
     let pool = state.pool();
-    if !valid_scope(&pool, "bot", &req.recipient_agent).await? {
-        return Err(AppError::Validation(
-            "Invalid source grant destination".into(),
-        ));
-    }
+    req.recipient_agent =
+        crate::agent_workspace_service::validate_assigned_agent(state, &req.recipient_agent)
+            .await?;
     if let Some(channel) =
         rushdino_agent::channel_turn::channel_of_conversation(&req.target_conversation)
     {

@@ -24,6 +24,11 @@ async fn run_due_dream(runtime: &RuntimeState, booted: DateTime<Utc>) -> Result<
     {
         tracing::warn!(%error, "could not flush staged dream changes");
     }
+    if settings.scheduled {
+        if let Err(error) = dreaming::collect_task_signals(pool.as_ref()).await {
+            tracing::warn!(%error, "task diagnostics deferred");
+        }
+    }
     let Some(engine) = runtime.engine_opt() else {
         return Ok(());
     };

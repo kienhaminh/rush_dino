@@ -1,6 +1,7 @@
 //! Native Rust tests for desktop UI rules that Clippy cannot express directly
-//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, and at most one
-//! `primary_button()` per view file).
+//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, at most one
+//! `primary_button()` per view file, the shared error, retry, dialog and confirm patterns, and
+//! the type, corner, icon and button scales).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,20 @@ const PRIMARY_BUTTON_MULTI_ALLOWLIST: &[&str] = &[
     "crates/desktop/src/views/settings/components.rs",
     "crates/desktop/src/views/spaces/mod.rs",
 ];
+
+/// Files that may still ask through a native alert (`window.prompt`): save/discard prompts of
+/// file windows, the desktop update restart and the copy/upload choices in Spaces follow the
+/// macOS alert convention. Every other confirmation is `theme::confirm_dialog`.
+const NATIVE_PROMPT_ALLOWLIST: &[&str] = &[
+    "crates/desktop/src/state_updates.rs",
+    "crates/desktop/src/views/file_window/mod.rs",
+    "crates/desktop/src/views/file_window/video/ui.rs",
+    "crates/desktop/src/views/spaces/mod.rs",
+    "crates/desktop/src/views/spaces/folder_browser.rs",
+];
+
+/// Helpers only the theme defines; a copy elsewhere drifts (GĐ2 removed 11 such copies).
+const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loading_line("];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -90,6 +105,131 @@ fn has_generic_button_label(text: &str) -> bool {
     false
 }
 
+/// The methods chained onto each `{start}(..)` call: `Icon::new(x).size(px(14.0)).text_color(c)`
+/// gives `["size(px(14.0))", "text_color(c)"]`. Whitespace is dropped; stops at the end of the
+/// chain (a `,`, `;` or closing paren at the chain's depth).
+fn chained_calls(text: &str, start: &str) -> Vec<Vec<String>> {
+    let bytes = text.as_bytes();
+    let mut chains = Vec::new();
+    let mut from = 0;
+    while let Some(idx) = text[from..].find(start) {
+        let at = from + idx;
+        from = at + start.len();
+        let before_ok = at == 0 || {
+            let b = bytes[at - 1];
+            !b.is_ascii_alphanumeric() && b != b'_' && b != b':'
+        };
+        if !before_ok {
+            continue;
+        }
+        // Skip the constructor's own arguments.
+        let mut i = at + start.len();
+        let mut depth = 1;
+        while i < bytes.len() && depth > 0 {
+            match bytes[i] {
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        let mut calls = Vec::new();
+        loop {
+            let mut j = i;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j >= bytes.len() || bytes[j] != b'.' {
+                break;
+            }
+            let name_start = j + 1;
+            let mut k = name_start;
+            while k < bytes.len() && (bytes[k].is_ascii_alphanumeric() || bytes[k] == b'_') {
+                k += 1;
+            }
+            if k >= bytes.len() || bytes[k] != b'(' {
+                break;
+            }
+            let mut e = k + 1;
+            let mut d = 1;
+            while e < bytes.len() && d > 0 {
+                match bytes[e] {
+                    b'(' => d += 1,
+                    b')' => d -= 1,
+                    _ => {}
+                }
+                e += 1;
+            }
+            calls.push(
+                text[name_start..e]
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect(),
+            );
+            i = e;
+        }
+        chains.push(calls);
+    }
+    chains
+}
+
+/// An icon sized by hand (`.size(px(..))`, `.small()`, `.with_size(..)`) instead of `ICON_*`.
+fn has_hand_sized_icon(text: &str) -> bool {
+    chained_calls(text, "Icon::new(")
+        .iter()
+        .flatten()
+        .any(|call| {
+            call.starts_with("size(px(")
+                || call.starts_with("size(gpui::px(")
+                || call.starts_with("with_size(")
+                || ["small()", "xsmall()", "large()"].contains(&call.as_str())
+        })
+}
+
+/// A theme button resized in a view: each helper already has its size.
+fn has_resized_button(text: &str) -> bool {
+    [
+        "primary_button(",
+        "secondary_button(",
+        "ghost_button(",
+        "destructive_button(",
+        "icon_button(",
+        "icon_button_xs(",
+        "action_icon(",
+    ]
+    .iter()
+    .flat_map(|start| chained_calls(text, start))
+    .flatten()
+    .any(|call| ["small()", "xsmall()", "large()"].contains(&call.as_str()))
+}
+
+/// A `.label("Cancel")` whose nearest button constructor before it is not `ghost_button`: Cancel
+/// is always the ghost button (DESIGN_RULES).
+fn has_non_ghost_cancel(text: &str) -> bool {
+    const KINDS: [&str; 5] = [
+        "ghost_button(",
+        "secondary_button(",
+        "primary_button(",
+        "destructive_button(",
+        "Button::new(",
+    ];
+    let needle = ".label(\"Cancel\")";
+    let mut from = 0;
+    while let Some(idx) = text[from..].find(needle) {
+        let at = from + idx;
+        let before = &text[..at];
+        let nearest = KINDS
+            .iter()
+            .filter_map(|kind| before.rfind(kind).map(|pos| (pos, *kind)))
+            .max_by_key(|(pos, _)| *pos);
+        if nearest.is_some_and(|(_, kind)| kind != "ghost_button(") {
+            return true;
+        }
+        from = at + needle.len();
+    }
+    false
+}
+
 fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     let mut files = Vec::new();
@@ -127,6 +267,77 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             ));
         }
 
+        if !rel.ends_with("_tests.rs") && has_non_ghost_cancel(&text) {
+            errors.push(format!(
+                "{rel}: Cancel must be a ghost_button(); secondary is for actions that do something"
+            ));
+        }
+
+        let theme_file = rel.starts_with("crates/desktop/src/theme");
+        let test_file = rel.ends_with("_tests.rs");
+
+        if !theme_file {
+            for helper in THEME_ONLY_FNS {
+                if text.contains(helper) {
+                    errors.push(format!(
+                        "{rel}: `{helper}..)` is defined once in the theme; use crate::theme's"
+                    ));
+                }
+            }
+        }
+
+        if !test_file
+            && ["\"Retry\"", "\"Refresh\"", "\"Reload\""]
+                .iter()
+                .any(|label| text.contains(label))
+        {
+            errors.push(format!(
+                "{rel}: a failed load offers \"Try again\" (theme::retry_button / TRY_AGAIN)"
+            ));
+        }
+
+        if !theme_file
+            && !test_file
+            && text.contains(".open_dialog(")
+            && !text.contains("dialog_frame(")
+        {
+            errors.push(format!(
+                "{rel}: build dialogs with theme::dialog_frame (centred, one of three widths)"
+            ));
+        }
+
+        if !theme_file && !test_file {
+            if text.contains(".line_height(") || text.contains(".text_size(") {
+                errors.push(format!(
+                    "{rel}: set text with TypeScale::type_size / prose_size; line heights come from the theme"
+                ));
+            }
+            if text.contains(".rounded(px(") || text.contains(".rounded(gpui::px(") {
+                errors.push(format!(
+                    "{rel}: corners are RADIUS_SM / MD / LG / PILL (RADIUS_MARK for data marks)"
+                ));
+            }
+            if has_hand_sized_icon(&text) {
+                errors.push(format!(
+                    "{rel}: icons are ICON_SM / ICON_MD / ICON_LG (ICON_TILE in place of a logo)"
+                ));
+            }
+            if has_resized_button(&text) {
+                errors.push(format!(
+                    "{rel}: theme buttons keep their size; use icon_button_xs for a dense row"
+                ));
+            }
+        }
+
+        if !test_file
+            && text.contains(".prompt(")
+            && !NATIVE_PROMPT_ALLOWLIST.contains(&rel.as_str())
+        {
+            errors.push(format!(
+                "{rel}: confirm with theme::confirm_dialog, not a native prompt"
+            ));
+        }
+
         if rel.starts_with("crates/desktop/src/views/")
             && !rel.ends_with("_tests.rs")
             && !PRIMARY_BUTTON_MULTI_ALLOWLIST.contains(&rel.as_str())
@@ -159,7 +370,7 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
     fs::create_dir_all(view.parent().unwrap()).unwrap();
     fs::write(
         &view,
-        "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save\");\n}\n",
+        "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save\");\n  secondary_button(\"c\").label(\"Cancel\");\n}\n",
     )
     .unwrap();
 
@@ -176,4 +387,76 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
         errors.iter().any(|e| e.contains("primary_button()")),
         "{errors:?}"
     );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("Cancel must be a ghost_button()")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn ghost_cancel_passes() {
+    assert!(!has_non_ghost_cancel(
+        "ghost_button(\"x\").label(\"Cancel\"); primary_button(\"y\").label(\"Save\");"
+    ));
+    assert!(has_non_ghost_cancel(
+        "secondary_button(\"x\").label(\"Cancel\");"
+    ));
+}
+
+#[test]
+fn rejects_hand_picked_lines_corners_icon_sizes_and_button_sizes() {
+    let tmp = TempDirGuard::new();
+    let root = tmp.0.as_path();
+    let views = root.join("src").join("views");
+    fs::create_dir_all(&views).unwrap();
+    fs::write(
+        views.join("bad.rs"),
+        "fn ui() {\n  div().text_size(TYPE_MICRO).rounded(px(6.0));\n  Icon::new(IconName::Plus)\n      .size(px(15.0))\n      .text_color(c);\n  ghost_button(\"g\").label(\"Go\").small();\n}\n",
+    )
+    .unwrap();
+    let errors = check_desktop_design_rules(root);
+    for needle in ["TypeScale", "corners are", "icons are", "keep their size"] {
+        assert!(
+            errors.iter().any(|e| e.contains(needle)),
+            "missing {needle}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn tokens_pass_the_scale_rules() {
+    let text = "fn ui() {\n  div().type_size(TYPE_MICRO).rounded(RADIUS_SM);\n  Icon::new(IconName::Plus).size(ICON_MD).text_color(c);\n  Icon::new(IconName::Plus).size(crate::theme::ICON_SM);\n  icon_button_xs(\"t\").icon(IconName::Search);\n  Spinner::new().small();\n}\n";
+    assert!(!has_hand_sized_icon(text));
+    assert!(!has_resized_button(text));
+    assert!(has_hand_sized_icon("Icon::new(x).small()"));
+    assert!(has_resized_button(
+        "icon_button(id).icon(i).xsmall().tooltip(t)"
+    ));
+}
+
+#[test]
+fn rejects_copied_helpers_retry_labels_bare_dialogs_and_prompts() {
+    let tmp = TempDirGuard::new();
+    let view = tmp.0.join("src/views/sample.rs");
+    fs::create_dir_all(view.parent().unwrap()).unwrap();
+    fs::write(
+        &view,
+        "fn error_line(m: &str) {}\nfn ui() {\n  secondary_button(\"r\").label(\"Retry\");\n  window.open_dialog(cx, |d, _, _| d);\n  window.prompt(PromptLevel::Warning, \"Remove?\", None, &[\"Remove\"], cx);\n}\n",
+    )
+    .unwrap();
+
+    let errors = check_desktop_design_rules(&tmp.0);
+    for expected in [
+        "defined once in the theme",
+        "Try again",
+        "dialog_frame",
+        "confirm_dialog",
+    ] {
+        assert!(
+            errors.iter().any(|e| e.contains(expected)),
+            "{expected}: {errors:?}"
+        );
+    }
 }

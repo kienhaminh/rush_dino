@@ -12,16 +12,17 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::models::{
     AgentSummary, ConversationRun, WorkMark, task_status_label, telegram_summary, work_items,
 };
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE,
     TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, section_label,
 };
+use crate::theme::{RADIUS_LG, grouped_list, list_surface};
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{
-    INSPECTOR_BOX_RADIUS, INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, INSPECTOR_ROW_RADIUS,
-    box_row_corners, inspector_box, inspector_section,
+    INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, box_row_corners, inspector_section,
 };
 
 /// Bot info column with avatar and name, Work, Suggested, Communication and Setup.
@@ -45,7 +46,7 @@ pub fn render_inspector(
     let agent = app_state
         .agents
         .iter()
-        .find(|a| a.id == active_bot_id)
+        .find(|a| a.matches_id(&active_bot_id))
         .cloned();
 
     let bot_name = agent.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| {
@@ -56,8 +57,8 @@ pub fn render_inspector(
         }
     });
 
-    let below = crate::models::bots_below(&app_state.agents, &active_bot_id);
-    let work = work_items(&app_state.bot_tasks, &active_bot_id, &below);
+    let work = work_items(&app_state.bot_tasks, &active_bot_id, agent.as_ref());
+    let mut queued = 0;
     let work_total = work.len();
     let work_visible = view.work_visible();
     let has_more_work = work_total > work_visible;
@@ -67,19 +68,11 @@ pub fn render_inspector(
         .take(work_visible)
         .enumerate()
         .map(|(index, item)| {
-            let status = task_status_label(&item.status);
-            // Dino sees the whole team's list and a manager its reports' tasks, so a row from
-            // another bot's board also names who it is for.
-            let meta = if is_main_id(&active_bot_id)
-                || item.assigned_agent.as_deref() != Some(active_bot_id.as_str())
-            {
-                let who = match item.assigned_agent.as_deref() {
-                    Some(id) => agent_display_name(&app_state.agents, id),
-                    None => "Unassigned".to_owned(),
-                };
-                format!("{status} · {who}")
+            let meta = if item.status == "backlog" {
+                queued += 1;
+                format!("Queued · #{queued}")
             } else {
-                status.to_owned()
+                task_status_label(&item.status).to_owned()
             };
             let task_id = Some(item.id.clone());
             let last = index == last_work_row && !has_more_work;
@@ -97,12 +90,11 @@ pub fn render_inspector(
     } else if let Some(err) = app_state.work_error.clone() {
         Some(err)
     } else if app_state.work_loaded {
-        Some("Nothing on the to-do list.".to_owned())
+        Some("No tasks assigned.".to_owned())
     } else {
         Some("Loading work…".to_owned())
     };
-    // The row says what it is and opens the dialog, so it carries no hover tooltip.
-    let telegram_line = telegram_summary(app_state.telegram_status.get(&active_bot_id), &bot_name);
+    let telegram_line = telegram_summary(app_state.telegram_status.get(&active_bot_id));
 
     let needs_provider = view.app_state().read(cx).needs_model_provider();
     let setup_rows = setup_rows(
@@ -153,60 +145,110 @@ pub fn render_inspector(
                                 INSPECTOR_AVATAR_SIZE,
                                 cx,
                             ))
-                            .child({
-                                let label = div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(TYPE_HEADLINE)
-                                    .line_height(px(22.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(bot_name.clone());
-                                if active_bot_id == "main" {
-                                    super::main_name::editable_name(
-                                        "info-rename-main",
-                                        label,
-                                        view.app_state().clone(),
-                                    )
-                                } else {
-                                    label
-                                }
+                            .when_some(agent.as_ref(), |column, agent| {
+                                column
+                                    .child(super::main_name::identity_field(
+                                        view,
+                                        agent,
+                                        super::main_name::IdentityKind::Name,
+                                        rush,
+                                        cx,
+                                    ))
+                                    .child(super::main_name::identity_field(
+                                        view,
+                                        agent,
+                                        super::main_name::IdentityKind::Label,
+                                        rush,
+                                        cx,
+                                    ))
+                            })
+                            .when(agent.is_none(), |column| {
+                                column.child(
+                                    div()
+                                        .type_size(TYPE_HEADLINE)
+                                        .text_color(rush.text)
+                                        .child(bot_name.clone()),
+                                )
                             }),
                     )
+                    .when_some(agent.clone(), |this, agent| {
+                        let app = view.app_state().clone();
+                        let summary = if agent.system_prompt.trim().is_empty() {
+                            "Add personality".to_owned()
+                        } else {
+                            agent.system_prompt.clone()
+                        };
+                        this.child(inspector_section(
+                            "Personality",
+                            list_surface(h_flex(), &rush)
+                                .id("inspector-personality")
+                                .w_full()
+                                .px(px(INSPECTOR_ROW_PAD_X))
+                                .py(px(10.0))
+                                .gap_2()
+                                .items_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rush.fill))
+                                .on_click(move |_, window, cx| {
+                                    super::personality::open(
+                                        app.clone(),
+                                        agent.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .type_size(TYPE_SECONDARY)
+                                        .text_color(rush.text_muted)
+                                        .child(summary),
+                                )
+                                .child(
+                                    Icon::new(KitIcon::Pencil)
+                                        .size(crate::theme::ICON_LG)
+                                        .text_color(rush.icon),
+                                ),
+                            rush,
+                        ))
+                    })
                     .child(inspector_section(
-                        "Work",
-                        inspector_box(Vec::<AnyElement>::new(), rush)
-                            .children(work_rows)
-                            .when_some(work_status, |this, text| {
-                                this.child(
+                        "Task queue",
+                        grouped_list(
+                            work_rows
+                                .into_iter()
+                                .chain(work_status.map(|text| {
                                     h_flex()
                                         .h(px(INSPECTOR_ROW_HEIGHT))
                                         .px(px(INSPECTOR_ROW_PAD_X))
-                                        .text_size(TYPE_SECONDARY)
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
-                                        .child(text),
-                                )
-                            })
-                            .when(has_more_work, |this| {
-                                this.child(
+                                        .child(text)
+                                        .into_any_element()
+                                }))
+                                .chain(has_more_work.then(|| {
                                     h_flex()
                                         .id("inspector-work-more")
                                         .w_full()
                                         .h(px(36.0))
                                         .justify_center()
                                         .items_center()
-                                        .rounded_b(px(INSPECTOR_ROW_RADIUS))
+                                        .rounded_b(RADIUS_LG)
                                         .cursor_pointer()
-                                        .text_size(TYPE_SECONDARY)
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
                                         .hover(|s| s.bg(rush.fill))
                                         .active(|s| s.bg(rush.selection))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.show_more_work(cx);
                                         }))
-                                        .child("Show more"),
-                                )
-                            }),
+                                        .child("Show more")
+                                        .into_any_element()
+                                })),
+                            &rush,
+                        ),
                         rush,
                     ))
                     .child(suggested_section(
@@ -221,17 +263,13 @@ pub fn render_inspector(
                         {
                             let bot_id = active_bot_id.clone();
                             let bot_name = bot_name.clone();
-                            h_flex()
+                            list_surface(h_flex(), &rush)
                                 .id("inspector-telegram")
                                 .w_full()
                                 .gap(px(10.0))
-                                .px(px(10.0))
+                                .px(px(INSPECTOR_ROW_PAD_X))
                                 .py(px(8.0))
                                 .items_center()
-                                .rounded(px(INSPECTOR_BOX_RADIUS))
-                                .border_1()
-                                .border_color(rush.hair)
-                                .bg(rush.canvas)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rush.fill))
                                 .active(|s| s.bg(rush.selection))
@@ -244,46 +282,28 @@ pub fn render_inspector(
                                         cx,
                                     );
                                 }))
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new("Telegram")
+                                        .build(window, cx)
+                                })
                                 .child(
-                                    // 28px `fill` icon tile (mock `.ci`).
-                                    div()
-                                        .size(px(28.0))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(RADIUS_MD)
-                                        .bg(rush.fill)
-                                        .child(
-                                            Icon::new(KitIcon::Send)
-                                                .size(px(16.0))
-                                                .text_color(rush.icon),
-                                        ),
+                                    crate::brand_logos::render_provider_logo("telegram", 26.0, cx)
+                                        .unwrap_or_else(|| {
+                                            div().child("Telegram").into_any_element()
+                                        }),
                                 )
                                 .child(
-                                    v_flex()
+                                    div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_size(TYPE_SECONDARY)
-                                                .line_height(px(18.0))
-                                                .text_color(rush.text)
-                                                .truncate()
-                                                .child("Telegram"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(TYPE_MICRO)
-                                                .line_height(px(16.0))
-                                                .text_color(rush.text_subtle)
-                                                .truncate()
-                                                .child(telegram_line),
-                                        ),
+                                        .type_size(TYPE_SECONDARY)
+                                        .text_color(rush.text)
+                                        .truncate()
+                                        .child(telegram_line),
                                 )
                                 .child(
                                     Icon::new(KitIcon::ChevronRight)
-                                        .size(px(16.0))
+                                        .size(crate::theme::ICON_LG)
                                         .flex_shrink_0()
                                         .text_color(rush.icon),
                                 )
@@ -294,7 +314,7 @@ pub fn render_inspector(
                     .when(!needs_provider, |this| {
                         this.child(inspector_section(
                             "Setup",
-                            inspector_box(setup_rows, rush),
+                            grouped_list(setup_rows, &rush),
                             rush,
                         ))
                     })
@@ -337,7 +357,7 @@ pub fn render_inspector(
 /// (the header's top room plus half of the 46px row, less half the button).
 const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
 
-const INSPECTOR_AVATAR_SIZE: f32 = super::sidebar::PEER_AVATAR_SIZE * 2.0;
+const INSPECTOR_AVATAR_SIZE: f32 = 112.0;
 
 /// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
 fn suggested_section(
@@ -353,8 +373,7 @@ fn suggested_section(
         .px_1()
         .rounded(RADIUS_MD)
         .cursor_pointer()
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text_subtle)
         .hover(|s| s.text_color(rush.text))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested(cx)))
@@ -369,9 +388,9 @@ fn suggested_section(
             .px(px(INSPECTOR_ROW_PAD_X))
             .gap(px(10.0))
             .items_center()
-            .rounded(px(INSPECTOR_ROW_RADIUS))
+            .rounded(RADIUS_LG)
             .cursor_pointer()
-            .text_size(TYPE_SECONDARY)
+            .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
             .hover(|s| s.bg(rush.fill))
             .active(|s| s.bg(rush.selection))
@@ -385,11 +404,15 @@ fn suggested_section(
                     cx,
                 );
             }))
-            .child(Icon::new(icon).size(px(16.0)).text_color(rush.icon))
+            .child(
+                Icon::new(icon)
+                    .size(crate::theme::ICON_LG)
+                    .text_color(rush.icon),
+            )
             .child(div().flex_1().min_w_0().truncate().child(label))
             .child(
                 Icon::new(KitIcon::ChevronRight)
-                    .size(px(16.0))
+                    .size(crate::theme::ICON_LG)
                     .text_color(rush.icon),
             )
             .into_any_element()
@@ -405,13 +428,13 @@ fn suggested_section(
                 .child(toggle),
         )
         .when(!hidden, |this| {
-            this.child(inspector_box(
+            this.child(grouped_list(
                 [row(
                     "inspector-suggest-routine",
                     KitIcon::Clock,
                     "Create a routine",
                 )],
-                rush,
+                &rush,
             ))
         })
         .into_any_element()
@@ -433,7 +456,7 @@ fn setup_rows(
             h_flex()
                 .h(px(INSPECTOR_ROW_HEIGHT))
                 .px(px(INSPECTOR_ROW_PAD_X))
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child("Loading bot setup…")
                 .into_any_element(),
@@ -514,7 +537,7 @@ fn setup_select(
             .child(div().min_w_0().truncate().child(value))
             .child(
                 Icon::new(IconName::ChevronDown)
-                    .size(px(12.0))
+                    .size(crate::theme::ICON_SM)
                     .text_color(rush.icon),
             ),
     )
@@ -530,7 +553,7 @@ fn setup_row(label: &'static str, value: impl IntoElement, rush: RushTheme) -> D
         .gap_2()
         .items_center()
         .justify_between()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .child(div().flex_shrink_0().text_color(rush.text).child(label))
         // No `truncate` here: the selects truncate their own label, and a popover body
         // rendered from inside would inherit the ellipsis.
@@ -575,23 +598,21 @@ fn work_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(title),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(meta),
                 ),
         )
         .child(
             Icon::new(KitIcon::ChevronRight)
-                .size(px(16.0))
+                .size(crate::theme::ICON_LG)
                 .text_color(rush.icon),
         )
 }
@@ -619,16 +640,4 @@ fn work_mark(mark: WorkMark, rush: RushTheme) -> AnyElement {
 
 fn is_main_id(id: &str) -> bool {
     id == "main"
-}
-
-/// Bot display name for a task assignee (`main` is Dino).
-fn agent_display_name(agents: &[crate::models::AgentSummary], id: &str) -> String {
-    if is_main_id(id) {
-        return crate::models::agent_display_name(id, agents).to_owned();
-    }
-    agents
-        .iter()
-        .find(|a| a.id == id)
-        .map(|a| a.name.clone())
-        .unwrap_or_else(|| "Another bot".to_owned())
 }

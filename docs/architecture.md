@@ -24,7 +24,8 @@ flowchart TD
 
 | Boundary | Owns |
 | --- | --- |
-| Desktop app (`crates/desktop/`) | The only operator surface, a cross-platform GPUI desktop client; connects to a remote RushDino server over HTTPS, on its remote port or through Tailscale (via saved server profiles and OS keychain credentials, or `RUSHDINO_URL`, which decides until the operator pairs or picks a remote server in that run) or launches its own `rushdino start --foreground` server when installed locally. A server it launches lives only as long as the desktop process: it holds a lifeline the desktop keeps open and shuts down gracefully once that closes, however the desktop ended (quit, signal, kill or crash). Servers started any other way never watch a lifeline |
+| Video timeline (`crates/video/`) | Shared project model, validation, caption timing and transactional edits for the server and desktop. The desktop stages Space assets and uses FFmpeg for local preview and export. |
+| Desktop app (`crates/desktop/`) | GPUI client for saved local and remote servers. The Mac app discovers a running CLI server over loopback and asks the operator to connect. The CLI owns its process and service. On supported non-Mac platforms, Desktop can also launch an app-bound server whose lifeline closes when Desktop exits. Remote connections use HTTPS, a saved device credential and a one-time connect code or tailnet pairing |
 | Server | HTTP/SSE/WebSocket adapters (returning shared structured `code` and `retryable` errors), atomic runtime state, `WorkerSupervisor` background workers, provider resolution, Spaces (named storage or linked folders, one team chat per opened file), platform-decoupled channels, and background timers (idle compaction, Dreaming schedule, retention). A stop request (SIGTERM, SIGINT or a closed lifeline) takes the graceful shutdown path from the moment startup begins, before any port opens |
 | Agent runtime | Turns, unified 4-layer tools with output secret redaction, team messaging, conversation completion, queues, cancellation, Background processes, Memory, Dreaming |
 | Providers | LLM transports, first-content/semantic-idle deadlines, model catalog/tiers and subscription quotas; independent of Auth, with Claude and OpenAI OAuth resolving the pinned connection's current token through `TokenProvider` before each request |
@@ -49,6 +50,7 @@ SQLite owns durable run, conversation, team, and mission state; workspace files 
 instructions. Derived indexes and trace projections never
 replace those sources of truth. A terminal assistant run settles an unfinished request-root
 status and timer when the trace/run identity is unambiguous; child evidence stays intact.
+The [workspace harness](features/tools-and-commands.md#harness) selects model-facing schemas from the permitted catalog for each turn. Dispatch checks calls independently.
 Model-context inspection reads a bounded, redacted
 request snapshot owned by its trace span, fetched only on demand; it does not
 reconstruct historical model input from the current conversation or workspace.
@@ -56,11 +58,11 @@ Rules: [SQLite pool](features/operations.md#sqlite-pool), [Tracing](features/des
 
 A Space folder owns working documents. SQLite retains immutable source bytes, Result receipts, Knowledge revisions, access decisions and handoffs. A real trigger freezes the recipient’s applicable policies, Knowledge release and handoff revisions before the first model call. Publishing context for another bot writes these records without starting a turn. [Context Hub](features/spaces.md#context-hub)
 
+A Space can mount one desktop-owned folder as `@local`. The server indexes relative metadata and binds device jobs to a grant and file revision. Both sides validate the active link for text reads and local video renders. Only the requesting bot and chat can retrieve their results through the tool. The desktop owns the folder identity, access token and byte operations. The server mission remains rooted in its server folder. See [Files on this computer](features/spaces.md#files-on-this-computer).
+
 ### Models
 
-Main resolves its default model and agent runtime configuration through one fallible
-resolver; a failed resolution never selects a stale fallback.
-Each bot's model and effort are set when it is created or edited; nothing routes them per turn.
+The server resolves the connection, model and effort before a turn starts. An explicit run selection takes precedence over inherited settings. The OpenAI catalog supplies the default for new connections. Live account discovery can select a different available model. The resolved choice stays fixed for the turn.
 Rules: [Provider connections](features/models.md#provider-connections).
 
 ### Runs and progress
@@ -83,7 +85,8 @@ Rules: [One conversation](features/chat.md#one-conversation) (steering and cance
 `AppState::start_background_workers` starts inbox dispatch and Dreaming once across state clones,
 and provider replacement preserves that activation, including when a provider becomes
 unavailable and reconnects.
-A single Dreaming run routes personal learning by bot and shares one budget across the team. Main synthesizes collective rules from nominations checked by the source bot. A single nomination can qualify in the same dream.
+Task diagnostics share the wake intervals in Usage. A persistent queue connects completed traces to [Dreaming investigations](features/memory.md#task-diagnostics-and-impact) and subsequent measurements. A single Dreaming run routes personal learning by bot and shares one budget across the team. Main synthesizes collective rules from nominations checked by the source bot. A single nomination can qualify in the same dream.
+The [proposal history](features/memory.md#proposal-history) persists initial snapshots and subsequent decisions separately from expiring request traces. Skill installation records both images in a SQLite journal before replacing the file. Model trials run with simulated actions and no host tools. Runtime exposures bind later measurements to the exact revision used during each task.
 Dreaming and idle maintenance operate silently on durable SQLite state without waking sleeping bots,
 sending inbox messages, or invalidating hot prompt caches.
 Event triggers, recurring routines and Main's Board follow-ups wake bots through the durable inbox.
@@ -92,6 +95,8 @@ Explicit operator cancellation and undo remain authenticated domain operations, 
 Rules: [The core](#the-core), [Dreaming](features/memory.md#dreaming), [Sleep, wake, and event triggers](features/team.md#sleep-wake-and-event-triggers).
 
 ### Context maintenance
+
+Main and peers share a deterministic prompt builder. Provider adapters own model-specific request fields. Tool schemas describe actions and the runtime enforces permissions. Explicit operator instructions and scoped policies remain in context; learned material, skills and the team roster are discovered on demand. The bot chooses how to accomplish the task within those limits.
 
 The server schedules system-wide idle context maintenance; the agent runtime owns
 eligibility, conversation serialization and atomic context persistence. Reusable context owners share a runtime-owned context lock with maintenance.
@@ -102,11 +107,12 @@ Rules: [Live deterministic system prompt](features/context.md#live-deterministic
 
 ### Runtime guardrails
 
-Bots run autonomously without per-command confirmation prompts, shell danger scoring, or OS shell sandboxes; on macOS a deny-only Seatbelt profile, and on Linux a Landlock ruleset, only keep bot shells out of the runtime home's secrets and database. Instead, the Runtime Server acts as the verification and containment fence at execution boundaries:
+Bots run routine commands autonomously. On supported hosts, Seatbelt on macOS and Landlock on Linux restrict writes by bot shells and protect private runtime state. The server checks outbound proxy traffic against known and granted hosts, reviews requests to widen access, and brokers Git and GitHub commands. Pinned Space missions keep their own stricter write scope. See [Safety](features/safety.md) for platform limits and exceptions.
 
 - **Execution boundaries**: In-process domain tools enforce their domain and path rules directly in Rust (`ToolExecutionContext`, Space safe file readers). When a mission is workspace-fenced, shell execution binds `cwd` inside the mission workspace and `mission_folders::until_retired` cancels active runs and stops registered background processes when a mission is deleted.
 - **Data & secret hygiene**: Prompt-injection scanning and request size/rate/HMAC limits guard inbound entrypoints; `SecretRedactor` and `PatternRegistry` scrub credentials from trace excerpts and command outputs before persistence or display.
-- **Outside channels.** All bots and their delegates receive the workspace catalog. The harness checks tool arguments and the origin of actions that access private resources before execution. Telegram checks outgoing content before delivery.
+- **Group chat.** The server and `group_chat` use the same group store. An operator post and its recipient inbox messages commit together. Each `system:group` wake links to its source message and root request. Completion records the bot reply, any bounded handoffs, and the processed state together. The shared transcript is separate from each bot's execution history. See [group chats](features/team.md#group-chats).
+- **Outside channels.** The harness filters the tool definitions for each turn using the channel and the current sender’s receipt. It checks arguments and the live origin again before executing private actions. Telegram checks outgoing content before delivery.
 - **Strict operator surface**: The HTTP API and `rushdino` CLI are strictly Operator-only.
 Rules: [Safety](features/safety.md), [Team messaging](features/team.md#peer-messaging).
 
@@ -158,7 +164,8 @@ background work must not slow it.
 - **Spaces own the team's deliverables.** Each Space has a stable ID and either a server-managed storage directory or an existing folder the operator links. Coding and research produce files in the chosen Space, with file kinds and viewers provided by the server and desktop. See [Spaces](features/spaces.md).
 - **The operator talks to Main by default.** Main starts a conversation, routes work and brings teammate results together.
 - **Single-operator runtime, local or self-hosted.** Each install belongs to one operator and keeps its runtime, SQLite store and workspaces on that host (local machine, Linux VPS, or persistent-volume container such as Railway). Remote access goes through the server's remote port, which admits only the operator's registered desktops (one-time connect code, a key per desktop, the certificate pinned by the code), or over the operator's private Tailscale tailnet; never a shared multi-tenant hosted loop.
-- **Development data is disposable.** Until a release, tables that no feature uses may be dropped without a compatibility migration.
+- **Bot identity.** SQLite stores one immutable UUID per bot in `bots.id`. A short `slug` addresses the bot. UUIDs are unique across bot lifetimes. See [Team](features/team.md#definitions-rules-and-sessions).
+- **Database compatibility.** The first release starts a new [SQLite migration history](features/operations.md#sqlite-pool). Later releases append migrations to that history.
 
 Why: the operator wants one product that is as quick to talk to as a thin chat client. A module that does not serve that chat makes it slower and harder to reason about. A small core is built and made fast first.
 
@@ -174,11 +181,13 @@ Why: the operator wants one product that is as quick to talk to as a thin chat c
 
 The ideas below come from static inspection of the Reason and Grok Bot desktop builds in November 2026. Both run their agent loop remotely, so their loop, prompt, compaction and model routing were visible only as API descriptions, wire schemas, error names and flag names, never as running code. Items marked *described* rest on that weaker evidence and are tried behind a benchmark or eval before they are kept. Items marked *observed* were read in shipped local code.
 
+A December 2026 review of Grok Bot desktop 1.11.1 examined 15 selected renderer modules. The client separates role instructions, learned rules, skills, automation settings and access controls. The [bot guide](https://docs.grok.com/grok-bot/bots) describes assigning durable responsibilities through chat. The [security overview](https://docs.grok.com/grok-bot/security) describes separate controls for local execution and risky actions. This evidence does not reveal the remote prompt or authorization implementation. RushDino uses [role instructions and reporting lines](features/team.md#definitions-rules-and-sessions) for lasting duties. In a direct desktop conversation the operator can ask any bot to create, edit or delete other peers. Main retains control of reporting lines, model and inbox settings, pause recovery and channel roles. Telegram excludes both management tools, including in paired DMs. The runtime checks the caller and current scope at execution.
+
 #### Adopted
 
 Not built; [tech-debt.md](tech-debt.md) lists each gap. A built item is decided in its owning section, not here.
 
-1. **The operator secret moves to the OS keychain on macOS,** so reading a file is no longer enough to sign as the operator. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator-only HTTP](features/safety.md#operator-only-http).
+1. **macOS desktop credentials.** RushDino uses an owner-only local credential file. *Observed*: a non-extractable device key held in the keychain. Owner: [Operator-only HTTP](features/safety.md#operator-only-http).
 2. **The chat message list renders only what is near the viewport.** *Observed*: a hand-built windowed list. Owner: [Workspace](features/desktop-app.md#workspace).
 3. **The system prompt uses the longer Anthropic cache lifetime** if a benchmark shows fewer cache misses across idle gaps. *Described*. Owner: [Cross-turn prompt caching](features/context.md#cross-turn-prompt-caching).
 

@@ -6,7 +6,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _,
+    Disableable as _, Icon, IconName,
     button::Button,
     h_flex,
     input::{Input, InputState, TextareaState},
@@ -15,7 +15,7 @@ use gpui_component::{
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY,
+    EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY,
     TYPE_SECONDARY, field_control, ghost_button, primary_button, secondary_button,
 };
 use crate::views::chat::form_card::render_form_card;
@@ -179,6 +179,7 @@ impl RequestDraft {
     }
 }
 
+use crate::theme::TypeScale as _;
 use serde_json::Value;
 
 pub fn render_pending_input_request(
@@ -188,6 +189,9 @@ pub fn render_pending_input_request(
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
+    if let Some(task) = &req.computer {
+        return super::client_request::render_client_request(view, req, task, primary, rush, cx);
+    }
     match classify_input_request(req) {
         InputRequestCategory::Question(field) => {
             render_question_card(view, req, field, primary, rush, cx)
@@ -252,16 +256,14 @@ fn render_question_card(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(TYPE_BODY)
-                        .line_height(px(21.0))
+                        .prose_size(TYPE_BODY)
                         .text_color(rush.text_muted)
                         .child(req.payload.spec.title.clone()),
                 )
                 .when_some(req.payload.spec.description.as_ref(), |this, desc| {
                     this.child(
                         div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_subtle)
                             .child(desc.clone()),
                     )
@@ -284,7 +286,7 @@ fn render_question_card(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(TYPE_BODY)
+                    .type_size(TYPE_BODY)
                     .text_color(rush.text)
                     .child(opt.label.clone()),
             )
@@ -304,7 +306,7 @@ fn render_question_card(
                     div().flex_1().min_w_0().child(EmbeddedField::new(
                         field_control(Input::new(input))
                             .appearance(false)
-                            .rounded(RADIUS_XS),
+                            .rounded(RADIUS_SM),
                         input.clone(),
                     )),
                 ),
@@ -372,7 +374,7 @@ fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> Stateful<Div
 }
 
 fn render_choice_indicator(selected: bool, multi: bool, rush: RushTheme) -> AnyElement {
-    let radius = if multi { RADIUS_XS } else { RADIUS_PILL };
+    let radius = if multi { RADIUS_SM } else { RADIUS_PILL };
     div()
         .size(px(16.0))
         .flex_shrink_0()
@@ -394,7 +396,7 @@ fn render_choice_indicator(selected: bool, multi: bool, rush: RushTheme) -> AnyE
         .when(selected, |this| {
             this.child(if multi {
                 Icon::new(IconName::Check)
-                    .xsmall()
+                    .size(crate::theme::ICON_SM)
                     .text_color(rush.on_accent)
                     .into_any_element()
             } else {

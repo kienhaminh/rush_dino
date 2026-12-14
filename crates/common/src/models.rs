@@ -20,11 +20,34 @@ pub struct ToolCall {
     pub arguments: Value,
 }
 
+/// A decoded, bounded tool result for the model. Never store the payload in
+/// transcripts or traces. The text result remains useful when replayed alone.
+#[derive(Clone)]
+pub struct ToolImage {
+    pub mime_type: &'static str,
+    pub data: std::sync::Arc<[u8]>,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl std::fmt::Debug for ToolImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolImage")
+            .field("mime_type", &self.mime_type)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub role: Role,
     pub content: String,
+    #[serde(skip)]
+    pub tool_image: Option<ToolImage>,
     pub tool_calls: Option<Vec<ToolCall>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rich_content: Option<RichContent>,
@@ -58,6 +81,7 @@ impl Message {
             id: id.into(),
             role,
             content: content.into(),
+            tool_image: None,
             tool_calls: None,
             rich_content: None,
             thinking: None,

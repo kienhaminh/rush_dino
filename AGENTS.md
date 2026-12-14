@@ -1,8 +1,26 @@
-# Repository instructions
+# Working in RushDino
 
-- `crates/common/src/skills/` holds RushDino's initial runtime skills shipped for its own product bots, not instructions for coding agents.
-- Never touch `~/.rushdino`, credentials, or the OS Keychain; use disposable `RUSHDINO_HOME` in tests.
-- Ask before pushing, opening a PR, or modifying the issue tracker.
-- Run `crates/desktop` Cargo commands from inside `crates/desktop/`.
-- Read on demand: check [DESIGN_RULES.md](DESIGN_RULES.md) when designing new desktop UI, and [docs/architecture.md](docs/architecture.md) / [docs/glossary.md](docs/glossary.md) / `docs/features/*.md` when changing product behavior or architectural boundaries (update matching feature rules only when product behavior changes).
-- Verify changes before finishing and before merging into dev: `scripts/check.sh` (rustfmt, clippy `-D warnings`, `repo_rules`, and tests for the crates, desktop and scripts changed since `origin/dev`); `scripts/check.sh full` runs every test. On the Mac, `scripts/check-worktree.sh <branch>` runs it in a throwaway worktree and removes it after. Code is rustfmt-clean: run `cargo fmt --all` (and `cargo fmt` in `crates/desktop/`) before committing.
+- Choose the approach that fits the task and preserve unrelated edits. When delegating, check each subagent’s findings against the source and verify the integrated result yourself.
+- When the user challenges your work, evaluate the feedback on its merits. If your reasoning still holds, defend it. If you’re unsure, investigate further. If you were wrong, acknowledge the specific mistake and correct it.
+- If your chosen approach creates an obstacle causing you to stop or pause work, change your approach within the task scope and continue unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires that condition.
+- During ongoing work, aim to send a brief commentary update roughly every 60 seconds. Send the update at a natural time after the step you are working on. Then carry on with the task.
+
+## Boundaries
+
+- Ask before pushing, opening a pull request or modifying the issue tracker.
+- Files in `crates/common/src/skills/` ship to product bots. They do not instruct contributors.
+
+## Project conventions
+
+- For product changes, consult the relevant [feature rules](docs/index.md), [architecture](docs/architecture.md) and [glossary](docs/glossary.md). Update the matching rules when behavior changes.
+- For desktop UI, follow [the design system](DESIGN_RULES.md). Run desktop Cargo commands from `crates/desktop/`.
+- For model changes, check [model selection](docs/features/models.md) and [prompt assembly](docs/features/context.md). Keep provider settings out of shared prompts. Preserve operator instructions, tool contracts and required output formats.
+- When changing prompts, tool guidance or injected context, cross-check the Context Manager (`TurnContext::prepare` in [bootstrap.rs](crates/agent/src/engine/bootstrap.rs)). Keep each rule in one place. Inspect the assembled requests for Main and affected peers. Check that instructions appear once, agree with each other and keep the cache prefix stable across turns.
+
+## Verification
+
+While iterating, run relevant tests as needed. Before finishing a task, scope formatting, Clippy and tests to the affected code and its dependents. For focused checks, use `scripts/check.sh focus <crate-directory> [--lib] [test-substring]` or `scripts/check.sh focus scripts [test_module]`.
+
+Run the default `scripts/check.sh` gate only before merging into `dev`. Reserve `scripts/check.sh full` for nightly checks. On macOS, `scripts/check-worktree.sh <branch>` checks a committed branch in a disposable worktree.
+
+Before committing, run `cargo fmt --all` at the root and `cargo fmt` in `crates/desktop/`. Report what you verified and any remaining limits.

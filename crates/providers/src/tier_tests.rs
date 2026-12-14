@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn all_tiers_stay_at_or_above_configured_floor() {
     for (kind, expected) in [
-        (ProviderKind::OpenAI, "gpt-6.2-sol"),
+        (ProviderKind::OpenAI, "gpt-6.3-astra"),
         (ProviderKind::Anthropic, "claude-opus-5-5"),
     ] {
         for auth in [AuthMethod::ApiKey, AuthMethod::OAuth] {

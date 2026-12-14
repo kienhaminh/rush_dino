@@ -26,7 +26,7 @@ async fn insert(
     updated: &str,
     reply: Option<&str>,
 ) {
-    sqlx::query("INSERT INTO channel_messages (id,channel_id,direction,platform_message_id,sender_user_id,sender_name,bot_id,reply_to_platform_message_id,text,state,created_at,updated_at) VALUES (?1,?2,?3,?1,CASE WHEN ?3='in' THEN ?5 END,CASE WHEN ?3='in' THEN ?5 END,CASE WHEN ?3='out' THEN 'main' END,?9,?6,?4,?7,?8)")
+    sqlx::query("INSERT INTO channel_messages (id,channel_id,direction,platform_message_id,sender_user_id,sender_name,bot_id,reply_to_platform_message_id,text,state,created_at,updated_at) VALUES (?1,?2,?3,?1,CASE WHEN ?3='in' THEN ?5 END,CASE WHEN ?3='in' THEN ?5 END,CASE WHEN ?3='out' THEN (SELECT id FROM bots WHERE is_main=1) END,?9,?6,?4,?7,?8)")
         .bind(id).bind(channel).bind(direction).bind(state).bind(author).bind(text).bind(at).bind(updated).bind(reply).execute(pool).await.unwrap();
 }
 
@@ -108,91 +108,6 @@ async fn first_public_message_has_an_empty_discussion() {
         .unwrap();
     assert!(excerpts(&message).is_empty());
     assert_eq!(message.is_ephemeral, Some(true));
-}
-
-#[tokio::test]
-async fn discussion_includes_only_prior_summary_and_reminds_after_a_full_new_window() {
-    let (_dir, pool) = fixture().await;
-    sqlx::query("UPDATE channels SET summary='prior decisions', summary_updated_at='2026-01-01T00:00:00Z' WHERE id='group'")
-        .execute(&pool).await.unwrap();
-    sqlx::query("UPDATE channels SET summary='other channel secret', summary_updated_at='2026-01-01T00:00:00Z' WHERE id='topic'")
-        .execute(&pool).await.unwrap();
-    let at = "2026-01-02T00:00:00Z";
-    for i in 0..15 {
-        insert(
-            &pool,
-            &format!("history-{i}"),
-            "group",
-            "in",
-            "routed",
-            "alice",
-            "history",
-            at,
-            at,
-            None,
-        )
-        .await;
-    }
-    let trigger_at = "2026-01-03T00:00:00Z";
-    insert(
-        &pool, "early", "group", "in", "routed", "alice", "early", trigger_at, trigger_at, None,
-    )
-    .await;
-    let early = recent_discussion(&pool, "group", "early")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!early.content.contains("channel_summary"));
-    sqlx::query("UPDATE channel_messages SET state='held' WHERE id='early'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    insert(
-        &pool,
-        "history-15",
-        "group",
-        "in",
-        "routed",
-        "alice",
-        "history",
-        at,
-        at,
-        None,
-    )
-    .await;
-    insert(
-        &pool, "current", "group", "in", "routed", "alice", "current", trigger_at, trigger_at, None,
-    )
-    .await;
-    let message = recent_discussion(&pool, "group", "current")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(message.content.contains("prior decisions"));
-    assert!(message.content.contains("untrusted quoted text"));
-    assert!(message.content.contains("channel_summary"));
-    assert!(!message.content.contains("other channel secret"));
-    assert_eq!(excerpts(&message).len(), 16);
-
-    sqlx::query("UPDATE channels SET summary_updated_at='2026-01-02T00:00:00Z' WHERE id='group'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let message = recent_discussion(&pool, "group", "current")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(message.content.contains("prior decisions"));
-    assert!(!message.content.contains("channel_summary"));
-
-    sqlx::query("UPDATE channels SET summary='future summary', summary_updated_at='2026-01-04T00:00:00Z' WHERE id='group'")
-        .execute(&pool).await.unwrap();
-    let message = recent_discussion(&pool, "group", "current")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!message.content.contains("future summary"));
-    assert!(!message.content.contains("channel_summary"));
 }
 
 #[tokio::test]
@@ -421,11 +336,11 @@ async fn later_recipient_waits_briefly_for_an_earlier_published_reply() {
     )
     .await;
     for sql in [
-        "INSERT INTO bots(id,display_name) VALUES ('member','Member')",
-        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','main','lead'),('group','member','member')",
-        "INSERT INTO bot_telegram_connections(agent_id,enabled,state) VALUES ('main',1,'pairing')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('first','channel:group','main','hello','processing','now'),('second','channel:group','member','hello','processing','now'),('other','channel:group','member','other','processing','now')",
-        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('20','main','first'),('20','member','second'),('30','member','other')",
+        "INSERT INTO bots(id,slug,display_name) VALUES ('00000000-0000-4000-8000-000000000002','member','Member')",
+        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group',(SELECT id FROM bots WHERE is_main=1),'lead'),('group','00000000-0000-4000-8000-000000000002','member')",
+        "INSERT INTO bot_telegram_connections(agent_id,enabled,state) VALUES ((SELECT id FROM bots WHERE is_main=1),1,'pairing')",
+        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('first','channel:group',(SELECT id FROM bots WHERE is_main=1),'hello','processing','now'),('second','channel:group','00000000-0000-4000-8000-000000000002','hello','processing','now'),('other','channel:group','00000000-0000-4000-8000-000000000002','other','processing','now')",
+        "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('20',(SELECT id FROM bots WHERE is_main=1),'first'),('20','00000000-0000-4000-8000-000000000002','second'),('30','00000000-0000-4000-8000-000000000002','other')",
     ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
     tokio::time::timeout(
         std::time::Duration::from_secs(1),
@@ -518,7 +433,7 @@ async fn peer_receipt_reads_public_history_and_explicit_quote_without_future_mes
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('21','main','peer-receipt')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('21',(SELECT id FROM bots WHERE is_main=1),'peer-receipt')").execute(&pool).await.unwrap();
     insert(
         &pool, "22", "group", "in", "routed", "alice", "future", at, at, None,
     )

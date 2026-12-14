@@ -5,7 +5,7 @@ use serde_json::Value;
 pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a str {
     agents
         .iter()
-        .find(|agent| agent.id == id)
+        .find(|agent| agent.matches_id(id))
         .map(|agent| agent.name.trim())
         .filter(|name| !name.is_empty())
         .unwrap_or(if id == "main" { "Dino" } else { id })
@@ -23,6 +23,17 @@ pub enum AgentMood {
     Blocked,
 }
 
+/// Only the two concrete work activities with portrait props need to be
+/// distinguished here. Unknown values from newer servers stay neutral.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentActivity {
+    Reading,
+    Writing,
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentListResponse {
@@ -33,6 +44,10 @@ pub struct AgentListResponse {
 #[serde(rename_all = "camelCase")]
 pub struct AgentSummary {
     pub id: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub is_main: bool,
     pub name: String,
     #[serde(default)]
     pub emoji: String,
@@ -58,7 +73,7 @@ pub struct AgentSummary {
     pub avatar: Option<Value>,
     #[serde(default)]
     pub team_role: Option<String>,
-    /// The bot this one reports to (`main` for the top level).
+    /// Stable ID of the bot this one reports to (legacy servers may use `main`).
     #[serde(default)]
     pub reports_to: Option<String>,
     /// Whether this bot's auto-pull of its next board task is paused.
@@ -80,6 +95,8 @@ pub struct AgentSummary {
     pub mood: AgentMood,
     #[serde(default)]
     pub active_task: Option<String>,
+    #[serde(default)]
+    pub activity: Option<AgentActivity>,
     /// Title of the plan step the bot's running turn is on.
     #[serde(default)]
     pub current_step: Option<String>,
@@ -91,6 +108,33 @@ pub struct AgentSummary {
     pub last_completed_at: Option<String>,
     #[serde(default)]
     pub last_outcome_at: Option<String>,
+}
+
+impl AgentSummary {
+    /// Main retains its symbolic Home route for older servers and conversations.
+    pub fn is_main(&self) -> bool {
+        self.is_main || self.id == "main"
+    }
+
+    pub fn matches_id(&self, id: &str) -> bool {
+        self.id == id || (id == "main" && self.is_main())
+    }
+
+    pub fn mention_slug(&self) -> &str {
+        if self.slug.is_empty() {
+            &self.id
+        } else {
+            &self.slug
+        }
+    }
+}
+
+/// A bot portrait submitted when a bot is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BotAvatarSpec {
+    pub shape: String,
+    pub expression: String,
+    pub color: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -110,6 +154,8 @@ pub struct PersistAgentRequest {
     pub skills: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<BotAvatarSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox_enabled: Option<bool>,
     pub data_capable: bool,
@@ -140,20 +186,15 @@ fn manager_in<'a>(agents: &'a [AgentSummary], agent: &'a AgentSummary) -> &'a st
 /// Every bot below `id` in the reporting lines (not `id` itself). Main has everyone below it.
 pub fn bots_below(agents: &[AgentSummary], id: &str) -> std::collections::HashSet<String> {
     let mut below = std::collections::HashSet::new();
-    if id == "main" {
-        below.extend(
-            agents
-                .iter()
-                .filter(|a| a.id != "main")
-                .map(|a| a.id.clone()),
-        );
+    if id == "main" || agents.iter().any(|a| a.id == id && a.is_main()) {
+        below.extend(agents.iter().filter(|a| !a.is_main()).map(|a| a.id.clone()));
         return below;
     }
     let mut stack = vec![id.to_owned()];
     while let Some(cur) = stack.pop() {
         for a in agents
             .iter()
-            .filter(|a| a.id != "main" && manager_in(agents, a) == cur)
+            .filter(|a| !a.is_main() && manager_in(agents, a) == cur)
         {
             if a.id != id && below.insert(a.id.clone()) {
                 stack.push(a.id.clone());
@@ -169,44 +210,40 @@ pub fn team_order<'a>(
     agents: &'a [AgentSummary],
     peers: &[&'a AgentSummary],
 ) -> Vec<(&'a AgentSummary, usize)> {
-    let ids: std::collections::HashSet<&str> = peers.iter().map(|a| a.id.as_str()).collect();
-    let mut out: Vec<(&AgentSummary, usize)> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    fn visit<'a>(
-        agents: &'a [AgentSummary],
-        peers: &[&'a AgentSummary],
-        ids: &std::collections::HashSet<&str>,
-        parent: &str,
-        depth: usize,
-        seen: &mut std::collections::HashSet<String>,
-        out: &mut Vec<(&'a AgentSummary, usize)>,
-    ) {
-        let mut kids: Vec<&'a AgentSummary> = peers
-            .iter()
-            .copied()
-            .filter(|a| {
-                let m = manager_in(agents, a);
-                // A bot whose manager is filtered out of `peers` shows at the top level.
-                m == parent || (parent == "main" && !ids.contains(m))
-            })
-            .collect();
-        kids.sort_by(|a, b| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        for kid in kids {
-            if seen.insert(kid.id.clone()) {
-                out.push((kid, depth));
-                visit(agents, peers, ids, &kid.id, depth + 1, seen, out);
+    use std::collections::{HashMap, HashSet};
+    // The roster is redrawn during animation. Index reporting lines once per
+    // render so a deep team never scans the entire roster for each child.
+    let ids: HashSet<&str> = peers.iter().map(|a| a.id.as_str()).collect();
+    let mut reports: HashMap<&str, Vec<&AgentSummary>> = HashMap::new();
+    let available: HashSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+    for &peer in peers {
+        let parent = peer
+            .reports_to
+            .as_deref()
+            .filter(|m| *m != peer.id && ids.contains(m) && available.contains(m))
+            .unwrap_or("main");
+        reports.entry(parent).or_default().push(peer);
+    }
+    for children in reports.values_mut() {
+        children.sort_by_cached_key(|a| (a.name.to_ascii_lowercase(), &a.id));
+    }
+    let mut seen = HashSet::with_capacity(peers.len());
+    let mut out = Vec::with_capacity(peers.len());
+    let mut pending = Vec::new();
+    if let Some(roots) = reports.remove("main") {
+        pending.extend(roots.into_iter().rev().map(|bot| (bot, 1)));
+    }
+    while let Some((bot, depth)) = pending.pop() {
+        if seen.insert(bot.id.as_str()) {
+            out.push((bot, depth));
+            if let Some(children) = reports.remove(bot.id.as_str()) {
+                pending.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
             }
         }
     }
-    visit(agents, peers, &ids, "main", 1, &mut seen, &mut out);
     // Anything left (a reporting cycle) still shows, at the top level.
     for peer in peers {
-        if seen.insert(peer.id.clone()) {
+        if seen.insert(peer.id.as_str()) {
             out.push((peer, 1));
         }
     }

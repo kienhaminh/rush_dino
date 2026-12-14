@@ -1,19 +1,15 @@
 use chrono::{DateTime, Local};
 use gpui::{
-    AnyElement, App, Context, Hsla, IntoElement, ParentElement, Styled, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, Hsla, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px,
+    relative,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 
-use crate::brand_logos::render_provider_logo;
 use crate::models::{QuotaCredits, QuotaWindow, SubscriptionMetrics};
-use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 
-use super::components::{
-    DotTone, neutral_chip, pill_badge, settings_group, settings_row, status_line,
-    using_credits_pill,
-};
-use super::{SettingsView, count_noun};
+use super::components::{DotTone, status_line};
+use crate::theme::TypeScale as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaTone {
@@ -69,7 +65,7 @@ pub fn format_remaining_percent(remaining: f64) -> String {
 /// Determines the semantic color for a quota bar:
 /// - `Attention` (`attention_fill` amber) when `Using credits` is active and the window is weekly or exhausted.
 /// - `Danger` (`danger` red) when exhausted (or below 15% remaining) without credits.
-/// - `Normal` (`accent` blue) otherwise.
+/// - `Normal` (`accent` indigo) otherwise.
 pub fn quota_bar_tone(window: &QuotaWindow, using_credits: bool) -> QuotaTone {
     let remaining = window.remaining_percent().unwrap_or(0.0);
     if using_credits && (window.is_weekly() || remaining <= 0.0) {
@@ -255,59 +251,95 @@ pub fn group_quota_windows(windows: &[QuotaWindow]) -> Vec<QuotaGroup<'_>> {
     groups
 }
 
-/// Renders the `Subscriptions` card embedded at the top of Settings -> Providers,
-/// matching the Web UI's unified Providers + Quota Bars + Credits layout.
-pub(crate) fn render_subscriptions_card(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> gpui::Div {
-    let app_state = view.app_state.read(cx);
-    let subscriptions = app_state.subscriptions.clone();
-
-    if subscriptions.is_empty() {
-        return settings_group(
-            Some("Subscriptions"),
-            None,
-            Some(
-                "Sign in to Codex, Claude Code, or Antigravity CLI on this computer to see subscription quotas.",
-            ),
-            [settings_row(
-                "No subscription usage yet.",
-                None,
-                None,
-                std::iter::empty::<AnyElement>(),
-                rush,
-            )
-            .into_any_element()],
-            rush,
-        );
-    }
-
-    let trailing = div()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_subtle)
-        .child(format!(
-            "{} connected",
-            count_noun(subscriptions.len(), "plan", "plans")
-        ))
-        .into_any_element();
-
-    let rows: Vec<AnyElement> = subscriptions
-        .iter()
-        .enumerate()
-        .map(|(idx, sub)| render_subscription_block(idx, sub, rush, cx))
-        .collect();
-
-    settings_group(Some("Subscriptions"), Some(trailing), None, rows, rush)
+pub(super) fn awaiting_usage(sub: &SubscriptionMetrics) -> bool {
+    sub.status == "unavailable"
+        && sub.observed_at.is_none()
+        && sub
+            .error
+            .as_deref()
+            .is_none_or(|error| error.trim().is_empty())
 }
 
-fn render_subscription_block(
-    _idx: usize,
-    sub: &SubscriptionMetrics,
+/// A plan as the provider names it, read aloud: "prolite" is Pro Lite, "max_5x" is Max 5x.
+pub fn plan_label(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.eq_ignore_ascii_case("prolite") {
+        return Some("Pro Lite".to_owned());
+    }
+    let words: Vec<String> = raw
+        .split(['_', '-', ' '])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    Some(words.join(" "))
+}
+
+/// The quota window closest to running out, the one a Providers row shows at rest. None while the
+/// plan reports no usage it can stand behind.
+pub fn headline_window(sub: &SubscriptionMetrics) -> Option<&QuotaWindow> {
+    if !sub.is_available_or_stale() {
+        return None;
+    }
+    sub.windows
+        .iter()
+        .filter(|window| window.remaining_percent().is_some())
+        .min_by(|a, b| {
+            let left = |w: &QuotaWindow| w.remaining_percent().unwrap_or(0.0);
+            left(a).total_cmp(&left(b))
+        })
+}
+
+/// Width of the bar in a Providers row's compact quota.
+const METER_BAR_WIDTH: f32 = 72.0;
+
+/// A Providers row's quota at rest: a short bar and the share left of [`headline_window`], in the
+/// colors the full lines use.
+pub(crate) fn quota_meter(
+    window: &QuotaWindow,
+    using_credits: bool,
     rush: &RushTheme,
-    cx: &App,
 ) -> AnyElement {
+    let remaining = window.remaining_percent().unwrap_or(0.0);
+    let tone = quota_bar_tone(window, using_credits);
+    let value_color = match tone {
+        QuotaTone::Attention => rush.attention,
+        QuotaTone::Danger => rush.danger,
+        QuotaTone::Normal => rush.text,
+    };
+    h_flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .type_size(TYPE_MICRO)
+        .child(div().w(px(METER_BAR_WIDTH)).child(quota_bar(
+            (remaining as f32 / 100.0).clamp(0.0, 1.0),
+            tone.color(rush),
+            rush,
+        )))
+        .child(
+            div()
+                .min_w(px(56.0))
+                .flex()
+                .justify_end()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(value_color)
+                .child(format!("{} left", format_remaining_whole(remaining))),
+        )
+        .into_any_element()
+}
+
+/// Every quota window of a plan, grouped by model family, then its credits; under a Providers row
+/// that was opened, starting where the row's name does.
+pub(crate) fn render_quota_details(sub: &SubscriptionMetrics, rush: &RushTheme) -> AnyElement {
     let using_credits = is_using_credits_active(sub);
     let credit_summary = format_credits_summary(sub.credits.as_ref());
     let credit_pct = sub
@@ -315,46 +347,7 @@ fn render_subscription_block(
         .as_ref()
         .and_then(QuotaCredits::remaining_percent);
 
-    let brand_logo = render_provider_logo(&sub.provider, 20.0, cx);
-
-    // Only states that need attention get a marker; a healthy plan shows none.
-    let status_el: Option<AnyElement> = if using_credits {
-        Some(using_credits_pill(rush))
-    } else if sub.status == "available" {
-        None
-    } else if sub.status == "stale" {
-        Some(neutral_chip("Out of date", false, rush))
-    } else {
-        Some(pill_badge("Unavailable", rush.danger, Some(rush.danger)))
-    };
-
-    let card = v_flex().w_full().py_3().gap_2().child(
-        h_flex()
-            .w_full()
-            .h(px(20.0))
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap_2()
-                    .when_some(brand_logo, |this, logo| this.child(logo))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
-                            .text_color(rush.text)
-                            .child(sub.profile_name.clone()),
-                    ),
-            )
-            .when_some(status_el, |this, el| this.child(el)),
-    );
-
-    // Everything under the name starts where the name does.
-    let mut body = v_flex().w_full().pl(px(QUOTA_INDENT)).gap_1();
+    let mut body = crate::theme::row_body().gap_1();
 
     if let Some(err) = sub.error.as_ref().filter(|e| !e.trim().is_empty()) {
         body = body.child(status_line(
@@ -371,8 +364,7 @@ fn render_subscription_block(
             body = body.child(
                 div()
                     .when(gix > 0, |this| this.pt_1())
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rush.text_subtle)
                     .child(name.to_owned()),
@@ -412,11 +404,9 @@ fn render_subscription_block(
         ));
     }
 
-    card.child(body).into_any_element()
+    body.into_any_element()
 }
 
-/// Where a quota window's bar starts: past the provider logo and its gap.
-const QUOTA_INDENT: f32 = 28.0;
 /// Width of a quota window's name.
 const QUOTA_LABEL_WIDTH: f32 = 112.0;
 /// Width of the reset time and share at the end of a quota line, so every bar ends at the same x.
@@ -430,8 +420,7 @@ fn quota_line(label: gpui::Div, bar: Option<AnyElement>, value: gpui::Div) -> An
         .h(px(22.0))
         .items_center()
         .gap_3()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .child(label.w(px(QUOTA_LABEL_WIDTH)).flex_shrink_0().truncate())
         .child(div().flex_1().min_w_0().children(bar))
         .child(

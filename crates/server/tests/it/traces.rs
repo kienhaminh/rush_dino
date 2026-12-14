@@ -23,12 +23,12 @@ use serde_json::{json, Value};
 type Counter = Arc<Mutex<usize>>;
 
 fn sse_tool_call() -> String {
-    let args = json!({"pattern": "trace-*.md"});
+    let args = json!({"command": "printf trace-*.md"});
     let call = json!({
         "index": 0,
         "id": "call_1",
         "type": "function",
-        "function": {"name": "glob", "arguments": args.to_string()},
+        "function": {"name": "bash", "arguments": args.to_string()},
     });
     let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]});
     let usage = json!({
@@ -248,7 +248,7 @@ async fn chat_turn_records_parent_child_tree_with_tokens_and_cost() {
     assert_eq!(llm_first["cacheReadTokens"], 1024, "{llm_first}");
     assert_eq!(llm_first["costMicroUsd"], 1146, "{llm_first}");
     let tool = &children[1]["span"];
-    assert_eq!(tool["name"], "glob", "{tool}");
+    assert_eq!(tool["name"], "bash", "{tool}");
     assert_eq!(tool["status"], "ok", "{tool}");
     assert!(
         tool["inputExcerpt"]

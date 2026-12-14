@@ -7,14 +7,6 @@ use std::process::Command;
 
 use pulldown_cmark::{Event, Parser, Tag};
 use serde_json::Value as JsonValue;
-use sha2::{Digest, Sha256};
-
-const EXPECTED_LEGACY_MANIFEST_SHA256: &str =
-    "ab3615f712a01a89ab3f3b915c99b8a730e94e9d5df857259115b12c89fc8a55";
-
-/// `migrations_legacy_2026_11/`: the first baseline's history, frozen by the 2026-12-05 baseline.
-const EXPECTED_LEGACY_2026_11_MANIFEST_SHA256: &str =
-    "c379cd2f39682aead9f914e82cd7e88e0ef199fd9955aabe9f66f8028bb75dff";
 
 const SKIP_DIRS: &[&str] = &[
     "target",
@@ -266,7 +258,7 @@ fn has_bare_begin_query(text: &str) -> bool {
     false
 }
 
-fn check_sqlite_and_migrations(root: &Path, expected_legacy_hash: &str, errors: &mut Vec<String>) {
+fn check_sqlite_and_migrations(root: &Path, errors: &mut Vec<String>) {
     let mig_dir = root.join("crates/common/migrations");
     if let Ok(entries) = fs::read_dir(&mig_dir) {
         let mut sqls: Vec<PathBuf> = entries
@@ -296,19 +288,6 @@ fn check_sqlite_and_migrations(root: &Path, expected_legacy_hash: &str, errors: 
         }
     }
 
-    check_frozen_migrations(
-        root,
-        "crates/common/migrations_legacy",
-        expected_legacy_hash,
-        errors,
-    );
-    check_frozen_migrations(
-        root,
-        "crates/common/migrations_legacy_2026_11",
-        EXPECTED_LEGACY_2026_11_MANIFEST_SHA256,
-        errors,
-    );
-
     let mut rust_files = Vec::new();
     collect_files(&root.join("crates"), ".rs", &mut rust_files);
     for path in rust_files {
@@ -322,32 +301,6 @@ fn check_sqlite_and_migrations(root: &Path, expected_legacy_hash: &str, errors: 
                 "{rel}: write transactions must open with BEGIN IMMEDIATE, not bare BEGIN"
             ));
         }
-    }
-}
-
-/// A frozen history only upgrades old databases, so its files never change.
-fn check_frozen_migrations(root: &Path, dir: &str, expected_hash: &str, errors: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(root.join(dir)) else {
-        return;
-    };
-    let mut sqls: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
-        .collect();
-    sqls.sort();
-    let mut manifest_lines = Vec::with_capacity(sqls.len());
-    for sql_path in sqls {
-        let name = sql_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let digest = hex::encode(Sha256::digest(fs::read(&sql_path).unwrap_or_default()));
-        manifest_lines.push(format!("{name}:{digest}"));
-    }
-    let actual_hash = hex::encode(Sha256::digest(manifest_lines.join("\n").as_bytes()));
-    if actual_hash != expected_hash {
-        errors.push(format!(
-            "{dir}: frozen legacy migrations were modified \
-             (expected {expected_hash}, got {actual_hash})"
-        ));
     }
 }
 
@@ -534,34 +487,26 @@ fn expand_braces(pattern: &str) -> Vec<String> {
     out
 }
 
-fn check_repo(root: &Path, expected_legacy_hash: &str) -> Vec<String> {
+fn check_repo(root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     let tracked = tracked_files(root);
     check_crate_dependencies(root, &mut errors);
     check_adapter_boundaries(root, &mut errors);
-    check_sqlite_and_migrations(root, expected_legacy_hash, &mut errors);
+    check_sqlite_and_migrations(root, &mut errors);
     check_test_and_config_hygiene(root, tracked.as_ref(), &mut errors);
     check_docs_integrity(root, &mut errors);
     errors
 }
 
-fn setup_clean_fixture() -> (tempfile::TempDir, String) {
+fn setup_clean_fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::create_dir_all(root.join("crates/common/migrations")).unwrap();
-    fs::create_dir_all(root.join("crates/common/migrations_legacy")).unwrap();
-    let legacy = root.join("crates/common/migrations_legacy/20260101000000_init.sql");
-    fs::write(&legacy, b"-- init\n").unwrap();
-    let digest = hex::encode(Sha256::digest(b"-- init\n"));
-    let manifest_hash = hex::encode(Sha256::digest(
-        format!("20260101000000_init.sql:{digest}").as_bytes(),
-    ));
-    (dir, manifest_hash)
+    fs::create_dir_all(dir.path().join("crates/common/migrations")).unwrap();
+    dir
 }
 
 #[test]
 fn live_repo_satisfies_all_rules() {
-    let errors = check_repo(&repo_root(), EXPECTED_LEGACY_MANIFEST_SHA256);
+    let errors = check_repo(&repo_root());
     assert!(
         errors.is_empty(),
         "repo rule violations:\n{}",
@@ -571,13 +516,13 @@ fn live_repo_satisfies_all_rules() {
 
 #[test]
 fn clean_fixture_passes() {
-    let (dir, hash) = setup_clean_fixture();
-    assert_eq!(check_repo(dir.path(), &hash), Vec::<String>::new());
+    let dir = setup_clean_fixture();
+    assert_eq!(check_repo(dir.path()), Vec::<String>::new());
 }
 
 #[test]
 fn rejects_security_depending_on_common_and_test_support_in_deps() {
-    let (dir, hash) = setup_clean_fixture();
+    let dir = setup_clean_fixture();
     let sec = dir.path().join("crates/security/Cargo.toml");
     fs::create_dir_all(sec.parent().unwrap()).unwrap();
     fs::write(
@@ -585,7 +530,7 @@ fn rejects_security_depending_on_common_and_test_support_in_deps() {
         "[package]\nname = \"rushdino-security\"\n[dependencies]\nrushdino-common = { path = \"../common\", features = [\"test-support\"] }\n",
     )
     .unwrap();
-    let errors = check_repo(dir.path(), &hash);
+    let errors = check_repo(dir.path());
     assert!(
         errors.iter().any(|e| e.contains("rushdino-common")),
         "{errors:?}"
@@ -598,7 +543,7 @@ fn rejects_security_depending_on_common_and_test_support_in_deps() {
 
 #[test]
 fn rejects_route_with_sqlx_or_cross_route() {
-    let (dir, hash) = setup_clean_fixture();
+    let dir = setup_clean_fixture();
     let route = dir.path().join("crates/server/src/routes/foo.rs");
     fs::create_dir_all(route.parent().unwrap()).unwrap();
     fs::write(
@@ -606,7 +551,7 @@ fn rejects_route_with_sqlx_or_cross_route() {
         "pub fn bad() { let _ = sqlx::query(\"SELECT 1\"); crate::routes::bar::x(); }\n",
     )
     .unwrap();
-    let errors = check_repo(dir.path(), &hash);
+    let errors = check_repo(dir.path());
     assert!(
         errors.iter().any(|e| e.contains("sqlx::query")),
         "{errors:?}"
@@ -619,7 +564,7 @@ fn rejects_route_with_sqlx_or_cross_route() {
 
 #[test]
 fn rejects_bot_tool_with_sqlx() {
-    let (dir, hash) = setup_clean_fixture();
+    let dir = setup_clean_fixture();
     for tool in [
         "crates/agent/src/tools/foo.rs",
         "crates/server/src/agent_tools/bar.rs",
@@ -632,7 +577,7 @@ fn rejects_bot_tool_with_sqlx() {
         )
         .unwrap();
     }
-    let errors = check_repo(dir.path(), &hash);
+    let errors = check_repo(dir.path());
     for tool in ["tools/foo.rs", "agent_tools/bar.rs"] {
         assert!(
             errors
@@ -645,10 +590,10 @@ fn rejects_bot_tool_with_sqlx() {
 
 #[test]
 fn rejects_bad_migration_name_crlf_and_missing_comment() {
-    let (dir, hash) = setup_clean_fixture();
+    let dir = setup_clean_fixture();
     let mig = dir.path().join("crates/common/migrations/bad_name.sql");
     fs::write(&mig, b"CREATE TABLE t (id TEXT);\r\n").unwrap();
-    let errors = check_repo(dir.path(), &hash);
+    let errors = check_repo(dir.path());
     assert!(
         errors.iter().any(|e| e.contains("YYYYMMDDHHMMSS")),
         "{errors:?}"
@@ -664,21 +609,13 @@ fn rejects_bad_migration_name_crlf_and_missing_comment() {
 }
 
 #[test]
-fn rejects_legacy_migration_tampering_and_bare_begin() {
-    let (dir, hash) = setup_clean_fixture();
-    let legacy = dir
-        .path()
-        .join("crates/common/migrations_legacy/20260101000000_init.sql");
-    fs::write(&legacy, b"-- tampered\n").unwrap();
+fn rejects_bare_begin() {
+    let dir = setup_clean_fixture();
     let store = dir.path().join("crates/agent/src/store.rs");
     fs::create_dir_all(store.parent().unwrap()).unwrap();
     fs::write(&store, "fn f() { let _ = sqlx::query(\"BEGIN\"); }\n").unwrap();
 
-    let errors = check_repo(dir.path(), &hash);
-    assert!(
-        errors.iter().any(|e| e.contains("migrations_legacy")),
-        "{errors:?}"
-    );
+    let errors = check_repo(dir.path());
     assert!(
         errors.iter().any(|e| e.contains("BEGIN IMMEDIATE")),
         "{errors:?}"
@@ -687,7 +624,7 @@ fn rejects_legacy_migration_tampering_and_bare_begin() {
 
 #[test]
 fn rejects_broken_markdown_link_and_missing_docs_json_target() {
-    let (dir, hash) = setup_clean_fixture();
+    let dir = setup_clean_fixture();
     fs::create_dir_all(dir.path().join("docs/features")).unwrap();
     fs::write(
         dir.path().join("docs/docs.json"),
@@ -701,7 +638,7 @@ fn rejects_broken_markdown_link_and_missing_docs_json_target() {
     )
     .unwrap();
 
-    let errors = check_repo(dir.path(), &hash);
+    let errors = check_repo(dir.path());
     assert!(
         errors.iter().any(|e| e.contains("docs/missing.md")),
         "{errors:?}"

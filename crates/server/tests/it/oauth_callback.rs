@@ -154,3 +154,43 @@ async fn sign_in_falls_back_to_pasting_when_the_port_is_taken_or_unused() {
     assert_eq!(status, StatusCode::OK, "{claude}");
     assert_eq!(claude["callback_listening"], false);
 }
+
+#[tokio::test]
+async fn two_desktops_share_one_server_subscription_profile() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, state) = support::build_test_app_with_state(
+        home.path(),
+        AppConfig::default(),
+        CredentialsConfig::default(),
+    )
+    .await;
+    let path = "/api/providers/subscriptions/openai/profile";
+    let ((a, first), (b, second)) = tokio::join!(
+        send(&app, Method::POST, path, Some(json!({}))),
+        send(&app, Method::POST, path, Some(json!({})))
+    );
+    assert_eq!((a, b), (StatusCode::OK, StatusCode::OK));
+    assert!(first["id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(first, second);
+    let (status, claude) = send(
+        &app,
+        Method::POST,
+        "/api/providers/subscriptions/anthropic/profile",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(first, claude);
+    assert_eq!(
+        state.config_store().load_config().unwrap().profiles.len(),
+        2
+    );
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/providers/subscriptions/other/profile",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

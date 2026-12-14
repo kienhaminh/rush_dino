@@ -14,7 +14,6 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use rushdino_agent::agent_manager::MAIN_BOT_ID;
 use rushdino_common::{
     models::{LOCAL_CONVERSATION_OWNER_ID, TELEGRAM_DM_SOURCE},
     AppError, Result,
@@ -276,10 +275,15 @@ impl TelegramManager {
             .as_ref()
             .filter(|m| matches!(m.chat.chat_type.as_str(), "group" | "supergroup"))
         {
-            if let Some(text) = message.human_text() {
+            let allow_media = if super::inbound::has_attachment(message) {
+                super::inbound::channel_media_allowed(pool.as_ref(), agent_id, message).await?
+            } else {
+                false
+            };
+            if let Some(text) = self.inbound_text(token, message, allow_media).await {
                 // Acknowledge this account's copy only after its durable receipt or decision.
                 // Re-delivery after an interrupted commit is idempotent per speaking bot.
-                self.ingest_channel_message(ctx, runtime, agent_id, message, text)
+                self.ingest_channel_message(ctx, runtime, agent_id, message, &text)
                     .await?;
             }
         }
@@ -300,9 +304,9 @@ impl TelegramManager {
         let Some(message) = update.message.filter(|m| m.chat.chat_type == "private") else {
             return Ok(());
         };
-        let Some(text) = message.human_text() else {
+        if !message.is_human() {
             return Ok(());
-        };
+        }
         let chat_id = message.chat.id;
         let sender_username = message
             .from
@@ -314,28 +318,66 @@ impl TelegramManager {
             return Ok(());
         };
 
-        if self
-            .handle_pairing(
-                pool.as_ref(),
-                agent_id,
-                token,
-                &row,
-                chat_id,
-                sender_username.as_deref(),
-                text,
-            )
-            .await?
+        if let Some(text) = message
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
         {
-            return Ok(());
+            if self
+                .handle_pairing(
+                    pool.as_ref(),
+                    agent_id,
+                    token,
+                    &row,
+                    chat_id,
+                    sender_username.as_deref(),
+                    text,
+                )
+                .await?
+            {
+                return Ok(());
+            }
         }
 
+        let paired = row.allowed_chat_id == Some(chat_id);
+        let allow_media = if paired {
+            true
+        } else if super::inbound::has_attachment(&message) {
+            super::inbound::channel_media_allowed(pool.as_ref(), agent_id, &message).await?
+        } else {
+            false
+        };
+        let Some(text) = self.inbound_text(token, &message, allow_media).await else {
+            return Ok(());
+        };
+
         // Any other private chat is a channel, held until the operator reviews it.
-        if row.allowed_chat_id != Some(chat_id) {
+        if !paired {
             return self
-                .ingest_channel_message(ctx, runtime, agent_id, &message, text)
+                .ingest_channel_message(ctx, runtime, agent_id, &message, &text)
                 .await;
         }
 
+        let account_id = token
+            .split_once(':')
+            .and_then(|(id, _)| id.parse::<u64>().ok())
+            .ok_or_else(|| AppError::Validation("Invalid Telegram bot account ID.".into()))?;
+        if message.message_id > 0 {
+            sqlx::query("INSERT OR IGNORE INTO telegram_inbound_messages (bot_id, account_id, chat_id, thread_id, message_id) VALUES (?1, ?2, ?3, '', ?4)")
+                .bind(agent_id).bind(account_id.to_string()).bind(chat_id).bind(message.message_id.to_string())
+                .execute(pool.as_ref()).await?;
+        }
+
+        // Keep Telegram forwards quoted in both the Main and peer source text.
+        // The memory tool accepts only unquoted operator prose.
+        let forwarded = message.forward_origin.as_ref().map(|_| {
+            text.lines()
+                .map(|line| format!("> {line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        let text = forwarded.as_deref().unwrap_or(&text);
         self.handle_paired_dm(ctx, runtime, agent_id, token, chat_id, text)
             .await
     }
@@ -477,7 +519,7 @@ impl TelegramManager {
                     let Some(rt) = runtime_weak.upgrade() else {
                         return;
                     };
-                    let reply_text = if bot_id == MAIN_BOT_ID {
+                    let reply_text = if engine.agent_manager().is_main(&bot_id) {
                         let turn = async {
                             match run_main_turn(&engine, &conversation_id, &text).await {
                                 Ok(content) => content,
@@ -568,8 +610,9 @@ impl TelegramManager {
             sender_name: sender.display_name(),
             sender_username: sender.username.clone(),
             sender_is_operator,
+            indirect: message.forward_origin.is_some() || message.text.is_none(),
             text: text.to_owned(),
-            mentions: mentioned_usernames(text),
+            mentions: mentioned_usernames(message.human_text().unwrap_or_default()),
             reply_to_username: reply_to
                 .and_then(|reply| reply.from.as_ref())
                 .filter(|from| from.is_bot)

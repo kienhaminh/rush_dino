@@ -45,6 +45,8 @@ pub enum State {
 #[serde(rename_all = "camelCase")]
 pub struct Owner {
     pub actor: String,
+    #[serde(default)]
+    pub actor_is_main: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +64,7 @@ impl Owner {
     pub(super) fn of(caller: &Caller) -> Self {
         Self {
             actor: caller.actor.clone(),
+            actor_is_main: caller.actor_is_main,
             conversation: caller.conversation.clone(),
             root_conversation: caller.root_conversation.clone(),
             run: caller.root_run.clone().or_else(|| caller.run.clone()),
@@ -111,9 +114,9 @@ pub struct Launch {
     pub idle_timeout: Option<Duration>,
     pub owner: Option<Caller>,
     pub tracer: Option<Arc<TraceStore>>,
-    /// The runtime home whose private state a bot's process may not reach
-    /// (`crate::shell_runner::guarded_shell`); `None` for the operator's own processes.
-    pub guard_home: Option<PathBuf>,
+    /// The OS guard of a bot's process (`crate::shell_runner::guarded_shell`); `None` for the
+    /// operator's own processes.
+    pub guard: Option<crate::shell_runner::ShellGuard>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

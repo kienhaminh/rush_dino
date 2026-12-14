@@ -69,7 +69,8 @@ case "$1 $2" in
       open) printf '%s' "$2" > "$state/url"
         printf '{"success":true,"data":{"url":"%s","title":"Fake"},"error":null}\n' "$2" ;;
       snapshot) printf '%s\n' '{"success":true,"data":{"lifecycle":{},"origin":"https://example.com/","refs":{"e1":{"name":"Place order","role":"button"},"e2":{"name":"Name","role":"textbox"}},"removedRefs":[],"snapshot":"- button \"Place order\" [ref=e1]"},"error":null}' ;;
-      screenshot) for last; do :; done; : > "$last"
+      screenshot) for last; do :; done
+        if [ -f "$state/screen.png" ]; then cp "$state/screen.png" "$last"; else : > "$last"; fi
         printf '{"success":true,"data":{"path":"%s"},"error":null}\n' "$last" ;;
       *) printf '{"success":true,"data":{"done":"%s"},"error":null}\n' "$1" ;;
     esac ;;
@@ -567,6 +568,42 @@ async fn opening_in_a_closed_tab_binds_a_new_one() {
     let log = rig.log();
     assert!(log[1].ends_with("open https://example.com/b"), "{log:?}");
     assert!(log[2].ends_with("tab new https://example.com/b"), "{log:?}");
+}
+
+#[tokio::test]
+async fn screenshot_tool_keeps_the_file_and_attaches_pixels_only_on_supported_turns() {
+    use crate::agent_tools::browser::BrowserTool;
+    use rushdino_agent::TypedTool;
+    use rushdino_providers::{types::AnthropicAuth, AnthropicProvider, Provider};
+
+    let rig = rig(Some("site"), |_| {});
+    let mut ctx = operator_chat("main");
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
+    image::RgbImage::from_pixel(64, 32, image::Rgb([4, 64, 126]))
+        .save(rig.state.join("screen.png"))
+        .unwrap();
+    let tool = BrowserTool::new(Arc::new(rig.service));
+    let args = || serde_json::from_value(json!({"action":"screenshot"})).unwrap();
+    let plain = tool.call(&ctx, args()).await.unwrap();
+    assert_eq!(plain["vision"]["attached"], false);
+    assert!(PathBuf::from(plain["path"].as_str().unwrap()).is_file());
+
+    ctx.turn_provider = Some(Arc::new(Provider::Anthropic(AnthropicProvider::new(
+        "fixture".into(),
+        AnthropicAuth::ApiKey {
+            api_key: "test".into(),
+        },
+    ))));
+    ctx.tool_image = Some(Arc::default());
+    let shot = tool.call(&ctx, args()).await.unwrap();
+    assert_ne!(plain["path"], shot["path"]);
+    assert_eq!(shot["vision"]["attached"], true);
+    let image = ctx.tool_image.as_ref().unwrap().get().unwrap();
+    assert_eq!((image.width, image.height), (64, 32));
+    assert!(image.data.starts_with(b"\x89PNG"));
 }
 
 #[tokio::test]

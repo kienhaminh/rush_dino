@@ -120,90 +120,6 @@ pub(crate) async fn active_guidance(pool: &SqlitePool) -> Result<Vec<DerivedReco
     .collect()
 }
 
-/// Guidance for a shared prompt recipient. Named targets are delivered only where
-/// that recipient is known, never through a shared prompt.
-pub(crate) async fn global_guidance_section(pool: &SqlitePool, target: &str) -> Result<String> {
-    let texts: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT text FROM derived_records \
-         WHERE kind='guidance' AND status='active' AND target = ?1 AND {ELIGIBLE_TEAM} \
-         ORDER BY created_at, id"
-    ))
-    .bind(target)
-    .fetch_all(pool)
-    .await?;
-    Ok(guidance_section(texts.iter().map(String::as_str)))
-}
-
-/// Freezes named-agent Guidance into only the matching agent's prompt.
-pub(crate) async fn agent_guidance_section(
-    pool: &SqlitePool,
-    agent_name: &str,
-    include_team: bool,
-) -> Result<String> {
-    let target = format!("agent:{agent_name}");
-    let texts: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT text FROM derived_records \
-         WHERE kind='guidance' AND status='active' \
-           AND (target = ?1 OR (?2 AND target = 'team')) AND {ELIGIBLE_TEAM} \
-         ORDER BY target, created_at, id"
-    ))
-    .bind(target)
-    .bind(include_team)
-    .fetch_all(pool)
-    .await?;
-    Ok(guidance_section(texts.iter().map(String::as_str)))
-}
-
-/// Guidance carried by a work turn: team rules, plus the recipient's private rules
-/// only on surfaces where those are permitted. Older unsupported team records are
-/// deliberately excluded until admitted under the team delivery contract.
-pub(crate) async fn prompt_guidance_section(
-    pool: &SqlitePool,
-    recipient: &str,
-    include_personal: bool,
-) -> Result<String> {
-    let target = if recipient == "main" {
-        "main".to_owned()
-    } else {
-        format!("agent:{recipient}")
-    };
-    let rows: Vec<(String, String)> = sqlx::query_as(&format!(
-        "SELECT target, text FROM derived_records WHERE kind='guidance' AND status='active' \
-         AND (target='team' OR (?2 AND target=?1)) AND {ELIGIBLE_TEAM} \
-         ORDER BY (target='team') DESC, created_at, id"
-    ))
-    .bind(target)
-    .bind(include_personal)
-    .fetch_all(pool)
-    .await?;
-    let mut seen = HashSet::new();
-    let mut team = Vec::new();
-    let mut personal = Vec::new();
-    for (target, text) in &rows {
-        if seen.insert(checks::normalize(text)) {
-            if target == "team" {
-                team.push(format!("- {text}"));
-            } else {
-                personal.push(text.as_str());
-            }
-        }
-    }
-    let personal = guidance_section(personal);
-    if team.is_empty() {
-        return Ok(personal);
-    }
-    let mut shared = format!(
-        "## Team guidance\nApply these shared working practices when their conditions hold, \
-         within the current task and your tool permissions.\n\n{}",
-        team.join("\n")
-    );
-    if !personal.is_empty() {
-        shared.push_str("\n\n");
-        shared.push_str(&personal);
-    }
-    Ok(shared)
-}
-
 /// Whether an active item's suite is missing or was run under an outdated bot route.
 pub(crate) async fn stale_regressions(
     pool: &SqlitePool,
@@ -220,7 +136,8 @@ pub(crate) async fn stale_regressions(
         )
         .await?;
         for target in targets {
-            let bot_id = super::super::idle_gate::target_bot_id(Some(&target));
+            let bot_id =
+                super::super::idle_gate::target_bot_id_for(Some(&target), routes.main_id());
             let Ok(route) = routes.get(bot_id) else {
                 return Ok(true);
             };
@@ -262,19 +179,6 @@ pub(crate) async fn retired_of_issue(
     }))
 }
 
-/// The prompt section for active Guidance, empty when there is none.
-pub(crate) fn guidance_section<'t>(items: impl IntoIterator<Item = &'t str>) -> String {
-    let lines: Vec<String> = items.into_iter().map(|text| format!("- {text}")).collect();
-    if lines.is_empty() {
-        return String::new();
-    }
-    format!(
-        "## Learned guidance\nLearned from your work with the user. Apply an item only when its \
-         condition holds, within existing tool permissions and the current task.\n\n{}",
-        lines.join("\n")
-    )
-}
-
 /// Active Memory records in `scopes` matching `query` via SQLite FTS5 BM25 ranking (then
 /// newest), at most `limit`.
 pub(crate) async fn search_memory(
@@ -304,6 +208,52 @@ pub(crate) async fn search_memory(
     let mut select = sqlx::query(&sql)
         .bind(&match_expression)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX));
+    for scope in scopes {
+        select = select.bind(scope);
+    }
+    select
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .map(map_record)
+        .collect()
+}
+
+/// Search active learned guidance available to this recipient as fallible memory.
+pub(crate) async fn search_guidance(
+    pool: &SqlitePool,
+    query: &str,
+    limit: usize,
+    scopes: &[String],
+    recipient: &str,
+    include_personal: bool,
+) -> Result<Vec<DerivedRecord>> {
+    if limit == 0 || scopes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(expression) = build_fts5_match_expression(query) else {
+        return Ok(Vec::new());
+    };
+    let target = if recipient == rushdino_common::bot_identity::main_id(pool).await? {
+        "main".to_owned()
+    } else {
+        format!("agent:{recipient}")
+    };
+    let sql = format!(
+        "SELECT {} FROM derived_records_fts f \
+         JOIN derived_records ON f.rowid = derived_records.rowid \
+         WHERE derived_records_fts MATCH ?1 AND kind='guidance' AND status='active' \
+         AND (target='team' OR (?3 AND target=?4)) AND {ELIGIBLE_TEAM} \
+         AND memory_scope IN ({}) \
+         ORDER BY bm25(derived_records_fts), updated_at DESC, id ASC LIMIT ?2",
+        record_columns_with_alias("derived_records"),
+        crate::memory_scope::placeholders(5, scopes.len())
+    );
+    let mut select = sqlx::query(&sql)
+        .bind(expression)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(include_personal)
+        .bind(target);
     for scope in scopes {
         select = select.bind(scope);
     }

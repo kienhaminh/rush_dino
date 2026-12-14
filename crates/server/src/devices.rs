@@ -149,9 +149,7 @@ impl DeviceRegistry {
         let refused = || AppError::Refused {
             kind: RefusalKind::Forbidden,
             code: "connect_code_invalid",
-            message: "This connect code is wrong, used or expired. Make a new one on the server \
-                      (rushdino connect-code) or in Settings › Devices on a connected desktop."
-                .to_owned(),
+            message: "This connect code can't be used.".to_owned(),
         };
         if !is_connect_token(token) {
             return Err(refused());
@@ -168,7 +166,21 @@ impl DeviceRegistry {
         .execute(&mut *tx)
         .await?;
         if claimed.rows_affected() != 1 {
-            return Err(refused());
+            // A response may be lost after the transaction commits. Only the same key can
+            // recover that registration; a used code never authorizes another device.
+            let existing = sqlx::query_as::<_, DeviceRow>(
+                "SELECT d.id, d.name, d.public_key, d.created_at, d.last_seen_at, d.revoked_at
+                 FROM operator_connect_codes c JOIN operator_devices d ON d.id = c.device_id
+                 WHERE c.token_hash = ? AND c.used_at IS NOT NULL
+                   AND (c.expires_at IS NULL OR c.expires_at > ?)
+                   AND d.public_key = ? AND d.revoked_at IS NULL",
+            )
+            .bind(connect_token_hash(token))
+            .bind(now)
+            .bind(encode_public_key(public_key))
+            .fetch_optional(&mut *tx)
+            .await?;
+            return existing.map(Device::from).ok_or_else(refused);
         }
         let device = insert_device(&mut tx, name, public_key).await?;
         sqlx::query("UPDATE operator_connect_codes SET device_id = ? WHERE token_hash = ?")
@@ -205,6 +217,21 @@ impl DeviceRegistry {
         .await?;
         tx.commit().await?;
         Ok((token, CONNECT_CODE_TTL_SECS))
+    }
+
+    /// Railway operators generate expiring CLI codes. Other containers may use a setup code.
+    pub(crate) async fn configure_setup_code(
+        &self,
+        railway: bool,
+        token: Option<&str>,
+    ) -> Result<()> {
+        if railway {
+            sqlx::query("DELETE FROM operator_connect_codes WHERE source = 'setup' AND expires_at IS NULL AND used_at IS NULL")
+                .execute(self.pool.as_ref()).await?;
+        } else if let Some(token) = token.filter(|token| !token.trim().is_empty()) {
+            self.accept_setup_code(token).await?;
+        }
+        Ok(())
     }
 
     /// Accepts `token` (from `RUSHDINO_SETUP_CODE`) as a connect code until it is used once, also

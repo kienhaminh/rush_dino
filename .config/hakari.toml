@@ -7,3 +7,7 @@ platforms = [
     "aarch64-apple-darwin",
     "x86_64-unknown-linux-gnu",
 ]
+
+# The desktop imports this shared crate without the server workspace dependencies.
+[traversal-excludes]
+workspace-members = ["rushdino-video"]

@@ -238,7 +238,8 @@ async fn steering_during_truncation_discards_the_stale_partial_answer() {
     .await;
     fixture.script.pause_at.store(0, Ordering::SeqCst);
     let context = ToolExecutionContext {
-        actor_id: "main".into(),
+        actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
+        actor_is_main: true,
         session_id: None,
         conversation_id: Some("desktop".into()),
         run_id: Some("run".into()),
@@ -371,6 +372,38 @@ async fn output_limit_exhaustion_fails_instead_of_completing_with_partial_text()
 }
 
 #[tokio::test]
+async fn empty_tool_turn_retries_once_without_persisting_repair_instructions() {
+    for recover in [true, false] {
+        let mut replies = vec![json!({"reason":"tool_calls"})];
+        if recover {
+            replies.push(json!({"text":"Recovered"}));
+        }
+        let fixture = Fixture::new(Wire::Completions, replies).await;
+        let result = fixture
+            .run(
+                Arc::new(ToolRegistry::new()),
+                &rushdino_agent::runtime_context::ToolExecutionContext::default(),
+                0,
+            )
+            .await;
+        assert_eq!(fixture.script.requests.lock().unwrap().len(), 2);
+        if recover {
+            let (response, history, calls) = result.unwrap();
+            assert_eq!(response.content, "Recovered");
+            assert!(calls.is_empty());
+            assert!(!history
+                .iter()
+                .any(|m| m.content.contains("no usable tool call")));
+        } else {
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("without a usable call"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn only_output_limits_request_continuation() {
     for reason in ["stop", "content_filter", "unknown"] {
         let fixture = Fixture::new(
@@ -427,7 +460,8 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
             Arc::new(rushdino_agent::file_state::FileStateStore::default()),
         ));
         let context = ToolExecutionContext {
-            actor_id: "main".into(),
+            actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
+            actor_is_main: true,
             session_id: None,
             conversation_id: Some("desktop".into()),
             run_id: Some("run".into()),

@@ -253,6 +253,10 @@ async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_ag
     ))
     .await
     .expect("open database");
+    let worker_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug = 'routing-worker'")
+        .fetch_one(&pool)
+        .await
+        .expect("worker UUID");
     let mut evidence = Vec::new();
     for (message, tier, expected) in [
         // A worker with no tier runs in normal mode, on its own model.
@@ -314,8 +318,8 @@ async fn assignments_select_worker_model_and_trace_while_ordinary_inbox_keeps_ag
                 })
                 .map(|request| request["model"].clone());
             let trace_model: Option<String> = sqlx::query_scalar::<_, Option<String>>(
-                "SELECT model FROM trace_spans WHERE name = 'inbox: routing-worker' AND input_excerpt = ? AND status = 'ok'"
-            ).bind(message).fetch_optional(&pool).await.expect("query worker trace").flatten();
+                "SELECT model FROM trace_spans WHERE name = 'inbox: routing-worker' AND agent_id = ? AND input_excerpt = ? AND status = 'ok'"
+            ).bind(&worker_id).bind(message).fetch_optional(&pool).await.expect("query worker trace").flatten();
             if let (Some(model), Some(trace_model)) = (model, trace_model) {
                 break (model, trace_model);
             }

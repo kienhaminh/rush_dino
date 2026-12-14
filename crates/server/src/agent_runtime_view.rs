@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde::Serialize;
 
@@ -38,14 +38,9 @@ pub struct AgentSkillRecord {
 /// The tools the bot runs with, grouped into sections.
 pub(crate) async fn tool_sections(
     engine: &AgentEngine,
-    _agent: &AgentTemplate,
+    agent: &AgentTemplate,
 ) -> Result<Vec<AgentToolSection>> {
-    let context = engine.session_ctx().workspace();
-    let active_tool_ids = context
-        .active_definitions()
-        .into_iter()
-        .map(|definition| definition.name)
-        .collect::<HashSet<_>>();
+    let active_tools = engine.desktop_tool_descriptions(&agent.id);
     let runtime_tools = engine
         .tool_registry
         .all_registered_tools()
@@ -54,11 +49,14 @@ pub(crate) async fn tool_sections(
             let meta = tool.metadata();
             let id = tool.name().to_owned();
             let record = AgentToolRecord {
-                enabled: active_tool_ids.contains(&id) && !engine.tool_registry.is_disabled(&id),
+                enabled: active_tools.contains_key(&id) && !engine.tool_registry.is_disabled(&id),
                 source: meta.source.source_label().to_owned(),
                 label: id.clone(),
+                description: active_tools
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| tool.description().to_owned()),
                 id,
-                description: tool.description().to_owned(),
             };
             (meta.category, record)
         })

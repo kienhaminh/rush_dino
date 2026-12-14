@@ -1,37 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderKind {
-    Anthropic,
-    OpenAI,
-    OpenRouter,
-    OpenCode,
-    Vercel,
-}
-
-impl ProviderKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Anthropic => "anthropic",
-            Self::OpenAI => "openai",
-            Self::OpenRouter => "openrouter",
-            Self::OpenCode => "opencode",
-            Self::Vercel => "vercel",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Anthropic => "Anthropic",
-            Self::OpenAI => "OpenAI",
-            Self::OpenRouter => "OpenRouter",
-            Self::OpenCode => "OpenCode",
-            Self::Vercel => "Vercel AI Gateway",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ProviderProfileSummary {
     pub id: String,
@@ -43,20 +11,6 @@ pub struct ProviderProfileSummary {
     pub base_url: Option<String>,
     #[serde(default)]
     pub default_model: String,
-}
-
-impl ProviderProfileSummary {
-    pub fn provider_title(&self) -> String {
-        match self.provider_kind.as_str() {
-            "anthropic" => "Anthropic".to_owned(),
-            "openai" => "OpenAI".to_owned(),
-            "antigravity" => "Antigravity".to_owned(),
-            "openrouter" => "OpenRouter".to_owned(),
-            "opencode" => "OpenCode".to_owned(),
-            "vercel" => "Vercel AI Gateway".to_owned(),
-            other => other.to_owned(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -253,9 +207,50 @@ pub struct CliProviderStatus {
     #[serde(default)]
     pub plan: Option<String>,
     pub login_command: String,
+    /// The vendor's official install command, the script the server's Install runs; none
+    /// where the server cannot install (Windows).
+    #[serde(default)]
+    pub install_command: Option<String>,
+    /// The vendor's page on installing and signing in to it.
+    #[serde(default)]
+    pub install_guide: Option<String>,
+    /// The server can run its sign-in and hand back the page to open.
+    #[serde(default)]
+    pub sign_in_from_app: bool,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
     pub models: Vec<CliModelEntry>,
     pub observed_at: String,
+}
+
+/// A CLI's own sign-in the server runs (`POST /api/providers/clis/:cli/sign-in`, then `GET
+/// /api/providers/clis/setup/:id` until it ends), for CLIs that print the page to open instead
+/// of needing a browser where they run: Codex shows a code to type there, Claude Code's page
+/// shows a code to paste back.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliSignInSession {
+    pub id: String,
+    pub cli: String,
+    /// `running`, `waiting`, `done`, `failed` or `cancelled`.
+    pub state: String,
+    /// The sign-in page to open.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The one-time code to type on that page.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The page shows a code to paste back.
+    #[serde(default)]
+    pub asks_for_code: bool,
+    /// What it is doing now, or why it failed.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+impl CliSignInSession {
+    pub fn finished(&self) -> bool {
+        matches!(self.state.as_str(), "done" | "failed" | "cancelled")
+    }
 }

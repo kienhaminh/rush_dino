@@ -1,184 +1,71 @@
-#[derive(Clone)]
-pub struct SkillEntry {
-    pub name: String,
-    pub description: String,
-}
+pub(crate) const MAIN_PERSONALITY: &str = "You are a concise, capable local-first AI assistant.";
 
-#[derive(Clone, Default)]
-pub struct AgentEntry {
-    pub id: Option<String>,
-    pub name: String,
-    pub description: String,
-    pub icon: Option<String>,
-    pub claim_tags: Option<String>,
-}
-
-#[derive(Clone, Default)]
-pub struct SystemPromptParams {
-    pub agent_prompt: String,
-    pub agent_temperament: Option<String>,
-    pub agent_rules: Option<String>,
-    pub self_notes: Option<String>,
-    pub assigned_skills: Option<String>,
-    /// The guides the turn's tools bring (`SessionToolContext::active_prompt_guides`).
-    pub tool_guides: Vec<String>,
-    pub skills: Vec<SkillEntry>,
-    pub agents: Vec<AgentEntry>,
-    pub workspace_dir: Option<String>,
-    pub recent_task_log: Option<String>,
-    pub user_preference_summary: Option<String>,
-    pub guidance: Option<String>,
-    pub pinned_instructions: Option<String>,
-}
-
-fn build_core_rules_section() -> Vec<String> {
-    vec![
-        "## Core Rules".to_owned(),
-        "- Use the language requested for this conversation. Otherwise use the language of the user or requester.".to_owned(),
-        "- Operate autonomously within the harness; verify completion with real evidence (file paths, diffs, command results, or quoted sources).".to_owned(),
-        "- Clarify ambiguous targets or broad irreversible changes before acting.".to_owned(),
-        "- Never expose credentials or bypass runtime guardrails or folder refusals.".to_owned(),
-        "- When a tool or step fails, pivot proactively to an available alternative (without repeating the exact failing command or replaying risky side effects) and report blockers clearly.".to_owned(),
-        "- The runtime stamps user messages with the local time, timezone and request ID. Use the latest timestamp as the current date and time. The ID identifies the request you are handling.".to_owned(),
-        String::new(),
-    ]
-}
-
-/// The guides the turn's tools bring ([`crate::tool_contract::Tool::prompt_guide`], in tool-name
-/// order). Names no tool: the tool schemas already list them.
-fn build_tooling_section(guides: &[String]) -> Vec<String> {
-    let guides: Vec<String> = guides
-        .iter()
-        .map(|guide| guide.trim())
-        .filter(|guide| !guide.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if guides.is_empty() {
-        return vec![];
+/// Separate old generated introductions from the editable text, even after a rename.
+/// Leave arbitrary role descriptions and mentions of names in the body intact.
+pub(crate) fn personality_body<'a>(id: &str, display: Option<&str>, text: &'a str) -> &'a str {
+    let text = text.trim();
+    if id == "main" && text == "You are Dino, a concise, capable local-first AI assistant." {
+        return MAIN_PERSONALITY;
     }
-    let mut lines = vec!["## Tooling".to_owned()];
-    lines.extend(guides);
-    lines.push(String::new());
-    lines
-}
-
-fn build_agents_section(agents: &[AgentEntry]) -> Vec<String> {
-    if agents.is_empty() {
-        return vec![];
-    }
-    let mut lines = vec![
-        "## Peer Bots".to_owned(),
-        "These are your teammates in this RushDino workspace. You know who they are even before your first conversation together.".to_owned(),
-    ];
-    for agent in agents {
-        let icon = agent.icon.as_deref().unwrap_or("🤖");
-        let id_hint = agent
-            .id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != agent.name)
-            .map(|id| format!(" (`{id}`)"))
-            .unwrap_or_default();
-        let tags = agent
-            .claim_tags
-            .as_deref()
-            .filter(|tags| !tags.trim().is_empty())
-            .map(|tags| format!(" ({tags})"))
-            .unwrap_or_default();
-        let desc = if agent.description.trim().is_empty() {
-            String::new()
-        } else {
-            format!(" — {}", agent.description.trim())
-        };
-        lines.push(format!(
-            "- **{}**{} {}{}{}",
-            agent.name, id_hint, icon, desc, tags
-        ));
-    }
-    lines.push(String::new());
-    lines
-}
-
-fn build_workspace_section(workspace_dir: Option<&str>) -> Vec<String> {
-    let Some(dir) = workspace_dir else {
-        return vec![];
-    };
-    vec![
-        "## Workspace".to_owned(),
-        format!("Working directory: {dir}"),
-        "Treat this directory as the workspace root for file operations unless told otherwise."
-            .to_owned(),
-        String::new(),
-    ]
-}
-
-fn push_optional_section(lines: &mut Vec<String>, title: Option<&str>, body: Option<&str>) {
-    let Some(text) = body.map(str::trim).filter(|s| !s.is_empty()) else {
-        return;
-    };
-    if let Some(heading) = title {
-        lines.push(heading.to_owned());
-    }
-    lines.push(text.to_owned());
-    lines.push(String::new());
-}
-
-/// Builds a single flat, deterministic system prompt from live configuration, tools, skills, peer
-/// bots, workspace path, guidance, and pinned instructions.
-pub fn build_system_prompt(params: SystemPromptParams) -> String {
-    let mut lines = build_core_rules_section();
-    lines.extend(build_tooling_section(&params.tool_guides));
-
-    push_optional_section(&mut lines, None, Some(&params.agent_prompt));
-    push_optional_section(
-        &mut lines,
-        Some("## Temperament"),
-        params.agent_temperament.as_deref(),
-    );
-    push_optional_section(&mut lines, Some("## Rules"), params.agent_rules.as_deref());
-    push_optional_section(
-        &mut lines,
-        Some("## Self Notes"),
-        params.self_notes.as_deref(),
-    );
-    push_optional_section(
-        &mut lines,
-        Some("## Assigned Skills"),
-        params.assigned_skills.as_deref(),
-    );
-
-    if !params.skills.is_empty() {
-        let mut sorted_skills = params.skills;
-        sorted_skills.sort_by(|a, b| a.name.cmp(&b.name));
-        lines.push("## Skills".to_owned());
-        lines.push("Use `read` to open a listed skill's SKILL.md before following it.".to_owned());
-        for skill in &sorted_skills {
-            lines.push(format!("- {}: {}", skill.name, skill.description));
+    if let Some(rest) = text.strip_prefix("You are ") {
+        if let Some((label, body)) = rest.split_once(", an autonomous peer bot.") {
+            if !label.contains(['\n', '\r'])
+                && (body.is_empty() || body.starts_with(char::is_whitespace))
+            {
+                return body.trim_start();
+            }
         }
-        lines.push(String::new());
+        if let Some(body) = rest
+            .strip_prefix(display.unwrap_or(id))
+            .and_then(|s| s.strip_prefix('.'))
+        {
+            if body.is_empty() || body.starts_with(char::is_whitespace) {
+                return body.trim_start();
+            }
+        }
     }
-
-    let mut sorted_agents = params.agents;
-    sorted_agents.sort_by(|a, b| a.name.cmp(&b.name));
-    lines.extend(build_agents_section(&sorted_agents));
-    lines.extend(build_workspace_section(params.workspace_dir.as_deref()));
-    // `recent_task_log` is intentionally omitted from the cached system prefix because it
-    // changes on every completed bot turn; callers inject it into the incoming turn message.
-    let _ = params.recent_task_log;
-    push_optional_section(&mut lines, None, params.guidance.as_deref());
-    push_optional_section(&mut lines, None, params.pinned_instructions.as_deref());
-    push_optional_section(
-        &mut lines,
-        Some("## User Preferences"),
-        params.user_preference_summary.as_deref(),
-    );
-
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
-    lines.join("\n")
+    text
 }
 
-#[cfg(test)]
-#[path = "system_prompt_tests.rs"]
-mod tests;
+pub(crate) fn bot_identity(id: &str, display: Option<&str>, text: &str) -> String {
+    let display = display.map(str::trim).filter(|name| !name.is_empty());
+    let label = display
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::humanize_agent_name(id));
+    let body = personality_body(id, display, text);
+    if body.is_empty() {
+        format!("You are {label}.")
+    } else {
+        format!("You are {label}.\n\n{body}")
+    }
+}
+
+/// Initial prompt. The harness supplies instructions when a turn starts.
+pub fn bot_prompt(bot: &crate::AgentTemplate) -> String {
+    let mut text = bot_identity(&bot.slug, bot.display_name.as_deref(), &bot.system_prompt);
+    if let Some(trait_name) = bot
+        .temperament
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        text.push_str(&format!("\nTemperament: {trait_name}."));
+    }
+    text
+}
+
+/// Stable instructions shared by interactive turns and the Dreaming evaluator.
+pub(crate) fn runtime_prompt(bot: &crate::AgentTemplate) -> String {
+    let mut text = bot_prompt(bot);
+    text.push_str("\n\nReply in the user's language unless asked otherwise. Use English for internal work. Preserve exact inputs, names and paths. Stay in scope, protect credentials and respect guardrails. Clarify consequential ambiguity and irreversible actions. If blocked, try safe alternatives. Verify results, avoid duplicate effects and report limits. Use the latest request's timestamp and zone for relative dates.");
+    if let Some(rules) = bot
+        .rules
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        text.push_str("\n\n");
+        text.push_str(rules);
+    }
+    text
+}

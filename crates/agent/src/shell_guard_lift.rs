@@ -16,7 +16,7 @@ use crate::{
 const RUN_ONCE: &str = "once";
 const DONT_RUN: &str = "deny";
 /// The longest command shown to the operator whole; a longer one is not offered.
-const LIFT_GUARD_MAX_CHARS: usize = 4_000;
+pub(crate) const LIFT_GUARD_MAX_CHARS: usize = 4_000;
 
 /// The question shown to the operator before `command` runs once without the OS guard.
 fn lift_guard_spec(bot: &str, command: &str) -> InputRequestSpec {
@@ -78,6 +78,9 @@ pub(crate) async fn ask_operator(
     let Some(operator) = operator else {
         return Err("the operator cannot be asked from here".into());
     };
+    if ctx.workspace_fenced {
+        return Err("a Space turn must keep its write fence".into());
+    }
     if ctx.turn == Turn::Background {
         return Err(
             "a background session cannot ask the operator to run it without the guard".into(),

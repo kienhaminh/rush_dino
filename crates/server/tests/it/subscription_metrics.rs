@@ -157,14 +157,15 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     let initial = report(&base).await;
     let usage = provider_usage(&base).await;
     let usage_profiles = usage.as_array().expect("provider usage is a JSON array");
-    assert_eq!(usage_profiles.len(), 3, "{usage}");
-    assert!(usage_profiles
+    // A Claude sign-in never made beside the signed-in one is a leftover, not a second account.
+    assert_eq!(usage_profiles.len(), 2, "{usage}");
+    assert!(!usage_profiles
         .iter()
-        .any(|p| { p["profileId"] == "not-connected" && p["status"] == "disconnected" }));
+        .any(|p| p["profileId"] == "not-connected"));
     let plans = initial["subscriptions"]
         .as_array()
         .expect("subscription profiles");
-    assert_eq!(plans.len(), 3, "{initial}");
+    assert_eq!(plans.len(), 2, "{initial}");
     let openai = plans
         .iter()
         .find(|p| p["profileId"] == "codex-plan")
@@ -188,9 +189,7 @@ async fn subscriptions_report_remote_quota_cache_failures_and_account_changes() 
     assert_eq!(anthropic["credits"]["used"], 15.0);
     assert_eq!(anthropic["credits"]["limit"], 50.0);
     assert_eq!(anthropic["credits"]["unit"], "usd");
-    assert!(plans
-        .iter()
-        .any(|p| p["profileId"] == "not-connected" && p["status"] == "disconnected"));
+    assert!(!plans.iter().any(|p| p["profileId"] == "not-connected"));
     assert_eq!(
         initial["totals"]["llmCalls"], 0,
         "quota reads must not use inference"

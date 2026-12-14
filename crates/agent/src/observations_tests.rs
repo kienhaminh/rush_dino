@@ -5,14 +5,12 @@
 //! misses content SQLite cannot fold or match (a Kelvin sign, a NUL character).
 use std::sync::Arc;
 
-use rushdino_common::db::run_migrations;
-use sqlx::SqlitePool;
-
 use super::*;
 
 async fn store() -> ObservationStore {
-    let pool = SqlitePool::connect(":memory:").await.expect("sqlite");
-    run_migrations(&pool).await.expect("migrations");
+    let pool = rushdino_common::test_db::memory_pool()
+        .await
+        .expect("memory db");
     ObservationStore::new(Arc::new(pool))
 }
 

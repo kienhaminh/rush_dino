@@ -9,10 +9,7 @@ use crate::{
     dreaming::{
         consolidate::{infer_memory_scope, Consolidator, Plan},
         measure::Measurer,
-        records::{
-            agent_guidance_section, global_guidance_section, pending_edits, DerivedRecord,
-            DreamChange,
-        },
+        records::{pending_edits, DerivedRecord, DreamChange},
     },
     observations::{Evidence, Observation, ObservationKind, Provenance},
 };
@@ -62,14 +59,14 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
     .execute(pool.as_ref())
     .await
     .unwrap();
-    sqlx::query("INSERT INTO bots (id, display_name) VALUES ('writer', 'Writer')")
+    sqlx::query("INSERT INTO bots (id, slug, display_name) VALUES ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'writer', 'Writer')")
         .execute(pool.as_ref())
         .await
         .unwrap();
     // Writer has a pending inbox message (or active run); main is completely idle.
     sqlx::query(
         "INSERT INTO agent_messages (id, from_agent, to_agent, content, state, created_at) \
-         VALUES ('msg-1', 'main', 'writer', 'write draft', 'pending', '2026-12-03T00:00:00Z')",
+         VALUES ('msg-1', 'main', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'write draft', 'pending', '2026-12-03T00:00:00Z')",
     )
     .execute(pool.as_ref())
     .await
@@ -88,11 +85,12 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         model: "noop".into(),
     };
     let judge = crate::dreaming::judge::DreamJudge::new(None, None, &choice.provider, "noop");
-    let routes = crate::dreaming::routing::DreamRoutes::single_for_test("main", &choice, judge);
+    let main = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let routes = crate::dreaming::routing::DreamRoutes::single_for_test(&main, &choice, judge);
     let consolidator = Consolidator {
         pool: &pool,
         routes: &routes,
-        scope_bot: "main",
+        scope_bot: &main,
         base_prompt: "",
         dream_id: "dream",
         max_operations: 10,
@@ -110,9 +108,9 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         "When replying, stay concise.",
     ));
     plan.records.push(guidance_record(
-        "rec-writer",
-        "agent:writer",
-        "bot:writer",
+        "rec-dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "bot:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
         "When drafting, include tests.",
     ));
     let mut team = guidance_record(
@@ -121,7 +119,7 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         "general",
         "When replying, use plain language.",
     );
-    for bot in ["main", "writer"] {
+    for bot in [main.as_str(), "dddddddd-dddd-4ddd-8ddd-dddddddddddd"] {
         let observation = format!("correction-{bot}");
         sqlx::query(
             "INSERT INTO observations (id, source_id, provenance, kind, content, evidence_json, created_at) \
@@ -144,7 +142,7 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
             "chg-team".into(),
             episode.into(),
             applies,
-            "main".into(),
+            main.clone(),
             "noop".into(),
         ));
     }
@@ -152,8 +150,10 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         .push(proposed_add_change("chg-team", "rec-team"));
     plan.changes
         .push(proposed_add_change("chg-main", "rec-main"));
-    plan.changes
-        .push(proposed_add_change("chg-writer", "rec-writer"));
+    plan.changes.push(proposed_add_change(
+        "chg-dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "rec-dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    ));
     plan.operations = 3;
 
     consolidator.commit(plan, None, 0).await.unwrap();
@@ -179,7 +179,7 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
 
     let writer_status: (String, Option<String>, Option<String>, String) = sqlx::query_as(
         "SELECT c.status, c.gate, c.gate_reason, r.status \
-         FROM dream_changes c JOIN derived_records r ON r.id=c.record_id WHERE c.id='chg-writer'",
+         FROM dream_changes c JOIN derived_records r ON r.id=c.record_id WHERE c.id='chg-dddddddd-dddd-4ddd-8ddd-dddddddddddd'",
     )
     .fetch_one(pool.as_ref())
     .await
@@ -192,7 +192,13 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
     // Staged edits show up in pending_edits so a follow-up dream does not re-propose them.
     let pending = pending_edits(pool.as_ref()).await.unwrap();
     assert!(
-        pending.contains(&("add".to_owned(), vec![("rec-writer".to_owned(), Some(0))])),
+        pending.contains(&(
+            "add".to_owned(),
+            vec![(
+                "rec-dddddddd-dddd-4ddd-8ddd-dddddddddddd".to_owned(),
+                Some(0)
+            )]
+        )),
         "{pending:?}"
     );
 }
@@ -213,13 +219,13 @@ async fn hot_cache_cooldown_defers_commit_until_bot_sleeps() {
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO bots (id, display_name) VALUES ('writer', 'Writer')")
+    sqlx::query("INSERT INTO bots (id, slug, display_name) VALUES ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'writer', 'Writer')")
         .execute(&pool)
         .await
         .unwrap();
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, conversation_id, title, provider, model, created_at, completed_at, updated_at) \
-         VALUES ('run-1', 'inbox', 'completed', 'inbox-writer', 'Draft', 'test', 'test-model', ?1, ?1, ?1)",
+         VALUES ('run-1', 'inbox', 'completed', 'inbox-dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'Draft', 'test', 'test-model', ?1, ?1, ?1)",
     )
     .bind(&recent)
     .execute(&pool)
@@ -228,7 +234,7 @@ async fn hot_cache_cooldown_defers_commit_until_bot_sleeps() {
 
     sqlx::query(
         "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, target, text, status, version, created_at, updated_at) \
-         VALUES ('rec-w', 'guidance', 'team', 'style', 'global', 'bot:writer', 'positive', 'agent:writer', 'When drafting, cite sources.', 'proposed', 0, ?1, ?1)",
+         VALUES ('rec-w', 'guidance', 'team', 'style', 'global', 'bot:dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'positive', 'agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'When drafting, cite sources.', 'proposed', 0, ?1, ?1)",
     )
     .bind(&recent)
     .execute(&pool)
@@ -245,11 +251,14 @@ async fn hot_cache_cooldown_defers_commit_until_bot_sleeps() {
     .unwrap();
 
     // Within 15-minute hot-cache cooldown: remains staged.
-    assert!(
-        !bot_ready_for_silent_commit(&pool, "writer", Duration::minutes(15), now)
-            .await
-            .unwrap()
-    );
+    assert!(!bot_ready_for_silent_commit(
+        &pool,
+        "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        Duration::minutes(15),
+        now
+    )
+    .await
+    .unwrap());
     assert_eq!(
         flush_staged_for_idle_bots(&pool, Duration::minutes(15), now)
             .await
@@ -318,14 +327,14 @@ async fn per_bot_guidance_reaches_only_target_bot_and_respects_per_target_budget
         ),
         (
             "w-strong",
-            "agent:writer",
+            "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
             "When drafting code, include unit tests.",
             "[\"o4\",\"o5\"]",
             "2026-12-03T00:00:03Z",
         ),
         (
             "w-weak",
-            "agent:writer",
+            "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
             "When drafting docs, add a short summary.",
             "[\"o6\"]",
             "2026-12-03T00:00:04Z",
@@ -352,21 +361,7 @@ async fn per_bot_guidance_reaches_only_target_bot_and_respects_per_target_budget
         .unwrap();
     }
 
-    let main_before = global_guidance_section(&pool, "main").await.unwrap();
-    let writer_before = agent_guidance_section(&pool, "writer", false)
-        .await
-        .unwrap();
-    let reviewer_before = agent_guidance_section(&pool, "reviewer", false)
-        .await
-        .unwrap();
-    assert!(main_before.contains("verify paths"));
-    assert!(!main_before.contains("include unit tests"));
-    assert!(writer_before.contains("include unit tests"));
-    assert!(!writer_before.contains("verify paths"));
-    assert!(!writer_before.contains("inspect diffs first"));
-    assert!(reviewer_before.contains("inspect diffs first"));
-
-    // Budget of 50 chars per target retires only the weaker item of `main` and of `agent:writer`
+    // Budget of 50 chars per target retires only the weaker item of `main` and of `agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd`
     // independently, keeping both strong items active.
     let settings = DreamingConfig {
         guidance_budget_chars: 50,
@@ -447,10 +442,15 @@ async fn memory_scope_inferred_from_project_and_bot_evidence() {
 
     // Case A: Guidance targeting peer bot -> bot:<id>.
     assert_eq!(
-        infer_memory_scope(&pool, "guidance", Some("agent:writer"), &[])
-            .await
-            .unwrap(),
-        "bot:writer"
+        infer_memory_scope(
+            &pool,
+            "guidance",
+            Some("agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+            &[]
+        )
+        .await
+        .unwrap(),
+        "bot:dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     );
 
     // Case B: Memory supported only by project-pinned conversation -> project:<id>.
@@ -463,16 +463,16 @@ async fn memory_scope_inferred_from_project_and_bot_evidence() {
     );
 
     // Case C: Memory supported only by one peer bot with no project -> bot:<id>.
-    let bot_obs = obs(Some("inbox-writer"), None);
+    let bot_obs = obs(Some("inbox-dddddddd-dddd-4ddd-8ddd-dddddddddddd"), None);
     assert_eq!(
         infer_memory_scope(&pool, "memory", None, &[&bot_obs])
             .await
             .unwrap(),
-        "bot:writer"
+        "bot:dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     );
 
     // Case D: Mixed conversations -> general.
-    let mixed_a = obs(Some("inbox-writer"), None);
+    let mixed_a = obs(Some("inbox-dddddddd-dddd-4ddd-8ddd-dddddddddddd"), None);
     let mixed_b = obs(Some("desktop"), None);
     assert_eq!(
         infer_memory_scope(&pool, "memory", None, &[&mixed_a, &mixed_b])

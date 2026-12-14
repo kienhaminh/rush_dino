@@ -161,7 +161,9 @@ mod native {
                 b"ALPHA-731\n"
             );
             cx.update_window(window, |_, window, app| {
-                composer.update(app, |view, cx| view.finish_send(false, window, cx))
+                composer.update(app, |view, cx| {
+                    view.finish_send_for(&first.request_id, false, window, cx)
+                })
             })
             .unwrap();
             if mode == "keyboard" {
@@ -195,7 +197,7 @@ mod native {
             if mode == "restore" {
                 cx.update_window(window, |_, window, app| {
                     composer.update(app, |view, cx| {
-                        view.finish_send(false, window, cx);
+                        view.finish_send_for(&first.request_id, false, window, cx);
                         window.focus(&view.focus_handle(cx), cx);
                     })
                 })
@@ -222,7 +224,7 @@ mod native {
                 );
                 cx.update_window(window, |_, window, app| {
                     composer.update(app, |view, cx| {
-                        view.finish_send(false, window, cx);
+                        view.finish_send_for(&first.request_id, false, window, cx);
                         window.focus(&view.focus_handle(cx), cx);
                     })
                 })
@@ -240,7 +242,9 @@ mod native {
                     "changed text reused request identity"
                 );
                 cx.update_window(window, |_, window, app| {
-                    composer.update(app, |view, cx| view.finish_send(false, window, cx))
+                    composer.update(app, |view, cx| {
+                        view.finish_send_for(&changed.request_id, false, window, cx)
+                    })
                 })
                 .unwrap();
                 cx.update(|app| {
@@ -276,7 +280,9 @@ mod native {
                 cx.simulate_keystrokes(window, "end");
                 cx.simulate_input(window, " ");
                 cx.update_window(window, |_, window, app| {
-                    composer.update(app, |view, cx| view.finish_send(true, window, cx))
+                    composer.update(app, |view, cx| {
+                        view.finish_send_for(&changed_file.request_id, true, window, cx)
+                    })
                 })
                 .unwrap();
                 let remaining = store.load("chat-a").unwrap().unwrap();

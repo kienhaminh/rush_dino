@@ -113,7 +113,7 @@ impl TypedTool for UpdatePlanTool {
     }
 
     fn description(&self) -> &str {
-        "Keep a short step plan when a request takes more than one action; skip it for a quick answer or a single step. Mark a step `done` when it is finished and the next one `in_progress` before you start it, and add, drop or rename steps as the work changes. The user sees only the title of the step in progress as your status, never the plan."
+        "Track meaningful milestones when a plan helps the user follow longer work. Send the full plan on each update. Only the `in_progress` title is visible as status."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

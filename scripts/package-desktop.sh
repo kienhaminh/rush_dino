@@ -5,10 +5,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--server-binary <path>] [--version <semver>] [--dmg] [--skip-codesign]
 
-Packages RushDino Desktop. With --server-binary, the app carries the rushdino server so it can
-run a local server on a computer with nothing else installed: inside RushDino.app at
-Contents/Resources/rushdino on macOS, beside RushDino in the Linux archive. Windows ships the
-desktop as one executable, so it takes no server binary.
+Packages RushDino Desktop. Linux may include the server beside the app via
+--server-binary. macOS and Windows packages contain only the desktop client.
 
 With --dmg, a macOS target also gets a drag-to-Applications disk image of the same app
 (rushdino-desktop-macos-<arch>.dmg, made by scripts/make-dmg.sh; needs macOS).
@@ -80,7 +78,7 @@ done
 [[ -f "$BINARY" ]] || die "Binary not found: $BINARY"
 if [[ -n "$SERVER_BINARY" ]]; then
   [[ -f "$SERVER_BINARY" ]] || die "Server binary not found: $SERVER_BINARY"
-  [[ "$TARGET" != *windows* ]] || die "--server-binary is not supported for $TARGET"
+  [[ "$TARGET" != *windows* && "$TARGET" != *apple-darwin ]] || die "--server-binary is not supported for $TARGET"
 fi
 if [[ "$DMG" -eq 1 ]]; then
   [[ "$TARGET" == *apple-darwin ]] || die "--dmg is only for macOS targets, not $TARGET"
@@ -118,15 +116,19 @@ trap cleanup EXIT
 case "$TARGET" in
   aarch64-apple-darwin)
     ARTIFACT="rushdino-desktop-macos-aarch64.zip"
+    FRIENDLY="RushDino-Mac-Apple-Silicon.zip"
     ;;
   x86_64-apple-darwin)
     ARTIFACT="rushdino-desktop-macos-x86_64.zip"
+    FRIENDLY="RushDino-Mac-Intel.zip"
     ;;
   x86_64-unknown-linux-gnu)
     ARTIFACT="rushdino-desktop-linux-x86_64.tar.gz"
+    FRIENDLY="RushDino-Linux-x64.tar.gz"
     ;;
   x86_64-pc-windows-msvc)
     ARTIFACT="rushdino-desktop-windows-x86_64.exe"
+    FRIENDLY="RushDino-Windows-x64.exe"
     ;;
   *)
     die "Unsupported desktop target: $TARGET"
@@ -150,10 +152,6 @@ case "$TARGET" in
     chmod +x "$APP_BINARY"
     cp "$ASSETS_DIR/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
     cp "$ASSETS_DIR/Info.plist" "$APP_CONTENTS/Info.plist"
-    if [[ -n "$SERVER_BINARY" ]]; then
-      cp "$SERVER_BINARY" "$APP_RESOURCES/rushdino"
-      chmod +x "$APP_RESOURCES/rushdino"
-    fi
 
     python3 - "$APP_CONTENTS/Info.plist" "$VERSION" <<'PY'
 import plistlib, sys
@@ -169,10 +167,6 @@ PY
 
     if [[ "$SKIP_CODESIGN" -eq 0 ]]; then
       command -v codesign >/dev/null 2>&1 || die "codesign is required unless --skip-codesign is passed"
-      # Nested code is signed before the bundle that seals it.
-      if [[ -n "$SERVER_BINARY" ]]; then
-        codesign --force --sign - "$APP_RESOURCES/rushdino" >/dev/null
-      fi
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BINARY" >/dev/null
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
     fi
@@ -228,12 +222,20 @@ PY
     ;;
 esac
 
-python3 - "$OUT_DIR/$ARTIFACT" <<'PY'
+# Existing clients use the compatibility filename; aliases carry identical bytes.
+cp "$OUT_DIR/$ARTIFACT" "$OUT_DIR/$FRIENDLY"
+if [[ "$DMG" -eq 1 ]]; then
+  cp "$OUT_DIR/${ARTIFACT%.zip}.dmg" "$OUT_DIR/${FRIENDLY%.zip}.dmg"
+fi
+python3 - "$OUT_DIR" "$ARTIFACT" "$FRIENDLY" "$DMG" <<'PY'
 import hashlib, sys
 from pathlib import Path
-artifact = Path(sys.argv[1])
-digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-artifact.with_name(artifact.name + ".sha256").write_text(
-    f"{digest}  {artifact.name}\n", encoding="ascii"
-)
+out, artifact, friendly, dmg = sys.argv[1:]
+names = [artifact, friendly]
+if dmg == "1":
+    names += [artifact.removesuffix('.zip') + '.dmg', friendly.removesuffix('.zip') + '.dmg']
+for name in names:
+    path = Path(out) / name
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_name(name + '.sha256').write_text(f'{digest}  {name}\n', encoding='ascii')
 PY

@@ -20,7 +20,7 @@ Then in the service settings:
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `RUSHDINO_SETUP_CODE` | Recommended | A one-time connect token for the first desktop; a template fills it with `${{secret()}}`. Accepted once at start; stays used after restarts |
+| `RUSHDINO_SETUP_CODE` | Not used on Railway | Ignored on Railway; supported for one-time setup on other container hosts |
 | `RUSHDINO_REMOTE__PUBLIC_URL` | Optional | The address desktops use when it is not the Railway domain (a custom domain) |
 | `RUSHDINO_REMOTE__MODE` | Optional | `edge` on Railway by default; `off` closes the remote port (Tailscale only) |
 | `TAILSCALE_ENABLED` | Default `false` | `true` also publishes the server on your tailnet (section 4) |
@@ -32,16 +32,27 @@ The image already sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RU
 
 ## 3. Connect RushDino Desktop
 
-From any computer, open **RushDino Desktop**:
+Install and sign in to the Railway CLI, then run this from a directory linked to the project, service and environment:
 
-- **With `RUSHDINO_SETUP_CODE`:** paste its value as the connect code, enter `https://<your domain>` and press **Connect**.
-- **Any later computer:** make a code that carries the address and paste only that:
-  ```bash
-  railway ssh -- rushdino connect-code
-  ```
-  or use Settings › Devices › Make code on a desktop that is already connected.
+```bash
+railway ssh -- rushdino connect-code
+```
 
-The remote port does not take pairing without a code: a desktop that tries is told to use one. Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once. An address that fails to sign in 20 times in 5 minutes waits 15 minutes; Settings › Devices lists such addresses while they wait.
+If the code does not include the address desktops should use, supply the generated public domain:
+
+```bash
+railway ssh -- rushdino connect-code --url https://<your-generated-domain>.up.railway.app
+```
+
+Without a linked CLI context, select the project, service and environment explicitly:
+
+```bash
+railway ssh --project <project> --service <service> --environment <environment> -- rushdino connect-code --url https://<your-generated-domain>.up.railway.app
+```
+
+In **RushDino Desktop**, choose **Add server**, paste the code and connect. The code works once within 15 minutes; making a newer code retires an unused older one. A connected desktop can also make a code in Settings › Server › Add a computer.
+
+The remote port does not take pairing without a code: a desktop that tries is told to use one. Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once. An address that fails to sign in 20 times in 5 minutes waits 15 minutes; Settings › Server lists such addresses in Developer mode while they wait.
 
 To check the setup from inside the service: `railway ssh -- rushdino doctor --remote`.
 
@@ -61,7 +72,7 @@ Bot shells run under Linux Landlock, which keeps the runtime home's credentials,
 
 ## 6. Railway template and local Docker
 
-To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, a generated domain, and `RUSHDINO_SETUP_CODE` = `${{secret(32, "abcdefghijklmnopqrstuvwxyz234567")}}` (a random one-time connect token).
+To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, and a generated domain. Use the Railway CLI to make a connect code; the setup-code variable is ignored on Railway.
 
 [`deploy/docker/compose.yml`](../docker/compose.yml) runs the same image on any Docker host. There the remote port serves HTTPS itself on 28843 with a certificate the server makes on its first start; connect codes carry that certificate's pin, so the desktop checks it before sending anything, with no domain or certificate authority. For a quick test on this computer:
 

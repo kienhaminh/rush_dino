@@ -1,12 +1,12 @@
 use chrono::Utc;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
-    AppConfig, CredentialsConfig, Result,
+    AppConfig, CredentialsConfig,
 };
 use serde::Serialize;
 
 use crate::{
-    local_cli::{LocalCliCache, LocalCliCapability, LocalCliProbe},
+    local_cli::{LocalCliCache, LocalCliCapability},
     provider_runtime::provider_kind_label,
 };
 
@@ -63,24 +63,6 @@ pub struct LocalCliSummary {
     pub layer: &'static str,
     pub auth_mode: &'static str,
     pub boundary: &'static str,
-}
-
-pub fn build_capabilities_response(
-    config_path: &std::path::Path,
-    credentials_path: &std::path::Path,
-    effective_profile_id: Option<&str>,
-    effective_provider_kind: Option<&Provider>,
-) -> Result<SystemCapabilitiesResponse> {
-    let config = AppConfig::load_from_path(config_path)?;
-    let credentials = CredentialsConfig::load_from_path(credentials_path)?;
-    let probe = LocalCliProbe::from_config(&config.local_clis);
-    Ok(build_capabilities_from_parts(
-        &config,
-        &credentials,
-        probe.detect_all(),
-        effective_profile_id,
-        effective_provider_kind,
-    ))
 }
 
 pub fn build_capabilities_response_cached(

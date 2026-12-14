@@ -1,7 +1,6 @@
 //! Rules of the Channels page: labels, what each channel and its review sections show, and the
 //! request bodies for the operator-only channel routes (docs/features/channels.md#review).
 
-use chrono::{DateTime, TimeZone};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -44,6 +43,12 @@ impl ChannelState {
             Self::Blocked => Tone::Danger,
             Self::Paused => Tone::Neutral,
         }
+    }
+
+    /// Whether a list row names its state: the "To review" stack already says a chat is
+    /// pending, and active is the usual state.
+    pub fn named_on_row(self) -> bool {
+        matches!(self, Self::Paused | Self::Blocked)
     }
 }
 
@@ -96,12 +101,9 @@ pub struct Channel {
     pub notes: String,
     #[serde(default)]
     pub seats: Vec<ChannelSeat>,
-    /// The lead's one-line headline, `""` when it has written none.
+    /// The one-line headline the chat's bots keep, `""` when none has written it.
     #[serde(default)]
     pub headline: String,
-    /// The lead's short summary, `""` when it has written none.
-    #[serde(default)]
-    pub summary: String,
     /// Incoming messages held while the chat is not active.
     #[serde(default)]
     pub held_count: u64,
@@ -113,6 +115,8 @@ pub struct Channel {
 pub struct ChannelMessage {
     pub id: String,
     pub direction: String,
+    #[serde(default)]
+    pub sender_user_id: Option<String>,
     #[serde(default)]
     pub sender_name: Option<String>,
     #[serde(default)]
@@ -178,7 +182,7 @@ impl Channel {
     }
 
     /// "N new messages" while pending with held messages, else the lead's headline, else the
-    /// platform.
+    /// platform name if the avatar has no platform badge.
     pub fn list_meta(&self) -> ListMeta {
         if self.state == ChannelState::Pending && self.held_count > 0 {
             let n = self.held_count;
@@ -189,7 +193,7 @@ impl Channel {
         }
         let headline = self.headline.trim();
         ListMeta {
-            text: if headline.is_empty() {
+            text: if headline.is_empty() && self.platform != "telegram" {
                 platform_label(&self.platform).to_owned()
             } else {
                 headline.to_owned()
@@ -205,6 +209,50 @@ impl Channel {
             _ => KindMark::Initial(initial(&self.display_title())),
         }
     }
+}
+
+pub const REVIEW_LABEL: &str = "To review";
+pub const CHATS_LABEL: &str = "Chats";
+
+/// A stack of the channel list under its label; `None` when the list needs no labels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListSection<'a> {
+    pub label: Option<&'static str>,
+    pub channels: Vec<&'a Channel>,
+}
+
+/// Pending chats stack under "To review" above the other chats, each in the server's order;
+/// one unlabelled stack when nothing waits.
+pub fn list_sections(channels: &[Channel]) -> Vec<ListSection<'_>> {
+    let (pending, rest): (Vec<&Channel>, Vec<&Channel>) = channels
+        .iter()
+        .partition(|c| c.state == ChannelState::Pending);
+    if pending.is_empty() {
+        return vec![ListSection {
+            label: None,
+            channels: rest,
+        }];
+    }
+    let mut sections = vec![ListSection {
+        label: Some(REVIEW_LABEL),
+        channels: pending,
+    }];
+    if !rest.is_empty() {
+        sections.push(ListSection {
+            label: Some(CHATS_LABEL),
+            channels: rest,
+        });
+    }
+    sections
+}
+
+/// The channel ids in the order the list shows them, which the arrow keys walk.
+pub fn shown_order(channels: &[Channel]) -> Vec<String> {
+    list_sections(channels)
+        .into_iter()
+        .flat_map(|section| section.channels)
+        .map(|c| c.id.clone())
+        .collect()
 }
 
 /// The chosen channel: the one picked if it still exists, else the first.
@@ -237,131 +285,118 @@ impl ChannelMessage {
             .filter(|name| !name.is_empty())
             .unwrap_or("Someone")
     }
+
+    /// Whether `other` came from the same person: their user id when both carry one, else
+    /// the same shown name.
+    fn same_sender(&self, other: &Self) -> bool {
+        let id = |m: &Self| m.sender_user_id.clone().filter(|id| !id.is_empty());
+        match (id(self), id(other)) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.sender() == other.sender(),
+        }
+    }
 }
 
-// ---- What the bots did
+/// Waiting messages one person sent in a row, under their name and the first one's time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldGroup<'a> {
+    pub sender: &'a str,
+    pub created_at: &'a str,
+    pub texts: Vec<&'a str>,
+}
 
-/// One thing a bot did in or for the chat (`GET /api/channels/:id/activity`).
+/// Held messages stacked by sender: consecutive messages from one person share one header.
+pub fn held_groups<'a>(messages: &[&'a ChannelMessage]) -> Vec<HeldGroup<'a>> {
+    let mut groups: Vec<(&'a ChannelMessage, HeldGroup<'a>)> = Vec::new();
+    for message in messages {
+        match groups.last_mut() {
+            Some((first, group)) if first.same_sender(message) => {
+                group.texts.push(message.text.as_str());
+            }
+            _ => groups.push((
+                message,
+                HeldGroup {
+                    sender: message.sender(),
+                    created_at: message.created_at.as_str(),
+                    texts: vec![message.text.as_str()],
+                },
+            )),
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
+}
+
+// ---- What the bots remember
+
+/// What a memory item records; the page shows one section per kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    About,
+    Decided,
+    Open,
+    Instruction,
+    Lesson,
+    /// A kind a newer server added.
+    #[serde(other)]
+    Other,
+}
+
+impl MemoryKind {
+    /// The page's order: what the chat is about, then what holds, then how to work there.
+    pub const SHOWN: [Self; 6] = [
+        Self::About,
+        Self::Decided,
+        Self::Open,
+        Self::Instruction,
+        Self::Lesson,
+        Self::Other,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::About => "About this chat",
+            Self::Decided => "Decided",
+            Self::Open => "Still open",
+            Self::Instruction => "Instructions",
+            Self::Lesson => "Lessons",
+            Self::Other => "Other notes",
+        }
+    }
+}
+
+/// One thing the chat's bots keep in mind (`GET /api/channels/:id/memory`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChannelActivity {
+pub struct MemoryItem {
     pub id: String,
-    #[serde(default)]
-    pub bot_id: String,
-    pub bot_name: String,
-    /// A server-written sentence that follows the bot's name; it already names the peer.
+    pub kind: MemoryKind,
     pub text: String,
     #[serde(default)]
-    pub peer_bot_name: Option<String>,
+    pub written_by: Option<String>,
     #[serde(default)]
-    pub task_title: Option<String>,
+    pub written_by_name: Option<String>,
+    pub updated_at: String,
+}
+
+/// The chat's shared memory, kept by its speaking bots during the conversation.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelMemory {
     #[serde(default)]
-    pub failed: bool,
-    #[serde(default)]
-    pub error: Option<String>,
-    pub at: String,
+    pub items: Vec<MemoryItem>,
 }
 
-/// A run of sentence text, `strong` for a bot's name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Span {
-    pub text: String,
-    pub strong: bool,
-}
-
-fn span(text: impl Into<String>, strong: bool) -> Span {
-    Span {
-        text: text.into(),
-        strong,
-    }
-}
-
-/// Where `name` sits in `text` as a whole word (not inside a longer word).
-fn whole_word(text: &str, name: &str) -> Option<usize> {
-    if name.is_empty() {
-        return None;
-    }
-    text.match_indices(name).map(|(at, _)| at).find(|&at| {
-        let before = text[..at].chars().next_back();
-        let after = text[at + name.len()..].chars().next();
-        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-    })
-}
-
-impl ChannelActivity {
-    /// The bot's name, then the server's sentence with the peer's name in it marked; the
-    /// sentence stays verbatim when the peer's name is not a whole word in it.
-    pub fn sentence(&self) -> Vec<Span> {
-        let mut spans = vec![span(self.bot_name.clone(), true)];
-        let text = self.text.trim();
-        let peer = self.peer_bot_name.as_deref().map(str::trim).unwrap_or("");
-        match whole_word(text, peer) {
-            Some(at) => {
-                spans.push(span(format!(" {}", &text[..at]), false));
-                spans.push(span(peer, true));
-                let rest = &text[at + peer.len()..];
-                if !rest.is_empty() {
-                    spans.push(span(rest, false));
-                }
-            }
-            None => spans.push(span(format!(" {text}"), false)),
-        }
-        spans
-    }
-
-    /// A failure's fixed label.
-    pub fn failure(&self) -> Option<&str> {
-        self.failed.then(|| {
-            self.error
-                .as_deref()
-                .map(str::trim)
-                .filter(|e| !e.is_empty())
-                .unwrap_or("Something went wrong")
+/// The memory's items by kind, in the page's order, skipping kinds with none.
+pub fn memory_sections(items: &[MemoryItem]) -> Vec<(MemoryKind, Vec<&MemoryItem>)> {
+    MemoryKind::SHOWN
+        .into_iter()
+        .map(|kind| {
+            let shown: Vec<&MemoryItem> = items.iter().filter(|item| item.kind == kind).collect();
+            (kind, shown)
         })
-    }
-
-    /// The title of the task a bot started.
-    pub fn detail(&self) -> Option<&str> {
-        self.task_title
-            .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-    }
-}
-
-/// One day of activity: its label ("Today", "30 Nov") and each row with its time.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ActivityDay<'a> {
-    pub label: String,
-    pub rows: Vec<(&'a ChannelActivity, String)>,
-}
-
-/// Activity (newest first) in runs of one local day each.
-pub fn activity_days<'a, Tz: TimeZone>(
-    items: &'a [ChannelActivity],
-    now: &DateTime<Tz>,
-) -> Vec<ActivityDay<'a>>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let mut days: Vec<ActivityDay<'a>> = Vec::new();
-    for item in items {
-        let at = DateTime::parse_from_rfc3339(&item.at)
-            .ok()
-            .map(|at| at.with_timezone(&now.timezone()));
-        let label = crate::models::brain::format_day(&item.at, now);
-        let time = at
-            .map(|at| at.format("%H:%M").to_string())
-            .unwrap_or_default();
-        match days.last_mut() {
-            Some(day) if day.label == label => day.rows.push((item, time)),
-            _ => days.push(ActivityDay {
-                label,
-                rows: vec![(item, time)],
-            }),
-        }
-    }
-    days
+        .filter(|(_, shown)| !shown.is_empty())
+        .collect()
 }
 
 // ---- Started from this chat
@@ -560,8 +595,9 @@ pub fn messages_path(id: &str) -> String {
     format!("{}/messages", channel_path(id))
 }
 
-pub fn activity_path(id: &str) -> String {
-    format!("{}/activity", channel_path(id))
+/// The page shows only the newest lesson.
+pub fn memory_path(id: &str) -> String {
+    format!("{}/memory", channel_path(id))
 }
 
 pub fn tasks_path(id: &str) -> String {
@@ -598,6 +634,11 @@ pub fn replace_channel(list: &mut [Channel], updated: Channel) {
 /// still about the channel on screen.
 pub fn read_applies(sent: u64, now: u64, about: &str, shown: Option<&str>) -> bool {
     sent == now && shown == Some(about)
+}
+
+/// The notes counter shows once the draft nears the limit.
+pub fn notes_count_shown(count: usize) -> bool {
+    count * 10 >= NOTES_MAX_CHARS * 9
 }
 
 /// The server trims notes, so trailing spaces alone are not an unsaved change.

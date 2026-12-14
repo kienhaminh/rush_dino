@@ -25,19 +25,23 @@ fn moving(source: &str, target: &str, hand_over: bool, merge: bool) -> MoveData 
         linked_modes: BTreeMap::new(),
         linked_load: 0,
         opened: HashMap::new(),
+        background: false,
+        show_details: false,
         phase: Phase::Choosing,
     }
 }
 
 #[test]
-fn a_move_starts_from_the_server_in_use_to_another_one() {
+fn copying_local_data_targets_the_connected_remote() {
     let servers = [
         server("local", ServerKind::Local),
         server("railway", ServerKind::Remote),
         server("vps", ServerKind::Remote),
     ];
     assert_eq!(default_pair(&servers, Some(0)), (0, 1));
-    assert_eq!(default_pair(&servers, Some(1)), (1, 0));
+    assert_eq!(default_pair(&servers, Some(1)), (0, 1));
+    assert_eq!(default_pair(&servers, Some(2)), (0, 2));
+    assert_eq!(default_pair(&servers[1..], Some(1)), (1, 0));
     assert_eq!(default_pair(&servers, None), (0, 1));
 }
 
@@ -128,5 +132,82 @@ fn a_merge_says_the_target_merges_rather_than_replaces() {
             &moving("This computer", "Railway", true, false)
         ),
         "Railway backs up its data, applies the new data and restarts"
+    );
+}
+
+#[test]
+fn background_move_keeps_progress_and_result_until_opened() {
+    let mut data = moving("local", "remote", false, true);
+    assert!(!data.hide_if_running());
+    data.phase = Phase::Running(Progress {
+        step: Step::Sending,
+        done: 1024,
+        total: 2048,
+    });
+    assert!(data.hide_if_running());
+    let (action, detail) = data.background_status().unwrap();
+    assert_eq!(action, "View progress");
+    assert!(detail.contains("local → remote · Sending"));
+    assert!(detail.contains(" of "));
+    data.phase = Phase::Done(Box::new(MoveReport {
+        manifest: Manifest::default(),
+        bytes: 2048,
+        notes: vec![],
+        cli_notes: vec![],
+    }));
+    assert_eq!(data.background_status().unwrap().0, "View report");
+    assert!(!data.hide_if_running());
+}
+
+#[test]
+fn background_failure_keeps_recovery_details() {
+    let mut data = moving("local", "remote", true, false);
+    data.phase = Phase::Running(Progress {
+        step: Step::Packing,
+        done: 0,
+        total: 0,
+    });
+    assert!(data.hide_if_running());
+    data.phase = Phase::Failed(MoveFailure {
+        message: "Offline".into(),
+        resumed: Some(true),
+    });
+    assert_eq!(data.background_status().unwrap().0, "View details");
+    assert!(matches!(
+        data.phase,
+        Phase::Failed(MoveFailure {
+            resumed: Some(true),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn merge_report_condenses_routine_notes_and_keeps_warnings_visible() {
+    let lines = report_lines(&[
+        "Added 316 other records.".into(),
+        "Kept this server's version of what both had (the same id or the same content): 7 bots, 30 chats and 1,868 messages.".into(),
+        "Kept this server's copy of 29 files both had.".into(),
+        "Filled in settings this server lacked: profiles abc-123.".into(),
+        "Filled in secrets this server lacked: service_key.".into(),
+        "Left out 2 records.".into(),
+        "Sign out on the old server.".into(),
+    ]);
+    assert_eq!(
+        lines.summary,
+        [
+            "Added 316 records.",
+            "Left out 2 records.",
+            "Sign out on the old server."
+        ]
+    );
+    assert_eq!(
+        lines.details,
+        [
+            "Kept 7 bots, 30 chats and 1,868 messages.",
+            "Kept 29 files.",
+            "Imported missing settings.",
+            "Imported missing credentials."
+        ]
     );
 }

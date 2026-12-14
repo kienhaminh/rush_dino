@@ -240,7 +240,11 @@ async fn run(home: &Path) -> Value {
             .unwrap_or_else(|| panic!("no cache entry for {agent}: {cache}"))
             .clone()
     };
-    let main = rate_of(Value::Null);
+    let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main = 1")
+        .fetch_one(&pool)
+        .await
+        .expect("Main UUID");
+    let main = rate_of(json!(main_id));
     assert_eq!(agents.len(), 1, "{cache}");
     assert_eq!(main["hitRate"], 0.8, "{main}");
     assert_eq!(

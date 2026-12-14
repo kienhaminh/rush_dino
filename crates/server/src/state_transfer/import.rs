@@ -159,18 +159,6 @@ pub fn needs_passphrase(bundle_path: &Path) -> Result<bool> {
     Ok(matches!(header.kdf, bundle::Kdf::Pbkdf2Sha256 { .. }))
 }
 
-/// Refuses a bundle from a newer schema than this build knows.
-fn check_schema(version: i64) -> Result<()> {
-    let latest = rushdino_common::db::latest_schema_version();
-    if version > latest {
-        return Err(AppError::Validation(format!(
-            "this bundle comes from a newer RushDino (database schema {version}); this server \
-             knows schema {latest}. Update this server, then import again."
-        )));
-    }
-    Ok(())
-}
-
 /// Where an import goes: the runtime home and the database the server runs on.
 #[derive(Debug, Clone, Copy)]
 pub struct ImportTarget<'a> {
@@ -230,9 +218,14 @@ async fn stage_into(
     let merging = target.mode == ImportMode::Merge;
     let source = bundle_path.to_path_buf();
     let dest = incoming.to_path_buf();
-    let (manifest, meta) = tokio::task::spawn_blocking(move || unpack(&source, key, &dest))
-        .await
-        .map_err(|error| AppError::Agent(error.to_string()))??;
+    let check_home = home.to_path_buf();
+    let (manifest, meta) = tokio::task::spawn_blocking(move || {
+        let result = unpack(&source, key, &dest)?;
+        super::inventory::verify(&check_home, &result.1.kept_files, merging)?;
+        Ok::<_, AppError>(result)
+    })
+    .await
+    .map_err(|error| AppError::Agent(error.to_string()))??;
 
     // The settings must load on this server, merged with its own.
     let live = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
@@ -262,6 +255,17 @@ async fn stage_into(
     rushdino_common::db::migrate_copy(&database).await?;
     let target_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let mut conn = open_copy(&database).await?;
+    if merging && target.database.is_file() {
+        sqlx::query("ATTACH DATABASE ? AS src")
+            .bind(target.database.to_string_lossy().as_ref())
+            .execute(&mut conn)
+            .await?;
+        let identities = merge::reject_conflicting_bot_identities(&mut conn).await;
+        sqlx::query("DETACH DATABASE src")
+            .execute(&mut conn)
+            .await?;
+        identities?;
+    }
     super::context::verify(&mut conn).await?;
     rewrite_paths(
         &mut conn,
@@ -332,11 +336,7 @@ async fn stage_into(
              remove the Space."
         ));
     }
-    notes.push(
-        "Coding CLIs (codex, claude, agy, opencode) keep their own sign-ins; sign in to them on \
-         this server in Settings › Providers."
-            .to_owned(),
-    );
+    notes.push("CLI sign-ins stay on each computer.".to_owned());
     let pending = Pending {
         manifest: manifest.clone(),
         notes: notes.clone(),
@@ -393,13 +393,13 @@ async fn live_space_ids(database: &Path) -> Result<HashSet<String>> {
 fn unpack(bundle_path: &Path, key: BundleKey, dest: &Path) -> Result<(Manifest, Meta)> {
     let mut file = BufReader::new(std::fs::File::open(bundle_path)?);
     let (header, raw) = bundle::read_header(&mut file).map_err(invalid)?;
-    if header.format != FORMAT {
+    if !matches!(header.format, FORMAT | bundle::COMPRESSED_FORMAT) {
         return Err(AppError::Validation(format!(
-            "this bundle has format {}; this server reads format {FORMAT}",
+            "this bundle has format {}; this server reads formats 1 and 2",
             header.format
         )));
     }
-    check_schema(header.manifest.schema_version)?;
+    rushdino_common::db::validate_schema_version(header.manifest.schema_version)?;
     let secret = bundle::derive(&header.kdf, &key).map_err(invalid)?;
     let mut entries =
         EntryReader::new(OpeningReader::new(file, &header, raw, &secret).map_err(invalid)?);
@@ -602,12 +602,8 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
     let ready = staging.join(READY);
     let (source, kind, manifest, mut notes) = if ready.join(PENDING).is_file() {
         let pending: Pending = read_json(&ready.join(PENDING))?;
-        if pending.staged_schema > rushdino_common::db::latest_schema_version() {
-            let error = format!(
-                "the import was prepared by a newer RushDino (schema {}); update this server, \
-                 then import again",
-                pending.staged_schema
-            );
+        if let Err(error) = rushdino_common::db::validate_schema_version(pending.staged_schema) {
+            let error = error.to_string();
             remove_if_present(&ready)?;
             write_last(
                 home,
@@ -929,12 +925,14 @@ async fn merge_state(
         std::fs::rename(&incoming_db, &merged_db)?;
         merge::DatabaseMerge::default()
     };
+    let meta: Meta = read_json(&source.join(META_PATH))?;
+    super::inventory::verify(home, &meta.kept_files, true)?;
     swap_database(db_path, &merged_db, backup, journal)?;
-
-    let files = {
+    let mut files = {
         let mut log = journal.moved_paths(&source.join(HOME_PREFIX), home, backup)?;
         merge_home::merge_files(&source.join(HOME_PREFIX), home, &mut log)?
     };
+    files.kept += meta.kept_files.len() as u64;
     write_json(
         &backup.join(FILES_KEPT),
         &FilesMarker {
@@ -993,6 +991,14 @@ async fn merge_state(
 /// into the incoming one, which carries none of its own, and leaves it as one file.
 async fn keep_server_identity(incoming: &Path, live: &Path) -> Result<()> {
     let mut conn = open_copy(incoming).await?;
+    // A grant is bound to this server's previous catalog. Never attach it to a
+    // replacement catalog, even when both happen to use the same Space ID.
+    let present = tables(&mut conn).await?;
+    if present.iter().any(|name| name == "space_local_grants") {
+        sqlx::query("DELETE FROM space_local_grants")
+            .execute(&mut conn)
+            .await?;
+    }
     let mut result = Ok(());
     if live.is_file() {
         sqlx::query("ATTACH DATABASE ?1 AS live")
@@ -1022,7 +1028,10 @@ async fn keep_server_identity(incoming: &Path, live: &Path) -> Result<()> {
 async fn copy_identity_rows(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     let present = tables(conn).await?;
     for (table, class) in classify::TABLES {
-        if *class != TableClass::ServerIdentity || !present.iter().any(|name| name == table) {
+        if *class != TableClass::ServerIdentity
+            || *table == "space_local_grants"
+            || !present.iter().any(|name| name == table)
+        {
             continue;
         }
         let columns: Vec<String> = sqlx::query_scalar(&format!(

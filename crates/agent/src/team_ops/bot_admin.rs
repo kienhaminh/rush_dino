@@ -1,25 +1,26 @@
-//! Main's bot administration from a chat: create and update bot definitions and set whom a bot
-//! reports to. Only Main in one of the operator's own chats may do these
-//! ([`ensure_main_operator_turn_to`]).
+//! Manage teammates in direct operator chats.
 
 use std::sync::Arc;
 
 use rushdino_common::{AppError, Result};
 use rushdino_providers::Provider;
 use serde::Serialize;
+use serde_json::json;
 use sqlx::SqlitePool;
 
 use crate::{
-    agent_manager::{AgentManager, AgentTemplate, BotAvatarSpec},
+    agent_manager::{AgentManager, AgentTemplate, BotAvatarSpec, PeerIdentity},
     agent_message_store::AgentMessageStore,
     runtime_context::ToolExecutionContext,
+    safety::{AutoPause, ItemKind},
     skill_manager::SkillManager,
     team_hierarchy::{HierarchyStore, Org},
 };
 
 use super::{
-    create_agent_for_caller, ensure_main_operator_turn_to, normalize_agent_name,
-    update_agent_for_caller, BotCapabilityContext, PersistTeammateInput,
+    bot_access::{authorize_existing, current_request, require_other_peer, Change},
+    create_agent_for_caller, ensure_main_operator_turn_to, is_peer_operator_turn,
+    normalize_agent_name, update_agent_for_caller, BotCapabilityContext, PersistTeammateInput,
 };
 
 /// A bot as other bots see it: its definition and its place in the org.
@@ -28,6 +29,8 @@ pub struct BotSummary {
     pub reports_to: Option<String>,
     pub direct_reports: Vec<String>,
     pub id: String,
+    pub slug: String,
+    pub is_main: bool,
     pub display_name: Option<String>,
     pub description: String,
     pub rules: Option<String>,
@@ -46,9 +49,11 @@ pub struct BotSummary {
 impl BotSummary {
     pub fn of(agent: AgentTemplate, org: &Org) -> Self {
         Self {
-            reports_to: org.manager_of(&agent.name).map(str::to_owned),
-            direct_reports: org.reports_of(&agent.name),
-            id: agent.name,
+            reports_to: org.manager_of(&agent.id).map(str::to_owned),
+            direct_reports: org.reports_of(&agent.id),
+            id: agent.id,
+            slug: agent.slug,
+            is_main: agent.is_main,
             display_name: agent.display_name,
             description: agent.description,
             rules: agent.rules,
@@ -66,13 +71,6 @@ impl BotSummary {
     }
 }
 
-/// True when the turn is Main's own, in one of the operator's chats: the only turn that may
-/// administer bots.
-pub fn is_main_operator_turn(ctx: &ToolExecutionContext) -> bool {
-    ensure_main_operator_turn_to(ctx, "administer bots").is_ok()
-}
-
-/// Bot definitions and reporting lines, changed by Main from an operator chat.
 pub struct BotAdmin {
     manager: Arc<AgentManager>,
     hierarchy: HierarchyStore,
@@ -115,6 +113,78 @@ impl BotAdmin {
         }
     }
 
+    /// Read the editable profile without including personal memory.
+    pub async fn get(&self, ctx: &ToolExecutionContext, id: &str) -> Result<serde_json::Value> {
+        if is_peer_operator_turn(ctx) {
+            require_other_peer(ctx, id)?;
+            if let Some(target) = self.manager.get(id) {
+                require_other_peer(ctx, &target.id)?;
+                if target.is_main {
+                    require_other_peer(ctx, "main")?;
+                }
+            }
+            current_request(ctx)?;
+        } else {
+            ensure_main_operator_turn_to(ctx, "inspect bot settings")?;
+        }
+        let bot = self
+            .manager
+            .get(id)
+            .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+        let org = self.hierarchy.org().await?;
+        Ok(json!({
+            "system_prompt": bot.system_prompt,
+            "temperament": bot.temperament,
+            "profile": BotSummary::of(bot, &org),
+        }))
+    }
+
+    pub async fn delete(&self, ctx: &ToolExecutionContext, ids: &[String]) -> Result<()> {
+        let peers = authorize_existing(ctx, &self.manager, Change::Delete(ids)).await?;
+        self.manager.delete_with_roster(ids, Some(&peers)).await
+    }
+
+    pub async fn resume(&self, ctx: &ToolExecutionContext, id: &str) -> Result<()> {
+        let peers = authorize_existing(ctx, &self.manager, Change::Resume(id)).await?;
+        let pool = self
+            .manager
+            .pool
+            .as_deref()
+            .ok_or_else(|| AppError::Agent("Bot health store unavailable".into()))?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        PeerIdentity::verify(&mut tx, &peers).await?;
+        AutoPause::clear(&mut *tx, ItemKind::Agent, id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    // Reject invalid relationships before saving the profile or waking the bot.
+    async fn check_placement(
+        &self,
+        ctx: &ToolExecutionContext,
+        bot: &str,
+        reports_to: Option<&str>,
+    ) -> Result<()> {
+        if let Some(manager) = reports_to {
+            ensure_main_operator_turn_to(ctx, "change whom a bot reports to")?;
+            let manager = normalize_agent_name(manager);
+            let manager = if manager.is_empty() {
+                self.manager.get_main().id
+            } else {
+                self.manager.resolve(&manager)?
+            };
+            let bot = self
+                .manager
+                .get(bot)
+                .map_or_else(|| normalize_agent_name(bot), |b| b.id);
+            self.hierarchy
+                .org()
+                .await?
+                .check_reports_to(&bot, &manager)?;
+        }
+        Ok(())
+    }
+
     /// Creates a bot, which greets the operator first, and optionally places it under
     /// `reports_to`.
     pub async fn create(
@@ -123,9 +193,11 @@ impl BotAdmin {
         input: PersistTeammateInput,
         reports_to: Option<&str>,
     ) -> Result<BotSummary> {
+        self.check_placement(ctx, &input.name, reports_to).await?;
         let saved = create_agent_for_caller(ctx, &self.manager, self.caps(), input).await?;
+        let summary = self.placed(saved.clone(), reports_to).await?;
         crate::bot_greeting::queue_or_warn(&self.messages, &saved).await;
-        self.placed(saved, reports_to).await
+        Ok(summary)
     }
 
     /// Updates a bot, keeping every field `input` leaves out, and optionally moves it under
@@ -136,7 +208,15 @@ impl BotAdmin {
         input: PersistTeammateInput,
         reports_to: Option<&str>,
     ) -> Result<BotSummary> {
+        self.check_placement(ctx, &input.name, reports_to).await?;
         let saved = update_agent_for_caller(ctx, &self.manager, self.caps(), input).await?;
+        if saved.is_main {
+            if let Some(pool) = ctx.run_pool.as_deref() {
+                if let Err(error) = crate::fresh_bootstrap::mark_completed(pool).await {
+                    tracing::warn!(%error, "could not retire fresh-install bootstrap after manage_bots update");
+                }
+            }
+        }
         self.placed(saved, reports_to).await
     }
 
@@ -156,6 +236,7 @@ impl BotAdmin {
         if self.manager.get(&bot).is_none() {
             return Err(AppError::NotFound(format!("unknown agent: {bot}")));
         }
+        let bot = self.manager.resolve(&bot)?;
         self.hierarchy.set_reports_to(&bot, reports_to).await?;
         let org = self.hierarchy.org().await?;
         let manager = org.manager_of(&bot).map(str::to_owned);
@@ -165,7 +246,7 @@ impl BotAdmin {
     async fn placed(&self, saved: AgentTemplate, reports_to: Option<&str>) -> Result<BotSummary> {
         if let Some(manager) = reports_to {
             self.hierarchy
-                .set_reports_to(&saved.name, Some(manager))
+                .set_reports_to(&saved.id, Some(manager))
                 .await?;
         }
         let org = self.hierarchy.org().await?;

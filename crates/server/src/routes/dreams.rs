@@ -111,11 +111,12 @@ pub async fn list_pinned_instructions(State(state): State<AppState>) -> Result<J
     let store = pin_store(&state);
     let pins = store.active().await?;
     // Team rows report delivery to Main; personal rows report delivery to their owner.
+    let primary = rushdino_common::bot_identity::main_id(&state.pool()).await?;
     let owners: HashSet<&str> = pins
         .iter()
         .map(|pin| {
             if pin.scope_owner.is_empty() {
-                "main"
+                primary.as_str()
             } else {
                 pin.scope_owner.as_str()
             }
@@ -124,7 +125,7 @@ pub async fn list_pinned_instructions(State(state): State<AppState>) -> Result<J
     let mut delivered = HashSet::new();
     for owner in owners {
         for pin in store.delivered_for(owner).await? {
-            if (pin.scope_owner.is_empty() && owner == "main") || pin.scope_owner == owner {
+            if (pin.scope_owner.is_empty() && owner == primary) || pin.scope_owner == owner {
                 delivered.insert(pin.id);
             }
         }

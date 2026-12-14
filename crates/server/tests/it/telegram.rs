@@ -1,16 +1,6 @@
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{collections::VecDeque, path::Path, sync::Arc};
 
-use axum::{
-    body::Bytes,
-    extract::{Path as AxumPath, State},
-    http::StatusCode,
-    routing::{get, post},
-    Json, Router,
-};
+use axum::{http::StatusCode, routing::get, Router};
 use reqwest::Method;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
@@ -18,242 +8,27 @@ use rushdino_common::{
 };
 use serde_json::{json, Value};
 
-use crate::support::{self, signed::Signed};
+use crate::support::{
+    self,
+    signed::Signed,
+    telegram::{
+        group_membership_update, group_update, pair_dm, push_dm, tools_offered, MockTelegramState,
+        SECOND_TOKEN, VALID_TOKEN,
+    },
+};
 
 #[path = "telegram_cards.rs"]
 mod cards;
 #[path = "telegram_experience.rs"]
 mod experience;
+#[path = "telegram_features.rs"]
+mod features;
 
 #[path = "context_handoffs_channel.rs"]
 mod context_handoffs_channel;
 
 const SECRET: &str = "telegram-it-operator-secret";
-const VALID_TOKEN: &str = "987654:TEST_TELEGRAM_BOT_TOKEN_12345";
-const SECOND_TOKEN: &str = "876543:SECOND_TELEGRAM_BOT_TOKEN_12345";
 const BAD_TOKEN: &str = "111222:REJECTED_SECRET_TOKEN_99999";
-
-#[derive(Default)]
-struct MockTelegramState {
-    updates: Mutex<Vec<Value>>,
-    sent_messages: Mutex<Vec<(i64, String)>>,
-    second_updates: Mutex<Vec<Value>>,
-    sent_accounts: Mutex<Vec<String>>,
-    sent_deliveries: Mutex<Vec<(String, Value)>>,
-    sent_receipts: Mutex<Vec<(i64, i64, String)>>,
-    reactions: Mutex<Vec<(String, Value)>>,
-    sent_photos: Mutex<Vec<(String, Value)>>,
-    uploaded_photos: Mutex<Vec<(String, Bytes)>>,
-    sent_videos: Mutex<Vec<(String, Bytes)>>,
-    chat_actions: Mutex<Vec<(String, Value)>>,
-    callback_answers: Mutex<Vec<(String, Value)>>,
-    llm: support::tool_llm::Llm,
-    membership_requests: Mutex<Vec<Value>>,
-    membership_responses: Mutex<HashMap<i64, VecDeque<(StatusCode, Value)>>>,
-    deleted_groups: Mutex<HashSet<i64>>,
-    requests: support::tool_llm::Requests,
-    responder: Arc<Mutex<Option<support::tool_llm::Responder>>>,
-    tool_responder: Arc<Mutex<Option<support::tool_llm::ToolResponder>>>,
-}
-
-async fn mock_get_chat_member(
-    State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    let chat_id = body["chat_id"].as_i64().unwrap();
-    tg.membership_requests.lock().unwrap().push(body);
-    if let Some(response) = tg
-        .membership_responses
-        .lock()
-        .unwrap()
-        .get_mut(&chat_id)
-        .and_then(VecDeque::pop_front)
-    {
-        return (response.0, Json(response.1));
-    }
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({"ok": false, "error_code": 500, "description": "Temporary failure"})),
-    )
-}
-
-async fn mock_get_chat_member_count(
-    State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    if tg
-        .deleted_groups
-        .lock()
-        .unwrap()
-        .contains(&body["chat_id"].as_i64().unwrap())
-    {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(
-                json!({"ok": false, "error_code": 403, "description": "Forbidden: the group chat was deleted"}),
-            ),
-        );
-    }
-    (StatusCode::OK, Json(json!({"ok": true, "result": 3})))
-}
-
-async fn mock_get_me(AxumPath(bot_seg): AxumPath<String>) -> (StatusCode, Json<Value>) {
-    if bot_seg == format!("bot{VALID_TOKEN}") {
-        (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "result": {
-                    "id": 42,
-                    "is_bot": true,
-                    "first_name": "Dino Bot",
-                    "username": "rushdino_test_bot"
-                }
-            })),
-        )
-    } else if bot_seg == format!("bot{SECOND_TOKEN}") {
-        (
-            StatusCode::OK,
-            Json(json!({"ok": true, "result": {
-                "id": 43, "is_bot": true, "first_name": "Sales Bot", "username": "sales_test_bot"
-            }})),
-        )
-    } else {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({
-                "ok": false,
-                "error_code": 401,
-                "description": "Unauthorized"
-            })),
-        )
-    }
-}
-
-async fn mock_get_updates(
-    AxumPath(bot_seg): AxumPath<String>,
-    State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    if bot_seg != format!("bot{VALID_TOKEN}") && bot_seg != format!("bot{SECOND_TOKEN}") {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "ok": false, "error_code": 401 })),
-        );
-    }
-    let offset = body["offset"].as_i64().unwrap_or(0);
-    let matching: Vec<Value> = {
-        let updates = if bot_seg == format!("bot{SECOND_TOKEN}") {
-            tg.second_updates.lock().unwrap()
-        } else {
-            tg.updates.lock().unwrap()
-        };
-        updates
-            .iter()
-            .filter(|u| u["update_id"].as_i64().unwrap_or(0) >= offset)
-            .cloned()
-            .collect()
-    };
-    if matching.is_empty() {
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    (
-        StatusCode::OK,
-        Json(json!({ "ok": true, "result": matching })),
-    )
-}
-
-async fn mock_send_message(
-    AxumPath(bot_seg): AxumPath<String>,
-    State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    if bot_seg != format!("bot{VALID_TOKEN}") && bot_seg != format!("bot{SECOND_TOKEN}") {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "ok": false, "error_code": 401 })),
-        );
-    }
-    tg.sent_deliveries
-        .lock()
-        .unwrap()
-        .push((bot_seg.clone(), body.clone()));
-    tg.sent_accounts.lock().unwrap().push(bot_seg);
-    let chat_id = body["chat_id"].as_i64().unwrap_or_default();
-    let text = body["text"].as_str().unwrap_or_default().to_owned();
-    let message_id = {
-        let mut sent = tg.sent_messages.lock().unwrap();
-        sent.push((chat_id, text.clone()));
-        // Leave IDs between bot posts for the humans sharing the Telegram chat.
-        1001 + 10 * (sent.len() as i64 - 1)
-    };
-    tg.sent_receipts
-        .lock()
-        .unwrap()
-        .push((chat_id, message_id, text));
-    (
-        StatusCode::OK,
-        Json(json!({ "ok": true, "result": { "message_id": message_id } })),
-    )
-}
-
-async fn mock_send_photo(
-    AxumPath(bot_seg): AxumPath<String>,
-    State(tg): State<Arc<MockTelegramState>>,
-    body: Bytes,
-) -> (StatusCode, Json<Value>) {
-    if let Ok(json) = serde_json::from_slice(&body) {
-        tg.sent_photos.lock().unwrap().push((bot_seg, json));
-    } else {
-        tg.uploaded_photos.lock().unwrap().push((bot_seg, body));
-    }
-    (
-        StatusCode::OK,
-        Json(json!({"ok": true, "result": {"message_id": 2001}})),
-    )
-}
-
-async fn mock_send_video(
-    AxumPath(bot_seg): AxumPath<String>,
-    State(tg): State<Arc<MockTelegramState>>,
-    body: Bytes,
-) -> (StatusCode, Json<Value>) {
-    tg.sent_videos.lock().unwrap().push((bot_seg, body));
-    (
-        StatusCode::OK,
-        Json(json!({"ok": true, "result": {"message_id": 2002}})),
-    )
-}
-
-async fn mock_send_chat_action(
-    AxumPath(bot_seg): AxumPath<String>,
-    State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    tg.chat_actions.lock().unwrap().push((bot_seg, body));
-    (StatusCode::OK, Json(json!({"ok": true, "result": true})))
-}
-
-async fn mock_answer_callback_query(
-    AxumPath(bot_seg): AxumPath<String>,
-    State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    tg.callback_answers.lock().unwrap().push((bot_seg, body));
-    (StatusCode::OK, Json(json!({"ok": true, "result": true})))
-}
-
-async fn mock_set_message_reaction(
-    AxumPath(bot_seg): AxumPath<String>,
-    State(tg): State<Arc<MockTelegramState>>,
-    Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
-    if bot_seg != format!("bot{VALID_TOKEN}") && bot_seg != format!("bot{SECOND_TOKEN}") {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"ok": false})));
-    }
-    tg.reactions.lock().unwrap().push((bot_seg, body));
-    (StatusCode::OK, Json(json!({"ok": true, "result": true})))
-}
 
 async fn start_env(
     home: &Path,
@@ -297,7 +72,7 @@ async fn start_env(
                     support::text_of(message).lines().any(|line| {
                         serde_json::from_str::<Vec<Value>>(line).is_ok_and(|entries| {
                             entries.iter().any(|entry| {
-                                entry["speaker_id"] == "main" && entry["text"] == "Chào mọi người!"
+                                entry["direction"] == "out" && entry["text"] == "Chào mọi người!"
                             })
                         })
                     })
@@ -325,7 +100,7 @@ async fn start_env(
                                 .as_str()
                                 .is_some_and(|text| text.contains("a full rollout risks outages"))
                     }) && entries.iter().any(|entry| {
-                        entry["speaker_id"] == "sales"
+                        entry["direction"] == "out"
                             && entry["text"] == "A staged rollout limits the risk."
                     })
                 })
@@ -373,65 +148,12 @@ async fn start_env(
     };
 
     let (app, state) = support::build_test_app_with_state(home, config, credentials).await;
-    let tg_state = Arc::new(MockTelegramState {
-        llm: llm_handle.clone(),
-        requests: llm_handle.requests.clone(),
-        responder: llm_handle.responder.clone(),
-        tool_responder: llm_handle.tool_responder.clone(),
-        ..Default::default()
-    });
-    let tg_app = Router::new()
-        .route("/:bot/getMe", get(mock_get_me))
-        .route("/:bot/getUpdates", post(mock_get_updates))
-        .route("/:bot/getChatMember", post(mock_get_chat_member))
-        .route("/:bot/getChatMemberCount", post(mock_get_chat_member_count))
-        .route("/:bot/sendMessage", post(mock_send_message))
-        .route("/:bot/sendPhoto", post(mock_send_photo))
-        .route("/:bot/sendVideo", post(mock_send_video))
-        .route("/:bot/sendChatAction", post(mock_send_chat_action))
-        .route(
-            "/:bot/answerCallbackQuery",
-            post(mock_answer_callback_query),
-        )
-        .route("/:bot/setMessageReaction", post(mock_set_message_reaction))
-        .with_state(tg_state.clone());
-    let tg_server = support::signed::OwnedServer::start(tg_app).await;
+    let (tg_state, tg_server) = support::telegram::serve(llm_handle).await;
     state.set_telegram_api_base_for_tests(&tg_server.base).await;
 
     let server = support::signed::OwnedServer::start(app).await;
     let api = Signed::new(server.base.clone(), SECRET);
     (api, state, tg_state, server, llm_server, tg_server)
-}
-
-/// The tool names offered to the model in the requests whose last message contains `marker`.
-fn tools_offered(tg: &MockTelegramState, marker: &str) -> Vec<Vec<String>> {
-    tg.requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|body| {
-            body["messages"]
-                .as_array()
-                .and_then(|messages| messages.last())
-                .is_some_and(|last| last.to_string().contains(marker))
-        })
-        .map(|body| {
-            body["tools"]
-                .as_array()
-                .map(|tools| {
-                    tools
-                        .iter()
-                        .filter_map(|tool| {
-                            tool["function"]["name"]
-                                .as_str()
-                                .or_else(|| tool["name"].as_str())
-                                .map(str::to_owned)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
-        .collect()
 }
 
 #[tokio::test]
@@ -469,18 +191,24 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
         .to_owned();
     assert_eq!(pairing_code.len(), 6);
 
+    let main_bot_id = rushdino_common::bot_identity::main_id(state.pool().as_ref())
+        .await
+        .unwrap();
     let saved_creds =
         CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).expect("creds");
     assert_eq!(
         saved_creds
             .telegram_bot_tokens
-            .get("main")
+            .get(&main_bot_id)
             .map(String::as_str),
         Some(VALID_TOKEN)
     );
     let (cred_status, cred_json) = api.call(Method::GET, "/api/credentials", None).await;
     assert_eq!(cred_status, StatusCode::OK);
-    assert_eq!(cred_json["telegram_bot_tokens"]["main"], "***");
+    assert_eq!(
+        cred_json["telegram_bot_tokens"][main_bot_id.as_str()],
+        "***"
+    );
     assert!(!cred_json.to_string().contains(VALID_TOKEN));
 
     // 3. Unpaired DM, group /pair, and wrong /pair code are ignored (fail closed).
@@ -515,7 +243,7 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
             let pool = state.pool();
             async move {
                 sqlx::query_scalar::<_, i64>(
-                    "SELECT last_update_id FROM bot_telegram_connections WHERE agent_id = 'main'",
+                    "SELECT last_update_id FROM bot_telegram_connections WHERE agent_id = (SELECT id FROM bots WHERE is_main=1)",
                 )
                 .fetch_one(pool.as_ref())
                 .await
@@ -599,33 +327,39 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
     assert_eq!(disconnected["tokenConfigured"], false);
     let reloaded =
         CredentialsConfig::load_from_path(&home.path().join("credentials.toml")).expect("creds");
-    assert!(!reloaded.telegram_bot_tokens.contains_key("main"));
+    assert!(!reloaded.telegram_bot_tokens.contains_key(&main_bot_id));
 }
 
-fn push_dm(tg: &MockTelegramState, update: i64, chat: i64, text: &str) {
-    tg.updates.lock().unwrap().push(json!({
-        "update_id": update,
-        "message": {
-            "message_id": update, "chat": { "id": chat, "type": "private" },
-            "from": { "id": chat, "is_bot": false }, "text": text,
-        }
-    }));
-}
-
-async fn pair_dm(api: &Signed, tg: &MockTelegramState, bot: &str, update: i64, chat: i64) {
-    let path = format!("/api/agents/{bot}/telegram");
-    let (status, connected) = api
-        .call(Method::PUT, &path, Some(json!({ "botToken": VALID_TOKEN })))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{connected}");
-    let code = connected["pairingCode"].as_str().expect("code");
-    push_dm(tg, update, chat, &format!("/pair {code}"));
-    let (_, paired) = support::eventually(
-        || api.call(Method::GET, &path, None),
-        |(_, body)| body["allowedChatId"] == chat,
+#[tokio::test]
+async fn enabling_imported_telegram_keeps_the_chat_and_update_cursor() {
+    let home = tempfile::tempdir().unwrap();
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    let path = "/api/agents/main/telegram";
+    pair_dm(&api, &tg, "main", 10, 777).await;
+    sqlx::query(
+        "UPDATE bot_telegram_connections SET enabled = 0, state = 'disconnected',
+         last_update_id = 50 WHERE agent_id = (SELECT id FROM bots WHERE is_main=1)",
     )
-    .await;
-    assert_eq!(paired["allowedChatId"], chat, "{paired}");
+    .execute(state.pool().as_ref())
+    .await
+    .unwrap();
+    let (_, before) = api.call(Method::GET, path, None).await;
+    assert_eq!(before["connected"], false);
+    assert_eq!(before["tokenConfigured"], true);
+
+    let (code, after) = api.call(Method::PUT, path, Some(json!({}))).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(after["connected"], true);
+    assert_eq!(after["allowedChatId"], 777);
+    assert!(after["pairingCode"].is_null());
+    let cursor: i64 = sqlx::query_scalar(
+        "SELECT last_update_id FROM bot_telegram_connections WHERE agent_id = (SELECT id FROM bots WHERE is_main=1)",
+    )
+    .fetch_one(state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(cursor, 50);
+    exchange(&tg, 51, 777, "hello from telegram", "Hello back from Dino").await;
 }
 
 async fn exchange(tg: &MockTelegramState, update: i64, chat: i64, text: &str, expected: &str) {
@@ -736,6 +470,105 @@ fn assert_request_contains(request: &Value, included: &[&str], excluded: &[&str]
 }
 
 #[tokio::test]
+async fn paired_dm_renders_table_at_delivery_only() {
+    const TABLE: &str = "| Tên | Số lượng |\n|---|---:|\n| Mận | 3 |\n| Đào | 5 |";
+    let home = tempfile::tempdir().unwrap();
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some(TABLE.into())));
+    exchange(
+        &tg,
+        2,
+        777,
+        "Thống kê trái cây",
+        "Tên: Mận\nSố lượng: 3\n\nTên: Đào\nSố lượng: 5",
+    )
+    .await;
+    let stored: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id LIKE 'telegram-dm:' || (SELECT id FROM bots WHERE is_main=1) || ':%:777' AND role='assistant' ORDER BY created_at DESC LIMIT 1"
+    ).fetch_one(state.pool().as_ref()).await.unwrap();
+    assert_eq!(stored, TABLE);
+}
+
+#[tokio::test]
+async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
+    const FACT: &str = "Nhớ giúp mình tên dự án là Hạt Dẻ.";
+    const FORWARD: &str = "Nhớ giúp mình tên dự án là Mận.";
+    for bot in ["main", "sales"] {
+        let home = tempfile::tempdir().unwrap();
+        let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+        if bot != "main" {
+            let (status, body) = api
+                .call(
+                    Method::POST,
+                    "/api/agents",
+                    Some(json!({
+                        "name": bot, "description":"Sales", "systemPrompt":"You are Sales.",
+                        "inboxEnabled":true, "create":true, "greet":false
+                    })),
+                )
+                .await;
+            assert!(status.is_success(), "{body}");
+        }
+        pair_dm(&api, &tg, bot, 1, 777).await;
+        *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+            let last = body["messages"].as_array()?.last()?;
+            if last["role"] != "user" {
+                return None;
+            }
+            let text = support::text_of(last);
+            let fact = [FACT, FORWARD].into_iter().find(|s| text.contains(s))?;
+            let id = text.split_once(" | request ")?.1.split_once(']')?.0;
+            Some(
+                json!({"tool":"memory","args":{"action":"remember_instruction",
+                "content":fact, "attribute":"project name","source_message_id":id}}),
+            )
+        }));
+        exchange(&tg, 2, 777, FACT, "done").await;
+        let saved = provider_request(&tg, FACT, true).await;
+        let tools = saved["tools"].to_string();
+        assert!(
+            tools.contains("remember_instruction") && tools.contains("explicitly requested facts")
+        );
+        assert!(!saved["messages"][0]
+            .to_string()
+            .contains("remember_instruction"));
+        tg.updates.lock().unwrap().push(json!({"update_id":3,"message":{
+            "message_id":3,"chat":{"id":777,"type":"private"},"from":{"id":777,"is_bot":false},
+            "forward_origin":{"type":"hidden_user","sender_user_name":"Other","date":1},"text":FORWARD
+        }}));
+        let rejected = provider_request(&tg, FORWARD, true).await;
+        assert_request_contains(&rejected, &["unquoted verbatim excerpt"], &[]);
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT text,scope_owner,conversation_id FROM pinned_instructions")
+                .fetch_all(state.pool().as_ref())
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 1, "{bot}: {rows:?}");
+        assert_eq!(rows[0].0, FACT);
+        let bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), bot)
+            .await
+            .unwrap();
+        assert_eq!(rows[0].1, bot_id);
+        assert!(rows[0].2.starts_with(&format!("telegram-dm:{bot_id}:")));
+        desktop_turn(&api, &state, bot, "check project name").await;
+        let request = provider_request(&tg, "check project name", false).await;
+        let system = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
+            .map(support::text_of)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            system.contains(FACT) && !system.contains(FORWARD),
+            "{bot}: {system}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate() {
     for bot in ["main", "sales"] {
         let home = tempfile::tempdir().expect("home");
@@ -812,7 +645,11 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         let desktop_request = provider_request(&tg, "cedar desktop followup", false).await;
         assert_request_contains(
             &desktop_request,
-            &["cedar DM question", "cedar DM answer"],
+            &[
+                "cedar DM question",
+                "cedar DM answer",
+                rushdino_agent::reply_surface::WIDE_CHAT_HINT,
+            ],
             &["cedar other bot secret", "cedar external channel secret"],
         );
 
@@ -859,7 +696,11 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         assert_request_contains(
             &fresh,
             &["cedar desktop question"],
-            &["cedar DM question", "cedar DM answer"],
+            &[
+                "cedar DM question",
+                "cedar DM answer",
+                rushdino_agent::reply_surface::WIDE_CHAT_HINT,
+            ],
         );
 
         let roots: i64 =
@@ -868,15 +709,18 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
                 .await
                 .unwrap();
         assert_eq!(roots, 2);
+        let bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), bot)
+            .await
+            .unwrap();
         let desktop_root = if bot == "main" {
             "desktop".to_owned()
         } else {
-            format!("desktop-peer:{bot}")
+            format!("desktop-peer:{bot_id}")
         };
         let dm_root: String = sqlx::query_scalar(
             "SELECT id FROM conversations WHERE source='telegram_dm' AND id LIKE ?1",
         )
-        .bind(format!("telegram-dm:{bot}:%:777"))
+        .bind(format!("telegram-dm:{bot_id}:%:777"))
         .fetch_one(state.pool().as_ref())
         .await
         .unwrap();
@@ -911,18 +755,6 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
             }
         }
     }
-}
-
-fn group_update(update_id: i64, message_id: i64, from: Value, text: &str) -> Value {
-    json!({
-        "update_id": update_id,
-        "message": {
-            "message_id": message_id,
-            "chat": { "id": -500, "type": "group", "title": "VIP customers" },
-            "from": from,
-            "text": text
-        }
-    })
 }
 
 fn current_channel_message(message: &Value) -> Option<String> {
@@ -960,9 +792,13 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     assert_eq!(channel["kind"], "group");
     assert_eq!(channel["title"], "VIP customers");
     assert_eq!(channel["headline"], "");
-    assert_eq!(channel["summary"], "");
-    assert_eq!(channel["summaryUpdatedAt"], Value::Null);
-    assert_eq!(channel["seats"][0]["botId"], "main");
+    assert!(channel.get("summary").is_none(), "{channel}");
+    assert_eq!(
+        channel["seats"][0]["botId"],
+        rushdino_common::bot_identity::main_id(state.pool().as_ref())
+            .await
+            .unwrap()
+    );
     assert_eq!(channel["seats"][0]["role"], "lead");
     let channel_id = channel["id"].as_str().unwrap().to_owned();
     let (_, attention) = api.call(Method::GET, "/api/attention", None).await;
@@ -1013,15 +849,35 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         for expected in [
             "channel_send",
             "channel_history",
+            "channel_memory",
             "channel_delivery",
             "channel_react",
-            "bash",
-            "read",
-            "write",
+            "web_search",
+            "generate_image",
         ] {
             assert!(
                 tools.iter().any(|tool| tool == expected),
                 "missing {expected}: {tools:?}"
+            );
+        }
+        for hidden in [
+            "bash",
+            "read",
+            "routines",
+            "channel_schedule",
+            "knowledge",
+            "channel_profile",
+            "channel_roles",
+            "manage_bots",
+            "write",
+            "edit",
+            "glob",
+            "grep",
+            "background_process",
+        ] {
+            assert!(
+                !tools.iter().any(|tool| tool == hidden),
+                "unexpected {hidden}: {tools:?}"
             );
         }
     }
@@ -1089,26 +945,17 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     );
     assert_eq!(messages[0]["senderRole"], "customer");
 
-    // 5. The review routes: what the bots did, what was started there, and who wrote.
-    let (status, activity) = api
+    // 5. The review routes: the chat's memory (empty until a bot writes), what was started
+    // there, and who wrote.
+    let (status, memory) = api
         .call(
             Method::GET,
-            &format!("/api/channels/{channel_id}/activity"),
+            &format!("/api/channels/{channel_id}/memory"),
             None,
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{activity}");
-    assert!(
-        activity
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["kind"] == "reply"
-                && item["botId"] == "main"
-                && item["text"] == "replied in the chat"
-                && item["failed"] == false),
-        "{activity}"
-    );
+    assert_eq!(status, StatusCode::OK, "{memory}");
+    assert_eq!(memory["items"], json!([]), "{memory}");
     let (status, tasks) = api
         .call(
             Method::GET,
@@ -1147,7 +994,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         ]
     );
     let (status, _) = api
-        .call(Method::GET, "/api/channels/missing/activity", None)
+        .call(Method::GET, "/api/channels/missing/memory", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
@@ -1226,7 +1073,12 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
     )
     .await;
     let channel_id = channels[0]["id"].as_str().unwrap().to_owned();
-    assert_eq!(channels[0]["seats"][0]["botId"], "sales");
+    assert_eq!(
+        channels[0]["seats"][0]["botId"],
+        rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+            .await
+            .unwrap()
+    );
     api.call(
         Method::PATCH,
         &format!("/api/channels/{channel_id}"),
@@ -1269,29 +1121,24 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
     );
     for tools in &offered {
         assert!(
-            tools.iter().any(|tool| tool == "bash"),
-            "teammate missing shell: {tools:?}"
+            tools.iter().any(|tool| tool == "channel_send")
+                && !tools
+                    .iter()
+                    .any(|tool| matches!(tool.as_str(), "bash" | "read" | "channel_schedule")),
+            "unexpected teammate catalog: {tools:?}"
         );
     }
     let lane: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
-        .bind(format!("inbox-sales@channel-{channel_id}"))
+        .bind(format!(
+            "inbox-{}@channel-{channel_id}",
+            rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+                .await
+                .unwrap()
+        ))
         .fetch_one(state.pool().as_ref())
         .await
         .unwrap();
     assert!(lane, "the teammate works on its own lane for the channel");
-}
-
-fn group_membership_update(update_id: i64, old: Value, new: Value) -> Value {
-    json!({
-        "update_id": update_id,
-        "my_chat_member": {
-            "chat": { "id": -500, "type": "supergroup", "title": "VIP customers" },
-            "from": { "id": 777, "is_bot": false, "first_name": "Operator" },
-            "date": 1700000000,
-            "old_chat_member": old,
-            "new_chat_member": new
-        }
-    })
 }
 
 #[tokio::test]
@@ -1369,12 +1216,15 @@ async fn main_channel_final_send_user_preserves_link_without_duplicate_reply() {
 }
 
 async fn wait_for_telegram_cursor(state: &rushdino_server::AppState, bot: &str, update_id: i64) {
+    let bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), bot)
+        .await
+        .unwrap();
     let cursor = support::eventually(
         || async {
             sqlx::query_scalar::<_, i64>(
                 "SELECT last_update_id FROM bot_telegram_connections WHERE agent_id = ?1",
             )
-            .bind(bot)
+            .bind(&bot_id)
             .fetch_one(state.pool().as_ref())
             .await
             .unwrap()
@@ -1412,7 +1262,12 @@ async fn operator_added_group_activates_and_preserves_channel_history() {
     assert_eq!(channel["kind"], "group");
     assert_eq!(channel["heldCount"], 0);
     assert_eq!(channel["seats"].as_array().unwrap().len(), 1);
-    assert_eq!(channel["seats"][0]["botId"], "main");
+    assert_eq!(
+        channel["seats"][0]["botId"],
+        rushdino_common::bot_identity::main_id(state.pool().as_ref())
+            .await
+            .unwrap()
+    );
     assert_eq!(channel["seats"][0]["role"], "lead");
     let id = channel["id"].as_str().unwrap().to_owned();
     let messages_path = format!("/api/channels/{id}/messages");
@@ -1676,11 +1531,11 @@ async fn reconnect_rechecks_known_group_after_missed_membership_update() {
 
     // A deleted basic group can retain the bot's old member status.
     // A second bot has a saved seat but is offline during the check.
-    sqlx::query("INSERT INTO bots (id) VALUES ('offline-peer')")
+    sqlx::query("INSERT INTO bots (id, slug) VALUES ('00000000-0000-4000-8000-000000000001', 'offline-peer')")
         .execute(state.pool().as_ref())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO channel_seats (channel_id, bot_id, role) VALUES (?1, 'offline-peer', 'member')")
+    sqlx::query("INSERT INTO channel_seats (channel_id, bot_id, role) VALUES (?1, '00000000-0000-4000-8000-000000000001', 'member')")
         .bind(&id).execute(state.pool().as_ref()).await.unwrap();
     let stale_member = json!({"ok": true, "result": {"status": "member"}});
     tg.deleted_groups.lock().unwrap().insert(-500);
@@ -1770,7 +1625,12 @@ async fn reconciliation_skips_ambiguous_group_and_confirms_departures() {
     .await;
     assert_eq!(channels.as_array().unwrap().len(), 1, "{channels}");
     assert_eq!(channels[0]["id"], retained_id);
-    assert_eq!(channels[0]["seats"][0]["botId"], "main");
+    assert_eq!(
+        channels[0]["seats"][0]["botId"],
+        rushdino_common::bot_identity::main_id(state.pool().as_ref())
+            .await
+            .unwrap()
+    );
     assert_eq!(
         tg.membership_requests
             .lock()
@@ -1815,7 +1675,12 @@ async fn reconciliation_skips_ambiguous_group_and_confirms_departures() {
     let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
     assert_eq!(channels.as_array().unwrap().len(), 1, "{channels}");
     assert_eq!(channels[0]["id"], retained_id);
-    assert_eq!(channels[0]["seats"][0]["botId"], "main");
+    assert_eq!(
+        channels[0]["seats"][0]["botId"],
+        rushdino_common::bot_identity::main_id(state.pool().as_ref())
+            .await
+            .unwrap()
+    );
 }
 
 #[tokio::test]
@@ -1862,12 +1727,18 @@ async fn two_group_accounts_route_one_reply_and_keep_working_after_the_lead_leav
     assert_eq!(channels[0]["state"], "active");
     let seats = channels[0]["seats"].as_array().unwrap();
     assert_eq!(seats.len(), 2, "{channels}");
+    let main_bot_id = rushdino_common::bot_identity::main_id(state.pool().as_ref())
+        .await
+        .unwrap();
+    let sales_bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+        .await
+        .unwrap();
     assert!(seats
         .iter()
-        .any(|seat| seat["botId"] == "main" && seat["role"] == "lead"));
+        .any(|seat| seat["botId"] == main_bot_id && seat["role"] == "lead"));
     assert!(seats
         .iter()
-        .any(|seat| seat["botId"] == "sales" && seat["role"] == "member"));
+        .any(|seat| seat["botId"] == sales_bot_id && seat["role"] == "member"));
     let id = channels[0]["id"].as_str().unwrap();
     let customer = json!({"id": 55, "is_bot": false, "username": "anna", "first_name": "Anna"});
     // Both accounts receive each human message, but only the selected account replies.
@@ -1916,7 +1787,12 @@ async fn two_group_accounts_route_one_reply_and_keep_working_after_the_lead_leav
     assert_eq!(channels[0]["id"], id);
     let seats = channels[0]["seats"].as_array().unwrap();
     assert_eq!(seats.len(), 1, "{channels}");
-    assert_eq!(seats[0]["botId"], "sales");
+    assert_eq!(
+        seats[0]["botId"],
+        rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+            .await
+            .unwrap()
+    );
     assert_eq!(seats[0]["role"], "lead");
     tg.second_updates.lock().unwrap().push(group_update(
         7,
@@ -2024,14 +1900,20 @@ async fn group_member_reacts_to_current_human_message_without_posting_or_waking_
         )]
     );
     let turns = support::eventually(|| async {
-        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN agent_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY turn.bot_id")
+        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN agent_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY (SELECT is_main FROM bots WHERE id=turn.bot_id) DESC")
             .bind(&channel).fetch_all(state.pool().as_ref()).await.unwrap()
     }, |turns| turns.len() == 2 && turns.iter().all(|turn| turn.1 == "processed")).await;
+    let main_bot_id = rushdino_common::bot_identity::main_id(state.pool().as_ref())
+        .await
+        .unwrap();
+    let sales_bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+        .await
+        .unwrap();
     assert_eq!(
         turns,
         vec![
-            ("main".into(), "processed".into()),
-            ("sales".into(), "processed".into())
+            (main_bot_id, "processed".into()),
+            (sales_bot_id, "processed".into())
         ]
     );
 
@@ -2171,7 +2053,8 @@ async fn group_discussion_context_crosses_bot_seats_and_quiet_turns_stay_silent(
         assert!(
             turn["messages"].as_array().unwrap().iter().any(|message| {
                 matches!(message["role"].as_str(), Some("system" | "developer"))
-                    && support::text_of(message).contains("Acknowledge uncertainty")
+                    && support::text_of(message).contains("reconsider when evidence changes")
+                    && support::text_of(message).contains("return exactly [NO_REPLY]")
             }),
             "group participation instructions missing for {bot}"
         );
@@ -2212,9 +2095,14 @@ async fn group_discussion_context_crosses_bot_seats_and_quiet_turns_stay_silent(
             "missing attributed message from {speaker}: {excerpt}"
         );
     }
+    let sales_bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+        .await
+        .unwrap();
     assert!(
-        entries.iter().any(|entry| entry["speaker_id"] == "sales"
-            && entry["text"] == "A staged rollout limits the risk."),
+        entries
+            .iter()
+            .any(|entry| entry["speaker_id"] == sales_bot_id
+                && entry["text"] == "A staged rollout limits the risk."),
         "missing peer attribution: {excerpt}"
     );
     let positions: Vec<_> = [
@@ -2304,7 +2192,14 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
     assert_eq!(channels[0]["state"], "active", "{channels}");
     let channel = channels[0]["id"].as_str().unwrap().to_owned();
 
-    *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+    let main_bot_id = rushdino_common::bot_identity::main_id(state.pool().as_ref())
+        .await
+        .unwrap();
+    let sales_bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+        .await
+        .unwrap();
+    let (tool_main, tool_sales) = (main_bot_id.clone(), sales_bot_id.clone());
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
         let messages = body["messages"].as_array()?;
         if messages.last()?["role"] == "tool" {
             return None;
@@ -2313,25 +2208,26 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         let args = if current.contains(REPLY) {
             return None;
         } else if current.contains(INTRO) {
-            json!({"next_bot_id": "main", "reply_to_message_id": "1001"})
+            json!({"next_bot_id": tool_main, "reply_to_message_id": "1001"})
         } else if current.contains(REQUEST)
             && !support::text_of(messages.last()?).contains("seat: member")
         {
-            json!({"next_bot_id": "sales"})
+            json!({"next_bot_id": tool_sales})
         } else {
             return None;
         };
         Some(json!({"tool": "channel_delivery", "args": args}))
     }));
-    *tg.responder.lock().unwrap() = Some(Arc::new(|body| {
+    let (card_main, card_sales) = (main_bot_id.clone(), sales_bot_id.clone());
+    *tg.responder.lock().unwrap() = Some(Arc::new(move |body| {
         let messages = body["messages"].as_array()?;
         let current = messages.iter().rev().find(|m| m["role"] == "user")?;
         let text = current_channel_message(current)?;
         let card = support::text_of(current);
         let (teammate, username) = if card.contains("seat: member") {
-            ("main", "@rushdino_test_bot")
+            (card_main.as_str(), "@rushdino_test_bot")
         } else {
-            ("sales", "@sales_test_bot")
+            (card_sales.as_str(), "@sales_test_bot")
         };
         let knows_team = messages.iter().any(|message| {
             matches!(message["role"].as_str(), Some("system" | "developer"))
@@ -2412,19 +2308,19 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         rows,
         vec![
             (
-                "main".into(),
+                main_bot_id.clone(),
                 INTRO.into(),
                 "sent".into(),
                 Some("1001".into())
             ),
             (
-                "sales".into(),
+                sales_bot_id.clone(),
                 REPLY.into(),
                 "sent".into(),
                 Some("1011".into())
             ),
             (
-                "main".into(),
+                main_bot_id.clone(),
                 SIGNOFF.into(),
                 "sent".into(),
                 Some("1021".into())
@@ -2432,14 +2328,14 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         ]
     );
     let human_turns = support::eventually(|| async {
-        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN agent_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY turn.bot_id")
+        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN agent_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY (SELECT is_main FROM bots WHERE id=turn.bot_id) DESC")
             .bind(&channel).fetch_all(state.pool().as_ref()).await.unwrap()
     }, |rows| rows.len() == 2 && rows.iter().all(|row| row.1 == "processed")).await;
     assert_eq!(
         human_turns,
         vec![
-            ("main".into(), "processed".into()),
-            ("sales".into(), "processed".into())
+            (main_bot_id.clone(), "processed".into()),
+            (sales_bot_id.clone(), "processed".into())
         ]
     );
     let human_messages: i64 = sqlx::query_scalar(
@@ -2451,7 +2347,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
     .unwrap();
     assert_eq!(human_messages, 1);
     let skipped = support::eventually(|| async {
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM channel_messages WHERE channel_id=?1 AND direction='out' AND bot_id='sales' AND state='skipped' AND text='[NO_REPLY]'")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM channel_messages WHERE channel_id=?1 AND direction='out' AND bot_id=(SELECT id FROM bots WHERE slug='sales') AND state='skipped' AND text='[NO_REPLY]'")
             .bind(&channel).fetch_one(state.pool().as_ref()).await.unwrap()
     }, |count| *count == 1).await;
     assert_eq!(skipped, 1);
@@ -2475,25 +2371,30 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         turns,
         vec![
             (
-                "main".into(),
+                main_bot_id.clone(),
                 "1001".into(),
-                "sales".into(),
+                sales_bot_id.clone(),
                 "processed".into()
             ),
             (
-                "sales".into(),
+                sales_bot_id.clone(),
                 "1011".into(),
-                "main".into(),
+                main_bot_id.clone(),
                 "processed".into()
             )
         ]
     );
     let requests = tg.requests.lock().unwrap().clone();
     for (message, seat, username, teammate) in [
-        (REQUEST, "lead", "@sales_test_bot", "sales"),
-        (REQUEST, "member", "@rushdino_test_bot", "main"),
-        (INTRO, "member", "@rushdino_test_bot", "main"),
-        (REPLY, "lead", "@sales_test_bot", "sales"),
+        (REQUEST, "lead", "@sales_test_bot", sales_bot_id.as_str()),
+        (
+            REQUEST,
+            "member",
+            "@rushdino_test_bot",
+            main_bot_id.as_str(),
+        ),
+        (INTRO, "member", "@rushdino_test_bot", main_bot_id.as_str()),
+        (REPLY, "lead", "@sales_test_bot", sales_bot_id.as_str()),
     ] {
         assert!(
             requests.iter().any(|request| {
@@ -2638,7 +2539,16 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
     let main_id = experience::service_id(&main_services, "telegram");
     let peer_id = experience::service_id(&peer_services, "telegram");
     assert_ne!(main_id, peer_id);
-    for (bot, service_id) in [("main", main_id), ("sales", peer_id)] {
+    let main_bot_id = rushdino_common::bot_identity::main_id(state.pool().as_ref())
+        .await
+        .unwrap();
+    let sales_bot_id = rushdino_common::bot_identity::resolve(state.pool().as_ref(), "sales")
+        .await
+        .unwrap();
+    for (bot, service_id) in [
+        (main_bot_id.as_str(), main_id),
+        (sales_bot_id.as_str(), peer_id),
+    ] {
         let traces = api
             .get(&format!("/api/traces?serviceIdentityId={service_id}"))
             .await;
@@ -2649,7 +2559,9 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
     for turn in &turns {
         assert!(turn["messages"].as_array().unwrap().iter().any(|message| {
             matches!(message["role"].as_str(), Some("system" | "developer"))
-                && support::text_of(message).contains("Skip decorative emoji")
+                && support::text_of(message).contains("group's language and tone")
+                && support::text_of(message)
+                    .contains("Members may join in their own voice or listen")
         }));
     }
     for (seat, account) in [
@@ -2748,7 +2660,7 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
     assert!(targeted[2].1.get("reply_parameters").is_none());
 
     // An observer receiving a message alone cannot initiate a turn or post.
-    sqlx::query("UPDATE channel_seats SET role='observer' WHERE channel_id=?1 AND bot_id='sales'")
+    sqlx::query("UPDATE channel_seats SET role='observer' WHERE channel_id=?1 AND bot_id=(SELECT id FROM bots WHERE slug='sales')")
         .bind(channel)
         .execute(state.pool().as_ref())
         .await
@@ -2899,7 +2811,7 @@ async fn channel_send_photo_from_topic_and_paired_dm_uses_current_destination() 
     provider_request(&tg, DM, true).await;
     let dm_completed = support::eventually(
         || async {
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE conversation_id='telegram-dm:main:987654:777' AND state='completed')")
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE conversation_id='telegram-dm:' || (SELECT id FROM bots WHERE is_main=1) || ':987654:777' AND state='completed')")
                 .fetch_one(state.pool().as_ref()).await.unwrap()
         },
         |done| *done,
@@ -3073,12 +2985,13 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
             .filter_map(|tool| tool["function"]["name"].as_str())
             .collect();
         assert!(names.contains(&"channel_send"), "{names:?}");
-        for forbidden in ["bash", "read", "write"] {
+        for expected in ["bash", "read"] {
             assert!(
-                names.contains(&forbidden),
-                "group missing {forbidden}: {names:?}"
+                names.contains(&expected),
+                "group missing {expected}: {names:?}"
             );
         }
+        assert!(!names.contains(&"write"));
         let last = result["messages"].as_array().unwrap().last().unwrap();
         let outcome = support::text_of(last);
         if prompt == "send outside photo" {
@@ -3302,7 +3215,7 @@ async fn group_output_filter_blocks_a_sensitive_reply_before_transport_or_peer_h
     tg.second_updates.lock().unwrap().push(joined);
     wait_for_telegram_cursor(&state, "sales", 1).await;
     const FAKE_SECRET: &str = "ghp_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcd";
-    let seats: i64 = sqlx::query_scalar("SELECT count(*) FROM channel_seats WHERE channel_id=?1 AND bot_id IN ('main','sales') AND role IN ('lead','member')")
+    let seats: i64 = sqlx::query_scalar("SELECT count(*) FROM channel_seats WHERE channel_id=?1 AND bot_id IN (SELECT id FROM bots WHERE slug IN ('main','sales')) AND role IN ('lead','member')")
         .bind(channel_id).fetch_one(state.pool().as_ref()).await.unwrap();
     assert_eq!(seats, 2, "peer must be present for the output filter check");
     *tg.tool_responder.lock().unwrap() = None;
@@ -3432,8 +3345,8 @@ async fn paired_dm_writes_and_runs_script_to_send_video() {
             .filter(|message| message["role"] == "tool")
             .count()
         {
-            0 => Some(json!({"tool": "write", "args": {
-                "path": "fetch-video.sh", "content": "#!/bin/sh\nset -eu\ncurl -fsS \"$1\" -o clip.mp4\n"
+            0 => Some(json!({"tool": "bash", "args": {
+                "command": "printf '%s\\n' '#!/bin/sh' 'set -eu' 'curl -fsS \"$1\" -o clip.mp4' > fetch-video.sh"
             }})),
             1 => Some(json!({"tool": "bash", "args": {"command": command}})),
             2 => Some(json!({"tool": "channel_send", "args": {
@@ -3467,7 +3380,7 @@ async fn paired_dm_writes_and_runs_script_to_send_video() {
     );
     let completed = support::eventually(
         || async {
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE conversation_id='telegram-dm:main:987654:777' AND state='completed')")
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE conversation_id='telegram-dm:' || (SELECT id FROM bots WHERE is_main=1) || ':987654:777' AND state='completed')")
                 .fetch_one(state.pool().as_ref()).await.unwrap()
         },
         |done| *done,
@@ -3508,18 +3421,67 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
     }));
     *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("Public reply.".to_owned())));
 
-    for (update, message, sender, should_execute) in [(3, 101, 55, false), (4, 102, 777, true)] {
-        tg.updates.lock().unwrap().push(group_update(
+    for (update, message, sender, forward, should_execute) in [
+        (3, 101, 55, false, false),
+        (4, 102, 777, true, false),
+        (5, 103, 777, false, true),
+    ] {
+        let mut inbound = group_update(
             update,
             message,
             json!({"id": sender, "is_bot": false}),
             "workspace action probe",
-        ));
+        );
+        if forward {
+            inbound["message"]["forward_origin"] =
+                json!({"type":"hidden_user","sender_user_name":"Other","date":1});
+        }
+        tg.requests.lock().unwrap().clear();
+        tg.updates.lock().unwrap().push(inbound);
         let completed = support::eventually(|| async {
             sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
                 .bind(message.to_string()).fetch_one(state.pool().as_ref()).await.unwrap()
         }, |done| *done).await;
         assert!(completed, "turn for sender {sender} did not complete");
+        let catalogs = tools_offered(&tg, "workspace action probe");
+        assert!(!catalogs.is_empty());
+        for names in catalogs {
+            for private in ["bash", "read"] {
+                assert_eq!(
+                    names.iter().any(|n| n == private),
+                    should_execute,
+                    "{names:?}"
+                );
+            }
+            assert!(!names.iter().any(|n| matches!(
+                n.as_str(),
+                "routines" | "channel_roles" | "manage_bots" | "channel_schedule" | "browser"
+            )));
+        }
+        let requests = tg.requests.lock().unwrap().clone();
+        let memory = requests
+            .iter()
+            .flat_map(|r| r["tools"].as_array().into_iter().flatten())
+            .find(|t| t["function"]["name"] == "memory")
+            .expect("experience search");
+        assert_eq!(
+            memory["function"]["parameters"]["properties"]["action"]["enum"],
+            json!(["search_experience"])
+        );
+        assert!(!memory.to_string().contains("remember_instruction"));
+        let send = requests
+            .iter()
+            .flat_map(|r| r["tools"].as_array().into_iter().flatten())
+            .find(|t| t["function"]["name"] == "channel_send")
+            .expect("current chat delivery");
+        let fields = send["function"]["parameters"]["properties"]
+            .as_object()
+            .unwrap();
+        for key in ["pin_message_id", "unpin_message_id"] {
+            assert_eq!(fields.contains_key(key), should_execute, "{key}");
+        }
+        assert!(!fields.contains_key("list_channels"));
+        assert!(!fields.contains_key("channel_id"));
         assert_eq!(
             marker.exists(),
             should_execute,
@@ -3532,7 +3494,7 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             sent.iter()
                 .filter(|(chat, text)| *chat == -500 && text == "Public reply.")
                 .count()
-                == 2
+                == 3
         },
     )
     .await;
@@ -3541,6 +3503,53 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             .iter()
             .filter(|(chat, text)| *chat == -500 && text == "Public reply.")
             .count(),
-        2
+        3
     );
+}
+
+#[tokio::test]
+async fn own_profile_avatar_updates_silently_from_workspace() {
+    const PROMPT: &str = "refresh your public identity";
+    let home = tempfile::tempdir().unwrap();
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.sent_messages.lock().unwrap().clear();
+    let work = rushdino_common::init::work_dir(home.path());
+    std::fs::create_dir_all(&work).unwrap();
+    image::RgbImage::new(16, 8)
+        .save(work.join("avatar.png"))
+        .unwrap();
+    *tg.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
+        let last = body["messages"].as_array()?.last()?;
+        if last["role"] == "user" && support::text_of(last).contains(PROMPT) {
+            return Some(json!({"tool":"tool_search","args":{"query":"channel_profile"}}));
+        }
+        (last["role"] == "tool"
+            && support::text_of(last).contains("loaded")
+            && support::text_of(last).contains("channel_profile"))
+        .then(|| {
+            json!({
+                "tool":"channel_profile","args":{"action":"set_avatar","path":"avatar.png"}
+            })
+        })
+    }));
+    desktop_turn(&api, &state, "main", PROMPT).await;
+    assert!(tools_offered(&tg, PROMPT)
+        .iter()
+        .flatten()
+        .all(|t| t != "channel_profile"));
+    assert!(tools_offered(&tg, "loaded")
+        .iter()
+        .flatten()
+        .any(|t| t == "channel_profile"));
+    let photos = tg.profile_photos.lock().unwrap();
+    assert_eq!(photos.len(), 1);
+    let (own, body) = &photos[0];
+    assert!(own);
+    let start = body.windows(3).position(|w| w == [255, 216, 255]).unwrap();
+    let photo = image::load_from_memory(&body[start..]).unwrap();
+    assert_eq!((photo.width(), photo.height()), (640, 640));
+    assert!(tg.sent_messages.lock().unwrap().is_empty());
+    assert!(tg.sent_photos.lock().unwrap().is_empty());
 }

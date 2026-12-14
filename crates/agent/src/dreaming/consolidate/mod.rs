@@ -93,6 +93,7 @@ pub(super) type Checked<T> = std::result::Result<T, Stop>;
 pub(super) struct Plan {
     pub(super) records: Vec<DerivedRecord>,
     pub(super) changes: Vec<DreamChange>,
+    deferred: Vec<DreamChange>,
     pub(super) attached: Vec<(String, Vec<String>)>,
     /// Waiting `add`s that end their wait, with the item's final text; written last.
     pub(super) settled: Vec<(DreamChange, String)>,
@@ -107,8 +108,6 @@ pub(super) struct Plan {
     retry_deletes: Vec<String>,
     batch_upserts: Vec<(String, String)>,
     batch_deletes: Vec<String>,
-    team_recheck_deletes: Vec<String>,
-    team_recheck_deferrals: Vec<(String, String)>,
 }
 
 #[derive(Clone, Deserialize, Serialize, Default)]
@@ -156,7 +155,6 @@ impl Consolidator<'_> {
     pub async fn run(&self, after: i64) -> Result<Consolidated> {
         let store = ObservationStore::new(self.pool.clone());
         let mut operations = self.retry_pending().await?;
-        operations += self.retry_team_candidates(operations).await?;
         operations += self.retry_batches(operations).await?;
         let mut after = after;
         loop {
@@ -164,7 +162,7 @@ impl Consolidator<'_> {
                 return Ok(Consolidated::OverBudget);
             }
             if operations >= self.max_operations {
-                let pending: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries WHERE stage IN ('consolidate','consolidate_batch','team_recheck'))")
+                let pending: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries WHERE stage IN ('consolidate','consolidate_batch'))")
                     .fetch_one(&**self.pool).await?;
                 return Ok(
                     if pending != 0 || !store.list_since(after, 1).await?.is_empty() {
@@ -180,7 +178,7 @@ impl Consolidator<'_> {
             };
             let ids: Vec<_> = batch.iter().map(|o| o.id.clone()).collect();
             let eligible: std::collections::HashSet<String> = sqlx::query_scalar(
-                "SELECT id FROM shareable_observations WHERE id IN (SELECT value FROM json_each(?1))")
+                "SELECT id FROM shareable_observations WHERE id IN (SELECT value FROM json_each(?1)) AND NOT EXISTS (SELECT 1 FROM dream_priority_sources p WHERE p.observation_id=shareable_observations.id)")
                 .bind(json!(ids).to_string()).fetch_all(&**self.pool).await?.into_iter().collect();
             let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
             for observation in &batch {
@@ -234,7 +232,7 @@ impl Consolidator<'_> {
         known.retain(|r| {
             !restricted.contains(&r.id)
                 && (r.target.as_deref() == Some("team")
-                    || if owner == crate::agent_manager::MAIN_BOT_ID {
+                    || if owner == self.routes.main_id() {
                         !r.memory_scope.starts_with("bot:")
                             && !r.target.as_deref().is_some_and(|t| t.starts_with("agent:"))
                     } else {
@@ -256,7 +254,7 @@ impl Consolidator<'_> {
                 continue;
             }
             if record.target.as_deref() != Some("team") {
-                if owner != crate::agent_manager::MAIN_BOT_ID
+                if owner != self.routes.main_id()
                     && record.memory_scope.starts_with("project:")
                     && record.evidence.is_empty()
                 {
@@ -283,7 +281,7 @@ impl Consolidator<'_> {
     }
 
     async fn retry_batches(&self, already: usize) -> Result<usize> {
-        let rows = sqlx::query("SELECT item_key,payload FROM dream_judge_retries WHERE stage='consolidate_batch' AND last_dream<>?1 ORDER BY rowid LIMIT 100")
+        let rows = sqlx::query("SELECT item_key,payload FROM dream_judge_retries WHERE stage='consolidate_batch' AND last_dream<>?1 ORDER BY COALESCE(json_extract(payload,'$.priority'),4),rowid LIMIT 100")
             .bind(self.dream_id).fetch_all(&**self.pool).await?;
         let mut operations = 0;
         for row in rows {
@@ -302,8 +300,10 @@ impl Consolidator<'_> {
             let observations = ObservationStore::new(self.pool.clone())
                 .by_ids(&ids)
                 .await?;
-            let eligible: std::collections::HashSet<String> = sqlx::query_scalar("SELECT id FROM shareable_observations WHERE id IN (SELECT value FROM json_each(?1))")
-                .bind(json!(ids).to_string()).fetch_all(&**self.pool).await?.into_iter().collect();
+            let eligible: std::collections::HashSet<String> = sqlx::query_scalar(
+                "SELECT o.id FROM shareable_observations o LEFT JOIN dream_priority_sources p ON p.observation_id=o.id
+                 WHERE o.id IN (SELECT value FROM json_each(?1)) AND p.issue_id IS ?2")
+                .bind(json!(ids).to_string()).bind(value["issue"].as_str()).fetch_all(&**self.pool).await?.into_iter().collect();
             let mut batch = Vec::new();
             for o in observations {
                 if eligible.contains(&o.id)
@@ -326,7 +326,12 @@ impl Consolidator<'_> {
             let mut known = scoped.scoped_records(owner).await?;
             let mut plan = Plan::default();
             if !batch.is_empty() {
-                let (proposal, labels, tokens) = match scoped.propose(&batch, &known).await {
+                let proposal = scoped.propose(&batch, &known);
+                let response = match value["issue"].as_str() {
+                    Some(id) => super::telemetry::with_issue(id, proposal).await,
+                    None => proposal.await,
+                };
+                let (proposal, labels, tokens) = match response {
                     Ok(v) => v,
                     Err(
                         error @ (AppError::Agent(_)
@@ -355,20 +360,15 @@ impl Consolidator<'_> {
                     }
                     let before_plan = plan.clone();
                     let before_known = known.clone();
-                    match scoped
-                        .plan_scoped(&proposed, &labels, &mut known, &mut plan)
-                        .await
-                    {
+                    let attempt = uuid::Uuid::new_v4().to_string();
+                    let check = scoped.plan_scoped(&proposed, &labels, &mut known, &mut plan);
+                    match super::telemetry::with_proposal(&attempt, Box::pin(check)).await {
                         Ok(()) => {}
-                        Err(Stop::Drop(reason)) => plan.changes.push(scoped.dropped(
-                            &proposed.op,
-                            &proposed,
-                            &labels,
-                            reason,
-                        )),
+                        Err(Stop::Drop(reason)) => plan
+                            .changes
+                            .push(scoped.dropped(&attempt, &proposed, &labels, reason)),
                         Err(Stop::Block(reason, rejection)) => {
-                            let mut change =
-                                scoped.dropped(&proposed.op, &proposed, &labels, reason);
+                            let mut change = scoped.dropped(&attempt, &proposed, &labels, reason);
                             change.detail["blockedBy"] = Value::from(rejection);
                             plan.changes.push(change);
                         }
@@ -378,6 +378,8 @@ impl Consolidator<'_> {
                             plan = before_plan;
                             plan.tokens += extra;
                             known = before_known;
+                            plan.deferred
+                                .push(scoped.dropped(&attempt, &proposed, &labels, reason));
                             plan.retry_upserts.push(
                                 retry::Retry::capture(&proposed, &labels, &known, owner)
                                     .encode()?,
@@ -397,6 +399,35 @@ impl Consolidator<'_> {
     }
 
     async fn plan_scoped(
+        &self,
+        proposed: &Proposed,
+        labels: &Labels<'_>,
+        known: &mut Vec<DerivedRecord>,
+        plan: &mut Plan,
+    ) -> Checked<()> {
+        let ids: Vec<_> = proposed
+            .evidence
+            .iter()
+            .filter_map(|label| labels.observations.get(label).map(|o| &o.id))
+            .collect();
+        let issue: Option<String> = sqlx::query_scalar(
+            "SELECT DISTINCT p.issue_id FROM dream_priority_sources p
+             JOIN dream_issues i ON i.id=p.issue_id WHERE i.agent_id=?1 AND i.status='investigated'
+             AND p.observation_id IN (SELECT value FROM json_each(?2)) ORDER BY i.priority LIMIT 1",
+        )
+        .bind(self.scope_bot)
+        .bind(json!(ids).to_string())
+        .fetch_optional(&**self.pool)
+        .await
+        .map_err(AppError::from)?;
+        let review = Box::pin(self.review_scoped(proposed, labels, known, plan));
+        match issue {
+            Some(id) => super::telemetry::with_issue(&id, review).await,
+            None => review.await,
+        }
+    }
+
+    async fn review_scoped(
         &self,
         proposed: &Proposed,
         labels: &Labels<'_>,
@@ -427,7 +458,7 @@ impl Consolidator<'_> {
                 ));
             }
             let personal_owner = match target {
-                Some("main") => Some(crate::agent_manager::MAIN_BOT_ID),
+                Some("main") => Some(self.routes.main_id()),
                 _ => checks::guidance_agent_id(target),
             };
             if personal_owner.is_some_and(|owner| owner != self.scope_bot) {
@@ -442,7 +473,7 @@ impl Consolidator<'_> {
                 "only Guidance can be nominated for the team".into(),
             ));
         }
-        if self.scope_bot != crate::agent_manager::MAIN_BOT_ID
+        if self.scope_bot != self.routes.main_id()
             && proposed.op != "add"
             && proposed
                 .record
@@ -497,9 +528,9 @@ impl Consolidator<'_> {
             }
             let ids: Vec<String> = evidence.iter().map(|o| o.id.clone()).collect();
             super::team_nominations::record(self.pool, self.scope_bot, &ids, text).await?;
-            if self.scope_bot != crate::agent_manager::MAIN_BOT_ID {
+            if self.scope_bot != self.routes.main_id() {
                 return self
-                    .for_owner(crate::agent_manager::MAIN_BOT_ID)
+                    .for_owner(self.routes.main_id())
                     .map_err(|error| Stop::Defer(error.to_string()))?
                     .add(proposed, labels, known, plan)
                     .await;
@@ -567,16 +598,24 @@ impl Consolidator<'_> {
     }
 
     pub(super) fn change(&self, operation: &str, status: &str) -> DreamChange {
-        DreamChange::new(self.dream_id, operation, status)
+        let mut change = DreamChange::new(self.dream_id, operation, status);
+        // Collisions are secondary log entries, not an additional validation.
+        if operation != "near_collision" {
+            if let Some(id) = super::telemetry::proposal_id() {
+                change.id = id;
+            }
+        }
+        change
     }
 
     fn dropped(
         &self,
-        op: &str,
+        attempt: &str,
         proposed: &Proposed,
         labels: &Labels<'_>,
         reason: String,
     ) -> DreamChange {
+        let op = proposed.op.as_str();
         let operation = if matches!(
             op,
             "add"
@@ -596,6 +635,7 @@ impl Consolidator<'_> {
             "add"
         };
         let mut change = self.change(operation, "dropped");
+        change.id = attempt.to_owned();
         change.record_id = proposed
             .record
             .as_deref()
@@ -613,7 +653,7 @@ impl Consolidator<'_> {
             .filter_map(|label| labels.observations.get(label))
             .map(|observation| observation.id.clone())
             .collect();
-        change.detail = json!({"proposed": op});
+        change.detail = json!({"proposed": op,"kind":proposed.kind,"subject":proposed.subject});
         change.reason = Some(reason);
         change
     }
@@ -660,24 +700,6 @@ impl Consolidator<'_> {
         }
 
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for key in &plan.team_recheck_deletes {
-            sqlx::query(
-                "DELETE FROM dream_judge_retries WHERE stage='team_recheck' AND item_key=?1",
-            )
-            .bind(key)
-            .execute(&mut *tx)
-            .await?;
-        }
-        for (key, payload) in &plan.team_recheck_deferrals {
-            sqlx::query(
-                "DELETE FROM dream_judge_retries WHERE stage='team_recheck' AND item_key=?1",
-            )
-            .bind(key)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query("INSERT INTO dream_judge_retries(stage,item_key,payload,last_dream) VALUES('team_recheck',?1,?2,?3)")
-                .bind(key).bind(payload).bind(self.dream_id).execute(&mut *tx).await?;
-        }
         for (key, payload) in &plan.batch_upserts {
             sqlx::query("INSERT OR IGNORE INTO dream_judge_retries(stage,item_key,payload,last_dream) VALUES('consolidate_batch',?1,?2,'')")
                 .bind(key).bind(payload).execute(&mut *tx).await?;
@@ -707,6 +729,29 @@ impl Consolidator<'_> {
             )
             .bind(key)
             .execute(&mut *tx)
+            .await?;
+        }
+        for attempt in &plan.deferred {
+            // The executable retry can be replaced or removed. Keep the attempted
+            // wording and checks in the same transaction as the retry checkpoint.
+            let private = attempt.operation.starts_with("pin_");
+            let subject = attempt.detail["subject"]
+                .as_str()
+                .unwrap_or(&attempt.operation);
+            let kind = attempt.detail["kind"].as_str().unwrap_or("memory");
+            sqlx::query("INSERT INTO dream_proposals(id,dream_id,kind,subject,before_text,after_text,evidence_json,created_at,redacted)
+                VALUES(?1,?2,?3,?4,(SELECT text FROM derived_records WHERE id=?5),?6,?7,?8,?9)")
+                .bind(&attempt.id).bind(self.dream_id).bind(kind).bind(subject)
+                .bind(&attempt.record_id).bind(attempt.text.as_deref().filter(|_|!private))
+                .bind(json!(attempt.evidence).to_string()).bind(&attempt.created_at).bind(private).execute(&mut *tx).await?;
+            super::learning::event(
+                &mut tx,
+                &attempt.id,
+                self.dream_id,
+                "inconclusive",
+                attempt.reason.as_deref().unwrap_or("Review deferred"),
+                &attempt.detail,
+            )
             .await?;
         }
         for record in &plan.promotions {
@@ -762,7 +807,7 @@ impl Consolidator<'_> {
             let bot_id = change_bots
                 .get(&change.id)
                 .cloned()
-                .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned());
+                .unwrap_or_else(|| self.routes.main_id().to_owned());
             let ready = bot_ready.get(&bot_id).copied().unwrap_or(true);
             let sim_status = if !ready {
                 idle_gate::stage_change(&mut tx, &change.id).await?;
@@ -787,6 +832,22 @@ impl Consolidator<'_> {
                         record_meta.get(record_id)
                     {
                         if kind == "guidance" {
+                            if matches!(
+                                change.operation.as_str(),
+                                "add" | "rephrase" | "merge" | "split"
+                            ) {
+                                sqlx::query(
+                                    "UPDATE dream_issues SET change_id=?1 WHERE agent_id=?2
+                                     AND status='investigated' AND change_id IS NULL AND id IN (
+                                        SELECT issue_id FROM dream_priority_sources
+                                        WHERE observation_id IN (SELECT value FROM json_each(?3)))",
+                                )
+                                .bind(&change.id)
+                                .bind(&bot_id)
+                                .bind(json!(change.evidence).to_string())
+                                .execute(&mut *tx)
+                                .await?;
+                            }
                             let target_model = bot_models
                                 .get(&bot_id)
                                 .map(String::as_str)
@@ -844,17 +905,30 @@ impl Consolidator<'_> {
 
     async fn change_target_bot(&self, change: &DreamChange, plan: &Plan) -> Result<String> {
         let Some(record_id) = change.record_id.as_deref() else {
-            return Ok(crate::agent_manager::MAIN_BOT_ID.to_owned());
+            return Ok(self.routes.main_id().to_owned());
         };
         if let Some(record) = plan.records.iter().find(|record| record.id == record_id) {
-            return Ok(idle_gate::target_bot_id(record.target.as_deref()).to_owned());
+            let target = idle_gate::target_bot_id(record.target.as_deref());
+            return Ok(if target == "main" {
+                self.routes.main_id()
+            } else {
+                target
+            }
+            .to_owned());
         }
         let target: Option<Option<String>> =
             sqlx::query_scalar("SELECT target FROM derived_records WHERE id = ?1")
                 .bind(record_id)
                 .fetch_optional(&**self.pool)
                 .await?;
-        Ok(idle_gate::target_bot_id(target.flatten().as_deref()).to_owned())
+        let target = target.flatten();
+        let bot = idle_gate::target_bot_id(target.as_deref());
+        Ok(if bot == "main" {
+            self.routes.main_id()
+        } else {
+            bot
+        }
+        .to_owned())
     }
 
     async fn record_sim_meta(
@@ -872,7 +946,7 @@ impl Consolidator<'_> {
                 record
                     .target
                     .clone()
-                    .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned()),
+                    .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_SLUG.to_owned()),
                 record.text.clone(),
             )));
         }
@@ -882,7 +956,7 @@ impl Consolidator<'_> {
              FROM derived_records WHERE id = ?1",
         )
         .bind(record_id)
-        .bind(crate::agent_manager::MAIN_BOT_ID)
+        .bind(crate::agent_manager::MAIN_BOT_SLUG)
         .fetch_optional(&**self.pool)
         .await?;
         Ok(row.map(|row| {

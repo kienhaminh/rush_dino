@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
-    WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
+    AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_base::{Easing, Spring};
 use gpui_component::{
@@ -20,6 +21,13 @@ use gpui_component::{
 use serde::{Deserialize, Serialize};
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
+
+#[path = "theme_dialogs.rs"]
+mod dialogs;
+#[path = "theme_states.rs"]
+mod states;
+pub use dialogs::*;
+pub use states::*;
 
 /// User-selectable appearance preference (`docs/design.md` §5.4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -41,28 +49,46 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii (`DESIGN.md` §5.1).
-pub const RADIUS_XS: Pixels = px(4.0);
-pub const RADIUS_CONTROL_SM: Pixels = px(5.0);
-pub const RADIUS_SM: Pixels = px(6.0);
-pub const RADIUS_TRACK: Pixels = px(7.0);
+/// Corner radii: four for components (`DESIGN_RULES.md`), then two that are not component
+/// corners. A container that wraps a rounded child with a gap uses the child's corner plus the
+/// gap (the segmented track), so nested corners stay concentric.
+/// Small controls: `sm` buttons and fields, tags, chips, swatches, check marks.
+pub const RADIUS_SM: Pixels = px(5.0);
+/// Fields, rows, menus items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
+/// Lists, panels, popovers and dialogs.
 pub const RADIUS_LG: Pixels = px(14.0);
-/// Standard page sidebar width and minimum width of the Home bot list.
-pub const PAGE_SIDEBAR_WIDTH: f32 = 288.0;
-/// Left corners of the `canvas` work area where it meets `chrome` (rail or page sidebar).
-pub const RADIUS_WORK: Pixels = px(12.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
+/// Left corners of the `canvas` work area where it meets `chrome` (the app sidebar).
+pub const RADIUS_WORK: Pixels = px(12.0);
+/// The ends of thin data marks (chart bars, legend keys, meter fills, playheads), never a
+/// component.
+pub const RADIUS_MARK: Pixels = px(2.0);
+
+/// Icon sizes: beside a secondary line, in buttons and rows, in navigation.
+pub const ICON_SM: Pixels = px(12.0);
+pub const ICON_MD: Pixels = px(14.0);
+pub const ICON_LG: Pixels = px(16.0);
+/// A glyph standing in for a logo or picture inside a tile (a provider without a logo, a video
+/// without a frame). Sized with the pictures it replaces, like avatars, not with icons.
+pub const ICON_TILE: Pixels = px(20.0);
 
 /// Control heights `sm / default` (`CONTROL_HEIGHT_SM` / `CONTROL_HEIGHT`).
 pub const CONTROL_HEIGHT_SM: Pixels = px(24.0);
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
+/// The gap between a segmented track and the chips inside it.
+const SEGMENT_INSET: Pixels = px(2.0);
 const FIELD_INSET: Pixels = px(8.0);
 
 /// Ease-out transition ladder: hover, press, switch, tick · panels · sheets.
 pub const MOTION_FAST: Duration = Duration::from_millis(150);
 pub const MOTION_PANEL: Duration = Duration::from_millis(200);
 pub const MOTION_SHEET: Duration = Duration::from_millis(300);
+/// How far a dialog settles while it fades in (and rises back while it fades out): enough to
+/// read as the layer arriving, short enough to stay calm.
+pub const DIALOG_TRAVEL: Pixels = px(12.0);
+/// The window's rem: `gpui_component::Root` sets it from `theme.font_size`.
+const ROOT_REM: Pixels = px(16.0);
 /// How long a success note ("Signed in", "Copied") stays before it hides itself. Errors stay
 /// until the next action, because they ask the user to do something.
 pub const NOTE_HIDE_AFTER: Duration = Duration::from_secs(4);
@@ -76,18 +102,54 @@ pub const TYPE_SECONDARY: Pixels = px(13.0);
 pub const TYPE_MICRO: Pixels = px(12.0);
 pub const TYPE_EYEBROW: Pixels = px(11.0);
 
+/// The line a UI text size sits on (labels, titles, rows, tags, one-line notes).
+pub fn line_height(size: Pixels) -> Pixels {
+    match f32::from(size).round() as u32 {
+        0..=11 => px(14.0),
+        12 => px(16.0),
+        13 => px(18.0),
+        14 | 15 => px(20.0),
+        20 => px(26.0),
+        24 => px(30.0),
+        other => px((other as f32 * 1.3).round()),
+    }
+}
+
+/// The line of text read as paragraphs (messages, descriptions, quotes, code): one and a half
+/// times the size, so long text breathes like the chat transcript.
+pub fn prose_line_height(size: Pixels) -> Pixels {
+    px((f32::from(size) * 1.5).round())
+}
+
+/// Sets a text size together with its line, so no view picks line heights by hand.
+pub trait TypeScale: Styled + Sized {
+    /// UI text: one of the `TYPE_*` sizes on [`line_height`].
+    fn type_size(self, size: Pixels) -> Self {
+        self.text_size(size).line_height(line_height(size))
+    }
+
+    /// Paragraph text: one of the `TYPE_*` sizes on [`prose_line_height`].
+    fn prose_size(self, size: Pixels) -> Self {
+        self.text_size(size).line_height(prose_line_height(size))
+    }
+}
+
+impl<T: Styled> TypeScale for T {}
+
 /// Readable column width for chat transcript and composer (`docs/design.md` §5.1).
 pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
 /// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
 pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
-/// 8-color chart palette (`DESIGN.md` §2.1).
+/// 8-color chart palette. Fields are named for their hue; `indigo` matches the app accent.
+/// Adjacent slots slate, mist, indigo, magenta and green pass the dataviz validator
+/// (CVD ΔE >= 8, normal-vision ΔE >= 15) on `surface` in both themes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Series {
+    pub slate: Hsla,
+    pub mist: Hsla,
     pub indigo: Hsla,
-    pub teal: Hsla,
-    pub sky: Hsla,
-    pub purple: Hsla,
+    pub magenta: Hsla,
     pub green: Hsla,
     pub amber: Hsla,
     pub pink: Hsla,
@@ -97,60 +159,36 @@ pub struct Series {
 impl Series {
     pub const fn dark_hex() -> [u32; 8] {
         [
-            0x8FAAD0, 0x50627A, 0x4D9BFF, 0xA582FF, 0x00BA69, 0xE28600, 0xFF6463, 0x8D8D8D,
+            0x8FAAD0, 0x50627A, 0x858DFF, 0xD96BC2, 0x00BA69, 0xE28600, 0xFF6463, 0x8D8D8D,
         ]
     }
 
     pub const fn light_hex() -> [u32; 8] {
         [
-            0x4C6D96, 0x93A7BF, 0x0B6DD3, 0x7547D0, 0x00854A, 0xAA6300, 0xCD2834, 0x7E7E7E,
+            0x4C6D96, 0x93A7BF, 0x4F46E5, 0xB4379A, 0x00854A, 0xAA6300, 0xCD2834, 0x7E7E7E,
         ]
     }
 
     pub fn dark() -> Self {
-        let [s1, s2, s3, s4, s5, s6, s7, s8] = Self::dark_hex().map(hex);
-        Self {
-            indigo: s1,
-            teal: s2,
-            sky: s3,
-            purple: s4,
-            green: s5,
-            amber: s6,
-            pink: s7,
-            grey: s8,
-        }
+        Self::from_hex(Self::dark_hex())
     }
 
     pub fn light() -> Self {
-        let [s1, s2, s3, s4, s5, s6, s7, s8] = Self::light_hex().map(hex);
+        Self::from_hex(Self::light_hex())
+    }
+
+    fn from_hex(values: [u32; 8]) -> Self {
+        let [slate, mist, indigo, magenta, green, amber, pink, grey] = values.map(hex);
         Self {
-            indigo: s1,
-            teal: s2,
-            sky: s3,
-            purple: s4,
-            green: s5,
-            amber: s6,
-            pink: s7,
-            grey: s8,
+            slate,
+            mist,
+            indigo,
+            magenta,
+            green,
+            amber,
+            pink,
+            grey,
         }
-    }
-
-    pub fn all(&self) -> [Hsla; 8] {
-        [
-            self.indigo,
-            self.teal,
-            self.sky,
-            self.purple,
-            self.green,
-            self.amber,
-            self.pink,
-            self.grey,
-        ]
-    }
-
-    pub fn at(&self, index: usize) -> Hsla {
-        let all = self.all();
-        all[index % all.len()]
     }
 }
 
@@ -161,17 +199,33 @@ pub struct BotAvatarColorSpec {
     pub id: &'static str,
     light: u32,
     dark: u32,
+    skin: u32,
 }
 
 impl BotAvatarColorSpec {
-    const fn new(id: &'static str, light: u32, dark: u32) -> Self {
-        Self { id, light, dark }
+    const fn new(id: &'static str, light: u32, dark: u32, skin: u32) -> Self {
+        Self {
+            id,
+            light,
+            dark,
+            skin,
+        }
+    }
+
+    /// The base material before studio lighting. Lift it slightly on dark surfaces.
+    pub fn skin(self, is_dark: bool) -> u32 {
+        if is_dark {
+            let lift = |channel: u32| channel + (255 - channel) / 10;
+            lift(self.skin >> 16) << 16 | lift(self.skin >> 8 & 255) << 8 | lift(self.skin & 255)
+        } else {
+            self.skin
+        }
     }
 
     pub fn paint(self, is_dark: bool) -> AvatarPaint {
         AvatarPaint {
             fill: if is_dark { self.dark } else { self.light },
-            eye: if is_dark { 0x000000 } else { 0xFFFFFF },
+            on_fill: if is_dark { 0x000000 } else { 0xFFFFFF },
         }
     }
 }
@@ -179,26 +233,30 @@ impl BotAvatarColorSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AvatarPaint {
     pub fill: u32,
-    pub eye: u32,
+    pub on_fill: u32,
 }
 
 const LINEAR_PRIMARY: u32 = 0x5E6AD2;
 const LINEAR_SURFACE_3: u32 = 0x18191A;
 const LINEAR_INVERSE_SURFACE_1: u32 = 0xF5F6F6;
 
-pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 12] = [
-    BotAvatarColorSpec::new("ink", 0x343642, 0x787988),
-    BotAvatarColorSpec::new("brown", 0x935F45, 0xCD9476),
-    BotAvatarColorSpec::new("red", 0xC14E55, 0xED7B80),
-    BotAvatarColorSpec::new("orange", 0xAF602E, 0xE99856),
-    BotAvatarColorSpec::new("amber", 0x957014, 0xE1BB55),
-    BotAvatarColorSpec::new("green", 0x3C8356, 0x76C28E),
-    BotAvatarColorSpec::new("turquoise", 0x228284, 0x59BAB9),
-    BotAvatarColorSpec::new("blue", LINEAR_PRIMARY, 0x5F6BD3),
-    BotAvatarColorSpec::new("purple", 0x8659B7, 0xB692D9),
-    BotAvatarColorSpec::new("pink", 0xB65385, 0xE68CB5),
-    BotAvatarColorSpec::new("grey", 0x697689, 0x9BABBD),
-    BotAvatarColorSpec::new("cream", 0x867356, 0xE0CFAA),
+pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 16] = [
+    BotAvatarColorSpec::new("ink", 0x343642, 0x787988, 0x646884),
+    BotAvatarColorSpec::new("brown", 0x935F45, 0xCD9476, 0xC38661),
+    BotAvatarColorSpec::new("red", 0xC14E55, 0xED7B80, 0xF36162),
+    BotAvatarColorSpec::new("orange", 0xAF602E, 0xE99856, 0xFA9246),
+    BotAvatarColorSpec::new("amber", 0x957014, 0xE1BB55, 0xF9BB39),
+    BotAvatarColorSpec::new("green", 0x3C8356, 0x76C28E, 0x5DC18C),
+    BotAvatarColorSpec::new("turquoise", 0x228284, 0x59BAB9, 0x39BABD),
+    BotAvatarColorSpec::new("blue", LINEAR_PRIMARY, 0x5F6BD3, 0x6584FF),
+    BotAvatarColorSpec::new("purple", 0x8659B7, 0xB692D9, 0xAC7BE8),
+    BotAvatarColorSpec::new("pink", 0xB65385, 0xE68CB5, 0xED7FAF),
+    BotAvatarColorSpec::new("grey", 0x697689, 0x9BABBD, 0x889BB8),
+    BotAvatarColorSpec::new("cream", 0x867356, 0xE0CFAA, 0xE9C88F),
+    BotAvatarColorSpec::new("lime", 0x627B28, 0xB1CB63, 0xA6CC43),
+    BotAvatarColorSpec::new("sky", 0x2678A1, 0x69BCE8, 0x41B5F1),
+    BotAvatarColorSpec::new("plum", 0x954790, 0xDD83D3, 0xB64CA9),
+    BotAvatarColorSpec::new("coral", 0xB25341, 0xFF967D, 0xFF896E),
 ];
 
 /// RushDino semantic palette (`DESIGN.md`); this file is the only source of design tokens.
@@ -218,6 +276,15 @@ pub struct RushTheme {
     pub item_raised: Hsla,
     pub fill: Hsla,
     pub selection: Hsla,
+    /// Tonal face of neutral controls (Secondary buttons, segmented tracks): a tint of `text`,
+    /// so it reads one step darker (lighter in dark mode) than whatever surface it sits on.
+    pub tonal: Hsla,
+    pub tonal_hover: Hsla,
+    pub tonal_press: Hsla,
+    /// The chosen segment of a segmented control, drawn over the `tonal` track: it must read a step
+    /// above the track. Light: opaque `raised`. Dark: a stronger tint of `text`, so it lifts above
+    /// the track on any surface (an opaque `raised` sank below the track on cards and dialogs).
+    pub segment_selected: Hsla,
     pub border: Hsla,
     pub border_strong: Hsla,
 
@@ -302,6 +369,9 @@ impl RushTheme {
 
     pub fn dark() -> Self {
         let text = hex(0xF5F5F5);
+        // Indigo: primary actions and the state/focus accent share it.
+        let indigo = hex(0x5B5BD6);
+        let indigo_hover = hex(0x6461DE);
         let attention = hex(0xE28600);
         let success = hex(0x00BA69);
         Self {
@@ -312,13 +382,17 @@ impl RushTheme {
             chrome: hex(0x0E0E0E),
             canvas: hex(0x141414),
             surface: hex(0x1F1F1F),
-            raised: hex(0x1F1F1F),
+            raised: hex(0x262626),
             sunken: hex(0x0E0E0E),
             item: hex(0x1F1F1F),
             item_raised: hex(0x292929),
             fill: hex(0x2A2A2A),
             selection: hex(0x2C2C2C),
-            border: hex(0x292929),
+            tonal: text.alpha(0.08),
+            tonal_hover: text.alpha(0.12),
+            tonal_press: text.alpha(0.16),
+            segment_selected: text.alpha(0.14),
+            border: hex(0x2E2E2E),
             border_strong: hex(0x444444),
 
             text,
@@ -329,17 +403,17 @@ impl RushTheme {
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
 
-            primary: hex(0xF5F5F5),
-            on_primary: hex(0x141414),
-            primary_hover: hex(0xDBDBDB),
+            primary: indigo,
+            on_primary: hex(0xFFFFFF),
+            primary_hover: indigo_hover,
 
-            accent: hex(0x116DD2),
+            accent: indigo,
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x1784FB),
-            accent_text: hex(0x4D9BFF),
-            accent_surface: hex(0x122131),
+            accent_hover: indigo_hover,
+            accent_text: hex(0x8B93FF),
+            accent_surface: hex(0x1D1E3D),
 
-            user_bubble: hex(0x1C3046),
+            user_bubble: hex(0x292A52),
             on_user_bubble: text,
 
             attention,
@@ -364,6 +438,9 @@ impl RushTheme {
 
     pub fn light() -> Self {
         let text = hex(0x1C1C1C);
+        // Indigo: primary actions and the state/focus accent share it.
+        let indigo = hex(0x4F46E5);
+        let indigo_hover = hex(0x4338CA);
         let attention = hex(0xAA6300);
         let success = hex(0x00854A);
         Self {
@@ -379,7 +456,11 @@ impl RushTheme {
             item: hex(0xF3F3F3),
             item_raised: hex(0xFFFFFF),
             fill: hex(0xECECEC),
-            selection: hex(0xE9E9E9),
+            selection: hex(0xE3E3E3),
+            tonal: text.alpha(0.06),
+            tonal_hover: text.alpha(0.1),
+            tonal_press: text.alpha(0.14),
+            segment_selected: hex(0xFFFFFF),
             border: hex(0xE1E1E1),
             border_strong: hex(0xC6C6C6),
 
@@ -391,17 +472,17 @@ impl RushTheme {
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
 
-            primary: hex(0x1C1C1C),
-            on_primary: hex(0xFCFCFC),
-            primary_hover: hex(0x363636),
+            primary: indigo,
+            on_primary: hex(0xFFFFFF),
+            primary_hover: indigo_hover,
 
-            accent: hex(0x126FD4),
+            accent: indigo,
             on_accent: hex(0xFFFFFF),
-            accent_hover: hex(0x0E5CB5),
-            accent_text: hex(0x0B6DD3),
-            accent_surface: hex(0xE5F0FB),
+            accent_hover: indigo_hover,
+            accent_text: indigo,
+            accent_surface: hex(0xEEF0FE),
 
-            user_bubble: hex(0x126FD4),
+            user_bubble: indigo,
             on_user_bubble: hex(0xFFFFFF),
 
             attention,
@@ -481,7 +562,7 @@ impl RushTheme {
         }
     }
 
-    /// Fill of the window frame (header row, rail, page sidebars): `chrome`, or its tint when
+    /// Fill of the window frame (header row, app sidebar): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
         if self.chrome_vibrant {
@@ -501,7 +582,7 @@ impl RushTheme {
     /// Projects RushDino tokens onto `gpui_component::ThemeColor`.
     ///
     /// Note: in `gpui_component`, `ThemeColor::accent` is used for neutral hover fills
-    /// (MenuItem, ListItem, Ghost buttons), whereas RushDino's blue signal maps to
+    /// (MenuItem, ListItem, Ghost buttons), whereas RushDino's indigo signal maps to
     /// `info`, `progress_bar`, and `link`.
     pub fn apply_to_component_colors(&self, c: &mut ThemeColor) {
         c.background = self.canvas;
@@ -509,7 +590,7 @@ impl RushTheme {
         c.muted = self.fill;
         c.muted_foreground = self.text_muted;
         c.border = self.border;
-        // Field and Secondary-button ring is `hairStrong` (web `border-hair-strong`).
+        // Field ring is `hairStrong` (web `border-hair-strong`).
         c.input = self.hair2;
         c.ring = self.border_strong;
         c.caret = self.primary;
@@ -525,7 +606,7 @@ impl RushTheme {
         c.description_list_label = self.item;
         c.description_list_label_foreground = self.text_muted;
 
-        // Primary inverse action.
+        // Primary action: indigo fill, white label.
         c.primary = self.primary;
         c.primary_foreground = self.on_primary;
         c.primary_hover = self.primary_hover;
@@ -538,7 +619,7 @@ impl RushTheme {
         c.secondary_hover = self.selection;
         c.secondary_active = self.selection;
 
-        // Default button = RushDino Secondary (`surface` face, `hairStrong` ring via `input`).
+        // Default button: `surface` face, `hairStrong` ring via `input` (plain `Button::new` only).
         c.button = self.surface;
         c.button_foreground = self.text;
         c.button_hover = self.fill;
@@ -549,10 +630,11 @@ impl RushTheme {
         c.button_primary_hover = self.primary_hover;
         c.button_primary_active = self.primary_hover;
 
-        c.button_secondary = self.fill;
+        // RushDino Secondary: a tonal face with no ring, so every button kind is a solid shape.
+        c.button_secondary = self.tonal;
         c.button_secondary_foreground = self.text;
-        c.button_secondary_hover = self.selection;
-        c.button_secondary_active = self.selection;
+        c.button_secondary_hover = self.tonal_hover;
+        c.button_secondary_active = self.tonal_press;
 
         // Semantic statuses & tinted buttons.
         c.info = self.accent;
@@ -655,10 +737,10 @@ impl RushTheme {
         c.scrollbar_thumb = self.border;
         c.scrollbar_thumb_hover = self.border_strong;
 
-        c.chart_1 = self.series.indigo;
-        c.chart_2 = self.series.teal;
-        c.chart_3 = self.series.sky;
-        c.chart_4 = self.series.purple;
+        c.chart_1 = self.series.slate;
+        c.chart_2 = self.series.mist;
+        c.chart_3 = self.series.indigo;
+        c.chart_4 = self.series.magenta;
         c.chart_5 = self.series.green;
         c.chart_bullish = self.success;
         c.chart_bearish = self.danger;
@@ -672,10 +754,10 @@ impl RushTheme {
         c.blue_light = self.accent_surface;
         c.yellow = self.attention;
         c.yellow_light = self.attention_surface;
-        c.magenta = self.series.purple;
-        c.magenta_light = self.series.purple.alpha(0.2);
-        c.cyan = self.series.teal;
-        c.cyan_light = self.series.teal.alpha(0.2);
+        c.magenta = self.series.magenta;
+        c.magenta_light = self.series.magenta.alpha(0.2);
+        c.cyan = self.series.mist;
+        c.cyan_light = self.series.mist.alpha(0.2);
     }
 }
 
@@ -740,7 +822,7 @@ pub fn apply_appearance(
         theme.mono_font_family = MONO_FONT_FAMILY.into();
         // `gpui_component::Root` sets `window.set_rem_size(theme.font_size)`; keep the standard
         // 16px rem scale so all `rem`-based icons, buttons, and spacing render at natural size.
-        theme.font_size = px(16.0);
+        theme.font_size = ROOT_REM;
         theme.mono_font_size = TYPE_SECONDARY;
         theme.radius = RADIUS_SM;
         theme.radius_lg = RADIUS_LG;
@@ -764,11 +846,81 @@ pub fn motion_tokens() -> MotionTokens {
     motion.spring_control = Spring::new(MOTION_FAST);
     // Switch thumbs and tab indicators travel in pixels; the default spring here overshoots.
     motion.spring_move = Spring::new(MOTION_FAST).with_epsilon(0.1);
+    // `distance_short` is the dialog's settle; the crate's 4px read as no motion at all.
+    let travel = f32::from(DIALOG_TRAVEL) / f32::from(ROOT_REM);
+    motion.distance_short = gpui::rems(travel);
+    motion.distance_medium = gpui::rems(travel * 2.0);
     motion
 }
 
-/// How dialogs enter: a 200ms ease-out fade and short settle (`MOTION_PANEL`); none in
-/// screenshot builds, so captures never catch a dialog mid-entrance.
+/// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
+/// layer mid-way) and never while the system asks to reduce motion.
+pub fn motion_allowed(cx: &App) -> bool {
+    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
+}
+
+/// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
+/// `cx.reduce_motion()`. macOS sends no change event GPUI forwards, so the app window re-reads
+/// it with Reduce transparency (`vibrancy::refresh`) on every activation.
+pub fn sync_reduce_motion(cx: &mut App) {
+    cx.set_reduce_motion(system_reduces_motion());
+}
+
+#[cfg(target_os = "macos")]
+fn system_reduces_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_reduces_motion() -> bool {
+    false
+}
+
+/// The ease-out curve every layer enters on (the dialog's own).
+fn enter_curve() -> impl Fn(f32) -> f32 + 'static {
+    let easing = motion_tokens().easing_enter;
+    move |t| easing.sample(t).clamp(0.0, 1.0)
+}
+
+/// The backdrop of a hand-built modal overlay fades in like a [`dialog_entrance`] dialog's.
+/// GPUI shows the end state under Reduce Motion; screenshot builds skip the motion.
+pub fn backdrop_entrance<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    backdrop: E,
+) -> AnyElement {
+    if cfg!(feature = "visual-snapshot") {
+        return backdrop.into_any_element();
+    }
+    backdrop
+        .with_animation(
+            id,
+            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
+            |backdrop, delta| backdrop.opacity(delta),
+        )
+        .into_any_element()
+}
+
+/// The surface of a hand-built modal overlay settles [`DIALOG_TRAVEL`] down into place
+/// while its [`backdrop_entrance`] fades it in, matching a [`dialog_entrance`] dialog.
+pub fn surface_entrance<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    surface: E,
+) -> AnyElement {
+    if cfg!(feature = "visual-snapshot") {
+        return surface.into_any_element();
+    }
+    surface
+        .with_animation(
+            id,
+            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
+            |surface, delta| surface.relative().top(-DIALOG_TRAVEL * (1.0 - delta)),
+        )
+        .into_any_element()
+}
+
+/// How dialogs enter and leave: a 200ms ease-out fade with a [`DIALOG_TRAVEL`] settle
+/// (`MOTION_PANEL`), skipped under Reduce Motion; none in screenshot builds, so captures never
+/// catch a dialog mid-entrance.
 pub fn dialog_entrance() -> DialogEntrance {
     if cfg!(feature = "visual-snapshot") {
         DialogEntrance::None
@@ -844,7 +996,7 @@ fn build_highlight_theme(
         &mut s.attribute,
         &mut s.label,
     ] {
-        set_color(slot, rush.series.indigo);
+        set_color(slot, rush.series.slate);
     }
     for slot in [&mut s.property, &mut s.variable, &mut s.primary] {
         set_color(slot, rush.text);
@@ -890,24 +1042,21 @@ pub fn page_content_padding(window: &Window) -> Pixels {
 /// Titles sharing a compact toolbar with window controls.
 pub fn toolbar_title<T: Styled>(element: T) -> T {
     element
-        .text_size(TYPE_HEADLINE)
-        .line_height(px(20.0))
+        .type_size(TYPE_HEADLINE)
         .font_weight(gpui::FontWeight::MEDIUM)
 }
 
 /// Standalone page titles above a reading or settings column.
 pub fn page_title<T: Styled>(element: T) -> T {
     element
-        .text_size(TYPE_TITLE)
-        .line_height(px(26.0))
+        .type_size(TYPE_TITLE)
         .font_weight(gpui::FontWeight::MEDIUM)
 }
 
 /// Headings introducing a group of related items.
 pub fn section_heading<T: Styled>(element: T) -> T {
     element
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
+        .type_size(TYPE_SECONDARY)
         .font_weight(gpui::FontWeight::MEDIUM)
 }
 
@@ -958,7 +1107,7 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         .rounded(RADIUS_SM)
         .prefix(
             Icon::new(IconName::Search)
-                .size(px(14.0))
+                .size(crate::theme::ICON_MD)
                 .text_color(rush.icon),
         )
 }
@@ -970,19 +1119,66 @@ pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
         .xsmall()
         .h(CONTROL_HEIGHT_SM)
         .px(FIELD_INSET)
-        .rounded(RADIUS_CONTROL_SM)
+        .rounded(RADIUS_SM)
         .text_size(TYPE_MICRO)
+}
+
+/// A dropdown inside a form, sized and faced like the fields beside it (28px, `field_face`,
+/// `hair2` edge, md corners, 13px text): its current choice, then a chevron at the end. Add
+/// `.dropdown_menu(..)`. A menu in a toolbar or among `sm` buttons stays a secondary or ghost
+/// button instead.
+pub fn select_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> Button {
+    field_control(Button::new(id).outline()).child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_1p5()
+            .items_center()
+            .justify_between()
+            .child(div().min_w_0().truncate().child(label.into()))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(crate::theme::ICON_SM)
+                    .text_color(rush.icon),
+            ),
+    )
+}
+
+/// Marks a field whose value stopped a save: its edge turns `danger`, focused or not, until the
+/// next try. The message goes in an [`error_line`]; the edge only points at the field.
+pub fn field_invalid<T: FieldControl>(control: T, invalid: bool, rush: &RushTheme) -> T {
+    if invalid {
+        control.keep_edge_on_focus().border_color(rush.danger)
+    } else {
+        control
+    }
 }
 
 /// A field or select whose disabled flag the field helpers can set (each has its own inherent
 /// `disabled`, not the shared `Disableable` trait).
 pub trait FieldControl: Styled {
     fn set_disabled(self, disabled: bool) -> Self;
+
+    /// Stops focus from repainting the edge, so a marked edge stays (see [`field_invalid`]).
+    fn keep_edge_on_focus(self) -> Self
+    where
+        Self: Sized,
+    {
+        self
+    }
 }
 
 impl FieldControl for Input {
     fn set_disabled(self, disabled: bool) -> Self {
         self.disabled(disabled)
+    }
+
+    fn keep_edge_on_focus(self) -> Self {
+        self.focus_bordered(false)
     }
 }
 
@@ -1024,7 +1220,18 @@ pub fn dialog_surface<T: Styled>(dialog: T, rush: &RushTheme) -> T {
 
 /// A form textarea shares the single-line text inset and grows to fit its rows.
 pub fn field_area(editor: &Entity<TextareaState>) -> Div {
-    let field = style_field_area(Textarea::new(editor));
+    area_frame(editor, style_field_area(Textarea::new(editor)))
+}
+
+/// [`field_area`] whose edge turns `danger` while `invalid` (see [`field_invalid`]).
+pub fn field_area_invalid(editor: &Entity<TextareaState>, invalid: bool, rush: &RushTheme) -> Div {
+    area_frame(
+        editor,
+        field_invalid(style_field_area(Textarea::new(editor)), invalid, rush),
+    )
+}
+
+fn area_frame(editor: &Entity<TextareaState>, field: Textarea) -> Div {
     let editor = editor.clone();
     div()
         .w_full()
@@ -1062,17 +1269,18 @@ fn sm_button(button: Button) -> Button {
         .xsmall()
         .h(CONTROL_HEIGHT_SM)
         .px_2p5()
-        .rounded(RADIUS_CONTROL_SM)
+        .rounded(RADIUS_SM)
 }
 
-/// Inverse Primary button (`sm`). At most one per view.
+/// Indigo Primary button (`sm`). At most one per view.
 pub fn primary_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).primary())
 }
 
-/// Secondary button (`sm`): `surface` face, `hairStrong` ring, `fill` hover, `selection` press.
+/// Secondary button (`sm`): `tonal` face, no ring, `tonal_hover` hover, `tonal_press` press.
+/// Like every button kind it is a solid shape; only its colour sets it below Primary.
 pub fn secondary_button(id: impl Into<ElementId>) -> Button {
-    sm_button(Button::new(id))
+    sm_button(Button::new(id).secondary())
 }
 
 /// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
@@ -1088,22 +1296,15 @@ pub fn destructive_button(id: impl Into<ElementId>) -> Button {
     sm_button(Button::new(id).danger())
 }
 
-/// Square destructive icon button (`sm`, 24px). [`sm_button`]'s side padding would squeeze an
-/// icon-only face to nothing, so this one has none. Add `.icon(..)` and `.tooltip(..)`.
-pub fn destructive_icon_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id)
-        .danger()
-        .xsmall()
-        .w(px(24.0))
-        .h(px(24.0))
-        .px_0()
-        .rounded(RADIUS_CONTROL_SM)
-}
-
 /// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
 /// since it has no label, `.tooltip(..)`.
 pub fn icon_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).ghost().small().rounded(RADIUS_CONTROL_SM)
+    Button::new(id).ghost().small().rounded(RADIUS_SM)
+}
+
+/// The 20px icon button of a dense row: a tree's disclosure chevron, a message's trace link.
+pub fn icon_button_xs(id: impl Into<ElementId>) -> Button {
+    Button::new(id).ghost().xsmall().rounded(RADIUS_SM)
 }
 
 /// A compact action with the same description on hover and for screen readers.
@@ -1126,14 +1327,16 @@ pub fn section_label(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
         .child(text.into())
 }
 
+/// The face of a grouped list (`item` fill, `lg` corners, no ring): for a box that holds one
+/// row of its own, such as a clickable summary. Lists of rows use [`grouped_list`].
+pub fn list_surface<T: Styled>(element: T, rush: &RushTheme) -> T {
+    element.rounded(RADIUS_LG).bg(rush.item)
+}
+
 /// Grouped list: rows on an `item` fill (`lg` corners, no border, no shadow), separated by
 /// full-width `hair` dividers. Each row keeps its own padding (use [`list_row`]).
 pub fn grouped_list(rows: impl IntoIterator<Item = AnyElement>, rush: &RushTheme) -> Div {
-    let mut list = v_flex()
-        .w_full()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
-        .overflow_hidden();
+    let mut list = list_surface(v_flex().w_full(), rush).overflow_hidden();
     for (index, row) in rows.into_iter().enumerate() {
         list = list.child(
             div()
@@ -1155,6 +1358,17 @@ pub fn list_row() -> Div {
         .py_2()
         .gap_3()
         .items_center()
+}
+
+/// Where a list row's name starts when a logo leads it: past the [`ICON_TILE`] logo and the
+/// row's 12px gap.
+pub const ROW_NAME_INSET: Pixels = px(32.0);
+
+/// More of a list row under it, in the same item with no divider: an opened row's details, or
+/// the one value the row takes in place (a code to paste back). It starts where the row's name
+/// does. A field never goes in a row of its own: [`grouped_list`] would rule it off like an item.
+pub fn row_body() -> Div {
+    v_flex().w_full().pl(ROW_NAME_INSET).pb_3()
 }
 
 /// Label/value row (28px): label `textMuted`, value `text`, both 13px regular.
@@ -1181,23 +1395,12 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
         )
 }
 
-/// Gate/alert eyebrow (11/16 medium mono uppercase), plain text: approval gates and alerts only.
-pub fn eyebrow(text: &str, color: Hsla) -> Div {
-    div()
-        .text_size(TYPE_EYEBROW)
-        .line_height(px(16.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .font_family(MONO_FONT_FAMILY)
-        .text_color(color)
-        .child(text.to_uppercase())
-}
-
-/// Segmented control: `7px` `fill` track with 2px padding, `5px` 24px segments; the chosen one
-/// sits on `raised` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
+/// Segmented control: `7px` `tonal` track with 2px padding, `5px` 24px segments; the chosen one
+/// sits on `segment_selected` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
 /// choose a segment.
-pub fn segmented_control<T: Copy + PartialEq + 'static>(
-    id_prefix: &'static str,
-    options: &[(T, &'static str)],
+pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
+    id_prefix: impl Into<SharedString>,
+    options: &[(T, L)],
     selected: T,
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
@@ -1206,16 +1409,36 @@ pub fn segmented_control<T: Copy + PartialEq + 'static>(
 }
 
 /// [`segmented_control`] as a builder, for a control that can be disabled.
-pub fn segmented<T: Copy + PartialEq + 'static>(
-    id_prefix: &'static str,
-    options: &[(T, &'static str)],
+pub fn segmented<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
+    id_prefix: impl Into<SharedString>,
+    options: &[(T, L)],
+    selected: T,
+    rush: &RushTheme,
+    on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
+) -> SegmentedControl<T> {
+    segmented_labeled(
+        id_prefix,
+        options
+            .iter()
+            .map(|(v, l)| (*v, l.clone().into()))
+            .collect(),
+        selected,
+        rush,
+        on_select,
+    )
+}
+
+/// [`segmented`] with labels built at run time (for example a name and its count).
+pub fn segmented_labeled<T: Copy + PartialEq + 'static>(
+    id_prefix: impl Into<SharedString>,
+    options: Vec<(T, SharedString)>,
     selected: T,
     rush: &RushTheme,
     on_select: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> SegmentedControl<T> {
     SegmentedControl {
-        id_prefix,
-        options: options.to_vec(),
+        id_prefix: id_prefix.into(),
+        options,
         selected,
         rush: *rush,
         disabled: false,
@@ -1245,8 +1468,8 @@ type SegmentHandler<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
-    id_prefix: &'static str,
-    options: Vec<(T, &'static str)>,
+    id_prefix: SharedString,
+    options: Vec<(T, SharedString)>,
     selected: T,
     rush: RushTheme,
     disabled: bool,
@@ -1276,7 +1499,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let disabled = self.disabled;
         let fill = self.fill;
         let focus = window
-            .use_keyed_state(ElementId::from(self.id_prefix), cx, |_, cx| {
+            .use_keyed_state(ElementId::from(self.id_prefix.clone()), cx, |_, cx| {
                 cx.focus_handle()
             })
             .read(cx)
@@ -1286,12 +1509,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let current = values.iter().position(|v| *v == self.selected);
 
         let mut track = h_flex()
-            .id((self.id_prefix, usize::MAX))
+            .id((self.id_prefix.clone(), usize::MAX))
             .items_center()
-            .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(RADIUS_TRACK)
-            .bg(rush.fill)
+            .p(SEGMENT_INSET)
+            .gap(SEGMENT_INSET)
+            .rounded(RADIUS_SM + SEGMENT_INSET)
+            .bg(rush.tonal)
             .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
             .when(!disabled, |this| {
@@ -1315,19 +1538,19 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             let focus = focus.clone();
             track = track.child(
                 h_flex()
-                    .id((self.id_prefix, idx))
+                    .id((self.id_prefix.clone(), idx))
                     .items_center()
                     .justify_center()
-                    .h(px(24.0))
+                    .h(CONTROL_HEIGHT_SM)
                     .px_2p5()
                     .when(fill, |this| this.flex_1())
-                    .rounded(RADIUS_CONTROL_SM)
+                    .rounded(RADIUS_SM)
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .text_size(TYPE_MICRO)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .when(is_selected, |this| {
-                        this.bg(rush.raised)
+                        this.bg(rush.segment_selected)
                             .text_color(rush.text)
                             .border_color(rush.hair)
                             .shadow(rush.shadow_control())
@@ -1345,7 +1568,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             );
         }
 
-        track
+        if fill {
+            return track.into_any_element();
+        }
+        // A column stretches its children across, which would spread the track over the full
+        // width. The row around it keeps the track as wide as its segments wherever it sits.
+        h_flex().child(track).into_any_element()
     }
 }
 

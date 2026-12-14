@@ -79,12 +79,9 @@ async fn send_empty(app: &axum::Router, method: Method, uri: &str) -> (StatusCod
 #[tokio::test]
 async fn startup_reconciles_stale_runs_and_provider_reload_preserves_history() {
     let home = tempfile::tempdir().expect("create temp home");
-    let pool = rushdino_common::db::init_pool(&home.path().join("data.db"))
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
         .await
         .expect("init pool");
-    rushdino_common::db::run_migrations(&pool)
-        .await
-        .expect("migrate");
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, title, provider, model, created_at, updated_at)
          VALUES ('stale-run', 'assistant', 'running', 'Interrupted run', 'openai', 'fixture-model', ?1, ?1)",

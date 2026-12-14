@@ -24,7 +24,7 @@ thiserror.workspace = true
 hex.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 rustls-pki-types = { version = "1", features = ["std"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(target_os = "linux")'.dependencies]

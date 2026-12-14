@@ -117,7 +117,7 @@ impl AgentLoopStore {
             .get(id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))?;
-        if loop_item.agent_id != crate::agent_manager::MAIN_BOT_ID
+        if !agent_manager.is_main(&loop_item.agent_id)
             && auto_pause
                 .is_paused(ItemKind::Agent, &loop_item.agent_id)
                 .await?
@@ -127,7 +127,7 @@ impl AgentLoopStore {
             return Err(crate::safety::agent_paused(&loop_item.agent_id));
         }
 
-        let Some(template) = agent_manager.get(&loop_item.agent_id) else {
+        let Some(template) = agent_manager.get_by_id(&loop_item.agent_id) else {
             return Err(AppError::Validation(format!(
                 "unknown agent: {}",
                 loop_item.agent_id
@@ -162,7 +162,7 @@ impl AgentLoopStore {
         background: Option<&BackgroundModels>,
         now: DateTime<Utc>,
     ) -> Result<Option<AgentMessage>> {
-        if loop_item.agent_id != crate::agent_manager::MAIN_BOT_ID
+        if !agent_manager.is_main(&loop_item.agent_id)
             && auto_pause
                 .is_paused(ItemKind::Agent, &loop_item.agent_id)
                 .await?
@@ -194,7 +194,7 @@ impl AgentLoopStore {
             }
         }
 
-        let Some(template) = agent_manager.get(&loop_item.agent_id) else {
+        let Some(template) = agent_manager.get_by_id(&loop_item.agent_id) else {
             self.record_outcome(
                 loop_item,
                 None,

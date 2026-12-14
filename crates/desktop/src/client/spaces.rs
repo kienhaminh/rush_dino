@@ -1,6 +1,7 @@
 //! Folder Space routes (`/api/spaces/*`): the Spaces, each one's tree, files, results and
 //! presence, and the team thread of an opened file.
 
+use super::{local_disk, local_spaces::local};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -9,10 +10,9 @@ use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
 use crate::models::canvas_cursors::FileCursor;
 use crate::models::spaces::{
-    AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, HandoffSummary,
-    ImportFilesRequest, KnowledgePage, KnowledgePromotion, NewFileKind, NewFileRequest,
-    NewFolderRequest, ServerFolders, SpacePresence, SpaceResult, SpaceTree, TreeEntry,
-    WriteFileRequest,
+    AddSpaceRequest, FileContent, FileDetail, FileMessageRequest, FolderSpace, ImportFilesRequest,
+    KnowledgePage, KnowledgePromotion, NewFileKind, NewFileRequest, NewFolderRequest,
+    ServerFolders, SpacePresence, SpaceResult, SpaceTree, TreeEntry, WriteFileRequest,
 };
 
 #[derive(Deserialize)]
@@ -61,13 +61,9 @@ impl ApiClient {
         self.post_json("/api/spaces", Some(&body(&request)?)).await
     }
 
-    pub async fn create_space(&self, name: &str) -> Result<FolderSpace, ApiError> {
-        let request = AddSpaceRequest {
-            path: None,
-            name: Some(name.to_owned()),
-            git_url: None,
-        };
-        self.post_json("/api/spaces", Some(&body(&request)?)).await
+    pub async fn personal_space(&self) -> Result<FolderSpace, ApiError> {
+        self.send_json(Method::PUT, "/api/spaces/personal", None)
+            .await
     }
 
     /// The folders in `path` on the server's disk (its user's home when `None`).
@@ -100,12 +96,27 @@ impl ApiClient {
 
     /// Removes the Space from RushDino; its folder stays on disk.
     pub async fn remove_space(&self, id: &str) -> Result<Value, ApiError> {
-        self.send_json(Method::DELETE, &format!("/api/spaces/{}", seg(id)), None)
-            .await
+        let result = self
+            .send_json(Method::DELETE, &format!("/api/spaces/{}", seg(id)), None)
+            .await?;
+        self.forget_local_space(id);
+        Ok(result)
     }
 
     pub async fn space_tree(&self, id: &str) -> Result<SpaceTree, ApiError> {
-        self.get(&format!("/api/spaces/{}/tree", seg(id))).await
+        let synced = self.has_link(id) && self.sync_local(id).await.is_ok();
+        // A deferred disconnect can finish during sync.
+        let owner = self.has_link(id);
+        let available = owner && synced;
+        let mut tree: SpaceTree = self.get(&format!("/api/spaces/{}/tree", seg(id))).await?;
+        for entry in &mut tree.entries {
+            entry.local_owner = owner && entry.device_name.is_some() && local(&entry.path);
+            entry.local_available = available
+                && local(&entry.path)
+                && entry.device_name.is_some()
+                && !entry.needs_relink;
+        }
+        Ok(tree)
     }
 
     pub async fn space_results(&self, id: &str) -> Result<Vec<SpaceResult>, ApiError> {
@@ -208,13 +219,6 @@ impl ApiClient {
             None,
         )
         .await
-    }
-
-    pub async fn space_handoffs(&self, id: &str) -> Result<Vec<HandoffSummary>, ApiError> {
-        Ok(self
-            .get::<ListOf<HandoffSummary>>(&format!("/api/context-handoffs?spaceId={}", seg(id)))
-            .await?
-            .into_vec())
     }
 
     pub async fn knowledge_reference(
@@ -323,11 +327,6 @@ impl ApiClient {
         self.post_zip("/api/knowledge/import", bytes).await
     }
 
-    pub async fn handoff_history(&self, id: &str) -> Result<Value, ApiError> {
-        self.get(&format!("/api/context-handoffs/{}", seg(id)))
-            .await
-    }
-
     pub async fn knowledge_promotions(&self) -> Result<Vec<KnowledgePromotion>, ApiError> {
         #[derive(Deserialize)]
         struct Promotions {
@@ -377,6 +376,12 @@ impl ApiClient {
     }
 
     pub async fn space_read_file(&self, id: &str, path: &str) -> Result<FileContent, ApiError> {
+        if local(path) && self.has_link(id) {
+            let path = path.to_owned();
+            return self
+                .disk(id, false, move |root| local_disk::read(root, &path))
+                .await;
+        }
         self.get(&format!("/api/spaces/{}/file?path={}", seg(id), seg(path)))
             .await
     }
@@ -389,6 +394,11 @@ impl ApiClient {
         content: String,
         expected_modified_at: Option<String>,
     ) -> Result<Value, ApiError> {
+        if self.desktop_target(id, path).await? {
+            return self
+                .save_local(id, path, content, expected_modified_at)
+                .await;
+        }
         let request = WriteFileRequest {
             path: path.to_owned(),
             content,
@@ -408,6 +418,14 @@ impl ApiClient {
         parent: &str,
         name: &str,
     ) -> Result<Value, ApiError> {
+        if self.desktop_target(id, parent).await? {
+            let path = format!("{parent}/{name}");
+            return self
+                .disk(id, true, move |root| {
+                    local_disk::create_folder(root, &path).map(|entry| json!(entry))
+                })
+                .await;
+        }
         let request = NewFolderRequest {
             parent_path: parent.to_owned(),
             name: name.to_owned(),
@@ -426,6 +444,14 @@ impl ApiClient {
         name: &str,
         kind: NewFileKind,
     ) -> Result<Value, ApiError> {
+        if self.desktop_target(id, parent).await? {
+            let path = format!("{parent}/{name}");
+            return self
+                .disk(id, true, move |root| {
+                    local_disk::create_file(root, &path, kind).map(|entry| json!(entry))
+                })
+                .await;
+        }
         let request = NewFileRequest {
             parent_path: parent.to_owned(),
             name: name.to_owned(),
@@ -445,6 +471,13 @@ impl ApiClient {
         parent: &str,
         sources: Vec<String>,
     ) -> Result<Value, ApiError> {
+        if self.desktop_target(id, parent).await? {
+            let files = sources
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .collect::<Vec<_>>();
+            return Ok(json!({"items":self.import_local_space(id,parent,&files).await?}));
+        }
         let request = ImportFilesRequest {
             parent_path: parent.to_owned(),
             sources,
@@ -458,11 +491,22 @@ impl ApiClient {
 
     /// Moves an entry into the Space's trash.
     pub async fn space_delete_entry(&self, id: &str, path: &str) -> Result<Value, ApiError> {
+        if self.desktop_target(id, path).await? {
+            let path = path.to_owned();
+            return self
+                .disk(id, true, move |root| {
+                    local_disk::trash(root, &path).map(|_| json!({"ok":true}))
+                })
+                .await;
+        }
         let route = format!("/api/spaces/{}/entries?path={}", seg(id), seg(path));
         self.send_json(Method::DELETE, &route, None).await
     }
 
     pub async fn space_open_file(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {
+        if local(path) && self.has_link(id) {
+            self.sync_local(id).await?;
+        }
         let request = json!({ "path": path });
         self.post_json(
             &format!("/api/spaces/{}/files/open", seg(id)),
@@ -496,6 +540,9 @@ impl ApiClient {
         run_id: Option<&str>,
     ) -> Result<Value, ApiError> {
         let mut value = body(&request)?;
+        if local(&request.path) {
+            value["selection"] = Value::Null;
+        }
         if let Some(run_id) = run_id {
             value["steering"] =
                 json!({ "runId": run_id, "requestId": uuid::Uuid::new_v4().to_string() });
@@ -515,6 +562,9 @@ impl ApiClient {
         request_id: &str,
     ) -> Result<Value, ApiError> {
         let mut value = body(&request)?;
+        if local(&request.path) {
+            value["selection"] = Value::Null;
+        }
         value["requestId"] = json!(request_id);
         if let Some(run_id) = run_id {
             value["steering"] = json!({ "runId": run_id, "requestId": request_id });
@@ -527,6 +577,12 @@ impl ApiClient {
     }
 
     pub async fn space_canvas(&self, id: &str, path: &str) -> Result<CanvasDetail, ApiError> {
+        if local(path) && self.has_link(id) {
+            let path = path.to_owned();
+            return self
+                .disk(id, false, move |root| local_disk::canvas(root, &path))
+                .await;
+        }
         self.get(&format!(
             "/api/spaces/{}/canvas?path={}",
             seg(id),

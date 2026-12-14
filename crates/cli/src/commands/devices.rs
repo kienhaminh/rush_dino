@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 #[derive(Args, Debug)]
 pub struct ConnectCodeArgs {
-    /// The address desktops reach this server at (default: this machine's tailnet HTTPS name)
+    /// Public address to embed in the code (defaults to the remote listener address, then Tailscale)
     #[arg(long)]
     pub url: Option<String>,
     /// Output raw JSON

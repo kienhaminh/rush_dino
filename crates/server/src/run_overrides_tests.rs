@@ -57,7 +57,7 @@ async fn codex_token(config: &ProviderConfig) -> (String, &str) {
 #[tokio::test]
 async fn resolve_profile_override_builds_run_specific_provider_and_model() {
     let credentials_path = temp_credentials_path();
-    let config = AppConfig {
+    let mut config = AppConfig {
         profiles: vec![profile("primary"), profile("secondary")],
         chat_model_choice: choice("secondary", "gpt-6.2-astra"),
         ..AppConfig::default()
@@ -86,6 +86,12 @@ async fn resolve_profile_override_builds_run_specific_provider_and_model() {
         overrides.provider.is_some(),
         "provider override should be built"
     );
+
+    config.chat_model_choice = choice("secondary", "gpt-6.1-terra");
+    let inherited = resolve_profile_override(&config, &credentials_path, "secondary", None, None)
+        .await
+        .unwrap();
+    assert_eq!(inherited.model.as_deref(), Some("gpt-6.3-astra"));
 
     let _ = fs::remove_file(credentials_path);
 }
@@ -164,7 +170,7 @@ async fn default_uses_a_connected_openai_profile_and_ignores_old_choice() {
     assert_eq!(resolved.profile_id, "connected");
     assert_eq!(
         codex_token(&resolved.provider_config).await,
-        ("connected-token".to_owned(), "gpt-6.2-sol")
+        ("connected-token".to_owned(), "gpt-6.3-astra")
     );
     let _ = fs::remove_file(credentials_path);
 }
@@ -185,7 +191,146 @@ async fn default_without_openai_explains_how_to_connect() {
     )
     .await
     .unwrap_err();
-    assert!(error.to_string().contains("Connect an OpenAI provider"));
+    assert!(error
+        .to_string()
+        .contains("Connect your ChatGPT or Claude subscription"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hosted_defaults_do_not_probe_implicit_cli_providers() {
+    use crate::provider_runtime::{resolve_available_subscription, ProviderResolveDeps};
+    use rushdino_common::config::RemoteMode;
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("opencode");
+    fs::write(&bin, "#!/bin/sh\necho called >> \"$HOME/cli-calls\"\ncase \"$1\" in models) echo 'fixture/model' ;; esac\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let codex = home.path().join("codex");
+    fs::write(
+        &codex,
+        "#!/bin/sh\necho called >> \"$HOME/cli-calls\"\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = home.path().join("credentials.toml");
+    let mut credentials = CredentialsConfig::default();
+    signed_in(&mut credentials, "hosted");
+    credentials.save_to_path(&path).unwrap();
+    let mut config = AppConfig {
+        profiles: vec![profile("hosted")],
+        ..AppConfig::default()
+    };
+    config.local_clis.home = Some(home.path().to_owned());
+    config.local_clis.bin_dirs = vec![home.path().to_owned()];
+    config.local_clis.discover_system_paths = false;
+
+    for mode in [RemoteMode::Edge, RemoteMode::Tls] {
+        config.remote.mode = mode;
+        let resolved =
+            crate::provider_runtime::resolve_default_provider(&config, &mut credentials, &path)
+                .await
+                .unwrap();
+        assert_eq!(resolved.profile_id, "hosted");
+        // The non-mock metadata endpoint is unavailable in tests, so inherited resolution
+        // must fail closed without trying a local CLI as an alternative.
+        assert!(resolve_available_subscription(
+            &config,
+            &credentials,
+            &path,
+            ProviderResolveDeps::default()
+        )
+        .await
+        .is_err());
+        assert!(!home.path().join("cli-calls").exists());
+    }
+
+    config.profiles.clear();
+    config.chat_model_choice = choice("cli:opencode", "fixture/model");
+    assert_eq!(
+        crate::provider_runtime::resolve_default_provider(&config, &mut credentials, &path)
+            .await
+            .unwrap()
+            .profile_id,
+        "cli:opencode"
+    );
+    assert!(home.path().join("cli-calls").exists());
+    let pinned = crate::provider_runtime::resolve_available_profile(
+        &config,
+        &credentials,
+        &path,
+        ProviderResolveDeps::default(),
+        "cli:opencode",
+        Some("fixture/model"),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pinned.profile_id, "cli:opencode");
+    fs::remove_file(home.path().join("cli-calls")).unwrap();
+    config.chat_model_choice = None;
+    assert!(
+        crate::provider_runtime::resolve_default_provider(&config, &mut credentials, &path)
+            .await
+            .is_err()
+    );
+    assert!(!home.path().join("cli-calls").exists());
+    config.remote.mode = RemoteMode::Off;
+    assert_eq!(
+        crate::provider_runtime::resolve_default_provider(&config, &mut credentials, &path)
+            .await
+            .unwrap()
+            .profile_id,
+        "cli:opencode"
+    );
+}
+
+#[tokio::test]
+async fn hosted_inherited_model_uses_the_servers_advertised_oauth_models() {
+    use crate::provider_runtime::{resolve_available_subscription, ProviderResolveDeps};
+    use axum::{routing::get, Router};
+    use rushdino_common::config::RemoteMode;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/v1/models", get(|| async {
+            r#"{"models":[{"slug":"gpt-6.2-sol","visibility":"list","is_default":true},{"slug":"gpt-6.3-astra","visibility":"list"}]}"#
+        }))).await.unwrap();
+    });
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("credentials.toml");
+    let mut credentials = CredentialsConfig::default();
+    signed_in(&mut credentials, "hosted");
+    credentials.save_to_path(&path).unwrap();
+    let mut account = profile("hosted");
+    account.base_url = Some(base);
+    let mut config = AppConfig {
+        profiles: vec![account],
+        ..AppConfig::default()
+    };
+    config.local_clis.home = Some(home.path().to_owned());
+    config.local_clis.discover_system_paths = false;
+    for mode in [RemoteMode::Edge, RemoteMode::Tls] {
+        config.remote.mode = mode;
+        for saved in [None, Some("gpt-6.2-sol")] {
+            config.chat_model_choice = saved.and_then(|model| choice("hosted", model));
+            let resolved = resolve_available_subscription(
+                &config,
+                &credentials,
+                &path,
+                ProviderResolveDeps::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(resolved.profile_id, "hosted");
+            assert!(
+                matches!(resolved.provider_config, ProviderConfig::OpenAI { model, .. } if model == saved.unwrap_or("gpt-6.3-astra"))
+            );
+        }
+    }
+    server.abort();
 }
 
 #[tokio::test]
@@ -210,7 +355,7 @@ async fn default_keeps_saved_account_but_replaces_its_old_model() {
     assert_eq!(resolved.profile_id, "saved");
     assert_eq!(
         codex_token(&resolved.provider_config).await,
-        ("saved-token".to_owned(), "gpt-6.2-sol")
+        ("saved-token".to_owned(), "gpt-6.3-astra")
     );
     let _ = fs::remove_file(credentials_path);
 }

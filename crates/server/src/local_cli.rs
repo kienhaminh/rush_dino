@@ -31,25 +31,25 @@ const KNOWN_CLIS: &[CliSpec] = &[
         id: "codex",
         binary: "codex",
         capabilities: &["coding", "images", "dictation"],
-        usage_hint: "From the repo: `codex exec --cd <repo> --sandbox workspace-write -c approval_policy=\"never\" \"<prompt>\"` (`--sandbox danger-full-access` on macOS); long runs via `background_process`; see the cli-delegation skill",
+        usage_hint: "Server support for images and dictation. Coding tasks require separate approval on the desktop.",
     },
     CliSpec {
         id: "claude",
         binary: "claude",
         capabilities: &["coding"],
-        usage_hint: "From the repo: `claude -p \"<prompt>\" --permission-mode acceptEdits --allowedTools \"Bash,Read,Edit,Write,Glob,Grep\" --output-format json`; long runs via `background_process`; see the cli-delegation skill",
+        usage_hint: "Provider availability on this server. Bot coding tasks use desktop Codex.",
     },
     CliSpec {
         id: "agy",
         binary: "agy",
         capabilities: &["coding", "images"],
-        usage_hint: "From the repo: `agy -p \"<prompt>\"`, or `generate_image` (`provider: \"antigravity\"`) for images",
+        usage_hint: "Server support for image generation. Bot coding tasks use desktop Codex.",
     },
     CliSpec {
         id: "opencode",
         binary: "opencode",
         capabilities: &["coding"],
-        usage_hint: "From the repo: `opencode run --auto \"<prompt>\"`; long runs via `background_process`; see the cli-delegation skill",
+        usage_hint: "Provider availability on this server. Bot coding tasks use desktop Codex.",
     },
 ];
 

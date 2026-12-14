@@ -3,8 +3,23 @@ use serde::{Deserialize, Serialize};
 use rushdino_common::{AppError, Result};
 
 /// Supported procedural avatar shapes matching the GrokBot avatar system.
-pub const BOT_AVATAR_SHAPES: [&str; 8] = [
-    "circle", "pebble", "squircle", "capsule", "triangle", "hexagon", "cloud", "droplet",
+pub const BOT_AVATAR_SHAPES: [&str; 16] = [
+    "circle",
+    "pebble",
+    "squircle",
+    "capsule",
+    "triangle",
+    "hexagon",
+    "cloud",
+    "droplet",
+    "spinosaurus",
+    "dilophosaurus",
+    "pachycephalosaurus",
+    "styracosaurus",
+    "oviraptor",
+    "amargasaurus",
+    "therizinosaurus",
+    "corythosaurus",
 ];
 
 /// Supported procedural avatar facial expressions.
@@ -28,7 +43,7 @@ pub const BOT_AVATAR_EXPRESSIONS: [&str; 16] = [
 ];
 
 /// Supported avatar palette colors.
-pub const BOT_AVATAR_COLORS: [&str; 12] = [
+pub const BOT_AVATAR_COLORS: [&str; 16] = [
     "ink",
     "brown",
     "red",
@@ -41,6 +56,10 @@ pub const BOT_AVATAR_COLORS: [&str; 12] = [
     "pink",
     "grey",
     "cream",
+    "lime",
+    "sky",
+    "plum",
+    "coral",
 ];
 
 /// Resting faces a bot gets by default (the desktop's `BotAvatarExpression::CALM`, same order).
@@ -64,26 +83,95 @@ pub fn shown_avatar_color(id: &str, avatar: Option<&BotAvatarSpec>) -> &'static 
     }) {
         return color;
     }
-    if id == MAIN_BOT_ID {
+    if id == MAIN_BOT_SLUG {
         return "blue";
     }
-    BOT_AVATAR_COLORS[((avatar_seed(id) >> 8) as usize) % BOT_AVATAR_COLORS.len()]
+    BOT_AVATAR_COLORS[((avatar_seed(id) >> 8) as usize) % 12]
 }
 
-/// A new bot's avatar: the shape and face its id hashes to, and the first palette color no
-/// other bot shows, starting from its hashed one, so the roster stays easy to tell apart.
-/// When all colors are taken it keeps the hashed one.
+/// The historical default, used for missing avatars and the one-time color migration.
 pub fn default_avatar_for_new_bot(id: &str, taken: &[&str]) -> BotAvatarSpec {
     let seed = avatar_seed(id);
-    let start = ((seed >> 8) as usize) % BOT_AVATAR_COLORS.len();
-    let color = (0..BOT_AVATAR_COLORS.len())
-        .map(|step| BOT_AVATAR_COLORS[(start + step) % BOT_AVATAR_COLORS.len()])
+    let start = ((seed >> 8) as usize) % 12;
+    let color = (0..12)
+        .map(|step| BOT_AVATAR_COLORS[(start + step) % 12])
         .find(|c| !taken.contains(c))
         .unwrap_or(BOT_AVATAR_COLORS[start]);
     BotAvatarSpec {
-        shape: BOT_AVATAR_SHAPES[(seed as usize) % BOT_AVATAR_SHAPES.len()].to_owned(),
+        shape: BOT_AVATAR_SHAPES[(seed as usize) % 8].to_owned(),
         expression: CALM_EXPRESSIONS[((seed >> 4) as usize) % CALM_EXPRESSIONS.len()].to_owned(),
         color: color.to_owned(),
+    }
+}
+
+/// Allocate an unused shape/color pair, balancing colors and shapes. Ties are
+/// resolved from the bot's seed, independently of roster iteration order.
+pub fn default_avatar_for_roster(
+    id: &str,
+    roster: &[(&str, Option<&BotAvatarSpec>)],
+) -> BotAvatarSpec {
+    let mut pairs = [[0usize; 16]; 16];
+    let mut shapes = [0usize; 16];
+    let mut colors = [0usize; 16];
+    for &(other_id, avatar) in roster {
+        let fallback = if other_id == MAIN_BOT_SLUG {
+            BotAvatarSpec {
+                shape: "circle".into(),
+                expression: "happy".into(),
+                color: "blue".into(),
+            }
+        } else {
+            default_avatar_for_new_bot(other_id, &[])
+        };
+        let avatar = avatar.unwrap_or(&fallback);
+        let shape = BOT_AVATAR_SHAPES
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(avatar.shape.trim()))
+            .unwrap_or_else(|| {
+                BOT_AVATAR_SHAPES
+                    .iter()
+                    .position(|s| *s == fallback.shape)
+                    .unwrap()
+            });
+        let color = BOT_AVATAR_COLORS
+            .iter()
+            .position(|c| c.eq_ignore_ascii_case(avatar.color.trim()))
+            .unwrap_or_else(|| {
+                BOT_AVATAR_COLORS
+                    .iter()
+                    .position(|c| *c == fallback.color)
+                    .unwrap()
+            });
+        pairs[shape][color] += 1;
+        shapes[shape] += 1;
+        colors[color] += 1;
+    }
+    let seed = avatar_seed(id);
+    let shape_start = seed as usize % 16;
+    let color_start = (seed >> 8) as usize % 16;
+    let mut best = (usize::MAX, usize::MAX, usize::MAX, usize::MAX, usize::MAX);
+    let mut selected = (0, 0);
+    for shape_step in 0..16 {
+        let shape = (shape_start + shape_step) % 16;
+        for color_step in 0..16 {
+            let color = (color_start + color_step) % 16;
+            let score = (
+                pairs[shape][color],
+                colors[color],
+                shapes[shape],
+                shape_step,
+                color_step,
+            );
+            if score < best {
+                best = score;
+                selected = (shape, color);
+            }
+        }
+    }
+    BotAvatarSpec {
+        shape: BOT_AVATAR_SHAPES[selected.0].to_owned(),
+        expression: CALM_EXPRESSIONS[((seed >> 4) as usize) % CALM_EXPRESSIONS.len()].to_owned(),
+        color: BOT_AVATAR_COLORS[selected.1].to_owned(),
     }
 }
 
@@ -95,15 +183,15 @@ pub fn spread_peer_avatar_colors(
     bots: &[(String, Option<BotAvatarSpec>)],
 ) -> Vec<(String, BotAvatarSpec)> {
     let peers: Vec<&(String, Option<BotAvatarSpec>)> =
-        bots.iter().filter(|(id, _)| id != MAIN_BOT_ID).collect();
+        bots.iter().filter(|(id, _)| id != MAIN_BOT_SLUG).collect();
     if peers.iter().all(|(_, avatar)| avatar.is_some()) {
         return Vec::new();
     }
     let main_avatar = bots
         .iter()
-        .find(|(id, _)| id == MAIN_BOT_ID)
+        .find(|(id, _)| id == MAIN_BOT_SLUG)
         .and_then(|(_, a)| a.as_ref());
-    let mut taken = vec![shown_avatar_color(MAIN_BOT_ID, main_avatar)];
+    let mut taken = vec![shown_avatar_color(MAIN_BOT_SLUG, main_avatar)];
     let mut changed = Vec::new();
     // Stored avatars claim their colors first, so a color someone picked wins over a hashed one.
     let (stored, bare): (Vec<_>, Vec<_>) = peers.into_iter().partition(|(_, a)| a.is_some());
@@ -168,16 +256,18 @@ pub fn validate_avatar(spec: &BotAvatarSpec) -> Result<BotAvatarSpec> {
     })
 }
 
-/// Database ID of the seeded primary bot (`Dino`).
-pub const MAIN_BOT_ID: &str = "main";
+/// Reserved address for the primary bot. Resolve it before recording activity.
+pub const MAIN_BOT_SLUG: &str = "main";
 
 /// Default template for the primary bot when `bots` has not been seeded (e.g. isolated unit tests).
 pub fn default_main_template() -> AgentTemplate {
     AgentTemplate {
-        name: MAIN_BOT_ID.to_owned(),
+        id: MAIN_BOT_SLUG.to_owned(),
+        slug: "main".to_owned(),
+        is_main: true,
         display_name: Some("Dino".to_owned()),
         description: "Primary workspace bot".to_owned(),
-        system_prompt: "You are Dino, a concise, capable local-first AI assistant.".to_owned(),
+        system_prompt: crate::system_prompt::MAIN_PERSONALITY.to_owned(),
         rules: Some(
             "Coordinate with peer bots when specialist work helps. Keep replies direct, verified, and in the user's language."
                 .to_owned(),
@@ -204,7 +294,12 @@ fn default_inbox_enabled() -> bool {
 /// Represents a named bot definition stored in SQLite (`bots` table).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentTemplate {
-    pub name: String,
+    /// Immutable bot UUID used for storage and routing.
+    pub id: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub is_main: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     pub description: String,
@@ -245,6 +340,18 @@ pub struct AgentTemplate {
     /// Permanent personality trait(s).
     #[serde(default)]
     pub temperament: Option<String>,
+}
+
+impl AgentTemplate {
+    /// Name for people and conversation titles. Routing always uses `id`.
+    pub fn label(&self) -> String {
+        self.display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::humanize_agent_name(&self.slug))
+    }
 }
 
 #[cfg(test)]
@@ -328,20 +435,49 @@ mod avatar_default_tests {
     }
 
     #[test]
-    fn a_free_hashed_color_is_kept_so_the_bot_looks_as_it_did() {
-        let spec = default_avatar_for_new_bot("architect", &[]);
-        assert_eq!(spec.color, shown_avatar_color("architect", None));
-        assert!(validate_avatar(&spec).is_ok());
+    fn legacy_fallback_keeps_original_hash_and_palette() {
+        let legacy = default_avatar_for_new_bot("architect", &[]);
+        assert_eq!(legacy.color, shown_avatar_color("architect", None));
+        assert_eq!(legacy.shape, "triangle");
+        assert_eq!(legacy.color, "pink");
     }
 
     #[test]
-    fn a_taken_color_moves_to_the_next_free_one_and_a_full_palette_keeps_the_hash() {
-        let hashed = shown_avatar_color("architect", None);
-        let spec = default_avatar_for_new_bot("architect", &[hashed]);
-        assert_ne!(spec.color, hashed);
-        assert_eq!(
-            default_avatar_for_new_bot("architect", &BOT_AVATAR_COLORS).color,
-            hashed
-        );
+    fn allocation_stays_unique_and_balanced_through_capacity() {
+        use std::collections::HashSet;
+        let mut bots: Vec<(String, BotAvatarSpec)> = Vec::new();
+        for i in 0..257 {
+            let roster: Vec<_> = bots
+                .iter()
+                .map(|(id, avatar)| (id.as_str(), Some(avatar)))
+                .collect();
+            let avatar = default_avatar_for_roster(&format!("bot-{i}"), &roster);
+            assert_eq!(
+                avatar,
+                default_avatar_for_roster(&format!("bot-{i}"), &roster)
+            );
+            if i < 256 {
+                assert!(!bots
+                    .iter()
+                    .any(|(_, a)| a.shape == avatar.shape && a.color == avatar.color));
+            }
+            bots.push((format!("bot-{i}"), avatar));
+            if [16, 100, 200, 256].contains(&(i + 1)) {
+                let unique: HashSet<_> = bots.iter().map(|(_, a)| (&a.shape, &a.color)).collect();
+                assert_eq!(unique.len(), i + 1);
+                for dimension in [&BOT_AVATAR_SHAPES, &BOT_AVATAR_COLORS] {
+                    let counts: Vec<_> = dimension
+                        .iter()
+                        .map(|value| {
+                            bots.iter()
+                                .filter(|(_, a)| &a.shape == value || &a.color == value)
+                                .count()
+                        })
+                        .collect();
+                    assert!(counts.iter().max().unwrap() - counts.iter().min().unwrap() <= 1);
+                }
+            }
+        }
+        assert_eq!(bots.len(), 257);
     }
 }

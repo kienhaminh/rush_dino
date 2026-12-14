@@ -1,4 +1,4 @@
-//! Generalized skill and SOP proposals with invariant protection and explicit operator apply.
+//! Generalized skill and SOP proposals with invariant protection and a versioned evaluation history.
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -22,10 +22,7 @@ use super::{
     runs,
     sim::{self, NewSimEntry},
 };
-use crate::{
-    observations::ObservationStore,
-    tracing::{traced, Purpose},
-};
+use crate::observations::ObservationStore;
 
 const MAX_SKILL_BYTES: usize = 32_768;
 
@@ -154,8 +151,15 @@ async fn evidence(
     skill: &str,
     max_content: usize,
 ) -> Result<Vec<crate::observations::Observation>> {
+    // Legacy proposals with only textual mentions may stay available for manual
+    // review, but cannot block independently observed failures forever.
     let pending: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM dream_skill_proposals WHERE skill=?1 AND status='proposed')",
+        "SELECT EXISTS(SELECT 1 FROM dream_skill_proposals p WHERE skill=?1 AND status='proposed'
+           AND NOT EXISTS (SELECT 1 FROM dream_proposal_events e WHERE e.proposal_id=p.id AND e.status='unverified'
+               AND (SELECT count(DISTINCT t.task_id) FROM dream_tasks t JOIN json_each(t.trace_ids) j
+                    JOIN dream_exposures x ON x.trace_id=j.value AND x.agent_id=t.agent_id AND x.kind='skill' AND x.subject=p.skill
+                    JOIN json_each(t.observation_ids) o JOIN shareable_observations s ON s.id=o.value
+                    WHERE t.agent_id=COALESCE((SELECT id FROM bots WHERE is_main=1), 'main') AND s.sequence>p.through_sequence AND (t.feedback='correction' OR t.status='failed'))>=2))",
     )
     .bind(skill)
     .fetch_one(pool)
@@ -173,7 +177,10 @@ async fn evidence(
     let ids: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM shareable_observations o \
          WHERE sequence>?1 AND provenance IN ('user','system') \
-           AND instr(lower(content),?2)>0 \
+           AND (instr(lower(content),?2)>0 OR (o.kind IN ('correction','trace') AND EXISTS ( \
+             SELECT 1 FROM dream_exposures x JOIN dream_tasks t ON x.agent_id=t.agent_id \
+             JOIN json_each(t.trace_ids) j ON j.value=x.trace_id JOIN json_each(t.observation_ids) e ON e.value=o.id \
+             WHERE x.kind='skill' AND x.subject=?4 AND (t.feedback='correction' OR t.status='failed')))) \
            AND length(CAST(content AS BLOB))<=?3 \
            AND NOT EXISTS (SELECT 1 FROM dream_skill_skipped_observations skip \
                            WHERE skip.skill=?4 AND skip.observation_id=o.id \
@@ -204,8 +211,7 @@ fn skill_base(
     budget: u64,
     instructions: &str,
 ) -> Option<(String, usize)> {
-    let path = skill_path(home, skill).ok()?;
-    let base = std::fs::read_to_string(path).ok()?;
+    let base = String::from_utf8(super::versions::read_image(home, skill).ok()?).ok()?;
     if base.len() > MAX_SKILL_BYTES
         || rushdino_common::skill_format::parse_installed(skill, &base).is_err()
     {
@@ -303,9 +309,10 @@ impl Proposer<'_> {
             return Ok(Vec::new());
         }
         let mut shared = Vec::new();
+        let main_id = rushdino_common::bot_identity::main_id(self.pool).await?;
         for mut observation in observations {
             let owner = super::routing::observation_owner(self.pool, &observation).await?;
-            if owner.as_deref() == Some(crate::agent_manager::MAIN_BOT_ID) {
+            if owner.as_deref() == Some(main_id.as_str()) {
                 shared.push(observation);
                 continue;
             }
@@ -384,6 +391,27 @@ impl Proposer<'_> {
             else {
                 continue;
             };
+            // Describe the available simulation only for evidence it can exercise.
+            // The model remains free to decline or propose a different procedure.
+            let hint = if observations
+                .iter()
+                .any(|o| super::behavior::freshness_evidence(&o.content))
+            {
+                "\nFor a file freshness issue only, the simulator can verify these standalone steps when supported by the observations:\nRead the file when context is missing or changed.\nAvoid redundant reads of unchanged files."
+            } else {
+                ""
+            };
+            let hint = if lines.iter().map(String::len).sum::<usize>()
+                + base.len()
+                + instructions.len()
+                + hint.len()
+                + 2000
+                > remaining_budget as usize
+            {
+                ""
+            } else {
+                hint
+            };
             let request = ChatRequest {
                 messages: vec![
                     Message::new(Uuid::new_v4().to_string(), Role::System, &instructions),
@@ -391,7 +419,7 @@ impl Proposer<'_> {
                         Uuid::new_v4().to_string(),
                         Role::User,
                         format!(
-                            "[dreaming:skill-proposal]\nSkill:\n{base}\nObservations:\n{}",
+                            "[dreaming:skill-proposal]{hint}\nSkill:\n{base}\nObservations:\n{}",
                             lines.join("\n")
                         ),
                     ),
@@ -406,9 +434,32 @@ impl Proposer<'_> {
                 mcp_bridge: None,
                 cli_sandbox: Default::default(),
             };
-            let response = traced::chat(provider, request, Purpose::Dreaming, None).await?;
+            let id = Uuid::new_v4().to_string();
+            let source_ids: Vec<_> = observations.iter().map(|o| o.id.clone()).collect();
+            let attempt = Attempt {
+                id: &id,
+                dream: dream_id,
+                skill: &skill,
+                base: &base,
+                sources: &source_ids,
+            };
+            let result = super::telemetry::with_proposal(
+                &id,
+                super::telemetry::chat(provider, request, "skill_proposals", None),
+            )
+            .await;
+            let response = match result {
+                Ok(response) => response,
+                Err(error) => {
+                    attempt
+                        .failed(pool, "Proposal provider failed", None)
+                        .await?;
+                    return Err(error);
+                }
+            };
             let mut accounting = lines.clone();
             accounting.push(base.clone());
+            accounting.push(hint.to_owned());
             accounting.push(instructions.clone());
             let tokens = super::gather::tokens_of(&response, &accounting);
             remaining_budget = remaining_budget.saturating_sub(tokens);
@@ -421,13 +472,21 @@ impl Proposer<'_> {
             )
             .await?;
             usage_tx.commit().await?;
-            let value: serde_json::Value = serde_json::from_str(
+            let value = serde_json::from_str::<serde_json::Value>(
                 super::embedded_json(&response.content).unwrap_or(&response.content),
-            )
-            .map_err(|e| AppError::Agent(format!("invalid skill proposal JSON: {e}")))?;
-            let decline = value.as_object().is_some_and(|object| object.is_empty());
-            let draft: Draft = serde_json::from_value(value)
-                .map_err(|e| AppError::Agent(format!("invalid skill proposal: {e}")))?;
+            );
+            let decline = value
+                .as_ref()
+                .is_ok_and(|v| v.as_object().is_some_and(|o| o.is_empty()));
+            let draft: Draft = match value.and_then(serde_json::from_value) {
+                Ok(draft) => draft,
+                Err(_) => {
+                    attempt
+                        .failed(pool, "Malformed proposal JSON", Some(&response.content))
+                        .await?;
+                    return Err(AppError::Agent("invalid skill proposal JSON".into()));
+                }
+            };
             let mut evidence: Vec<_> = draft
                 .evidence
                 .iter()
@@ -449,7 +508,22 @@ impl Proposer<'_> {
                 && draft.candidate != base
                 && rushdino_common::skill_format::parse_installed(&skill, &draft.candidate).is_ok()
                 && invariants_preserved(&base, &draft.candidate);
-            if !decline && !valid {
+            let safe = [&base, &draft.candidate, &draft.rationale].iter().all(|v| {
+                rushdino_security::validation::screen_agent_output(v.as_bytes(), None).is_ok()
+            });
+            if !decline && (!valid || !safe) {
+                let mut tx = pool.begin().await?;
+                attempt
+                    .store(
+                        &mut tx,
+                        &draft,
+                        &source_ids,
+                        "invalid",
+                        "Invalid skill format, sources, safety check or invariants",
+                        !safe || draft.candidate.len() > MAX_SKILL_BYTES,
+                    )
+                    .await?;
+                tx.commit().await?;
                 return Err(AppError::Agent(
                     "skill proposal is incomplete, violates invariants, or is invalid".into(),
                 ));
@@ -476,19 +550,25 @@ impl Proposer<'_> {
             .await?;
             let mut inserted = 0;
             if valid {
-                let diff = similar::TextDiff::from_lines(&base, &draft.candidate)
-                    .unified_diff()
-                    .header(
-                        &format!("a/skills/{skill}/SKILL.md"),
-                        &format!("b/skills/{skill}/SKILL.md"),
+                sqlx::query("UPDATE dream_skill_proposals SET status='dismissed',decided_at=?2 WHERE skill=?1 AND status='proposed' AND through_sequence<?3
+                    AND (SELECT status FROM dream_proposal_events WHERE proposal_id=dream_skill_proposals.id ORDER BY id DESC LIMIT 1)='unverified'")
+                    .bind(&skill).bind(Utc::now().to_rfc3339()).bind(through).execute(&mut *tx).await?;
+                let diff = attempt
+                    .store(
+                        &mut tx,
+                        &draft,
+                        &evidence,
+                        "proposed",
+                        &draft.rationale,
+                        false,
                     )
-                    .to_string();
+                    .await?;
                 inserted = sqlx::query(
                     "INSERT OR IGNORE INTO dream_skill_proposals \
                      (id,dream_id,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) \
                      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'proposed',?10)",
                 )
-                .bind(Uuid::new_v4().to_string())
+                .bind(&id)
                 .bind(dream_id)
                 .bind(&skill)
                 .bind(sha256_hex(base.as_bytes()))
@@ -501,6 +581,28 @@ impl Proposer<'_> {
                 .execute(&mut *tx)
                 .await?
                 .rows_affected() as i64;
+                if inserted == 0 {
+                    super::learning::event(
+                        &mut tx,
+                        &id,
+                        dream_id,
+                        "superseded",
+                        "Another proposal is pending",
+                        &serde_json::json!({}),
+                    )
+                    .await?;
+                }
+            } else {
+                attempt
+                    .store(
+                        &mut tx,
+                        &draft,
+                        &source_ids,
+                        "declined",
+                        "No change supported by the evidence",
+                        !safe,
+                    )
+                    .await?;
             }
             sqlx::query(
                 "INSERT INTO dream_skill_checkpoints (skill,through_sequence) VALUES (?1,?2) \
@@ -595,7 +697,9 @@ pub async fn decide(
         .await?
         .ok_or_else(|| AppError::NotFound("skill proposal".into()))?;
     let proposal = map(&row)?;
-    if proposal.status != "proposed" {
+    let transitioning: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_skill_versions WHERE proposal_id=?1 AND state='activating')")
+        .bind(id).fetch_one(&mut *tx).await?;
+    if transitioning || proposal.status != "proposed" {
         return Err(AppError::Conflict("skill proposal already decided".into()));
     }
     if decision == "acknowledged" {
@@ -646,83 +750,64 @@ pub async fn decide(
 /// Applies a proposed or acknowledged skill proposal atomically to `<home>/skills/<skill>/SKILL.md`
 /// after verifying `base_hash`, skill format, and Invariants preservation.
 pub async fn apply(pool: &SqlitePool, home: &Path, id: &str) -> Result<SkillProposal> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    super::versions::activate(pool, home, id).await?;
     let row = sqlx::query("SELECT * FROM dream_skill_proposals WHERE id=?1")
         .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("skill proposal".into()))?;
-    let proposal = map(&row)?;
-    if !matches!(proposal.status.as_str(), "proposed" | "acknowledged") {
-        return Err(AppError::Conflict(format!(
-            "skill proposal is {}, cannot apply",
-            proposal.status
-        )));
-    }
-    let path = skill_path(home, &proposal.skill)?;
-    let current = tokio::fs::read(&path)
-        .await
-        .map_err(|_| AppError::Conflict("skill base is unavailable".into()))?;
-    if sha256_hex(&current) != proposal.base_hash {
-        return Err(AppError::Conflict(
-            "skill base changed since proposal".into(),
-        ));
-    }
-    let current_str = std::str::from_utf8(&current)
-        .map_err(|_| AppError::Conflict("skill base is not valid UTF-8".into()))?;
-    rushdino_common::skill_format::parse_installed(&proposal.skill, &proposal.candidate)
-        .map_err(|e| AppError::Conflict(format!("candidate skill is invalid: {e}")))?;
-    if !invariants_preserved(current_str, &proposal.candidate) {
-        return Err(AppError::Conflict(
-            "candidate modifies or removes the skill Invariants section".into(),
-        ));
-    }
-
-    let parent = path
-        .parent()
-        .ok_or_else(|| AppError::Conflict("skill directory is unavailable".into()))?;
-    let tmp_path = parent.join(format!(".SKILL.md.tmp.{}", Uuid::new_v4()));
-    tokio::fs::write(&tmp_path, proposal.candidate.as_bytes()).await?;
-    if let Err(err) = tokio::fs::rename(&tmp_path, &path).await {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err.into());
-    }
-
-    let now = Utc::now().to_rfc3339();
-    sqlx::query(
-        "UPDATE dream_skill_proposals \
-         SET status='applied', decided_at=COALESCE(decided_at, ?2), applied_at=?2 \
-         WHERE id=?1",
-    )
-    .bind(id)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
-
-    let target_scope = format!("skill:{}", proposal.skill);
-    sim::record_in(
-        &mut tx,
-        &NewSimEntry {
-            dream_id: Some(&proposal.dream_id),
-            change_id: None,
-            proposal_id: Some(id),
-            record_id: None,
-            issue_key: &target_scope,
-            target_scope: &target_scope,
-            target_model: "operator",
-            edit_diff: &proposal.diff,
-            rationale: &proposal.rationale,
-            predicted_effect: "operator applied skill proposal",
-            status: "applied",
-        },
-    )
-    .await?;
-
-    let row = sqlx::query("SELECT * FROM dream_skill_proposals WHERE id=?1")
-        .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_one(pool)
         .await?;
-    let applied = map(&row)?;
-    tx.commit().await?;
-    Ok(applied)
+    map(&row)
+}
+
+struct Attempt<'a> {
+    id: &'a str,
+    dream: &'a str,
+    skill: &'a str,
+    base: &'a str,
+    sources: &'a [String],
+}
+
+impl Attempt<'_> {
+    async fn failed(&self, pool: &SqlitePool, reason: &str, raw: Option<&str>) -> Result<()> {
+        let mut tx = pool.begin().await?;
+        let draft = Draft {
+            candidate: raw.unwrap_or_default().to_owned(),
+            ..Default::default()
+        };
+        self.store(&mut tx, &draft, self.sources, "invalid", reason, true)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn store(
+        &self,
+        conn: &mut sqlx::SqliteConnection,
+        draft: &Draft,
+        evidence: &[String],
+        status: &str,
+        reason: &str,
+        redacted: bool,
+    ) -> Result<String> {
+        let candidate =
+            (!redacted && !draft.candidate.is_empty()).then_some(draft.candidate.as_str());
+        let diff = candidate.map(|text| {
+            similar::TextDiff::from_lines(self.base, text)
+                .unified_diff()
+                .header(
+                    &format!("a/skills/{}/SKILL.md", self.skill),
+                    &format!("b/skills/{}/SKILL.md", self.skill),
+                )
+                .to_string()
+        });
+        sqlx::query("INSERT INTO dream_proposals(id,dream_id,kind,subject,before_text,after_text,diff,evidence_json,created_at,redacted,automatic)
+            VALUES(?1,?2,'skill',?3,?4,?5,?6,?7,?8,?9,?10)")
+            .bind(self.id).bind(self.dream).bind(self.skill).bind((!redacted).then_some(self.base))
+            .bind(candidate).bind(&diff).bind(serde_json::json!(evidence).to_string()).bind(Utc::now().to_rfc3339()).bind(redacted).bind(status=="proposed")
+            .execute(&mut *conn).await?;
+        super::learning::event(conn,self.id,self.dream,status,reason,&serde_json::json!({
+            "baseHash":sha256_hex(self.base.as_bytes()),"candidateHash":sha256_hex(draft.candidate.as_bytes()),
+            "sourceCount": self.sources.len(), "schemaVersion":1
+        })).await?;
+        Ok(diff.unwrap_or_default())
+    }
 }

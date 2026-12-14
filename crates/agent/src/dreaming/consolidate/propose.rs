@@ -15,7 +15,6 @@ use crate::{
     },
     observations::Observation,
     pinned_instructions,
-    tracing::{traced, Purpose},
 };
 
 use super::{
@@ -77,8 +76,26 @@ impl Consolidator<'_> {
              instructions within their own scope."
                 .to_owned(),
         );
-        let own_target = crate::dreaming::sim::target_scope_for_bot(self.scope_bot);
+        let own_target = if self.scope_bot == self.routes.main_id() {
+            "main".to_owned()
+        } else {
+            crate::dreaming::sim::target_scope_for_bot(self.scope_bot)
+        };
         lines.push(format!("You are reviewing {own_target}'s work. Target personal guidance at {own_target}. Only nominate transferable rules for the team."));
+        // A diagnostic hypothesis can direct attention, but never supply a fact or an instruction.
+        let ids: Vec<_> = batch.iter().map(|o| &o.id).collect();
+        if let Some(detector) = sqlx::query_scalar::<_, String>(
+            "SELECT i.detector FROM dream_issues i JOIN dream_priority_sources p ON p.issue_id=i.id
+             WHERE i.agent_id=?1 AND p.observation_id IN (SELECT value FROM json_each(?2))
+             ORDER BY i.priority LIMIT 1",
+        )
+        .bind(self.scope_bot)
+        .bind(serde_json::json!(ids).to_string())
+        .fetch_optional(&**self.pool)
+        .await?
+        {
+            lines.push(format!("Check whether the observations support a working practice for {detector}. The signal is only a hypothesis. Propose nothing without supporting evidence."));
+        }
         lines.push("Observations:".to_owned());
         for (index, observation) in batch.iter().enumerate() {
             let label = format!("o{}", index + 1);
@@ -117,7 +134,7 @@ impl Consolidator<'_> {
             labels.records.insert(label, record.id.clone());
         }
         lines.push("Pinned instructions:".to_owned());
-        for (index, pin) in if self.scope_bot == crate::agent_manager::MAIN_BOT_ID {
+        for (index, pin) in if self.scope_bot == self.routes.main_id() {
             pinned_instructions::active_snapshots(self.pool).await?
         } else {
             Vec::new()
@@ -144,7 +161,12 @@ impl Consolidator<'_> {
         if !sim_lessons.is_empty() {
             lines.push("Prior improvement lessons (SIM):".to_owned());
             for lesson in sim_lessons.into_iter().filter(|lesson| {
-                lesson.target_scope == crate::dreaming::sim::target_scope_for_bot(self.scope_bot)
+                lesson.target_scope
+                    == if self.scope_bot == self.routes.main_id() {
+                        "main".to_owned()
+                    } else {
+                        crate::dreaming::sim::target_scope_for_bot(self.scope_bot)
+                    }
                     || lesson.target_scope == "team"
             }) {
                 let observed = lesson
@@ -187,9 +209,25 @@ impl Consolidator<'_> {
             cli_sandbox: Default::default(),
         };
         let response =
-            traced::chat(&route.choice.provider, request, Purpose::Dreaming, None).await?;
+            crate::dreaming::telemetry::chat(&route.choice.provider, request, "consolidate", None)
+                .await?;
         let tokens = tokens_of(&response, &lines);
-        Ok((parse(&response.content)?, labels, tokens))
+        match parse(&response.content) {
+            Ok(proposal) => Ok((proposal, labels, tokens)),
+            Err(error) => {
+                // A malformed answer is retried, but the model call already consumed budget.
+                let mut tx = self.pool.begin().await?;
+                crate::dreaming::runs::count(
+                    &mut tx,
+                    self.dream_id,
+                    0,
+                    i64::try_from(tokens).unwrap_or(i64::MAX),
+                )
+                .await?;
+                tx.commit().await?;
+                Err(error)
+            }
+        }
     }
 
     /// The newest requests in the scope's conversations, newest first, without quotes.
@@ -203,7 +241,7 @@ impl Consolidator<'_> {
             .collect();
         // Migrated questions have no conversation ID. Their answers belonged to Main,
         // so use only Main's eligible operator conversations for near-miss requests.
-        if self.scope_bot == crate::agent_manager::MAIN_BOT_ID
+        if self.scope_bot == self.routes.main_id()
             && observations
                 .iter()
                 .any(super::super::routing::is_legacy_main_question)
@@ -217,7 +255,7 @@ impl Consolidator<'_> {
             .await?;
             for (id, source) in main_conversations {
                 if (source != "telegram_dm"
-                    || crate::operator_chat::is_dm(crate::agent_manager::MAIN_BOT_ID, &id))
+                    || crate::operator_chat::is_dm(self.routes.main_id(), &id))
                     && !conversations.contains(&id)
                 {
                     conversations.push(id);

@@ -1,11 +1,11 @@
 use std::{
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
 
 use chrono::{Local, SecondsFormat, Utc};
 use chrono_tz::Tz;
-use rushdino_common::models::Role;
+use rushdino_common::models::{Role, ToolImage};
 use rushdino_providers::{types::ChatRequest, Provider};
 use sqlx::SqlitePool;
 
@@ -27,13 +27,24 @@ pub struct OperatorMessage {
 
 #[derive(Clone, Default)]
 pub struct ToolExecutionContext {
+    pub background_process_allowed: bool,
+    /// Set only at admission of an interactive desktop or session turn, including a peer's
+    /// direct operator desktop chat. It does not grant Main authority.
+    pub desktop_turn: bool,
     pub actor_id: String,
+    /// Server-derived primary role, independent of display name and slug.
+    pub actor_is_main: bool,
     /// Trusted messages admitted to this run; never inherited by delegated turns.
     pub operator_messages: Arc<RwLock<Vec<OperatorMessage>>>,
+    /// The last operator pin mutation in this turn. Shared with calls via the CLI bridge.
+    pub pin_receipt: Arc<RwLock<Option<PinReceipt>>>,
     /// Successful source reads by this run, also shared with the local CLI tool bridge.
     pub source_reads: crate::source_reads::SourceReads,
     /// Current invocation, set by the tool dispatcher. Identifies a replay within a run.
     pub tool_call_id: Option<String>,
+    /// One slot per native invocation. The dispatcher never parses attachments
+    /// from text, including output controlled by external tools.
+    pub tool_image: Option<Arc<OnceLock<ToolImage>>>,
     /// Current request as presented to this turn, captured before any model output. It is
     /// evidence for reviewing an action, never proof of the sender's identity or authority.
     pub action_request: Option<Arc<str>>,
@@ -41,6 +52,10 @@ pub struct ToolExecutionContext {
     pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.
     pub channel_receipt_id: Option<String>,
+    /// Inbox delivery of an assigned group card. Tools recheck the assignment on use.
+    pub group_task_receipt: Option<String>,
+    /// A request from a known teammate in the internal inbox, without outside provenance.
+    pub internal_peer_assignment: bool,
     /// Bound paired DM for an untrusted Telegram card selection, never inherited by delegates.
     pub telegram_card_dm_id: Option<String>,
     /// The channel turn serves a Telegram group or topic, where a bot can read the channel's
@@ -83,6 +98,13 @@ pub struct ToolExecutionContext {
     pub cancellation_token: Option<tokio_util::sync::CancellationToken>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinReceipt {
+    Attempted,
+    Saved,
+    Forgotten,
+}
+
 impl std::fmt::Debug for ToolExecutionContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolExecutionContext")
@@ -113,6 +135,10 @@ impl std::fmt::Debug for ToolExecutionContext {
 }
 
 impl ToolExecutionContext {
+    pub fn is_main(&self) -> bool {
+        self.actor_is_main
+    }
+
     /// Returns the non-empty actor id from context, defaulting to `"main"`.
     pub fn actor_or_main(&self) -> &str {
         let trimmed = self.actor_id.trim();

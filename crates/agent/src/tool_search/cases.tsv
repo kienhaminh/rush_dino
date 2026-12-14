@@ -1,0 +1,119 @@
+# expected_tool	task_query
+space	List the files in my named design project and open the selected canvas frame.
+space	Save this draft as a text document in the named project and add it to Results.
+space	List the files in my design project and open the selected frame.
+space	Save the draft as a document in my project and add it to Results.
+request_user_input	Ask me which of these three deployment regions I prefer, then continue after I answer.
+request_user_input	Pause and collect the missing project name and deadline in a form.
+request_user_input	Ask me to choose one of three deployment regions and continue after my answer.
+request_user_input	Pause and use a form to collect the missing project name and deadline.
+group_chat	Create a persistent group chat and invite our project bots.
+group_chat	Read the group messages and post a note in the group thread.
+team_tasks	Create a Kanban card for the migration and dispatch it to the engineer.
+team_tasks	Show the shared board's blocked tasks and inspect the assigned bot's details.
+team_tasks	Create a data migration card on the Kanban board and dispatch it to the engineer.
+team_tasks	Show the blocked work on the shared board and details of the assigned bot.
+browser	Open the signed-in dashboard, click the settings tab and take a screenshot.
+browser	Using an interactive web session, fill the search field on the site and inspect the resulting page.
+browser	Open the signed-in dashboard, click settings, and capture the screen.
+browser	Use an interactive web session to fill in the site’s search field and inspect the results.
+channel_send	Post this announcement with two choice buttons in our Telegram group.
+channel_send	Send the generated image to my paired Telegram chat.
+channel_send	Post this announcement with two choices as buttons in the Telegram group.
+channel_send	Send the newly created image to my paired Telegram conversation.
+manage_bots	Create a research teammate with a concise profile and assign it to report to Main.
+manage_bots	Change the analyst bot's instructions and model tier in its definition.
+manage_bots	Create a research bot with a brief description and set it to report to Main.
+manage_bots	Edit the analyst bot’s instructions and model tier in its configuration.
+routines	Schedule the analyst to check the backlog every weekday morning.
+routines	Show the run history of my recurring daily digest and pause its schedule.
+routines	Schedule the analyst bot to check the backlog each weekday morning.
+routines	Inspect the run history of the recurring daily bulletin and pause that schedule.
+follow_up	Check tomorrow whether the migration board task has been assigned and tell me if it is still unassigned.
+follow_up	Keep watching this board card until someone takes it, then notify me in this chat.
+follow_up	Tomorrow check whether the migration card on the board has an assignee and report if it still has none.
+follow_up	Watch this work card until someone takes it, then notify me in this conversation.
+channel_roles	In my operator chat, list the Telegram channel seats and change the editor bot's seat role.
+channel_roles	Show the people in this channel and set a person's platform-wide role to staff.
+channel_roles	From the operator conversation, list the Telegram channel seats and change the editor bot’s seat role.
+channel_roles	Show people in this channel and set a person’s platform-wide role to staff.
+generate_image	Create an illustration of a green dinosaur reading a book and save the PNG.
+generate_image	Make a watercolor landscape image for this Space project.
+generate_image	Illustrate a green dinosaur reading a book and save it as a PNG file.
+generate_image	Paint a watercolor landscape for this Space project.
+message_agent	Ask the security teammate to review the patch and send back evidence of any issues.
+message_agent	Send the designer a direct assignment with its scope and expected deliverable.
+message_agent	Ask the security teammate to review the patch and return evidence for any issues found.
+message_agent	Assign the design bot directly with the scope and expected deliverable.
+knowledge	Search the current Space's OKF reference pages for the incident response procedure.
+knowledge	Open the exact revision of a shared team catalogue page and cite it.
+knowledge	Find the incident response procedure in the current Space’s OKF reference pages.
+knowledge	Open the precise revision of a page in the team’s shared reference catalogue and cite it.
+context_handoff	Leave a silent note for the next bot in this mission describing the unresolved findings, without waking it.
+context_handoff	Revise my existing frozen handoff note for the teammate with the latest evidence.
+context_handoff	Leave a silent handoff note for the next bot in this mission describing outstanding findings.
+context_handoff	Update the saved handoff note for the teammate with new evidence without waking the bot.
+context_source	Read the exact revision of the file attached to this chat and cite its source link.
+context_source	Retrieve the next byte range of the uploaded attachment using its revision ID.
+context_source	Read the exact revision of the file attached to this conversation and cite its source link.
+context_source	Retrieve the next byte range of an uploaded attachment by its revision ID.
+update_plan	Show the milestones for this migration and mark the testing phase in progress.
+update_plan	Revise the task plan to reflect that implementation is finished and review is underway.
+update_plan	Show the data migration milestones and mark testing as underway.
+update_plan	Update the plan because implementation is complete and review is in progress.
+web_search	Find recent articles about battery recycling and return titles and links.
+web_search	Search the internet for the official documentation on PostgreSQL indexing.
+web_search	Find recent articles on battery recycling and return their titles and links.
+web_search	Look online for official documentation about PostgreSQL indexes.
+context_handoff_read	List the silent teammate handoff notes frozen for this turn.
+context_handoff_read	Open the previous bot's frozen handoff revision to inspect its findings.
+context_handoff_read	List the silent colleague handoff notes frozen for this turn.
+context_handoff_read	Open the previous bot’s handoff note revision to inspect its findings.
+web_fetch	Extract the readable article from this exact public URL.
+web_fetch	Read the contents of the documentation link I supplied without using a browser session.
+web_fetch	Extract the readable article content from this public link.
+web_fetch	Read the documentation at the link I provided without a browser session.
+capabilities	Explain how I can request a coding CLI task on my own computer from desktop chat.
+capabilities	What is the supported route for asking the client machine to run a coding agent?
+capabilities	Explain how to request a coding command-line tool on my computer from desktop chat.
+capabilities	How can I request work from a coding agent on the client machine through the supported route?
+skill_load	Read the full instructions for the installed git-worktrees skill.
+skill_load	Load the enabled video-editing skill's procedure and referenced file path.
+skill_load	Read all instructions for the installed git-worktrees skill.
+skill_load	Load the enabled video-editing skill’s procedure and the path to its reference material.
+skill_search	Find enabled skills that can help edit a video.
+skill_search	Which installed skills mention managing git worktrees?
+skill_search	Find enabled skills that can assist with editing videos.
+skill_search	Which installed skills describe how to manage git worktrees?
+channel_profile	Update my bot's own Telegram bio to describe its research role.
+channel_profile	Set the connected bot's public Telegram avatar from this local PNG.
+channel_profile	Update the bot’s own public Telegram bio to describe its research role.
+channel_profile	Set the connected bot’s Telegram avatar using this PNG file.
+git_remote	Push our local branch to the upstream remote.
+git_remote	Clone the repository into a new directory.
+git_remote	Fetch new branches from origin.
+git_remote	Pull the latest changes from the Git remote.
+github	Start a pull request for this branch.
+github	List open GitHub issues.
+github	View the last failed workflow run on GitHub.
+github	Read the comments on a PR with gh.
+write	Create a new workspace file with this content.
+write	Overwrite the whole text file I read.
+edit	Replace an exact passage in an existing file.
+edit	Edit a specific line in the source file.
+glob	Find files matching a filename pattern.
+glob	List source files with a given extension.
+grep	Search the code for a matching line.
+grep	Find text inside files using a regex.
+background_process	Start a development server in the background.
+background_process	Inspect logs or stop a running process.
+manage_bots	Delete a teammate from the team.
+manage_bots	Remove several teammates from my team.
+manage_bots	Remove the team of bots.
+manage_bots	Resume a paused bot.
+manage_bots	Inspect a bot's role responsibilities and instructions.
+manage_bots	Edit the bot instructions and responsibilities.
+view_image	Examine a local PNG screenshot and describe its colors.
+view_image	Look at this JPEG photograph to identify what is visible.
+render_preview	Preview the local HTML layout at a phone viewport.
+render_preview	Render the responsive design from index.html for review.

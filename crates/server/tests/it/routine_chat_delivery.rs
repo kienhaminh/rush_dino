@@ -8,7 +8,8 @@ use crate::support::{server::wait_until, tool_llm::ToolHarness};
 async fn routines_deliver_only_useful_results_to_the_original_chat() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    h.api.post("/api/agents", json!({"name":"scout", "description":"Scout", "systemPrompt":"Report findings", "inboxEnabled":true, "greet":false, "create":true})).await;
+    let scout = h.api.post("/api/agents", json!({"name":"scout", "description":"Scout", "systemPrompt":"Report findings", "inboxEnabled":true, "greet":false, "create":true})).await;
+    let scout_id = scout["id"].as_str().expect("created bot UUID").to_owned();
     let chat = h
         .api
         .post("/api/conversations", json!({"source":"session"}))
@@ -185,7 +186,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     assert_eq!(other_before, other_after);
     let notifications: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_notifications WHERE run_id IN (SELECT id FROM runtime_runs WHERE source='routine')").fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(notifications, 0);
-    // Provisional turns cannot escape by waking another bot, starting a room/process,
+    // Provisional turns cannot escape by waking another bot, starting a process,
     // dispatching Board work, publishing a channel message or prompting the operator.
     *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|request| {
         let messages = request["messages"].as_array()?;
@@ -204,9 +205,10 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         let prior = messages.iter().filter(|m| m["role"] == "tool").count();
         let calls = [
             json!({"tool":"message_agent", "args":{"to":target, "content":"provisional escape"}}),
-            json!({"tool":"team_room", "args":{"action":"open", "title":"escape", "brief":"escape", "members":[target]}}),
+            json!({"tool":"group_chat", "args":{"action":"create", "title":"escape", "members":[target]}}),
             json!({"tool":"team_tasks", "args":{"action":"dispatch", "id":"missing"}}),
-            json!({"tool":"background_process", "args":{"action":"start", "command":"true"}}),
+            json!({"tool":"bash", "args":{"process":{"action":"start"}, "command":"true"}}),
+            json!({"tool":"bash", "args":{"async_after_ms":1, "command":"true"}}),
             json!({"tool":"channel_send", "args":{"channel_id":"missing", "text":"provisional escape"}}),
             json!({"tool":"send_user", "args":{"text":"provisional escape"}}),
             json!({"tool":"request_user_input", "args":{"question":"provisional escape"}}),
@@ -258,7 +260,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
                 .iter()
                 .filter(|message| message["role"] == "tool")
                 .collect::<Vec<_>>();
-            assert_eq!(tools.len(), 7, "{marker}: {last}");
+            assert_eq!(tools.len(), 8, "{marker}: {last}");
             for tool in tools {
                 assert!(
                     tool["content"]
@@ -404,7 +406,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         .post(&format!("/api/agent-loops/{legacy_peer_id}/run"), json!({}))
         .await;
     wait_until("legacy peer operator delivery", || async {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent='scout' AND to_agent='operator' AND content='Result after deletion'").fetch_one(pool.as_ref()).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent=? AND to_agent='operator' AND content='Result after deletion'").bind(&scout_id).fetch_one(pool.as_ref()).await.unwrap();
         (count == 1).then_some(())
     }).await;
     h.stop().await;

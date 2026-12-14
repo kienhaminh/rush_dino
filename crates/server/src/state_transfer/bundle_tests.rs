@@ -147,3 +147,105 @@ fn transfer_keys_are_read_from_base64() {
     assert!(matches!(BundleKey::from_base64(&text), Ok(BundleKey::Raw(k)) if k == key));
     assert!(BundleKey::from_base64("c2hvcnQ=").is_err());
 }
+
+fn compressed_stream(data: &[u8]) -> (Vec<u8>, [u8; 32]) {
+    let key = random_key();
+    let (mut header, _) = new_header(manifest(), &BundleKey::Raw(key));
+    header.enable_compression();
+    let mut writer = SealingWriter::create(Vec::new(), &header, &key).unwrap();
+    writer.write_all(data).unwrap();
+    (writer.finish().unwrap(), key)
+}
+
+fn open_stream(bytes: &[u8], key: &[u8; 32]) -> io::Result<Vec<u8>> {
+    let mut input = Cursor::new(bytes);
+    let (header, raw) = read_header(&mut input)?;
+    let mut reader = OpeningReader::new(input, &header, raw, key)?;
+    let mut result = Vec::new();
+    reader.read_to_end(&mut result)?;
+    Ok(result)
+}
+
+// Build authenticated frames to exercise the decoder independently of the encoder.
+fn encoded_frame(payload: &[u8]) -> (Vec<u8>, [u8; 32]) {
+    let key = random_key();
+    let (mut header, _) = new_header(manifest(), &BundleKey::Raw(key));
+    header.enable_compression();
+    let raw = serde_json::to_vec(&header).unwrap();
+    let mut frame = payload.to_vec();
+    cipher(&key)
+        .seal_in_place_append_tag(
+            nonce(&nonce_prefix(&header).unwrap(), 0, true),
+            Aad::from(&raw),
+            &mut frame,
+        )
+        .unwrap();
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&raw);
+    bytes.push(1);
+    bytes.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&frame);
+    (bytes, key)
+}
+
+#[test]
+fn compression_round_trips_mixed_frames_and_sensitive_boundaries() {
+    let key = random_key();
+    let (mut header, _) = new_header(manifest(), &BundleKey::Raw(key));
+    header.enable_compression();
+    let mut writer = SealingWriter::create(Vec::new(), &header, &key).unwrap();
+    let repeated = vec![7; CHUNK_BYTES];
+    let varied = random::<CHUNK_BYTES>();
+    writer.write_all(&repeated).unwrap();
+    writer.set_sensitive(true).unwrap();
+    writer.write_all(&repeated).unwrap();
+    writer.set_sensitive(false).unwrap();
+    writer.write_all(&varied).unwrap();
+    let bytes = writer.finish().unwrap();
+    let expected = [repeated.as_slice(), repeated.as_slice(), varied.as_slice()].concat();
+    assert_eq!(open_stream(&bytes, &key).unwrap(), expected);
+    // The sensitive frame is uncompressed despite being highly compressible.
+    let mut input = Cursor::new(&bytes);
+    let (header, raw) = read_header(&mut input).unwrap();
+    let mut markers = Vec::new();
+    for counter in 0..3 {
+        let mut head = [0; 5];
+        input.read_exact(&mut head).unwrap();
+        let mut frame = vec![0; u32::from_le_bytes(head[1..].try_into().unwrap()) as usize];
+        input.read_exact(&mut frame).unwrap();
+        let plain = cipher(&key)
+            .open_in_place(
+                nonce(&nonce_prefix(&header).unwrap(), counter, head[0] == 1),
+                Aad::from(&raw),
+                &mut frame,
+            )
+            .unwrap();
+        markers.push(plain[0]);
+    }
+    assert_eq!(markers, [1, 0, 0]);
+}
+
+#[test]
+fn compressed_frames_reject_tampering_trailing_data_and_expansion() {
+    let (mut bytes, key) = compressed_stream(&vec![9; CHUNK_BYTES]);
+    assert_eq!(open_stream(&bytes, &key).unwrap(), vec![9; CHUNK_BYTES]);
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    assert!(open_stream(&bytes, &key).is_err());
+    for payload in [&[2][..], &[1, 0xff][..]] {
+        let (bytes, key) = encoded_frame(payload);
+        assert!(open_stream(&bytes, &key).is_err());
+    }
+    for (size, trailing) in [(CHUNK_BYTES, true), (CHUNK_BYTES + 1, false)] {
+        let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&vec![1; size]).unwrap();
+        let mut payload = vec![1];
+        payload.extend(encoder.finish().unwrap());
+        if trailing {
+            payload.push(0);
+        }
+        let (bytes, key) = encoded_frame(&payload);
+        assert!(open_stream(&bytes, &key).is_err());
+    }
+}

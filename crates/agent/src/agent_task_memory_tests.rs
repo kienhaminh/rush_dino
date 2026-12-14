@@ -33,7 +33,7 @@ async fn rejects_invalid_agent_name() {
 #[tokio::test]
 async fn each_save_is_a_version_and_undo_restores_the_one_before() {
     let memory = memory().await;
-    assert!(memory.load_bot_memory("scout").await.is_none());
+    assert!(memory.current_seat_note("scout").await.unwrap().is_none());
     memory
         .save_bot_memory("scout", "Prefer primary sources.", "operator")
         .await
@@ -44,15 +44,25 @@ async fn each_save_is_a_version_and_undo_restores_the_one_before() {
         .unwrap();
     assert_eq!(second.version, 2);
     assert_eq!(
-        memory.load_bot_memory("scout").await.as_deref(),
+        memory
+            .current_seat_note("scout")
+            .await
+            .unwrap()
+            .map(|note| note.text)
+            .as_deref(),
         Some("Prefer RFCs.")
     );
-    assert!(memory.load_bot_memory("builder").await.is_none());
+    assert!(memory.current_seat_note("builder").await.unwrap().is_none());
 
     let undone = memory.undo_bot_memory("scout").await.unwrap();
     assert_eq!((undone.version, undone.source.as_str()), (3, "undo"));
     assert_eq!(
-        memory.load_bot_memory("scout").await.as_deref(),
+        memory
+            .current_seat_note("scout")
+            .await
+            .unwrap()
+            .map(|note| note.text)
+            .as_deref(),
         Some("Prefer primary sources.")
     );
     let texts: Vec<String> = memory
@@ -78,42 +88,28 @@ async fn each_save_is_a_version_and_undo_restores_the_one_before() {
         .unwrap();
     assert_eq!(
         memory
-            .load_bot_memory("long")
+            .current_seat_note("long")
             .await
             .unwrap()
-            .chars()
-            .count(),
-        SEAT_NOTES_MAX_CHARS
+            .unwrap()
+            .text
+            .len(),
+        5000
     );
 }
 
 #[tokio::test]
-async fn task_log_is_newest_first_within_the_cap_and_per_bot() {
+async fn task_log_bounds_each_field_before_storage() {
     let memory = memory().await;
-    for idx in 0..5 {
-        memory
-            .append_task(
-                "scout",
-                task(&format!("Check topic {idx}"), &"ok ".repeat(100)),
-            )
-            .await
-            .unwrap();
-    }
     memory
-        .append_task("builder", task("Builder secret", "done"))
+        .append_task("scout", task(&"á".repeat(500), &"a".repeat(500)))
         .await
         .unwrap();
-    let log = memory.load_recent_task_log("scout", 600).await.unwrap();
-    assert!(log.chars().count() <= 600, "{log}");
-    assert!(
-        log.starts_with("- ") && log.lines().next().unwrap().contains("Check topic 4"),
-        "{log}"
-    );
-    assert!(!log.contains("Check topic 0"), "{log}");
-    assert!(!log.contains("Builder secret"), "{log}");
-    let entry = log.lines().next().unwrap();
-    assert!(
-        entry.matches('o').count() < 250,
-        "outcome cut to 200 chars: {entry}"
-    );
+    let lengths: (i64, i64) = sqlx::query_as(
+        "SELECT length(task),length(outcome) FROM bot_task_log WHERE bot_id='scout'",
+    )
+    .fetch_one(memory.pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(lengths, (200, 200));
 }

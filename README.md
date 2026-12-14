@@ -1,76 +1,170 @@
-# RushDino
-
 <p align="center">
-  <img src="./assets/mascot/full-body.png" alt="Pocket Rex, the RushDino mascot" width="280" />
+  <img src="./assets/mascot/full-body.png" alt="Pocket Rex, the RushDino mascot" width="160" />
 </p>
 
-RushDino is a private, single-operator AI agent workspace. You run one `rushdino` server (SQLite state in `~/.rushdino` or `RUSHDINO_HOME`) and connect from **RushDino Desktop** (`crates/desktop/`), locally or remotely over HTTPS (Tailscale optional).
+<h1 align="center">RushDino</h1>
 
-## Self-host (VPS, Railway or Docker)
+<p align="center">
+  <strong>A team of AI agents you run on your own machine or server.</strong>
+</p>
 
-A remote server opens a **remote port** that lets in only desktops registered with a one-time connect code; each desktop signs every request with its own key, and the operator's API secret works only on the server itself. On a VPS the port serves HTTPS with a certificate the server makes and connect codes pin; on Railway the service's public domain fronts it.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#remote-setup">Remote setup</a> ·
+  <a href="#development">Development</a> ·
+  <a href="docs/index.md">Docs</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
-- **Linux VPS:** install, open the remote port (TCP 28843, also in ufw/firewalld when on) and start the service; it prints the address and a connect code:
+RushDino pairs an open-source desktop app with a server you control. It’s built for one person at a time. You start with **Dino**, a bot that can use your tools and work with your files. Add a teammate to review drafts, for example, and you can give Dino a job like this.
 
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | sudo bash -s -- --server
-  ```
+> Read the notes from this week's interviews. Draft a short brief, link each finding to its source, and ask the reviewer to flag anything the notes don't support. Save the draft for me to read.
 
-  Add `--url https://<address desktops reach>:28843` when the machine sits behind NAT or has a domain name, or `--tailscale` to reach it only over your tailnet (no open port).
-- **Railway:** deploy the image (`ghcr.io/kienhaminh/rushdino-server:latest`) or this repo (`deploy/railway/Dockerfile`) with a persistent `/data` volume and a generated public domain, plus optional `LITESTREAM_REPLICA_URL`. See [deploy/railway/README.md](deploy/railway/README.md).
-- **Docker:** [`deploy/docker/compose.yml`](deploy/docker/compose.yml), or for a quick local test:
+Dino can hand the draft to the reviewer. You can open it in a **Space** and ask the reviewer directly, “Which finding has the weakest evidence?” The conversation stays with the file.
 
-  ```bash
-  docker build -f deploy/railway/Dockerfile -t rushdino-server:dev .
-  docker run -d --name rushdino-dev -p 127.0.0.1:28843:28843 \
-    -e RUSHDINO_REMOTE__PUBLIC_URL=https://127.0.0.1:28843 \
-    -v rushdino-dev-data:/data rushdino-server:dev
-  ```
+## How the team works
 
-## Connect RushDino Desktop (one code)
+- **Give each bot a role.** Write its instructions in plain language, choose a model, and decide which tools it can use. Bots can work together or take requests from you directly.
+- **Keep the work with your files.** Start in **My Space** or link an existing folder. Each file has its own team chat. Open **Results** to find what the bots saved.
+- **Let work continue between chats.** Bots can remember preferences, run recurring tasks, and respond to events while the server is running. You can also reach them through Telegram.
+- **Decide when to step in.** Bots choose how to carry out routine work within their permissions. The runtime reviews requests for more access and can ask you to decide in chat.
 
-Download the `rushdino-desktop-*` package for your computer from the [desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v) (on macOS, the `.dmg` installs by dragging RushDino to Applications), or run from source (`cd crates/desktop && cargo run`). The macOS and Linux archives carry the `rushdino` server, so the app can also run a local server on a computer with nothing else installed (**This computer › Use local server**).
+The server runs tools and keeps conversation history, memory, and configuration on the host you choose. A hosted model or connected service can receive the context it needs for a request. Review [tool access](docs/features/tools-and-commands.md) and [platform-specific sandbox limits](docs/features/safety.md) before connecting sensitive folders or accounts.
 
-Install v0.1.4 or newer once to enable desktop updates. In **Settings › General**, the desktop app checks GitHub Releases for a newer stable version for this computer. Choose **Update desktop app** to download it. The check works before you connect to a server.
+## Quick start
 
-1. Get a one-time connect code (`rdc1-…`, valid 15 minutes):
-   - **VPS:** `install.sh --server` prints one at the end; later, `rushdino connect-code`
-   - **Railway:** the `RUSHDINO_SETUP_CODE` variable, or `railway ssh -- rushdino connect-code`
-   - **Docker:** `docker exec rushdino-dev rushdino connect-code`
-   - **Another computer:** Settings › Devices › Make code on a desktop that is already connected
-2. Paste it into Desktop's connect screen and press **Connect**. The code carries the address and, for a server's own certificate, its pin: Desktop trusts that certificate alone for that address and stops if it ever changes. Desktop makes its own Ed25519 key, registers it with the code, and keeps it in your OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service); the server's API secret never leaves the server.
-3. Over Tailscale, no code at hand? Enter the server URL (or press **Find on tailnet**) and **Pair server**, then approve the 6-character code with `rushdino pair approve <CODE>` or in Settings › Devices on a connected desktop.
+On macOS, install **RushDino Desktop** and choose where to run the server. The Mac app ships separately from the server. For Windows, follow the [Windows guide](docs/windows.md).
 
-Settings › Devices lists every connected desktop; revoke one to stop its key at once. Use saved server profiles in Desktop to switch between local and remote servers.
+### 1. Install Desktop
 
-## Local development (Backend + Desktop)
+Choose the disk image for your Mac from [Desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v). The automated build targets Apple Silicon. On Intel, look for a release with an Intel build. Open the `.dmg` and drag **RushDino** into **Applications**.
 
-Run backend (`crates/*`) and GPUI Desktop (`crates/desktop/`, toolchain `1.100.1`) together with dual `cargo-watch` hot-reload:
+### 2. Start a server on your Mac
+
+Already hosting RushDino elsewhere? Skip to [connecting a remote server](#connect-desktop).
+
+Install the CLI using the [install script](scripts/install.sh). If the installer updates your shell's `PATH`, open a new terminal before running `rushdino`.
 
 ```bash
-./scripts/dev-server-desktop.sh                # backend + desktop hot-reload
-./scripts/dev-server-desktop.sh --desktop-only # watch Desktop UI only
-./scripts/dev-server-desktop.sh --pair --reset # isolated local pairing test
-RUSHDINO_DEV_SERVER_LOGS=1 ./scripts/dev-server-desktop.sh
+curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
 ```
 
-See `scripts/` for local dev watcher/bundle tooling and [docs/windows.md](docs/windows.md) for Windows setup.
+```bash
+rushdino init
+rushdino start
+rushdino status
+```
 
-## Providers, CLI & updates
+Open Desktop and select the local server when it appears. Closing Desktop leaves the service running. Use `rushdino stop` to stop it or `rushdino start --foreground` to watch the logs in your terminal.
 
-- **Providers:** Chat needs a subscription sign-in (OpenAI or Anthropic, in Desktop `Settings › Providers`) or a signed-in coding CLI (Claude Code, Codex, Antigravity, OpenCode). OpenRouter / OpenCode / Vercel AI Gateway add models via API key (`rushdino configure --provider <id> --api-key-stdin`); a running server picks the change up at once.
-- **CLI:** Run `rushdino --help` for service and pairing commands (`init`, `start`, `stop`, `restart`, `status`, `pair`, `updates`, `doctor`, `configure`) alongside resource commands (`session`, `agent`, `task`, `memory`, `skill`, `space`, `run`, `process`, `config`).
-- **Updates:** Managed CLI installs verify SHA-256 checksums and auto-update when idle (`rushdino updates status|mode|check|apply|retry`).
+<details>
+<summary>Desktop can't find the local server</summary>
 
-## Docs & release
+Check `rushdino status` first. This checkout requires server API version 3 and a runtime home ID. If your published CLI is too old, stop the service and build the CLI from the matching checkout with Rust installed.
 
-Follow [AGENTS.md](AGENTS.md). Preview docs locally with `cd docs && MINTLIFY_TELEMETRY_DISABLED=1 bunx mint@4.3.11 dev --port 3333`.
+```bash
+git clone https://github.com/kienhaminh/rush_dino.git
+cd rush_dino
+RUSHDINO_BUILD_FROM_SOURCE=1 ./scripts/install.sh
+rushdino init
+rushdino start
+```
 
-- [Overview & features](docs/index.md) · [Architecture](docs/architecture.md) · [Operations](docs/features/operations.md)
-- [Railway deployment](deploy/railway/README.md) · [Design rules](DESIGN_RULES.md) · [Known gaps](docs/tech-debt.md)
-- To publish the next stable desktop patch, run `./scripts/release.sh patch --publish` on a clean, synchronized `dev`. The command opens a release PR into `main`, waits for Linux CI, then builds on your machine and uploads its package under `desktop-vX.Y.Z`. On Apple Silicon it publishes the DMG for installation and the ZIP used by the in-app updater. To retry a merged release or add another supported platform from its native machine, run `./scripts/local-desktop-release.sh vX.Y.Z <merge-commit>`. `--latest` and `--beta` prepare a PR for manual review. Railway has its own [numbered Docker Hub release command](deploy/railway/README.md#7-publish-and-deploy-the-official-docker-hub-image).
-- macOS installer from this checkout: `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`; set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` to sign and notarize it (otherwise ad-hoc: other Macs open it through Privacy & Security › Open Anyway)
+</details>
+
+### 3. Connect a model and try a task
+
+Open **Settings → Providers**. For a local server, choose a signed-in coding CLI such as Codex or Claude Code. For a remote server, you can sign in to ChatGPT or Claude on that server. You can also add an API key for OpenRouter or Vercel AI Gateway. See [model selection](docs/features/models.md) for details.
+
+In **My Space**, choose **+ New → Upload files** and select a short text file. Open the file and try this request in its chat.
+
+> Turn these notes into a checklist. Save it as `checklist.md` in this Space and leave the original untouched.
+
+Open **Results** to review the checklist alongside the original notes.
+
+## Remote setup
+
+Run the server on a host that stays online if you want routines to continue while your laptop is asleep. Choose one deployment method.
+
+### Linux VPS
+
+On a Linux host with systemd, the following command installs the service, opens TCP port `28843` in supported host firewalls, and prints a one-time connect code.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | sudo bash -s -- --server
+```
+
+For private access over Tailscale, append `--tailscale` to the install command. To specify the address Desktop should reach, append `--url https://your-host.example:28843`.
+
+### Docker Compose or Railway
+
+- **Docker Compose** — From a checkout, follow the [Compose instructions](deploy/docker/compose.yml). Set `RUSHDINO_PUBLIC_URL` to the HTTPS address Desktop can reach. Run `docker compose -f deploy/docker/compose.yml exec rushdino rushdino connect-code` to pair.
+- **Railway** — Follow the [deployment guide](deploy/railway/README.md). Mount a persistent volume at `/data`, generate a public domain, and run `railway ssh -- rushdino connect-code` against the service.
+
+### Connect Desktop
+
+In Desktop, choose **Add server**, paste the one-time code, and select **Connect**. Treat the code as a secret. For another computer, generate a fresh code with `rushdino connect-code` on the server. Then [connect a model](#3-connect-a-model-and-try-a-task).
+
+## Development
+
+RushDino is written in Rust. The [GPUI desktop app](crates/desktop/) talks to the [server](crates/server/), which runs the [agent runtime](crates/agent/). The server stores state in SQLite and files under `RUSHDINO_HOME`.
+
+With Git and rustup installed, clone the repository and start both processes in local pairing mode. The repository [pins the Rust toolchain](rust-toolchain.toml).
+
+```bash
+git clone https://github.com/kienhaminh/rush_dino.git
+cd rush_dino
+cargo install cargo-watch
+./scripts/dev-server-desktop.sh --pair
+```
+
+Follow the pairing instructions printed in the terminal. This mode uses a separate development home and reloads both processes as you edit. Add `--once` to run without file watchers or `--desktop-only` to watch just the UI.
+
+### Development tools
+
+| Task | Command |
+| --- | --- |
+| Start both watchers using the older shortcut | `./scripts/dev-watch.sh --desktop` |
+| Inspect the last ten runs in a disposable database | `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` opens SQLite read-only. The script also accepts `messages` and `spans`. |
+| Scan both Rust workspaces for unused code | `python3 scripts/deadcode.py --full` exits with status 1 for findings. Check that both indexes finished and no checks were skipped. |
+| Compare agent runs and Dreaming with a scripted provider | `python3 scripts/eval.py demo` runs the examples in the [evaluation guide](docs/research/rushdino-evals.md). |
+| Preview the docs from the `docs/` directory | `MINTLIFY_TELEMETRY_DISABLED=1 bunx mint@4.3.11 dev --port 3333` |
+
+### Where to look
+
+| If you're working on… | Start here |
+| --- | --- |
+| How a message becomes a run | [Architecture](docs/architecture.md) · [Glossary](docs/glossary.md) |
+| How bots collaborate and remember | [Team](docs/features/team.md) · [Memory](docs/features/memory.md) · [Context](docs/features/context.md) |
+| Files and the desktop experience | [Spaces](docs/features/spaces.md) · [Desktop](docs/features/desktop-app.md) · [Design rules](DESIGN_RULES.md) |
+| Server lifecycle, updates, and backups | [Operations](docs/features/operations.md) · [Known gaps](docs/tech-debt.md) |
+
+### Releases
+
+GitHub Actions publishes the CLI and Desktop independently. Push a version tag on a commit already merged into `main`. A suffix such as `-beta.1` marks a prerelease.
+
+| Tag | Version check | Published artifacts |
+| --- | --- | --- |
+| [`vX.Y.Z`](.github/workflows/release-cli.yml) | Workspace version in `Cargo.toml` | CLI binaries for macOS ARM64 and Linux x86-64, plus a smoke-tested `haminhkien98/dinobot:X.Y.Z` image. Stable releases also update GitHub Latest and Docker Hub `latest`. |
+| [`desktop-vX.Y.Z`](.github/workflows/release-desktop.yml) | `crates/desktop/Cargo.toml` and `crates/desktop/assets/macos/Info.plist` | Apple Silicon installer (`.dmg`) and updater archive (`.zip`). Desktop releases use `--latest=false`. |
+
+The Docker Hub job needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. See the [Railway guide](deploy/railway/README.md#7-publish-and-deploy-the-official-docker-hub-image) to deploy a numbered image.
+
+<details>
+<summary>Publish Desktop from a Mac or build a local installer</summary>
+
+From a clean, synchronized `dev`, run `./scripts/release.sh patch --publish` to open a release PR into `main`, wait for checks, merge it, then build and upload the package from this Mac. Use `patch --latest` or `patch --beta` to prepare a PR for manual review instead. To retry after a merge or add another platform from a supported machine, run `./scripts/local-desktop-release.sh vX.Y.Z <merge-commit>`.
+
+For a local installer, `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`. Set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` for signing and notarization. Otherwise the build uses ad hoc signing.
+
+</details>
+
+## Contributing
+
+Bug reports, documentation fixes, and code contributions are welcome. For a bug, include your OS, Desktop and server versions, steps to reproduce, and what you expected. Remove credentials, connect codes, and private conversation content from logs and screenshots.
+
+Before opening a pull request, read [AGENTS.md](AGENTS.md), update the relevant [feature docs](docs/index.md) if behavior changes, and run `./scripts/check.sh`. It checks formatting, Clippy, repository rules, and affected tests against `origin/dev`. Use `./scripts/check.sh full` for the full suite.
 
 ## License
 
-MIT
+RushDino is available under the [MIT License](LICENSE).

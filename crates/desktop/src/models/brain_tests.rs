@@ -670,7 +670,6 @@ fn tab_counts_follow_loaded_data() {
     };
     assert_eq!(tab_count(&data, BrainTab::Memory), Some(2));
     assert_eq!(tab_count(&data, BrainTab::Skills), Some(1));
-    assert_eq!(tab_count(&data, BrainTab::Knowledge), None);
     assert_eq!(tab_count(&data, BrainTab::Learning), None);
     assert_eq!(tab_count(&BrainData::default(), BrainTab::Memory), None);
 }
@@ -756,9 +755,6 @@ fn staged_memory_and_learning_helpers_format_cleanly() {
 
 #[test]
 fn learning_tab_shows_only_in_developer_mode() {
-    assert_eq!(
-        BrainTab::shown(false),
-        [BrainTab::Memory, BrainTab::Knowledge, BrainTab::Skills]
-    );
+    assert_eq!(BrainTab::shown(false), [BrainTab::Memory, BrainTab::Skills]);
     assert_eq!(BrainTab::shown(true), BrainTab::ALL);
 }

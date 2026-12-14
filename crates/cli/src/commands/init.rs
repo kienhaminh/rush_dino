@@ -58,7 +58,7 @@ pub async fn run(args: InitArgs) -> Result<()> {
         "  Run {} to add a model provider.",
         "rushdino configure".yellow()
     );
-    println!("  Run {} to start the daemon.", "rushdino start".yellow());
+    println!("  Run {} to start the server.", "rushdino start".yellow());
     if let Some(hint) = connect_hint {
         println!("  {hint}");
     }

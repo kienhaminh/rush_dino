@@ -94,16 +94,25 @@ class PackageDesktopTests(unittest.TestCase):
     def _run_package(self, target: str, version: str = "9.8.7", server: bool = False) -> Path:
         res = self._package(target, version, server)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        names = {
+            "aarch64-apple-darwin": ("rushdino-desktop-macos-aarch64.zip", "RushDino-Mac-Apple-Silicon.zip"),
+            "x86_64-apple-darwin": ("rushdino-desktop-macos-x86_64.zip", "RushDino-Mac-Intel.zip"),
+            "x86_64-unknown-linux-gnu": ("rushdino-desktop-linux-x86_64.tar.gz", "RushDino-Linux-x64.tar.gz"),
+            "x86_64-pc-windows-msvc": ("rushdino-desktop-windows-x86_64.exe", "RushDino-Windows-x64.exe"),
+        }
+        compatibility, friendly = (self.out_dir / name for name in names[target])
+        self.assertEqual(compatibility.read_bytes(), friendly.read_bytes())
+        assert_sha256_file(self, friendly)
         return self.out_dir
 
-    def test_macos_targets_produce_an_app_zip_that_carries_the_server(self):
+    def test_macos_targets_produce_client_only_app_zip(self):
         cases = [
             ("aarch64-apple-darwin", "rushdino-desktop-macos-aarch64.zip"),
             ("x86_64-apple-darwin", "rushdino-desktop-macos-x86_64.zip"),
         ]
         for target, filename in cases:
             with self.subTest(target=target):
-                artifact = self._run_package(target, version="1.2.3", server=True) / filename
+                artifact = self._run_package(target, version="1.2.3") / filename
                 self.assertTrue(artifact.is_file())
                 assert_sha256_file(self, artifact)
 
@@ -113,25 +122,19 @@ class PackageDesktopTests(unittest.TestCase):
                     self.assertIn("RushDino.app/Contents/Resources/AppIcon.icns", names)
                     self.assertIn("RushDino.app/Contents/Info.plist", names)
 
-                    for name in (
-                        "RushDino.app/Contents/MacOS/RushDino",
-                        "RushDino.app/Contents/Resources/rushdino",
-                    ):
-                        mode = (zf.getinfo(name).external_attr >> 16) & 0o777
-                        self.assertTrue(mode & stat.S_IXUSR, f"Expected +x on {name}, got {oct(mode)}")
-                    self.assertEqual(
-                        zf.read("RushDino.app/Contents/Resources/rushdino"),
-                        self.stub_server.read_bytes(),
-                    )
+                    name = "RushDino.app/Contents/MacOS/RushDino"
+                    mode = (zf.getinfo(name).external_attr >> 16) & 0o777
+                    self.assertTrue(mode & stat.S_IXUSR)
+                    self.assertNotIn("RushDino.app/Contents/Resources/rushdino", names)
 
                     plist_data = plistlib.loads(zf.read("RushDino.app/Contents/Info.plist"))
                     self.assertEqual(plist_data["CFBundleShortVersionString"], "1.2.3")
                     self.assertEqual(plist_data["CFBundleExecutable"], "RushDino")
 
-    def test_macos_app_without_a_server_binary_stays_a_thin_client(self):
-        artifact = self._run_package("aarch64-apple-darwin") / "rushdino-desktop-macos-aarch64.zip"
-        with zipfile.ZipFile(artifact, "r") as zf:
-            self.assertNotIn("RushDino.app/Contents/Resources/rushdino", set(zf.namelist()))
+    def test_macos_rejects_server_binary(self):
+        res = self._package("aarch64-apple-darwin", server=True)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("--server-binary is not supported", res.stderr)
 
     def test_macos_dmg_holds_the_same_app_beside_an_applications_link(self):
         tools = self.root / "tools"
@@ -140,18 +143,23 @@ class PackageDesktopTests(unittest.TestCase):
             (tools / name).write_text(f"#!{sys.executable}\n" + MAC_TOOL)
             (tools / name).chmod(0o755)
         env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
-        res = self._package("x86_64-apple-darwin", server=True, extra=["--dmg"], env=env)
+        res = self._package("x86_64-apple-darwin", extra=["--dmg"], env=env)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
 
         dmg = self.out_dir / "rushdino-desktop-macos-x86_64.dmg"
         assert_sha256_file(self, dmg)
+        friendly_dmg = self.out_dir / "RushDino-Mac-Intel.dmg"
+        self.assertEqual(dmg.read_bytes(), friendly_dmg.read_bytes())
+        assert_sha256_file(self, friendly_dmg)
+        friendly_zip = self.out_dir / "RushDino-Mac-Intel.zip"
+        self.assertEqual((self.out_dir / "rushdino-desktop-macos-x86_64.zip").read_bytes(), friendly_zip.read_bytes())
+        assert_sha256_file(self, friendly_zip)
         assert_sha256_file(self, self.out_dir / "rushdino-desktop-macos-x86_64.zip")
         self.assertEqual(json.loads(dmg.read_text()), [
             "Applications -> /Applications",
             "RushDino.app/Contents/Info.plist",
             "RushDino.app/Contents/MacOS/RushDino",
             "RushDino.app/Contents/Resources/AppIcon.icns",
-            "RushDino.app/Contents/Resources/rushdino",
         ])
 
     def test_dmg_is_only_for_macos_targets(self):

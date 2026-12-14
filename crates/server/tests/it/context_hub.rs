@@ -224,9 +224,17 @@ async fn source_tool_delivers_content_only_in_its_conversation_and_survives_rest
         .call(Method::POST, &format!("{ROOT}/{id}/finish"), None)
         .await;
     assert!(status.is_success(), "{body}");
-    let (result, request) = h
-        .tool_request("desktop", "context_source", json!({"source_id": id}))
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"context_source"}))],
+                vec![("context_source", json!({"source_id":id}))],
+            ],
+        )
         .await;
+    let result = results[1]["content"].as_str().unwrap();
+    let request = h.requests.lock().unwrap().last().unwrap().clone();
     assert!(result.contains("37 blue widgets"), "{result}");
     assert!(
         result.contains(&id),
@@ -497,19 +505,21 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
 async fn direct_peer_assignment_reads_and_links_its_attached_source() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let bot = "source-scout";
+    let bot_slug = "source-scout";
     let (status, created) = h
         .api
         .call(
             Method::POST,
             "/api/agents",
             Some(json!({
-                "name":bot, "description":"source reader", "systemPrompt":"Read the reference.",
+                "name":bot_slug, "description":"source reader", "systemPrompt":"Read the reference.",
                 "inboxEnabled":true, "greet":false, "create":true
             })),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{created}");
+    let bot = created["id"].as_str().unwrap();
+    assert_eq!(uuid::Uuid::parse_str(bot).unwrap().get_version_num(), 4);
     let bytes = b"Direct peer fact: 53 amber stones.";
     let source = start(
         &h.api,

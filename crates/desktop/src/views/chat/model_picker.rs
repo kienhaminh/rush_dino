@@ -25,9 +25,10 @@ use crate::models::{
     effort_options, saved_effort,
 };
 use crate::state::{AppState, SettingsSectionKind};
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RushTheme,
-    TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, embedded_search, segmented,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_MICRO,
+    TYPE_SECONDARY, embedded_search, segmented,
 };
 
 /// Compact width: the 48px rail plus the list column.
@@ -178,7 +179,7 @@ impl ModelPicker {
         let saved_effort = state
             .agents
             .iter()
-            .find(|a| a.id == agent_id)
+            .find(|a| a.matches_id(&agent_id))
             .and_then(|a| saved_effort(a.effort.as_deref()).map(str::to_owned));
         let (profile_id, model) = &choice;
         let mut patch = AgentSetupPatch::model(&agent_id, profile_id, model);
@@ -203,7 +204,7 @@ impl Render for ModelPicker {
             .active_bot_id
             .clone()
             .unwrap_or_else(|| "main".to_owned());
-        let agent = state.agents.iter().find(|a| a.id == agent_id);
+        let agent = state.agents.iter().find(|a| a.matches_id(&agent_id));
         let non_empty = |v: Option<&String>| v.filter(|s| !s.trim().is_empty()).cloned();
         let chosen_model = agent.and_then(|a| {
             non_empty(a.model.as_ref()).or_else(|| non_empty(a.resolved_model.as_ref()))
@@ -270,7 +271,7 @@ impl Render for ModelPicker {
                     .child(
                         render_provider_logo(&p.provider_kind, 20.0, cx).unwrap_or_else(|| {
                             Icon::new(IconName::Cpu)
-                                .size(px(20.0))
+                                .size(crate::theme::ICON_TILE)
                                 .text_color(rush.icon)
                                 .into_any_element()
                         }),
@@ -360,8 +361,7 @@ impl Render for ModelPicker {
                         .px_2()
                         .pt(px(10.0))
                         .pb_1()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(profile.name.clone()),
                 )
@@ -374,7 +374,7 @@ impl Render for ModelPicker {
                             this.child(
                                 div()
                                     .p_2()
-                                    .text_size(TYPE_SECONDARY)
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text_muted)
                                     .child(text),
                             )
@@ -398,7 +398,7 @@ impl Render for ModelPicker {
                     .flex_1()
                     .min_w_0()
                     .p_2()
-                    .rounded(px(12.0))
+                    .rounded(crate::theme::RADIUS_MD)
                     .bg(rush.raised)
                     .children(body)
                     .children(effort_row)
@@ -414,7 +414,7 @@ impl Render for ModelPicker {
                                 this.mt_1().border_t_1().border_color(rush.hair)
                             })
                             .cursor_pointer()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
                             .hover(|s| s.text_color(rush.text))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -425,7 +425,7 @@ impl Render for ModelPicker {
                             }))
                             .child(
                                 Icon::new(IconName::Settings)
-                                    .size(px(14.0))
+                                    .size(crate::theme::ICON_MD)
                                     .text_color(rush.icon),
                             )
                             .child("Manage providers"),
@@ -470,9 +470,9 @@ fn model_row(
         .px_2()
         .gap_2()
         .items_center()
-        .rounded(px(6.0))
+        .rounded(crate::theme::RADIUS_SM)
         .cursor_pointer()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rush.text)
         .hover(|s| s.bg(rush.fill))
@@ -483,27 +483,15 @@ fn model_row(
         .when(checked, |this| {
             this.child(
                 Icon::new(IconName::Check)
-                    .size(px(16.0))
+                    .size(crate::theme::ICON_LG)
                     .text_color(rush.text),
             )
         })
 }
 
-/// Small green tag beside a model its catalog marks free (11px medium badge, `sm` badge radius).
+/// The green tag beside a model its catalog marks free.
 fn free_tag(rush: RushTheme) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .h(px(18.0))
-        .px(px(6.0))
-        .flex()
-        .items_center()
-        .rounded(RADIUS_CONTROL_SM)
-        .bg(rush.success_surface)
-        .text_color(rush.success)
-        .text_size(TYPE_EYEBROW)
-        .line_height(px(14.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .child("Free")
+    crate::theme::tag("Free", crate::theme::TagTone::Success, &rush)
 }
 
 /// Reasoning effort for the chosen model, under the model list (mock `.mp-ef`): a label naming
@@ -557,8 +545,7 @@ fn effort_row(
                     .items_baseline()
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
+                            .type_size(TYPE_SECONDARY)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child("Effort"),
@@ -567,8 +554,7 @@ fn effort_row(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(16.0))
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(format!("for {model_label}")),
                     ),

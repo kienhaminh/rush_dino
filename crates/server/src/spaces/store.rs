@@ -25,6 +25,7 @@ use crate::runtime_state::RuntimeState;
 
 /// The editor recorded for writes the operator makes.
 pub const OPERATOR_EDITOR: &str = "operator";
+pub(super) const PERSONAL_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +70,8 @@ pub struct ActiveRun {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_check: Option<Value>,
     pub file: SpaceFile,
     pub tasks: Vec<BotTask>,
     pub team_messages: Vec<AgentMessage>,
@@ -236,6 +239,35 @@ pub(crate) struct SpaceStore {
 }
 
 impl SpaceStore {
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    async fn is_local(&self, id: &str, path: &str) -> Result<bool> {
+        let mut parts = Path::new(path.trim().trim_matches('/')).components();
+        let first = parts.find(|part| !matches!(part, std::path::Component::CurDir));
+        if first.is_some_and(|p| p.as_os_str().eq_ignore_ascii_case("@local")) {
+            return super::hybrid::linked(&self.pool, id).await;
+        }
+        Ok(false)
+    }
+
+    async fn server_path(&self, id: &str, path: &str) -> Result<()> {
+        if self.is_local(id, path).await? {
+            return Err(AppError::Validation(
+                "This item is on the linked computer. Only its metadata is on this server.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn item_exists(&self, id: &str, folder: &Path, path: &str) -> Result<bool> {
+        if self.is_local(id, path).await? {
+            return Ok(path != "@local" && super::hybrid::exists(&self.pool, id, path).await?);
+        }
+        files::exists(folder, path).await
+    }
+
     pub(crate) fn new(pool: Arc<SqlitePool>, data_dir: PathBuf) -> Self {
         Self { pool, data_dir }
     }
@@ -318,6 +350,10 @@ impl SpaceStore {
         if name.is_empty() {
             return Err(AppError::Validation("Space name is required".into()));
         }
+        self.create_managed(&Uuid::new_v4().to_string(), name).await
+    }
+
+    fn managed_parent(&self) -> Result<PathBuf> {
         let parent = self.data_dir.canonicalize()?.join("space-files");
         match std::fs::create_dir(&parent) {
             Ok(()) => {}
@@ -329,19 +365,45 @@ impl SpaceStore {
                 "invalid managed Space storage directory".into(),
             ));
         }
-        let id = Uuid::new_v4().to_string();
-        let path = parent.join(&id);
-        let mut tx = self.pool.begin().await?;
+        Ok(parent)
+    }
+
+    /// Ensures a single personal root without adopting an existing unowned directory.
+    pub(crate) async fn personal(&self) -> Result<Space> {
+        self.create_managed(PERSONAL_SPACE_ID, "My Space").await
+    }
+
+    async fn create_managed(&self, id: &str, name: &str) -> Result<Space> {
+        let parent = self.managed_parent()?;
+        let path = parent.join(id);
+        // Serialize the directory and database allocation across concurrent requests.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if id == PERSONAL_SPACE_ID {
+            let existing =
+                sqlx::query(&format!("SELECT {SPACE_COLUMNS} FROM spaces WHERE id = ?1"))
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if let Some(row) = existing {
+                let space = map_space(&row)?;
+                if !space.managed {
+                    return Err(AppError::Validation("invalid personal Space record".into()));
+                }
+                self.folder(&space)?;
+                tx.commit().await?;
+                return Ok(space);
+            }
+        }
         sqlx::query(
             "INSERT INTO spaces (id, name, path, managed, created_at, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?4)",
         )
-        .bind(&id)
+        .bind(id)
         .bind(name)
         .bind(path.to_string_lossy().as_ref())
         .bind(now_iso())
         .execute(&mut *tx)
         .await?;
-        let space = load_space(&mut tx, &id).await?;
+        let space = load_space(&mut tx, id).await?;
         std::fs::create_dir(&path)?;
         if let Err(err) = tx.commit().await {
             let _ = std::fs::remove_dir(&path);
@@ -390,6 +452,11 @@ impl SpaceStore {
         background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
         id: &str,
     ) -> Result<()> {
+        if id == PERSONAL_SPACE_ID {
+            return Err(AppError::Validation(
+                "the personal Space cannot be removed".into(),
+            ));
+        }
         self.get(id).await?;
         // Rows go first, in one transaction, so no file can be opened in this Space once its
         // missions are collected; then every collected mission is retired.
@@ -440,9 +507,11 @@ impl SpaceStore {
         for entry in &mut tree.entries {
             entry.last_editor = editors.get(&entry.path).cloned();
         }
+        let mut entries: Vec<Value> = tree.entries.into_iter().map(|entry| json!(entry)).collect();
+        super::hybrid::append_tree(&self.pool, id, &mut entries).await?;
         Ok(json!({
             "space": space,
-            "entries": tree.entries,
+            "entries": entries,
             "truncated": tree.truncated,
         }))
     }
@@ -467,6 +536,14 @@ impl SpaceStore {
         fenced: bool,
         bot: &str,
     ) -> Result<TreeEntry> {
+        self.server_path(id, parent).await?;
+        if parent.trim().trim_matches('/').is_empty() {
+            for path in [Path::new(source)] {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    self.server_path(id, name).await?;
+                }
+            }
+        }
         let (_, dest) = self.space_and_folder(id).await?;
         let runtime = self.data_dir.canonicalize()?;
         let documents = runtime.join("documents");
@@ -516,6 +593,7 @@ impl SpaceStore {
 
     /// One file's text (or that it is binary), with its kind.
     pub(crate) async fn read(&self, id: &str, raw_path: &str) -> Result<Value> {
+        self.server_path(id, raw_path).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         let content = files::read_file(&folder, raw_path).await?;
         Ok(json!({ "kind": kinds::kind_of_file(&content.path), "file": content }))
@@ -529,6 +607,7 @@ impl SpaceStore {
         expected_modified_at: Option<String>,
         editor: &str,
     ) -> Result<TreeEntry> {
+        self.server_path(id, raw_path).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         let writer = if editor == OPERATOR_EDITOR {
             files::Writer::Operator
@@ -541,6 +620,22 @@ impl SpaceStore {
         self.with_editor(id, entry).await
     }
 
+    pub(crate) async fn write_video_edit(
+        &self,
+        id: &str,
+        path: &str,
+        content: String,
+        modified_at: String,
+        digest: String,
+        editor: &str,
+    ) -> Result<TreeEntry> {
+        self.server_path(id, path).await?;
+        let (_, folder) = self.space_and_folder(id).await?;
+        let entry = files::write_video_edit(&folder, path, content, modified_at, digest).await?;
+        self.record_edit(id, &entry.path, editor).await?;
+        self.with_editor(id, entry).await
+    }
+
     pub(crate) async fn write_cas(
         &self,
         id: &str,
@@ -549,6 +644,7 @@ impl SpaceStore {
         expected_revision: Option<&str>,
         editor: &str,
     ) -> Result<(TreeEntry, String)> {
+        self.server_path(id, path).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         let (entry, digest) =
             files::write_cas(&folder, path, content, expected_revision.map(str::to_owned)).await?;
@@ -562,6 +658,7 @@ impl SpaceStore {
         path: &str,
         editor: &str,
     ) -> Result<TreeEntry> {
+        self.server_path(id, path).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         let entry = files::markdown_copy(&folder, path).await?;
         self.record_edit(id, &entry.path, editor).await?;
@@ -575,6 +672,10 @@ impl SpaceStore {
         name: &str,
         editor: &str,
     ) -> Result<TreeEntry> {
+        self.server_path(id, parent).await?;
+        if parent.trim().trim_matches('/').is_empty() {
+            self.server_path(id, name).await?;
+        }
         let (_, folder) = self.space_and_folder(id).await?;
         let entry = files::create_folder(&folder, parent, name).await?;
         self.record_edit(id, &entry.path, editor).await?;
@@ -589,6 +690,10 @@ impl SpaceStore {
         kind: NewFileKind,
         editor: &str,
     ) -> Result<TreeEntry> {
+        self.server_path(id, parent).await?;
+        if parent.trim().trim_matches('/').is_empty() {
+            self.server_path(id, name).await?;
+        }
         let (_, folder) = self.space_and_folder(id).await?;
         let entry = files::create_file(&folder, parent, name, kind).await?;
         self.record_edit(id, &entry.path, editor).await?;
@@ -602,6 +707,14 @@ impl SpaceStore {
         parent: &str,
         sources: Vec<String>,
     ) -> Result<Vec<TreeEntry>> {
+        self.server_path(id, parent).await?;
+        if parent.trim().trim_matches('/').is_empty() {
+            for path in sources.iter().map(Path::new) {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    self.server_path(id, name).await?;
+                }
+            }
+        }
         let (_, folder) = self.space_and_folder(id).await?;
         let made = files::import(&folder, parent, sources, self.data_dir.clone()).await?;
         self.operator_entries(id, &folder, made).await
@@ -614,6 +727,14 @@ impl SpaceStore {
         parent: &str,
         staged: Vec<PathBuf>,
     ) -> Result<Vec<TreeEntry>> {
+        self.server_path(id, parent).await?;
+        if parent.trim().trim_matches('/').is_empty() {
+            for path in staged.iter().map(PathBuf::as_path) {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    self.server_path(id, name).await?;
+                }
+            }
+        }
         let (_, folder) = self.space_and_folder(id).await?;
         let made = files::import_staged(&folder, parent, staged).await?;
         self.operator_entries(id, &folder, made).await
@@ -636,6 +757,7 @@ impl SpaceStore {
 
     /// One file of the Space opened to send as it is, with its size.
     pub(crate) async fn open_raw(&self, id: &str, raw_path: &str) -> Result<(std::fs::File, u64)> {
+        self.server_path(id, raw_path).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         files::open_raw(&folder, raw_path).await
     }
@@ -686,6 +808,8 @@ impl SpaceStore {
     /// Moves or renames an entry; an opened file keeps its team chat, and its Results and edit
     /// marks follow it.
     pub(crate) async fn move_entry(&self, id: &str, from: &str, to: &str) -> Result<TreeEntry> {
+        self.server_path(id, from).await?;
+        self.server_path(id, to).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         let from = files::clean_path(from)?;
         let entry = files::move_entry(&folder, &from, to).await?;
@@ -721,6 +845,7 @@ impl SpaceStore {
     /// Moves an entry to the Space's trash. Opened files keep their rows (and chats) so putting
     /// the file back brings its chat back.
     pub(crate) async fn trash(&self, id: &str, raw_path: &str) -> Result<Value> {
+        self.server_path(id, raw_path).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         let path = files::clean_path(raw_path)?;
         let trashed = files::trash_entry(&folder, &path).await?;
@@ -737,6 +862,7 @@ impl SpaceStore {
 
     /// The pages and frames of a canvas.
     pub(crate) async fn canvas(&self, id: &str, raw_path: &str) -> Result<Value> {
+        self.server_path(id, raw_path).await?;
         let (_, folder) = self.space_and_folder(id).await?;
         let (rel, canvas) = files::canvas_folder(&folder, raw_path).await?;
         let rel_for_pages = rel.clone();
@@ -788,7 +914,13 @@ impl SpaceStore {
             .await
             .remove(&file.conversation_id)
             .map(|(id, state)| ActiveRun { id, state });
+        let pending_check = if file.path.starts_with("@local/") {
+            super::local_jobs::pending(&self.pool, &file.space_id, Some(&file.path)).await?
+        } else {
+            None
+        };
         Ok(FileDetail {
+            pending_check,
             file,
             tasks,
             team_messages,
@@ -801,7 +933,7 @@ impl SpaceStore {
         let path = files::clean_path(raw_path)?;
         // A file inside a canvas shares the canvas's chat.
         let path = kinds::canvas_root(&path).unwrap_or(path);
-        if !files::exists(&folder, &path).await? {
+        if !self.item_exists(id, &folder, &path).await? {
             return Err(AppError::NotFound(format!(
                 "no file `{path}` in this Space"
             )));
@@ -853,13 +985,21 @@ impl SpaceStore {
         let file = self.open_row(id, &payload.path).await?;
         let (space, folder) = self.space_and_folder(id).await?;
         // A follow-up can point at a different frame or layer while the team is still working.
-        let prompt = file_prompt(
+        let local = self.is_local(id, &file.path).await?;
+        let mut prompt = file_prompt(
             &space,
             &folder,
             &file,
-            payload.selection.as_deref(),
+            if local {
+                None
+            } else {
+                payload.selection.as_deref()
+            },
             message,
         );
+        if local {
+            prompt.insert_str(0, "The selected @local item lives on the linked computer. Use the space tool with enqueue_local_check for availability, enqueue_local_read for text and enqueue_local_render for .rdvideo exports. Retrieve results via local_job_status in this chat. Never use the server shell on this path or create a substitute.\n");
+        }
         let turn = match payload.steering {
             Some(mut steering) => {
                 if let Some(request_id) = payload.request_id {
@@ -1009,7 +1149,7 @@ impl SpaceStore {
         {
             Some(raw) => {
                 let path = files::clean_path(raw)?;
-                if !files::exists(&folder, &path).await? {
+                if !self.item_exists(id, &folder, &path).await? {
                     return Err(AppError::NotFound(format!("no `{path}` in this Space")));
                 }
                 Some(path)
@@ -1110,6 +1250,9 @@ impl SpaceStore {
             .into_iter()
             .map(|p| files::clean_path(&p))
             .collect::<Result<Vec<_>>>()?;
+        for path in &paths {
+            self.server_path(id, path).await?;
+        }
         paths.sort();
         if paths.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(AppError::Validation("duplicate Result path".into()));
@@ -1281,7 +1424,7 @@ impl SpaceStore {
         let mut presence = Vec::new();
         if let Some((run_id, _)) = runs.get(&file.conversation_id) {
             presence.push(Presence {
-                bot_id: rushdino_agent::agent_manager::MAIN_BOT_ID.to_owned(),
+                bot_id: rushdino_common::bot_identity::main_id(&self.pool).await?,
                 bot_name: None,
                 path: file.path.clone(),
                 conversation_id: file.conversation_id.clone(),

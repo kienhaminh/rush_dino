@@ -1,36 +1,6 @@
 use super::*;
 
 #[test]
-fn settings_round_trip_and_default_is_off_for_manual_use() {
-    let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(read_settings(tmp.path()).unwrap().mode, None);
-    write_settings(
-        tmp.path(),
-        Settings {
-            mode: Some(UpdateMode::Download),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        read_settings(tmp.path()).unwrap().mode,
-        Some(UpdateMode::Download)
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(settings_path(tmp.path()))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-    }
-}
-
-#[test]
 fn active_version_comparison_uses_numeric_release_order() {
     assert!(version_at_least("2.10.0", "2.9.9"));
     assert!(!version_at_least("2.9.0", "2.10.0"));
@@ -167,30 +137,6 @@ fn activated_install_cannot_restore_old_database() {
         std::fs::read(&backup.database).unwrap(),
         b"new operator work"
     );
-}
-
-#[test]
-fn auto_install_only_owns_standard_raw_binary_locations() {
-    let home = Path::new("/home/operator");
-    assert!(install_location_supported(
-        Path::new("/home/operator/.local/bin/rushdino"),
-        Some(home)
-    ));
-    assert!(install_location_supported(
-        Path::new("/usr/local/bin/rushdino"),
-        Some(home)
-    ));
-    for path in [
-        "/nix/store/package/bin/rushdino",
-        "/opt/homebrew/Cellar/rushdino/1/bin/rushdino",
-        "/tmp/source/target/release/rushdino",
-        "/Applications/RushDino.app/Contents/MacOS/rushdino",
-    ] {
-        assert!(
-            !install_location_supported(Path::new(path), Some(home)),
-            "{path}"
-        );
-    }
 }
 
 #[cfg(unix)]

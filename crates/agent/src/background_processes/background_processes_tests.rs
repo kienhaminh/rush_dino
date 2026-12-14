@@ -15,7 +15,7 @@ fn launch(command: &str, cwd: &Path) -> Launch {
         idle_timeout: None,
         owner: None,
         tracer: None,
-        guard_home: None,
+        guard: None,
     }
 }
 
@@ -475,9 +475,12 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
         "nohup ./server",
         "./server & disown",
         "setsid ./watch.sh",
+        "cat <<'EOF'\n&data\nEOF\nserver &",
+        "cat <<'EOF'\n&data\nEOF\nnohup server",
+        "cat <<'EOF' &\ntext\nEOF",
     ] {
         let hint = backgrounding_hint(command).unwrap_or_else(|| panic!("{command}"));
-        assert!(hint.contains("background_process"), "{hint}");
+        assert!(hint.contains("process:"), "{hint}");
     }
     for command in [
         "cargo build && cargo test",
@@ -490,6 +493,7 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
         "curl 'http://x/?a=1&b=2'",
         "ls | grep nohup.txt",
         "true || false",
+        "cat >> tests.rs <<'RS'\nlet value = &app;\nRS\ngit diff --check",
     ] {
         assert!(backgrounding_hint(command).is_none(), "{command}");
     }
@@ -729,11 +733,10 @@ async fn process_persists_bounded_log_file_with_private_mode_and_cleans_on_resta
 async fn process_emits_and_finishes_process_trace_span() {
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        sqlx::SqlitePool::connect("sqlite::memory:")
+        rushdino_common::test_db::memory_pool()
             .await
             .expect("in-memory sqlite"),
     );
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
     let tracer = crate::tracing::TraceStore::new(pool.clone(), Vec::new(), 4096, 64);
 
     let trace_id = uuid::Uuid::new_v4().to_string();

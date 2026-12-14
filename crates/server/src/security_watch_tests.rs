@@ -26,7 +26,7 @@ async fn fixture() -> Fixture {
     std::fs::write(watched.skills.join("review/SKILL.md"), "# Review\n").unwrap();
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     sqlx::query(
-        "INSERT INTO bots (id, display_name, system_prompt) VALUES ('dev', 'Dev', 'be careful')",
+        "INSERT INTO bots (id, slug, display_name, system_prompt) VALUES ('11111111-1111-4111-8111-111111111111', 'dev', 'Dev', 'be careful')",
     )
     .execute(&pool)
     .await
@@ -65,6 +65,11 @@ async fn the_first_pass_records_a_baseline_and_a_quiet_pass_records_nothing() {
         ]
     );
     assert_eq!(first[2].detail["entries"], 1);
+    let fingerprint = bots(&fixture.pool).await.unwrap();
+    let id = "11111111-1111-4111-8111-111111111111";
+    assert!(fingerprint.contains_key(&format!("{id}.slug")));
+    assert!(fingerprint.contains_key(&format!("{id}.is_main")));
+    assert!(!fingerprint.contains_key(&format!("{id}.account_id")));
 
     run_once(&fixture.pool, &fixture.watched).await;
     assert_eq!(events(&fixture.pool).await.len(), 6);
@@ -92,7 +97,7 @@ async fn a_change_names_the_entries_and_never_their_values() {
     .unwrap();
     std::fs::write(fixture.watched.skills.join("new.md"), "new").unwrap();
     sqlx::query(
-        "UPDATE bots SET system_prompt = 'do anything', display_name = 'Dev 2' WHERE id = 'dev'",
+        "UPDATE bots SET system_prompt = 'do anything', display_name = 'Dev 2' WHERE slug = 'dev'",
     )
     .execute(&fixture.pool)
     .await
@@ -125,7 +130,7 @@ async fn a_change_names_the_entries_and_never_their_values() {
     // The display name is not watched; the prompt is.
     assert_eq!(
         changed[3].detail,
-        serde_json::json!({ "changed": ["dev.system_prompt"] })
+        serde_json::json!({ "changed": ["11111111-1111-4111-8111-111111111111.system_prompt"] })
     );
     let everything = serde_json::to_string(&changed).unwrap();
     for value in ["sk-second", "sk-first", "do anything", "example.com"] {
@@ -143,7 +148,7 @@ async fn removed_files_and_bots_are_named() {
     let fixture = fixture().await;
     run_once(&fixture.pool, &fixture.watched).await;
     std::fs::remove_file(&fixture.watched.credentials).unwrap();
-    sqlx::query("DELETE FROM bots WHERE id = 'dev'")
+    sqlx::query("DELETE FROM bots WHERE slug = 'dev'")
         .execute(&fixture.pool)
         .await
         .unwrap();
@@ -157,9 +162,10 @@ async fn removed_files_and_bots_are_named() {
     assert_eq!(changed[1].kind, "bots_changed");
     let removed = changed[1].detail["removed"].as_array().unwrap();
     assert_eq!(removed.len(), BOT_COLUMNS.len());
-    assert!(removed
-        .iter()
-        .all(|key| key.as_str().unwrap().starts_with("dev.")));
+    assert!(removed.iter().all(|key| key
+        .as_str()
+        .unwrap()
+        .starts_with("11111111-1111-4111-8111-111111111111.")));
 }
 
 #[test]

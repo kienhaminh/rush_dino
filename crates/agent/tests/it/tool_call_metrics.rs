@@ -27,7 +27,6 @@ use rushdino_agent::{
     AgentConfig,
 };
 use rushdino_common::{
-    db,
     models::{Message, Role},
     AppError, Result,
 };
@@ -254,11 +253,10 @@ async fn wait_for_judges(pool: &sqlx::SqlitePool, expected: usize) -> Vec<sqlx::
 async fn tool_call_metrics_keep_technical_outcomes_separate_from_jev_estimates() {
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        db::init_pool(&home.path().join("metrics.db"))
+        rushdino_common::test_db::file_pool(&home.path().join("metrics.db"))
             .await
             .unwrap(),
     );
-    db::run_migrations(pool.as_ref()).await.unwrap();
 
     let jev_fixture = JevFixture {
         requests: Arc::default(),
@@ -530,11 +528,10 @@ async fn tool_call_metrics_keep_technical_outcomes_separate_from_jev_estimates()
 async fn missing_jev_key_marks_estimates_unavailable_without_fabricating_scores() {
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        db::init_pool(&home.path().join("metrics.db"))
+        rushdino_common::test_db::file_pool(&home.path().join("metrics.db"))
             .await
             .unwrap(),
     );
-    db::run_migrations(pool.as_ref()).await.unwrap();
     let store = Arc::new(ToolCallMetricsStore::new(
         pool.clone(),
         None,
@@ -603,11 +600,10 @@ async fn missing_jev_key_marks_estimates_unavailable_without_fabricating_scores(
 async fn jev_assessment_timeout_is_recorded_without_scores_or_turn_delay() {
     let home = tempfile::tempdir().unwrap();
     let pool = Arc::new(
-        db::init_pool(&home.path().join("metrics.db"))
+        rushdino_common::test_db::file_pool(&home.path().join("metrics.db"))
             .await
             .unwrap(),
     );
-    db::run_migrations(pool.as_ref()).await.unwrap();
     let fixture = JevFixture {
         requests: Arc::default(),
         release: Arc::new(tokio::sync::Notify::new()),

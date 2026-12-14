@@ -11,8 +11,7 @@ fn tool(name: &str, description: &str) -> McpDiscoveredTool {
 }
 
 async fn pins() -> (ToolPins, Arc<SqlitePool>) {
-    let pool = Arc::new(SqlitePool::connect(":memory:").await.unwrap());
-    rushdino_common::db::run_migrations(&pool).await.unwrap();
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     (ToolPins::new(pool.clone()), pool)
 }
 

@@ -21,9 +21,10 @@ use crate::models::canvas_cursors::{
     CURSOR_POLL, ChangeVerb, CursorAction, CursorStatus, FrameChange, Glide, Spot, describe_change,
     frame_spot, layer_label, parked_spot, step_label, target_name,
 };
+use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 use crate::views::chat::avatar::bot_accent;
-use crate::views::chat::presence::{BotPresence, render_presence_avatar};
+use crate::views::chat::presence::{BotPresence, Work, render_presence_avatar};
 
 const AVATAR: f32 = 20.0;
 const ARROW: f32 = 20.0;
@@ -350,7 +351,7 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
                 &cursor.bot_id,
                 AVATAR,
                 cursor.presence,
-                cursor.tool.as_deref(),
+                Work::new(cursor.tool.as_deref(), false),
                 false,
             ))
             .child(
@@ -362,7 +363,7 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
                     .items_center()
                     .rounded(RADIUS_PILL)
                     .bg(accent.fill)
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(accent.on_fill)
                     .whitespace_nowrap()
                     .child(
@@ -386,12 +387,6 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_arrow_tip_sits_on_the_spot() {
-        // The drawing's tip is at (5, 3) of 24 units.
-        assert!((TIP.0 - 4.1667).abs() < 0.01 && (TIP.1 - 2.5).abs() < 0.01);
-    }
 
     #[test]
     fn a_cursor_moves_down_until_its_tag_clears_the_ones_placed_before() {

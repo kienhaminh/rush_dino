@@ -474,6 +474,17 @@ impl Events {
     }
 
     async fn frame(&mut self) -> Option<String> {
+        // A keepalive can arrive during any wait. Keep the caller's original deadline
+        // and surface all other frames, including unexpected data.
+        loop {
+            let frame = self.raw_frame().await?;
+            if frame != ": keepalive" {
+                return Some(frame);
+            }
+        }
+    }
+
+    async fn raw_frame(&mut self) -> Option<String> {
         loop {
             if let Some(end) = self.buffered.find("\n\n") {
                 let frame = self.buffered[..end].to_owned();
@@ -739,7 +750,7 @@ async fn events_keepalive_and_question_cleanup_are_conversation_scoped() {
     assert_eq!(closed["state"]["pendingInputRequests"], json!([]));
 
     let started = tokio::time::Instant::now();
-    let heartbeat = tokio::time::timeout(Duration::from_secs(20), events.frame())
+    let heartbeat = tokio::time::timeout(Duration::from_secs(20), events.raw_frame())
         .await
         .expect("missing heartbeat")
         .expect("stream closed");
@@ -951,5 +962,200 @@ async fn events_stream_ephemeral_deltas_replay_on_reconnect_and_clear_on_complet
     after_clear.quiet().await;
 
     drop(after_clear);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn desktop_computer_request_round_trips_through_the_chat_feed() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let ask = h.tool(
+        "desktop",
+        "bash",
+        json!({"target":"client","command":"capabilities"}),
+    );
+    let desktop = async {
+        let opened = crate::support::eventually(
+            || snapshot(&h),
+            |s| s["state"]["pendingInputRequests"][0]["computer"].is_object(),
+        )
+        .await;
+        let request = &opened["state"]["pendingInputRequests"][0];
+        assert_eq!(request["computer"], json!({"kind":"capabilities"}));
+        let route = format!(
+            "/api/input-requests/{}",
+            request["requestId"].as_str().unwrap()
+        );
+        let claim_route = format!("{route}/claim");
+        let claim = json!({"claim":uuid::Uuid::new_v4()});
+        let (status, body) = h
+            .api
+            .call(Method::POST, &claim_route, Some(claim.clone()))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["computer"], request["computer"]);
+        let (status, body) = h
+            .api
+            .call(
+                Method::POST,
+                &route,
+                Some(json!({"status":"submitted","values":{"output":"codex available"}})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            h.api.call(Method::POST, &claim_route, Some(claim)).await.0,
+            StatusCode::NOT_FOUND
+        );
+    };
+    let (result, ()) = tokio::join!(ask, desktop);
+    assert!(result.contains("codex available"), "{result}");
+    assert_eq!(
+        snapshot(&h).await["state"]["pendingInputRequests"],
+        json!([])
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn peer_desktop_computer_request_round_trips_in_its_own_chat() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, bot) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents",
+            Some(json!({
+                "name":"desktop-probe", "description":"probe", "systemPrompt":"Help.",
+                "inboxEnabled":true, "create":true, "greet":false
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{bot}");
+    let message =
+        json!({"tool":"bash","args":{"target":"client","command":"capabilities"}}).to_string();
+    let (status, assigned) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/agents/desktop-probe/assign",
+            Some(json!({"message":message})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+    let bot_id = bot["id"].as_str().unwrap();
+    let conversation = format!("desktop-peer:{bot_id}");
+    let peer_route = format!("/api/conversations/{conversation}/updates");
+    let peer = crate::support::eventually(
+        || h.api.get(&peer_route),
+        |s| s["state"]["pendingInputRequests"][0]["computer"].is_object(),
+    )
+    .await;
+    let request = &peer["state"]["pendingInputRequests"][0];
+    assert_eq!(request["agentId"], bot_id);
+    assert_eq!(request["conversationId"], conversation);
+    assert_eq!(request["computer"], json!({"kind":"capabilities"}));
+    assert_eq!(
+        snapshot(&h).await["state"]["pendingInputRequests"],
+        json!([])
+    );
+    let route = format!(
+        "/api/input-requests/{}",
+        request["requestId"].as_str().unwrap()
+    );
+    let claim = json!({"claim":uuid::Uuid::new_v4()});
+    assert_eq!(
+        h.api
+            .call(Method::POST, &format!("{route}/claim"), Some(claim))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.api
+            .call(
+                Method::POST,
+                &route,
+                Some(json!({"status":"submitted","values":{"output":"peer approved"}}))
+            )
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let requests = crate::support::eventually(
+        || async { h.requests.lock().unwrap().clone() },
+        |requests| {
+            requests.iter().any(|r| {
+                r["messages"].as_array().is_some_and(|messages| {
+                    messages.iter().any(|m| {
+                        m["role"] == "tool"
+                            && m["content"]
+                                .as_str()
+                                .is_some_and(|s| s.contains("peer approved"))
+                    })
+                })
+            })
+        },
+    )
+    .await;
+    assert!(requests
+        .iter()
+        .any(|r| r["messages"]
+            .as_array()
+            .is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool"
+                && m["content"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("peer approved"))))));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn space_chat_requests_local_codex_for_its_own_space_only() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, space) = h
+        .api
+        .call(Method::POST, "/api/spaces", Some(json!({"name":"Demo"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{space}");
+    let files = format!("/api/spaces/{}/files", space["id"].as_str().unwrap());
+    let (status, file) = h
+        .api
+        .call(
+            Method::POST,
+            &files,
+            Some(json!({"kind":"file","name":"notes.txt"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let prompt = json!({"steps":[[{"tool":"bash","args":{"target":"client","command":"codex exec summarize notes","space":"other"}}]]});
+    let (status, sent) = h
+        .api
+        .call(
+            Method::POST,
+            &format!("{files}/messages"),
+            Some(json!({"path":"notes.txt","message":prompt.to_string()})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let pending = crate::support::eventually(
+        || h.api.get("/api/input-requests"),
+        |s| s["items"][0]["computer"].is_object(),
+    )
+    .await;
+    let request = &pending["items"][0];
+    assert_eq!(request["computer"]["kind"], "codex", "{pending}");
+    assert_eq!(request["computer"]["space"], space["id"]);
+    assert_eq!(request["runId"], sent["run"]["id"]);
+    let route = format!(
+        "/api/input-requests/{}",
+        request["requestId"].as_str().unwrap()
+    );
+    let (status, body) = h
+        .api
+        .call(Method::POST, &route, Some(json!({"status":"cancelled"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     h.stop().await;
 }

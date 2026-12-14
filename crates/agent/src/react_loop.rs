@@ -28,6 +28,19 @@ use crate::{
     tool_router::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
 };
 
+// Task updates and other text-only calls can intervene before the model reports
+// what it saw. Keep a bounded window through the report, never across turns.
+fn retain_comparison_images(history: &mut [Message]) {
+    for message in history
+        .iter_mut()
+        .rev()
+        .filter(|m| m.tool_image.is_some())
+        .skip(crate::tool_router::MAX_TOOL_IMAGES)
+    {
+        message.tool_image = None;
+    }
+}
+
 fn tool_task_index(messages: &[Message]) -> Option<usize> {
     messages
         .iter()
@@ -164,7 +177,7 @@ async fn drive(
     let trace = turns.trace;
     let (registry, session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
-    let session_ctx = Arc::new(session_ctx);
+    let session_ctx = Arc::new(session_ctx.for_audience(exec_ctx).await);
     let mut tool_observer = session_ctx.tool_observer(
         &tool_assessment_task(&messages),
         provider,
@@ -198,9 +211,11 @@ async fn drive(
         .await;
     }
 
+    let tools = session_ctx.turn_tools(exec_ctx, &registry);
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
     let mut output_continuations = 0;
+    let mut memory_recheck = false;
     let mut iteration = 0;
     while iteration <= config.max_iterations && !guard.stalled() {
         if inject_steering(exec_ctx, &mut messages, &archived, false).await? {
@@ -210,7 +225,7 @@ async fn drive(
         if let Some(observer) = tool_observer.as_mut() {
             observer.task = tool_assessment_task(&messages);
         }
-        let active_tools = session_ctx.offered_definitions(exec_ctx);
+        let active_tools = tools.definitions();
         if !compaction_stuck
             && needs_compaction_with_tools(
                 &messages,
@@ -242,10 +257,14 @@ async fn drive(
                             && message.is_ephemeral != Some(true)
                             && !retained.contains(message.id.as_str())
                     })
-                    .map(|(_, message)| message),
+                    .map(|(_, mut message)| {
+                        message.tool_image = None;
+                        message
+                    }),
             );
             messages = compacted;
         }
+        let mut retry_empty_call = false;
         let mut continuation_messages = Vec::new();
         let mut content = String::new();
         let mut thinking: Option<String> = None;
@@ -266,8 +285,7 @@ async fn drive(
                 }
             }
             let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
-            let mut request =
-                build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
+            let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
             if !continuation_messages.is_empty() {
                 request.messages.extend(continuation_messages.clone());
                 mark_rolling_cache_breakpoint(&mut request.messages);
@@ -280,6 +298,29 @@ async fn drive(
             prepare.finish();
             let mut response = turns.call(request, &call).await?;
             crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+            // A provider may discard malformed arguments but still signal a tool turn.
+            // Nothing in this batch was dispatched. Never infer a call from free text.
+            if matches!(response.finish_reason.as_str(), "tool_calls" | "tool_use")
+                && response.tool_calls.is_empty()
+                && response.content.trim().is_empty()
+            {
+                if retry_empty_call {
+                    return Err(AppError::Agent(
+                        "Provider signaled a tool call twice without a usable call or reply".into(),
+                    ));
+                }
+                retry_empty_call = true;
+                let mut reminder = Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::User,
+                    "[runtime context — ephemeral] The last response contained no usable tool call. \
+                     No action from it ran. Send one valid call with a JSON object matching the tool schema, \
+                     or answer directly. Do not repeat earlier successful actions.",
+                );
+                reminder.is_ephemeral = Some(true);
+                continuation_messages.push(reminder);
+                continue;
+            }
             let limited = matches!(response.finish_reason.as_str(), "length" | "max_tokens");
             if !limited && continuation_messages.is_empty() {
                 break response;
@@ -352,6 +393,30 @@ async fn drive(
         };
 
         if response.tool_calls.is_empty() {
+            // Give a skipped write one chance to run. Do not replay an attempted
+            // mutation, turn a quote into a request, or persist the draft claim.
+            if !memory_recheck
+                && iteration < config.max_iterations
+                && crate::action_review::needs_memory_recheck(exec_ctx, &response.content)
+                && active_tools.iter().any(|tool| tool.name == "memory")
+            {
+                memory_recheck = true;
+                let mut reminder = Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::User,
+                    "[runtime context — ephemeral] No memory change was committed this turn. \
+                     Check the original operator request. Only if it explicitly asks for a lasting \
+                     change, use the memory tool with that direct source before confirming. \
+                     Never save a quote or attachment. Otherwise answer without claiming a change. \
+                     Keep the requested output format and do not repeat other actions.",
+                );
+                reminder.is_ephemeral = Some(true);
+                messages.push(reminder);
+                if let Some(tx) = tool_events {
+                    let _ = tx.send(StreamingEvent::DraftReset).await;
+                }
+                continue;
+            }
             if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
                 last_sent_user_content = None;
                 forget_sent_reply(&turns.sent_reply);
@@ -404,6 +469,7 @@ async fn drive(
         )
         .await;
         messages.extend(outcome.messages);
+        retain_comparison_images(&mut messages);
         if let Some(rc) = outcome.presented {
             last_sent_user_content = Some(rc);
         }
@@ -473,9 +539,11 @@ async fn drive_cli_headless(
     turns: &mut ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
-    let guard = TurnGuard::new(config.repeated_tool_calls);
-    let mut request = build_chat_request(messages.clone(), &session_ctx, config, &guard, exec_ctx);
-    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+    let active_tools = session_ctx.offered_definitions(exec_ctx);
+    let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some()
+        || exec_ctx.telegram_card_dm_id.is_some()
+    {
         request.cli_sandbox = CliSandbox::ChannelRestricted;
     }
     let allowed_tools = request.tools.take().unwrap_or_default();
@@ -523,7 +591,9 @@ async fn drive_cli_headless(
 /// only read; RushDino's own tools on the bridge stay available for the rest. Outside-channel
 /// turns use the adapter's extra restrictions, including when they have no bridge.
 fn cli_sandbox(exec_ctx: &ToolExecutionContext) -> CliSandbox {
-    if crate::channel_turn::channel_of_context(exec_ctx).is_some() {
+    if crate::channel_turn::channel_of_context(exec_ctx).is_some()
+        || exec_ctx.telegram_card_dm_id.is_some()
+    {
         return CliSandbox::ChannelRestricted;
     }
     match &exec_ctx.workspace_override {
@@ -540,7 +610,7 @@ async fn inject_steering(
     archived: &[Message],
     close: bool,
 ) -> Result<bool> {
-    if context.actor_id != "main" || context.delegation_depth != 0 {
+    if !context.is_main() || context.delegation_depth != 0 {
         return Ok(false);
     }
     let (Some(run), Some(pool)) = (context.run_id.as_deref(), context.run_pool.as_ref()) else {
@@ -619,6 +689,9 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
         .take_while(|message| message.role == Role::System || message.is_ephemeral == Some(true))
         .count();
     messages.splice(prefix..prefix, archived);
+    for message in &mut messages {
+        message.tool_image = None;
+    }
     messages
 }
 
@@ -634,16 +707,11 @@ fn mark_rolling_cache_breakpoint(messages: &mut [Message]) {
 
 fn build_chat_request(
     mut messages: Vec<Message>,
-    session_ctx: &SessionToolContext,
+    defs: &[rushdino_providers::types::ToolDefinition],
     config: &AgentConfig,
-    _guard: &TurnGuard,
     exec_ctx: &ToolExecutionContext,
 ) -> ChatRequest {
-    // Keep the advertised tool schema list stable across every iteration in a turn so
-    // provider prompt caches on `tools` are never invalidated mid-turn; per-turn caps and
-    // service shutouts are enforced at dispatch time by `TurnGuard::refusal`.
-    let defs = session_ctx.offered_definitions(exec_ctx);
-    let tools = if defs.is_empty() { None } else { Some(defs) };
+    let tools = (!defs.is_empty()).then(|| defs.to_vec());
     mark_rolling_cache_breakpoint(&mut messages);
     let model = config
         .model_override

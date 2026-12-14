@@ -93,7 +93,7 @@ pub struct ToolOptimization {
 }
 
 pub const ACTIVITY_UNAVAILABLE: &str = "Tool activity is unavailable.";
-pub const ACTIVITY_LOAD_ERROR: &str = "Could not load tool activity.";
+pub const ACTIVITY_LOAD_ERROR: &str = "Couldn't load tool activity.";
 pub const OPTIMIZATION_UNAVAILABLE: &str = "Tool optimization unavailable.";
 pub const NO_MATCH: &str = "No tools match these filters.";
 pub const NO_TIMING: &str = "Execution timing unavailable.";

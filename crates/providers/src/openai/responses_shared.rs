@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::Response;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -198,10 +199,18 @@ pub fn convert_responses_messages(
                 let normalized = normalize_responses_tool_call_id(&msg.id, allowed);
                 let call_id = normalized.split('|').next().unwrap_or(&normalized);
 
+                let output = if let Some(image) = &msg.tool_image {
+                    json!([
+                        {"type": "input_text", "text": &msg.content},
+                        {"type": "input_image", "image_url": format!("data:{};base64,{}", image.mime_type, STANDARD.encode(&image.data))}
+                    ])
+                } else {
+                    json!(&msg.content)
+                };
                 result.push(json!({
                     "type": "function_call_output",
                     "call_id": call_id,
-                    "output": &msg.content
+                    "output": output
                 }));
             }
         }

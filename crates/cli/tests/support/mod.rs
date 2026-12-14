@@ -176,7 +176,9 @@ async fn build_server(
     let pool = Arc::new(test_db::file_pool(&config.db_path).await.expect("open db"));
     let seed = rushdino_agent::AgentManager::with_pool(pool.clone(), home.join("agents"));
     seed.save_bot(&rushdino_agent::AgentTemplate {
-        name: "software-engineer".to_owned(),
+        id: "software-engineer".to_owned(),
+        slug: "software-engineer".to_owned(),
+        is_main: false,
         display_name: None,
         description: "Offline agent".to_owned(),
         system_prompt: "Offline agent.".to_owned(),

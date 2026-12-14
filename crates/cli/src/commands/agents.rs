@@ -70,7 +70,7 @@ pub struct CreateAgentArgs {
     /// Provider profile id to pair with `--model`
     #[arg(long)]
     pub profile: Option<String>,
-    /// Exact model name (defaults to gpt-6.2-sol on create when no model tier is set)
+    /// Exact model name (inherits the active model when no model tier is set)
     #[arg(long)]
     pub model: Option<String>,
     /// fast, balanced or deep

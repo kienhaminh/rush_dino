@@ -2,6 +2,8 @@
 //! user's edits save with ⌘S or Save; a change on disk shows when the user has none open.
 
 mod document;
+#[cfg(target_os = "macos")]
+mod html;
 pub(crate) use document::{link as markdown_link, parts as markdown_body};
 mod round_trip;
 
@@ -24,6 +26,7 @@ use markdown_editor::{
 
 use super::{FileWindow, spawn_api};
 use crate::models::spaces::{FileKind, ago};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     EmbeddedField, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control,
     ghost_button,
@@ -48,6 +51,8 @@ pub(super) struct TextState {
     overwrite: bool,
     source_mode: bool,
     preview: bool,
+    #[cfg(target_os = "macos")]
+    html_window: Option<html::Preview>,
     format_note: Option<String>,
     link_input: Option<Entity<InputState>>,
     link_selection: Option<(BlockSelection, String)>,
@@ -84,6 +89,8 @@ impl TextState {
             overwrite: false,
             source_mode: false,
             preview: false,
+            #[cfg(target_os = "macos")]
+            html_window: None,
             format_note: None,
             link_input,
             link_selection: None,
@@ -425,10 +432,24 @@ impl FileWindow {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(status),
                     )
+                    .map(|bar| {
+                        #[cfg(target_os = "macos")]
+                        let bar = bar.when(
+                            loaded && self.text.note.is_none() && html::supports(&self.path),
+                            |bar| {
+                                bar.child(
+                                    ghost_button("file-html-preview").label("Preview").on_click(
+                                        cx.listener(|this, _, _, cx| this.preview_html(cx)),
+                                    ),
+                                )
+                            },
+                        );
+                        bar
+                    })
                     .when(is_doc && loaded && !truncated, |this| {
                         this.child(
                             ghost_button("file-text-mode")
@@ -490,7 +511,7 @@ impl FileWindow {
                     div()
                         .px_4()
                         .pt_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child(note),
                 )
@@ -500,7 +521,7 @@ impl FileWindow {
                     div()
                         .px_4()
                         .pt_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child(note),
                 )
@@ -510,7 +531,7 @@ impl FileWindow {
                     div()
                         .px_4()
                         .pt_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(error),
                 )
@@ -553,9 +574,8 @@ impl FileWindow {
                                 .mx_auto()
                                 .px_6()
                                 .py_4()
-                                .text_size(TYPE_BODY)
+                                .prose_size(TYPE_BODY)
                                 .text_color(rush.text)
-                                .line_height(relative(1.5))
                                 .child(
                                     TextView::markdown(
                                         "file-markdown",
@@ -634,7 +654,7 @@ impl FileWindow {
                                         .max_w(px(820.0))
                                         .min_h_full()
                                         .mx_auto()
-                                        .text_size(TYPE_BODY)
+                                        .type_size(TYPE_BODY)
                                         .text_color(rush.text)
                                         .child(BlockEditor::new(&rich).min_h_full().px_6().py_4()),
                                 ),
@@ -651,7 +671,7 @@ impl FileWindow {
                         .mx_auto()
                         .px_6()
                         .py_4()
-                        .text_size(TYPE_BODY)
+                        .type_size(TYPE_BODY)
                         .when(!is_doc, |this| {
                             this.font_family(crate::fonts::MONO_FONT_FAMILY)
                         })

@@ -36,8 +36,8 @@ impl AgentEngine {
         text: &str,
     ) -> Result<Option<String>> {
         use sha2::{Digest, Sha256};
-        let bot_id = crate::team_ops::normalize_agent_name(bot);
-        let template = if bot_id == crate::agent_manager::MAIN_BOT_ID {
+        let bot_id = bot.to_owned();
+        let template = if self.agent_manager.is_main(&bot_id) {
             self.agent_manager.get_main()
         } else {
             let peer = self
@@ -95,24 +95,14 @@ impl AgentEngine {
             .await
     }
 
-    /// Queues a channel message for the bot chosen to answer it and returns the inbox message id.
-    ///
-    /// The message is untrusted whoever wrote it, and is rooted in the channel's own conversation,
-    /// so Main answers on `channel-<id>` and a teammate on its own lane for that channel.
-    pub async fn enqueue_channel_turn(&self, input: ChannelTurnInput<'_>) -> Result<String> {
-        self.enqueue_channel_turn_once(input).await?.ok_or_else(|| {
-            AppError::Validation("channel turn was already admitted or is not routable".into())
-        })
-    }
-
     /// Admits at most one turn per bot for an archived inbound message.
     /// Returns `None` when it was already admitted or is no longer eligible for routing.
     pub async fn enqueue_channel_turn_once(
         &self,
         input: ChannelTurnInput<'_>,
     ) -> Result<Option<String>> {
-        let bot_id = crate::team_ops::normalize_agent_name(input.bot_id);
-        let is_main = bot_id == crate::agent_manager::MAIN_BOT_ID;
+        let bot_id = input.bot_id.to_owned();
+        let is_main = self.agent_manager.is_main(&bot_id);
         let bot = if is_main {
             self.agent_manager.get_main()
         } else {

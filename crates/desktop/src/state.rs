@@ -25,19 +25,31 @@ use crate::views::composer::ComposerMessage;
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+#[path = "state_updates.rs"]
+mod update_actions;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingsSectionKind {
+    /// The models the bots think with and the services they call with a key.
     #[default]
-    #[serde(alias = "security")]
-    General,
+    #[serde(alias = "models")]
     Providers,
-    /// MCP servers the bots can use, and signing in to them.
+    /// Ready-made connectors (Gmail, GitHub…) the bots can use, and signing in to them.
     Connectors,
-    Metrics,
-    /// Desktops with keys of their own on a remote server.
-    Devices,
+    /// The MCP servers the operator adds by address, each managed on its own.
+    McpServers,
+    /// What the bots used: cost, tokens, runs (once "Metrics").
+    #[serde(alias = "metrics")]
+    Usage,
+    /// The server this desktop talks to, its updates, and the computers it lets in (once
+    /// "General" and "Devices").
+    #[serde(alias = "general", alias = "security", alias = "devices")]
+    Server,
+    /// This desktop app: appearance, its version, Developer mode.
+    App,
+    /// Runs and grants within the sandbox.
+    Sandbox,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -47,6 +59,7 @@ pub enum NavSection {
     #[serde(alias = "team")]
     Chat,
     Brain,
+    Groups,
     Board,
     Channels,
     Spaces,
@@ -58,6 +71,7 @@ impl NavSection {
         match self {
             Self::Chat => "Home",
             Self::Brain => "Brain",
+            Self::Groups => "Groups",
             Self::Board => "Board",
             Self::Channels => "Channels",
             Self::Spaces => "Spaces",
@@ -135,9 +149,48 @@ impl ActiveServerInfo {
     }
 }
 
+/// Pairing and automatic retries already have the credential for this profile.
+fn profile_credential(
+    profile_id: &str,
+    known: Option<(String, Credential)>,
+    store: &dyn SecretStore,
+) -> Result<Credential, String> {
+    if let Some((id, credential)) = known
+        && id == profile_id
+    {
+        return Ok(credential);
+    }
+    let stored = store.load_secret(profile_id)
+        .map_err(|err| format!("Could not read credential from {SECRET_STORE_LABEL}: {err}"))?
+        .ok_or_else(|| format!("No saved key for this server in {SECRET_STORE_LABEL}. Open Switch server and paste a new connect code to pair this device again."))?;
+    Credential::from_stored(&stored)
+}
+
 #[cfg(test)]
 mod source_identity_tests {
     use super::*;
+
+    #[test]
+    fn retry_reuses_only_the_selected_profiles_credential() {
+        use crate::client::keychain::FileSecretStore;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.json");
+        let store = FileSecretStore::new(path.clone(), None);
+        store.save_secret("b", "bb").unwrap();
+        let a = Credential::operator_hex("aa").unwrap();
+        let for_a = || Some(("a".to_owned(), a.clone()));
+        assert_eq!(
+            profile_credential("b", for_a(), &store)
+                .unwrap()
+                .to_stored(),
+            "bb"
+        );
+        std::fs::write(path, "unreadable as JSON").unwrap();
+        for _ in 0..3 {
+            assert_eq!(profile_credential("a", for_a(), &store).unwrap(), a);
+        }
+        assert!(profile_credential("a", None, &store).is_err());
+    }
 
     #[test]
     fn saved_server_identity_survives_reconnect_but_rejects_another_server() {
@@ -170,9 +223,14 @@ pub struct AppState {
     backend: Option<BackendProcess>,
     composer_session: Option<crate::client::composer_drafts::ComposerDraftSession>,
     feed: Option<Arc<ConversationFeed>>,
+    peer_feed: Option<Arc<ConversationFeed>>,
+    peer_conversation_state: Option<ConversationState>,
+    peer_feed_generation: u64,
 
     pub active_section: NavSection,
     pub active_settings_section: SettingsSectionKind,
+    /// The page Settings' "Back to app" returns to: the one shown before Settings opened.
+    pub settings_return: NavSection,
     pub appearance: AppearancePreference,
     /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
     pub developer_mode: bool,
@@ -187,6 +245,15 @@ pub struct AppState {
     delivery_timer_pending: bool,
     delivery_requested: bool,
     pub local_binary_available: bool,
+    pub local_data_folder: Option<std::path::PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub local_discovered: Option<String>,
+    #[cfg(target_os = "macos")]
+    local_poll_active: bool,
+    #[cfg(target_os = "macos")]
+    local_poll_revision: u64,
+    #[cfg(target_os = "macos")]
+    pub local_connecting: bool,
     pub show_server_connect: bool,
     /// The operator picked a saved server in this run (pairing, Switch server), so a
     /// `RUSHDINO_URL` the app was started with no longer decides where it connects.
@@ -195,6 +262,8 @@ pub struct AppState {
     pub server_status: ServerStatus,
     pub health: Option<HealthResponse>,
     pub api: Option<Arc<ApiClient>>,
+    /// Update status, latest releases and the footer popover (`state_updates.rs`).
+    pub updates: crate::updates::UpdatesState,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -204,15 +273,13 @@ pub struct AppState {
     /// presence (`views::spaces` loads it).
     pub spaces: crate::models::spaces::SpacesData,
     pub subscriptions: Vec<SubscriptionMetrics>,
+    usage_request: u64,
     pub capabilities: Option<SystemCapabilitiesResponse>,
 
     pub messages: Arc<Vec<ChatMessage>>,
     pub has_older_messages: bool,
     pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
-    /// Team rooms opened from the open chat (`models::rooms`).
-    pub team_rooms: Vec<crate::models::TeamRoom>,
-    pub rooms_version: u64,
     pub direct_bot_messages: Vec<TeamMessage>,
     pub conversation_state: Option<ConversationState>,
     pub live_draft: Option<LiveStreamDraft>,
@@ -230,11 +297,14 @@ pub struct AppState {
     pub attention_items: Vec<AttentionItem>,
     /// Whether the first Work load finished (success or error).
     pub work_loaded: bool,
+    // A slower refresh must not put a reassigned card back in the previous queue.
+    work_generation: u64,
     pub work_error: Option<String>,
     /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
     /// Pages whose sidebar is hidden (⌘\), for this session only.
-    pub page_sidebars: crate::shell::page_sidebar::PageSidebars,
+    /// Whether the app sidebar shows (window-wide, every page).
+    pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
     /// The file windows open now, by (Space id, path), so opening a file again focuses it.
@@ -298,8 +368,8 @@ pub fn classify_snapshot_metadata_refresh(
 
 pub fn sort_agents_list(agents: &mut [AgentSummary]) {
     agents.sort_by(|a, b| {
-        (a.id != "main")
-            .cmp(&(b.id != "main"))
+        (!a.is_main())
+            .cmp(&(!b.is_main()))
             .then_with(|| {
                 a.name
                     .to_ascii_lowercase()
@@ -541,8 +611,12 @@ impl AppState {
         }
         state.saved_servers = load_saved_servers();
         state.saved_servers.remember_pins();
-        state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        #[cfg(not(target_os = "macos"))]
+        {
+            state.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        }
         state.boot(cx);
+        state.start_updates(cx);
         match crate::client::composer_drafts::ComposerDraftStore::default().open_session() {
             Ok(session) => state.composer_session = Some(session),
             Err(err) => {
@@ -583,8 +657,12 @@ impl AppState {
             backend: None,
             composer_session: None,
             feed: None,
+            peer_feed: None,
+            peer_conversation_state: None,
+            peer_feed_generation: 0,
             active_section: NavSection::Chat,
-            active_settings_section: SettingsSectionKind::General,
+            active_settings_section: SettingsSectionKind::Providers,
+            settings_return: NavSection::Chat,
             appearance: AppearancePreference::System,
             developer_mode: false,
             saved_servers: SavedServers::default(),
@@ -597,11 +675,21 @@ impl AppState {
             delivery_timer_pending: false,
             delivery_requested: false,
             local_binary_available: false,
+            local_data_folder: None,
+            #[cfg(target_os = "macos")]
+            local_discovered: None,
+            #[cfg(target_os = "macos")]
+            local_poll_active: false,
+            #[cfg(target_os = "macos")]
+            local_poll_revision: 0,
+            #[cfg(target_os = "macos")]
+            local_connecting: false,
             show_server_connect: false,
             env_server_released: false,
             secret_store: default_secret_store(),
             server_status: ServerStatus::Starting,
             health: None,
+            updates: Default::default(),
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -609,13 +697,12 @@ impl AppState {
             agents: Vec::new(),
             spaces: Default::default(),
             subscriptions: Vec::new(),
+            usage_request: 0,
             capabilities: None,
             messages: Arc::new(Vec::new()),
             has_older_messages: false,
             loading_older_messages: false,
             team_activity: Vec::new(),
-            team_rooms: Vec::new(),
-            rooms_version: 0,
             direct_bot_messages: Vec::new(),
             conversation_state: None,
             live_draft: None,
@@ -631,9 +718,10 @@ impl AppState {
             bot_tasks: Vec::new(),
             attention_items: Vec::new(),
             work_loaded: false,
+            work_generation: 0,
             work_error: None,
             board_task_id: None,
-            page_sidebars: Default::default(),
+            sidebar: Default::default(),
             brain: Default::default(),
             file_windows: HashMap::new(),
             telegram_status: HashMap::new(),
@@ -685,6 +773,15 @@ impl AppState {
     }
 
     pub fn boot(&mut self, cx: &mut Context<Self>) {
+        self.boot_with_credential(None, cx);
+    }
+
+    fn boot_with_credential(
+        &mut self,
+        known: Option<(String, Credential)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.local_data_folder = BackendProcess::local_data_folder();
         let previous_server = self.server_identity();
         enum BootTarget {
             Remote {
@@ -693,10 +790,12 @@ impl AppState {
                 /// The saved profile, which may still hold the operator secret to move off.
                 profile_id: Option<String>,
             },
-            Local,
+            Local(Option<String>, Option<String>),
         }
 
-        let env_server = BackendProcess::env_override().filter(|_| !self.env_server_released);
+        let env_server = BackendProcess::env_override().filter(|(url, _)| {
+            !self.env_server_released && (!cfg!(target_os = "macos") || !is_loopback_url(url))
+        });
         let target = if let Some((base_url, secret_hex)) = env_server {
             let is_local = is_loopback_url(&base_url);
             self.active_server = Some(ActiveServerInfo {
@@ -736,7 +835,22 @@ impl AppState {
                 from_env: false,
             });
             match profile.kind {
-                ServerKind::Local => BootTarget::Local,
+                ServerKind::Local => {
+                    #[cfg(target_os = "macos")]
+                    if !self.saved_servers.local_is_confirmed(
+                        &profile,
+                        BackendProcess::local_identity().ok().as_deref(),
+                    ) {
+                        self.active_server = None;
+                        self.server_status = ServerStatus::Unconfigured;
+                        self.poll_local_server(cx);
+                        return;
+                    }
+                    BootTarget::Local(
+                        profile.api_url.clone(),
+                        self.saved_servers.local_home_id.clone(),
+                    )
+                }
                 ServerKind::Remote => {
                     let Some(api_url) = profile.api_url.clone() else {
                         let msg = "Saved server profile has no address. Pair this server again."
@@ -745,33 +859,13 @@ impl AppState {
                         self.last_error = Some(msg);
                         return;
                     };
-                    let stored = self
-                        .secret_store
-                        .load_secret(&profile.id)
-                        .map(|text| text.map(|text| Credential::from_stored(&text)));
-                    match stored {
-                        Ok(Some(Ok(credential))) => BootTarget::Remote {
+                    match profile_credential(&profile.id, known, self.secret_store.as_ref()) {
+                        Ok(credential) => BootTarget::Remote {
                             base_url: api_url,
                             credential,
-                            profile_id: Some(profile.id.clone()),
+                            profile_id: Some(profile.id),
                         },
-                        Ok(Some(Err(msg))) => {
-                            self.server_status = ServerStatus::Error(msg.clone());
-                            self.last_error = Some(msg);
-                            return;
-                        }
-                        Ok(_) => {
-                            let msg = format!(
-                                "Saved credential is missing from {SECRET_STORE_LABEL}. Switch server or pair again."
-                            );
-                            self.server_status = ServerStatus::Error(msg.clone());
-                            self.last_error = Some(msg);
-                            return;
-                        }
-                        Err(err) => {
-                            let msg = format!(
-                                "Could not read credential from {SECRET_STORE_LABEL}: {err}"
-                            );
+                        Err(msg) => {
                             self.server_status = ServerStatus::Error(msg.clone());
                             self.last_error = Some(msg);
                             return;
@@ -785,44 +879,27 @@ impl AppState {
             self.health = None;
             self.server_status = ServerStatus::Unconfigured;
             self.last_error = None;
+            #[cfg(target_os = "macos")]
+            self.poll_local_server(cx);
             return;
         };
 
-        if self.server_identity() != previous_server {
-            self.attachments_queued = false;
-            self.attachments_revision = self.attachments_revision.wrapping_add(1);
-        }
+        self.prepare_server_drafts(previous_server, cx);
         self.server_status = ServerStatus::Starting;
         self.last_error = None;
-        if let Some(identity) = self.server_identity() {
-            let revision = self.attachments_revision;
-            let server = serde_json::to_string(&identity).expect("server identity serializes");
-            self.spawn_tokio(
-                cx,
-                async move {
-                    tokio::task::spawn_blocking(move || {
-                        crate::client::source_drafts::DraftStore::default()
-                            .scan()
-                            .map(|(records, _)| {
-                                records.iter().any(|record| record.server == server)
-                            })
-                            .unwrap_or(false)
-                    })
-                    .await
-                    .unwrap_or(false)
-                },
-                move |state, queued, _| {
-                    if queued
-                        && state.attachments_revision == revision
-                        && state.server_identity().as_ref() == Some(&identity)
-                    {
-                        state.attachments_queued = true;
-                    }
-                },
-            );
-        }
         let generation = self.connection_generation;
         let secret_store = Arc::clone(&self.secret_store);
+        #[cfg(target_os = "macos")]
+        let restoring_local = matches!(&target, BootTarget::Local(..));
+
+        let retry_credential = match &target {
+            BootTarget::Remote {
+                profile_id: Some(id),
+                credential,
+                ..
+            } => Some((id.clone(), credential.clone())),
+            _ => None,
+        };
 
         self.spawn_tokio(
             cx,
@@ -855,7 +932,12 @@ impl AppState {
                         }
                         (process, health)
                     }
-                    BootTarget::Local => BackendProcess::start().await?,
+                    BootTarget::Local(expected, home_id) => {
+                        #[cfg(target_os = "macos")]
+                        { BackendProcess::connect_existing_local(expected.as_deref().expect("confirmed local endpoint"), home_id.as_deref().expect("confirmed local home")).await? }
+                        #[cfg(not(target_os = "macos"))]
+                        { let _ = (expected, home_id); BackendProcess::start().await? }
+                    },
                 };
                 let api = Arc::new(ApiClient::with_credential(
                     process.base_url.clone(),
@@ -868,35 +950,146 @@ impl AppState {
                 stale if state.connection_generation != generation => {
                     state.runtime.spawn_blocking(move || drop(stale));
                 }
-                Ok((process, api, health)) => {
-                    if let Some(old) = state.backend.replace(process) {
-                        state.runtime.spawn_blocking(move || drop(old));
-                    }
-                    state.connection_generation = state.connection_generation.wrapping_add(1);
-                    state.api = Some(api);
-                    state.health = Some(health.clone());
-                    state.server_status = ServerStatus::Ready(health);
-                    state.last_error = None;
-                    state.refresh_all(cx);
-                    state.start_feed(cx);
-                    state.deliver_attachment_drafts(cx);
-                    state.start_inspector_refresh(cx);
-                    state.start_board_refresh(cx);
-                }
+                Ok((process, api, health)) => state.activate_server(process, api, health, cx),
                 Err(err) => {
                     let msg = err.to_string();
+                    #[cfg(target_os = "macos")]
+                    if restoring_local {
+                        // The CLI may have stopped or moved ports since this profile was approved.
+                        state.reset_server_session_state();
+                        state.active_server = None;
+                        state.server_status = ServerStatus::Unconfigured;
+                        state.last_error = Some(msg);
+                        state.open_server_connect(cx);
+                        return;
+                    }
                     state.server_status = ServerStatus::Error(msg.clone());
                     state.last_error = Some(msg);
                     let server = state.server_identity();
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
                         let _ = this.update(cx, |state, cx| {
-                            if state.server_identity() == server && matches!(state.server_status, ServerStatus::Error(_)) {
-                                state.boot(cx);
+                            if state.connection_generation == generation && state.server_identity() == server && matches!(state.server_status, ServerStatus::Error(_)) {
+                                state.boot_with_credential(retry_credential, cx);
                             }
                         });
                     }).detach();
                 }
+            },
+        );
+    }
+
+    fn prepare_server_drafts(
+        &mut self,
+        previous_server: Option<ServerIdentity>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.server_identity() != previous_server {
+            self.attachments_queued = false;
+            self.attachments_revision = self.attachments_revision.wrapping_add(1);
+        }
+        if let Some(identity) = self.server_identity() {
+            let revision = self.attachments_revision;
+            let server = serde_json::to_string(&identity).expect("server identity serializes");
+            self.spawn_tokio(
+                cx,
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::client::source_drafts::DraftStore::default()
+                            .scan()
+                            .map(|(records, _)| {
+                                records.iter().any(|record| record.server == server)
+                            })
+                            .unwrap_or(false)
+                    })
+                    .await
+                    .unwrap_or(false)
+                },
+                move |state, queued, _| {
+                    if queued
+                        && state.attachments_revision == revision
+                        && state.server_identity().as_ref() == Some(&identity)
+                    {
+                        state.attachments_queued = true;
+                    }
+                },
+            );
+        }
+    }
+
+    fn activate_server(
+        &mut self,
+        process: BackendProcess,
+        api: Arc<ApiClient>,
+        health: HealthResponse,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(old) = self.backend.replace(process) {
+            self.runtime.spawn_blocking(move || drop(old));
+        }
+        self.connection_generation = self.connection_generation.wrapping_add(1);
+        self.api = Some(api);
+        self.health = Some(health.clone());
+        self.server_status = ServerStatus::Ready(health);
+        self.last_error = None;
+        // What the last server said about updates is not this one's.
+        self.updates.server_status = None;
+        self.updates.server_host = None;
+        self.refresh_updates(cx);
+        self.refresh_all(cx);
+        self.start_feed(cx);
+        self.start_peer_feed(cx);
+        self.deliver_attachment_drafts(cx);
+        self.start_inspector_refresh(cx);
+        self.start_board_refresh(cx);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn connection_chooser_visible(&self) -> bool {
+        self.show_server_connect
+            || (matches!(self.server_status, ServerStatus::Unconfigured)
+                && self.active_section != NavSection::Settings)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn poll_local_server(&mut self, cx: &mut Context<Self>) {
+        if self.local_poll_active {
+            return;
+        }
+        self.local_poll_active = true;
+        let generation = self.connection_generation;
+        let revision = self.local_poll_revision;
+        self.spawn_tokio(
+            cx,
+            async {
+                (
+                    BackendProcess::local_data_folder(),
+                    BackendProcess::discover_local().await,
+                )
+            },
+            move |state, (folder, found), cx| {
+                if !state.connection_chooser_visible() {
+                    state.local_poll_active = false;
+                    return;
+                }
+                if state.connection_generation == generation
+                    && state.local_poll_revision == revision
+                {
+                    state.local_data_folder = folder;
+                    state.local_discovered = found;
+                }
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(5))
+                        .await;
+                    let _ = this.update(cx, |state, cx| {
+                        state.local_poll_active = false;
+                        if state.connection_chooser_visible() {
+                            state.poll_local_server(cx);
+                        }
+                    });
+                })
+                .detach();
             },
         );
     }
@@ -908,29 +1101,117 @@ impl AppState {
     }
 
     pub fn open_server_connect(&mut self, cx: &mut Context<Self>) {
-        self.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
+        }
         self.show_server_connect = true;
+        #[cfg(target_os = "macos")]
+        {
+            self.local_discovered = None;
+            self.local_poll_revision = self.local_poll_revision.wrapping_add(1);
+            self.poll_local_server(cx);
+        }
         cx.notify();
     }
 
     pub fn close_server_connect(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.server_status, ServerStatus::Unconfigured) && self.show_server_connect {
             self.show_server_connect = false;
+            #[cfg(target_os = "macos")]
+            self.cancel_local_attempt();
             cx.notify();
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn cancel_local_attempt(&mut self) {
+        self.local_poll_revision = self.local_poll_revision.wrapping_add(1);
+    }
+
     pub fn use_local_server(&mut self, cx: &mut Context<Self>) {
-        self.reset_server_session_state();
-        // A desktop started against a dev server goes back to it.
-        self.env_server_released = false;
-        self.saved_servers.ensure_local();
-        if let Err(err) = save_saved_servers(&self.saved_servers) {
-            self.last_error = Some(format!("Failed to save server profile: {err}"));
+        #[cfg(target_os = "macos")]
+        {
+            let Some(local_url) = self.local_discovered.clone() else {
+                return;
+            };
+            if self.local_connecting {
+                return;
+            }
+            let home_id = match BackendProcess::local_identity() {
+                Ok(id) => id,
+                Err(err) => {
+                    self.last_error = Some(err.to_string());
+                    cx.notify();
+                    return;
+                }
+            };
+            self.local_connecting = true;
+            self.last_error = None;
+            let generation = self.connection_generation;
+            let revision = self.local_poll_revision;
+            let expected = local_url.clone();
+            let expected_home = home_id.clone();
+            self.spawn_tokio(
+                cx,
+                async move {
+                    let (process, health) =
+                        BackendProcess::connect_existing_local(&expected, &expected_home).await?;
+                    let api = Arc::new(ApiClient::with_credential(
+                        process.base_url.clone(),
+                        process.credential.clone(),
+                    ));
+                    Ok::<_, anyhow::Error>((process, api, health))
+                },
+                move |state, result, cx| {
+                    state.local_connecting = false;
+                    if !state.connection_chooser_visible()
+                        || state.connection_generation != generation
+                        || state.local_poll_revision != revision
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok((process, api, health)) => {
+                            let previous = state.server_identity();
+                            state.reset_server_session_state();
+                            state.env_server_released = true;
+                            let profile =
+                                state.saved_servers.ensure_local_at(Some(local_url.clone()));
+                            state.saved_servers.local_home_id = Some(home_id);
+                            state.active_server = Some(ActiveServerInfo {
+                                profile_id: Some(profile.id),
+                                name: profile.name,
+                                kind: ServerKind::Local,
+                                api_url: Some(local_url),
+                                from_env: false,
+                            });
+                            state.show_server_connect = false;
+                            state.prepare_server_drafts(previous, cx);
+                            state.activate_server(process, api, health, cx);
+                            if let Err(err) = save_saved_servers(&state.saved_servers) {
+                                state.last_error =
+                                    Some(format!("Failed to save server profile: {err}"));
+                            }
+                        }
+                        Err(err) => state.last_error = Some(err.to_string()),
+                    }
+                },
+            );
+            cx.notify();
         }
-        self.show_server_connect = false;
-        self.boot(cx);
-        cx.notify();
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.reset_server_session_state();
+            self.env_server_released = false;
+            self.saved_servers.ensure_local_at(None);
+            if let Err(err) = save_saved_servers(&self.saved_servers) {
+                self.last_error = Some(format!("Failed to save server profile: {err}"));
+            }
+            self.show_server_connect = false;
+            self.boot(cx);
+            cx.notify();
+        }
     }
 
     pub fn select_server_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
@@ -943,10 +1224,31 @@ impl AppState {
         else {
             return;
         };
+        #[cfg(target_os = "macos")]
+        if kind == ServerKind::Local {
+            let confirmed_url = self
+                .saved_servers
+                .profiles
+                .iter()
+                .find(|p| p.id == profile_id)
+                .filter(|profile| {
+                    self.saved_servers.local_is_confirmed(
+                        profile,
+                        BackendProcess::local_identity().ok().as_deref(),
+                    )
+                })
+                .and_then(|profile| profile.api_url.clone());
+            self.open_server_connect(cx);
+            if let Some(url) = confirmed_url {
+                self.local_discovered = Some(url);
+                self.use_local_server(cx);
+            }
+            return;
+        }
         self.reset_server_session_state();
         // Picking a remote server leaves a dev `RUSHDINO_URL` behind; picking Local goes back to
         // it rather than starting a second server on the same home.
-        self.env_server_released = kind == ServerKind::Remote;
+        self.env_server_released = cfg!(target_os = "macos") || kind == ServerKind::Remote;
         self.saved_servers.active_profile_id = Some(profile_id);
         if let Err(err) = save_saved_servers(&self.saved_servers) {
             self.last_error = Some(format!("Failed to save server profile: {err}"));
@@ -954,6 +1256,29 @@ impl AppState {
         self.show_server_connect = false;
         self.boot(cx);
         cx.notify();
+    }
+
+    /// Reuse a saved device key only for the same server address and certificate pin.
+    pub(crate) fn saved_device_key(
+        &self,
+        api_url: &str,
+        cert_sha256: Option<&str>,
+    ) -> Result<Option<ed25519_dalek::SigningKey>, String> {
+        let Some(profile) = self.saved_servers.profiles.iter().find(|profile| {
+            profile.kind == ServerKind::Remote
+                && profile.api_url.as_deref() == Some(api_url)
+                && profile.cert_sha256.as_deref() == cert_sha256
+        }) else {
+            return Ok(None);
+        };
+        let stored = self
+            .secret_store
+            .load_secret(&profile.id)
+            .map_err(|err| format!("Could not read credential from {SECRET_STORE_LABEL}: {err}"))?;
+        match stored.as_deref().map(Credential::from_stored).transpose()? {
+            Some(Credential::Device { key, .. }) => Ok(Some(*key)),
+            Some(Credential::Operator(_)) | None => Ok(None),
+        }
     }
 
     /// Saves a server that just accepted this desktop (connect code or pairing) and connects.
@@ -972,11 +1297,12 @@ impl AppState {
             .map_err(|err| format!("Failed to store credential in {SECRET_STORE_LABEL}: {err}"))?;
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
+        let paired = (profile.id.clone(), credential.clone());
         self.reset_server_session_state();
         self.env_server_released = true;
         self.saved_servers = next;
         self.show_server_connect = false;
-        self.boot(cx);
+        self.boot_with_credential(Some(paired), cx);
         cx.notify();
         Ok(())
     }
@@ -1016,8 +1342,6 @@ impl AppState {
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.team_activity.clear();
-        self.team_rooms.clear();
-        self.rooms_version = self.rooms_version.wrapping_add(1);
         self.direct_bot_messages.clear();
         self.conversation_state = None;
         self.live_draft = None;
@@ -1030,6 +1354,7 @@ impl AppState {
         self.feed_connected = false;
         self.feed_error = None;
         self.last_error = None;
+        self.work_generation = self.work_generation.wrapping_add(1);
         self.bot_tasks.clear();
         self.attention_items.clear();
         self.work_loaded = false;
@@ -1095,6 +1420,8 @@ impl AppState {
 
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
         if self.active_section != section {
+            #[cfg(target_os = "macos")]
+            self.cancel_local_attempt();
             // The drawer belongs to the visit: leaving the Board closes it.
             if self.active_section == NavSection::Board {
                 self.board_task_id = None;
@@ -1103,7 +1430,16 @@ impl AppState {
                 self.spaces.selected = None;
                 self.spaces.action_error = None;
             }
+            if section == NavSection::Settings {
+                self.settings_return = self.active_section;
+            }
             self.active_section = section;
+            #[cfg(target_os = "macos")]
+            if section != NavSection::Settings
+                && matches!(self.server_status, ServerStatus::Unconfigured)
+            {
+                self.poll_local_server(cx);
+            }
             self.persist_dev_state();
             self.refresh_for_section(section, cx);
             cx.notify();
@@ -1125,16 +1461,31 @@ impl AppState {
                 self.refresh_spaces(cx);
             }
             NavSection::Settings => {
-                self.refresh_usage(cx);
+                // Providers refreshes usage on entry, after local CLI discovery.
+                if self.active_settings_section != SettingsSectionKind::Providers {
+                    self.refresh_usage(cx);
+                }
                 self.refresh_setup_catalog(cx);
+            }
+            NavSection::Groups => {
+                self.refresh_agents(cx);
+                self.refresh_spaces(cx);
             }
             NavSection::Brain | NavSection::Channels => {}
         }
     }
 
-    /// Hides or shows the open page's sidebar (⌘\, View › Toggle Sidebar).
-    pub fn toggle_page_sidebar(&mut self, cx: &mut Context<Self>) {
-        if self.page_sidebars.toggle(self.active_section) {
+    /// Hides or shows the app sidebar (⌘\, the sidebar and notch buttons, View menu). It slides
+    /// unless motion is off (Reduce Motion, screenshots).
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
+        self.sidebar.toggle(slide_from);
+        cx.notify();
+    }
+
+    /// The window's width changed: the sidebar hides itself in a narrow window.
+    pub fn set_window_width(&mut self, width: gpui::Pixels, cx: &mut Context<Self>) {
+        if self.sidebar.set_window_width(width) {
             cx.notify();
         }
     }
@@ -1144,6 +1495,15 @@ impl AppState {
         self.navigate(NavSection::Board, cx);
         self.board_task_id = task_id;
         cx.notify();
+    }
+
+    /// Settings' "Back to app": the page shown before Settings opened.
+    pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        let back = match self.settings_return {
+            NavSection::Settings => NavSection::Chat,
+            other => other,
+        };
+        self.navigate(back, cx);
     }
 
     pub fn navigate_settings(&mut self, section: SettingsSectionKind, cx: &mut Context<Self>) {
@@ -1183,9 +1543,6 @@ impl AppState {
             return;
         }
         self.active_conversation_id = next;
-        self.team_rooms.clear();
-        self.rooms_version = self.rooms_version.wrapping_add(1);
-        self.refresh_team_rooms(cx);
         self.messages = Arc::new(Vec::new());
         self.has_older_messages = false;
         self.loading_older_messages = false;
@@ -1224,8 +1581,16 @@ impl AppState {
     }
 
     pub fn select_bot(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        let id = id.map(|id| {
+            if self.agents.iter().any(|a| a.id == id && a.is_main()) {
+                "main".to_owned()
+            } else {
+                id
+            }
+        });
         if self.active_bot_id != id {
             self.active_bot_id = id.clone();
+            self.start_peer_feed(cx);
             self.persist_dev_state();
             if let Some(bot_id) = id.filter(|id| id != "main") {
                 self.direct_bot_messages.clear();
@@ -1234,6 +1599,7 @@ impl AppState {
             } else {
                 self.refresh_team_activity(cx);
             }
+            self.refresh_work(cx);
             self.refresh_telegram(cx);
             cx.notify();
         }
@@ -1357,10 +1723,45 @@ impl AppState {
     /// Apply the confirmed name immediately and discard roster reads issued before the rename.
     pub(crate) fn apply_main_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
         self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
-        if let Some(main) = self.agents.iter_mut().find(|a| a.id == "main") {
+        if let Some(main) = self.agents.iter_mut().find(|a| a.is_main()) {
             main.name = updated.name;
         } else {
             self.agents.insert(0, updated);
+        }
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.refresh_agents(cx);
+        cx.notify();
+    }
+
+    /// Apply only the confirmed identity field and discard older roster reads.
+    pub(crate) fn apply_bot_identity(
+        &mut self,
+        updated: AgentSummary,
+        name: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        if let Some(agent) = self.agents.iter_mut().find(|agent| agent.id == updated.id) {
+            if name {
+                agent.name = updated.name;
+            } else {
+                agent.description = updated.description;
+            }
+        } else {
+            self.agents.push(updated);
+        }
+        self.agents_version = self.agents_version.wrapping_add(1);
+        self.refresh_agents(cx);
+        cx.notify();
+    }
+
+    /// Apply a confirmed personality and discard roster reads issued before the save.
+    pub(crate) fn apply_bot_personality(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
+        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
+        if let Some(agent) = self.agents.iter_mut().find(|a| a.id == updated.id) {
+            agent.system_prompt = updated.system_prompt;
+        } else {
+            self.agents.push(updated);
         }
         self.agents_version = self.agents_version.wrapping_add(1);
         self.refresh_agents(cx);
@@ -1422,6 +1823,8 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        self.work_generation = self.work_generation.wrapping_add(1);
+        let generation = self.work_generation;
         self.spawn_tokio(
             cx,
             async move {
@@ -1432,7 +1835,10 @@ impl AppState {
                 let attention = attention_res.map(|a| a.items).unwrap_or_default();
                 Ok::<_, crate::client::ApiError>((tasks.items, attention))
             },
-            |state, result, _| {
+            move |state, result, _| {
+                if generation != state.work_generation {
+                    return;
+                }
                 state.work_loaded = true;
                 match result {
                     Ok((tasks, attention)) => {
@@ -1521,7 +1927,7 @@ impl AppState {
                     {
                         state.refresh_space_activity(cx);
                         // Files bots made or renamed show without leaving the page.
-                        if let Some(id) = state.spaces.selected_space().map(|s| s.id.clone()) {
+                        if let Some(id) = state.spaces.current_folder().map(|s| s.id.clone()) {
                             state.load_space_tree(&id, cx);
                         }
                     }
@@ -1542,32 +1948,7 @@ impl AppState {
         .detach();
     }
 
-    /// Reloads the team rooms of the open chat; the chat shows each as a card.
-    pub fn refresh_team_rooms(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let conversation_id = self.active_conversation_id.clone();
-        let target = conversation_id.clone();
-        self.spawn_tokio(
-            cx,
-            async move { api.list_team_rooms(&conversation_id).await },
-            move |state, result, _| {
-                if state.active_conversation_id != target {
-                    return;
-                }
-                if let Ok(page) = result
-                    && state.team_rooms != page.items
-                {
-                    state.team_rooms = page.items;
-                    state.rooms_version = state.rooms_version.wrapping_add(1);
-                }
-            },
-        );
-    }
-
     pub fn refresh_team_activity(&mut self, cx: &mut Context<Self>) {
-        self.refresh_team_rooms(cx);
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -1667,9 +2048,8 @@ impl AppState {
             async move {
                 let (agents_res, main_res) = tokio::join!(api.list_agents(), api.get_main_agent());
                 let mut agents = agents_res?.items;
-                // `/api/agents` lists the peer bots; Dino comes from `/api/agents/main`
-                // (web `agentsApi.getMain`), and views find it by id `main` here.
-                if !agents.iter().any(|a| a.id == "main")
+                // Older servers omit Main from the list; fetch it separately as a fallback.
+                if !agents.iter().any(|a| a.is_main())
                     && let Ok(main) = main_res
                 {
                     agents.insert(0, main);
@@ -1704,15 +2084,23 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        self.usage_request = self.usage_request.wrapping_add(1);
+        let request = self.usage_request;
+        let generation = self.connection_generation;
         self.spawn_tokio(
             cx,
             async move { api.get_provider_usage().await },
-            |state, result, _| match result {
-                Ok(usage) => state.subscriptions = usage,
-                Err(err) => {
-                    eprintln!("warning: failed to refresh subscription usage: {err}");
-                    if err.status_code != Some(404) && state.last_error.is_none() {
-                        state.last_error = Some(err.message);
+            move |state, result, _| {
+                if generation != state.connection_generation || request != state.usage_request {
+                    return;
+                }
+                match result {
+                    Ok(usage) => state.subscriptions = usage,
+                    Err(err) => {
+                        eprintln!("warning: failed to refresh subscription usage: {err}");
+                        if err.status_code != Some(404) && state.last_error.is_none() {
+                            state.last_error = Some(err.message);
+                        }
                     }
                 }
             },
@@ -1791,7 +2179,11 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
-        let feed = self.feed.clone();
+        let feed = if self.active_peer_bot_id().is_some() {
+            self.peer_feed.clone()
+        } else {
+            self.feed.clone()
+        };
         self.spawn_tokio(
             cx,
             async move {
@@ -1833,12 +2225,110 @@ impl AppState {
     }
 
     fn stop_feed(&mut self) {
+        self.stop_peer_feed();
         if let Some(feed) = self.feed.take() {
             let rt = Arc::clone(&self.runtime);
             rt.spawn(async move {
                 feed.stop().await;
             });
         }
+    }
+
+    fn stop_peer_feed(&mut self) {
+        self.peer_feed_generation = self.peer_feed_generation.wrapping_add(1);
+        if let Some(feed) = self.peer_feed.take() {
+            self.runtime.spawn(async move { feed.stop().await });
+        }
+        if self.peer_conversation_state.take().is_some() {
+            self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        }
+    }
+
+    fn start_peer_feed(&mut self, cx: &mut Context<Self>) {
+        self.stop_peer_feed();
+        let (Some(bot_id), Some(api)) = (self.active_peer_bot_id(), self.api.clone()) else {
+            return;
+        };
+        let conversation = format!("desktop-peer:{bot_id}");
+        let generation = self.peer_feed_generation;
+        let (feed, mut rx) = ConversationFeed::start(&self.runtime, api, conversation.clone());
+        let refresh = Arc::clone(&feed);
+        self.runtime.spawn(async move { refresh.refresh().await });
+        self.peer_feed = Some(feed);
+        cx.spawn(async move |this, cx| {
+            while let Some(snapshot) = rx.recv().await {
+                if this
+                    .update(cx, |state, cx| {
+                        if state.apply_peer_feed_snapshot(snapshot, &bot_id, generation) {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn apply_peer_feed_snapshot(
+        &mut self,
+        snapshot: FeedSnapshot,
+        bot_id: &str,
+        generation: u64,
+    ) -> bool {
+        let conversation = format!("desktop-peer:{bot_id}");
+        if self.peer_feed_generation != generation
+            || self.active_peer_bot_id().as_deref() != Some(bot_id)
+            || snapshot.conversation_id != conversation
+        {
+            return false;
+        }
+        let Some(mut next) = snapshot.state else {
+            return false;
+        };
+        // Refuse a misplaced request even if a server returns it on this feed.
+        next.pending_input_requests.retain(|request| {
+            request.conversation_id.as_deref() == Some(conversation.as_str())
+                && request.agent_id.as_deref() == Some(bot_id)
+        });
+        if self.peer_conversation_state.as_ref() == Some(&next) {
+            return false;
+        }
+        self.peer_conversation_state = Some(next);
+        self.conv_state_version = self.conv_state_version.wrapping_add(1);
+        true
+    }
+
+    pub(crate) fn refresh_selected_input_requests(&self) {
+        let feed = if self.active_peer_bot_id().is_some() {
+            self.peer_feed.clone()
+        } else {
+            self.feed.clone()
+        };
+        if let Some(feed) = feed {
+            self.runtime.spawn(async move { feed.refresh().await });
+        }
+    }
+
+    pub(crate) fn selected_input_scope(&self) -> Option<String> {
+        if let Some(bot) = self.active_peer_bot_id() {
+            self.peer_conversation_state.as_ref()?;
+            Some(format!("desktop-peer:{bot}"))
+        } else {
+            self.conversation_state.as_ref()?;
+            Some(self.active_conversation_id.clone())
+        }
+    }
+
+    pub(crate) fn selected_input_requests(&self) -> &[crate::models::InputRequest] {
+        let state = if self.active_peer_bot_id().is_some() {
+            self.peer_conversation_state.as_ref()
+        } else {
+            self.conversation_state.as_ref()
+        };
+        state.map_or(&[], |state| state.pending_input_requests.as_slice())
     }
 
     fn refresh_feed_metadata(&mut self, cx: &mut Context<Self>) {
@@ -1852,7 +2342,9 @@ impl AppState {
     }
 
     fn start_feed(&mut self, cx: &mut Context<Self>) {
-        self.stop_feed();
+        if let Some(feed) = self.feed.take() {
+            self.runtime.spawn(async move { feed.stop().await });
+        }
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -2089,6 +2581,45 @@ mod tests {
     }
 
     #[test]
+    fn peer_requests_are_scoped_and_stale_snapshots_are_ignored() {
+        let mut state = AppState::new_idle();
+        state.active_bot_id = Some("builder".into());
+        let make_request = |id: &str, agent: &str, conversation: &str| {
+            serde_json::from_value(serde_json::json!({
+                "requestId": id, "agentId": agent, "conversationId": conversation,
+                "payload": {"spec": {"title": "Continue?", "fields": []}}
+            }))
+            .unwrap()
+        };
+        let snapshot = FeedSnapshot {
+            conversation_id: "desktop-peer:builder".into(),
+            state: Some(ConversationState {
+                active_run: None,
+                pending_input_requests: vec![
+                    make_request("peer", "builder", "desktop-peer:builder"),
+                    make_request("other", "reviewer", "desktop-peer:builder"),
+                    make_request("main", "builder", "desktop"),
+                ],
+                latest_metrics: None,
+                epoch_id: None,
+            }),
+            ..Default::default()
+        };
+        let generation = state.peer_feed_generation;
+        assert!(state.apply_peer_feed_snapshot(snapshot.clone(), "builder", generation));
+        assert_eq!(state.selected_input_requests().len(), 1);
+        assert_eq!(state.selected_input_requests()[0].request_id, "peer");
+        state.active_bot_id = Some("reviewer".into());
+        assert!(!state.apply_peer_feed_snapshot(snapshot.clone(), "builder", generation));
+        state.stop_peer_feed();
+        state.active_bot_id = Some("builder".into());
+        assert!(!state.apply_peer_feed_snapshot(snapshot, "builder", generation));
+        assert!(state.selected_input_requests().is_empty());
+        state.active_bot_id = Some("main".into());
+        assert!(state.selected_input_requests().is_empty());
+    }
+
+    #[test]
     fn feed_snapshot_marks_refresh_on_new_message_or_run_transition_only() {
         let mut state = AppState::new_idle();
         let conv_id = state.active_conversation_id.clone();
@@ -2196,6 +2727,8 @@ mod tests {
     fn sort_agents_list_places_main_first_and_sorts_peers_case_insensitively() {
         let agent = |id: &str, name: &str| AgentSummary {
             id: id.to_owned(),
+            slug: String::new(),
+            is_main: false,
             name: name.to_owned(),
             emoji: String::new(),
             workspace: String::new(),
@@ -2219,6 +2752,7 @@ mod tests {
             model_source: None,
             mood: Default::default(),
             active_task: None,
+            activity: None,
             current_step: None,
             pending_inbox_count: 0,
             pending_approval_count: 0,

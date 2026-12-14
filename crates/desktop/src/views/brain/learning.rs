@@ -6,8 +6,7 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex, input::Input,
-    scroll::ScrollableElement as _, v_flex,
+    Disableable as _, Icon, IconName, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
 };
 
 use crate::fonts::MONO_FONT_FAMILY;
@@ -18,11 +17,12 @@ use crate::models::brain::{
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    ghost_button, primary_button, secondary_button, segmented_control,
+    ghost_button, primary_button, secondary_button, section_label, segmented_control,
 };
 
 use super::parts;
 use super::{BrainContext, BrainView, Selected};
+use crate::theme::TypeScale as _;
 
 pub(super) fn render(
     view: &mut BrainView,
@@ -36,6 +36,7 @@ pub(super) fn render(
     let padding = crate::theme::page_content_padding(window);
     let now = chrono::Local::now();
 
+    let top_row = view.top_row(data, rush, window, cx);
     let header = render_header(view, context, rush, window, cx);
     let body = match view.learning_section {
         LearningSection::Health => {
@@ -52,6 +53,7 @@ pub(super) fn render(
         .flex_1()
         .min_w_0()
         .h_full()
+        .child(top_row)
         .child(header)
         .child(div().flex_1().min_h_0().child(body));
 
@@ -98,7 +100,7 @@ pub(super) fn render(
 
 fn render_header(
     view: &BrainView,
-    context: &BrainContext,
+    _context: &BrainContext,
     rush: RushTheme,
     window: &Window,
     cx: &mut Context<BrainView>,
@@ -130,7 +132,6 @@ fn render_header(
         let open = view.agenda_form_open;
         trailing.push(
             secondary_button("brain-agenda-add")
-                .small()
                 .label(if open { "Close" } else { "Add gap" })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.agenda_form_open = !this.agenda_form_open;
@@ -139,12 +140,10 @@ fn render_header(
                 .into_any_element(),
         );
     }
-    view.header_row(
+    view.sub_row(
         "brain-learning-drag",
         vec![controls.into_any_element()],
         trailing,
-        view.collapsed_title(&context.names),
-        rush,
         window,
     )
 }
@@ -187,15 +186,14 @@ fn render_health(
                 .bg(rush.item)
                 .child(
                     Icon::new(IconName::TriangleAlert)
-                        .size(px(14.0))
+                        .size(crate::theme::ICON_MD)
                         .text_color(rush.danger),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(
                             "Judge calibration is below threshold. Automatic admission of new Guidance is paused.",
@@ -231,7 +229,7 @@ fn render_health(
             sections.push(
                 div()
                     .pt_2()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
                     .child(if entries.is_empty() {
                         "No improvement ledger entries yet."
@@ -242,7 +240,7 @@ fn render_health(
             );
         } else {
             let count = shown.len();
-            let rows: Vec<AnyElement> = shown
+            let rows: Vec<_> = shown
                 .into_iter()
                 .map(|entry| {
                     sim_row(
@@ -316,7 +314,7 @@ fn sim_row(
     main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let meta = [
         sim_status_label(&entry.status).to_owned(),
         scope_display(&entry.target_scope, main_name),
@@ -339,7 +337,6 @@ fn sim_row(
             rush.text_subtle
         },
     ))
-    .into_any_element()
 }
 
 fn render_sim_inspector(
@@ -401,8 +398,7 @@ fn render_sim_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(entry.edit_diff.trim().to_owned())
                     .into_any_element(),
@@ -454,25 +450,18 @@ fn render_agenda(
             Some(UndoState::Failed(msg)) => Some(msg.clone()),
             _ => None,
         };
+        // On the page surface: fields never go inside an `item` card.
         v_flex()
             .w_full()
-            .p_3()
             .gap_2()
-            .rounded(RADIUS_MD)
-            .bg(rush.item)
-            .child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .text_color(rush.text)
-                    .child("Queue a gap for offline web research"),
-            )
+            .child(section_label("Queue a gap for offline web research", &rush))
             .child(field_control(Input::new(&view.agenda_scope)))
             .child(field_control(Input::new(&view.agenda_query)))
             .child(field_control(Input::new(&view.agenda_summary)))
             .when_some(err, |this, msg| {
                 this.child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
                         .child(msg),
                 )
@@ -483,7 +472,6 @@ fn render_agenda(
                     .pt_1()
                     .child(
                         primary_button("brain-agenda-submit")
-                            .small()
                             .label(if busy { "Queueing…" } else { "Queue gap" })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -509,7 +497,6 @@ fn render_agenda(
                     )
                     .child(
                         ghost_button("brain-agenda-cancel")
-                            .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.agenda_form_open = false;
@@ -562,7 +549,7 @@ fn render_agenda(
             continue;
         }
         let count = group.len();
-        let rows: Vec<AnyElement> = group
+        let rows: Vec<_> = group
             .into_iter()
             .map(|item| {
                 agenda_row(
@@ -600,7 +587,7 @@ fn agenda_row(
     main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let meta = format!(
         "{} · {} · {}",
         agenda_status_label(&item.status),
@@ -623,7 +610,6 @@ fn agenda_row(
             rush.text_subtle
         },
     ))
-    .into_any_element()
 }
 
 fn render_agenda_inspector(
@@ -660,8 +646,7 @@ fn render_agenda_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(item.query.clone())
                     .into_any_element(),
@@ -679,7 +664,6 @@ fn render_agenda_inspector(
         let id = item.id.clone();
         body.push(
             secondary_button("brain-agenda-dismiss")
-                .small()
                 .label(if busy { "Dismissing…" } else { "Dismiss gap" })
                 .disabled(busy)
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -757,7 +741,7 @@ fn render_research(
     };
 
     let count = shown.len();
-    let rows: Vec<AnyElement> = shown
+    let rows: Vec<_> = shown
         .into_iter()
         .map(|brief| {
             brief_row(
@@ -784,8 +768,7 @@ fn render_research(
                 .child(
                     div()
                         .px_2()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(
                             "Third-party web research stays read-only and never edits prompts, Guidance, or skills directly.",
@@ -803,7 +786,7 @@ fn brief_row(
     main_name: &str,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let flagged = brief.lint_status == "flagged";
     let lint_label = if flagged { "Flagged" } else { "Passed lint" };
     let meta = format!(
@@ -826,7 +809,7 @@ fn brief_row(
             .when(flagged, |this| {
                 this.child(
                     Icon::new(IconName::TriangleAlert)
-                        .size(px(13.0))
+                        .size(crate::theme::ICON_MD)
                         .text_color(rush.danger),
                 )
             })
@@ -844,7 +827,6 @@ fn brief_row(
             rush.text_subtle
         },
     ))
-    .into_any_element()
 }
 
 fn render_brief_inspector(
@@ -893,8 +875,7 @@ fn render_brief_inspector(
                 .iter()
                 .map(|finding| {
                     div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
                         .child(finding.clone())
                         .into_any_element()
@@ -916,7 +897,7 @@ fn render_brief_inspector(
                         .when(!src.title.trim().is_empty(), |this| {
                             this.child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text)
                                     .child(src.title.clone()),
                             )
