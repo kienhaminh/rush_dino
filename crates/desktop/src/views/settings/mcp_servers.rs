@@ -20,8 +20,8 @@ use super::components::{
     settings_row_with_leading, status_line,
 };
 use super::connectors::{
-    Connector, ConnectorState, Panel, ROW_INSET, ServerAuth, initial, is_ready_made, loaded_list,
-    matches_search, render_connector_panel, shows_search, text_mark,
+    Connector, ConnectorState, Panel, ServerAuth, initial, is_ready_made, loaded_list,
+    matches_search, shows_search, text_mark,
 };
 
 /// A server's letter mark in its row.
@@ -153,15 +153,11 @@ pub fn render_mcp_servers_section(
             }))
             .into_any_element(),
     );
-    // The confirmation box reaches past the list's edges on Connectors; here it lines up.
-    let confirm =
-        render_connector_panel(view, rush, cx).map(|panel| div().mx(px(ROW_INSET)).child(panel));
     root.child(
         v_flex()
             .w_full()
             .gap_3()
-            .child(settings_group(None, None, None, rows, rush))
-            .children(confirm),
+            .child(settings_group(None, None, None, rows, rush)),
     )
     .into_any_element()
 }

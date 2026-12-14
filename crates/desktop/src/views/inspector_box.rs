@@ -1,21 +1,16 @@
-//! Grouped boxes of a side panel (mock `.box`, a DESIGN_RULES exception): rows on `canvas`
-//! inside a 1px `hair` ring, under a section label. The chat bot inspector and the Channels
-//! page's panel use them.
+//! Sections of a side panel (the chat bot inspector, the Channels and Space panels): a section
+//! label over the shared [`grouped_list`](crate::theme::grouped_list), like every other list.
 
-use gpui::{AnyElement, Div, IntoElement, ParentElement as _, SharedString, Styled as _, px};
+use gpui::{AnyElement, IntoElement, ParentElement as _, SharedString, Styled as _, px};
 use gpui_component::v_flex;
 
-use crate::theme::{RushTheme, section_label};
+use crate::theme::{RADIUS_LG, RushTheme, section_label};
 
-/// Box corner radius (mock `.box`).
-pub const INSPECTOR_BOX_RADIUS: f32 = 10.0;
-/// Row height inside a box (mock `.kv2` / `.sg`).
+/// Row height inside a panel list (mock `.kv2` / `.sg`).
 pub const INSPECTOR_ROW_HEIGHT: f32 = 40.0;
-/// Rows fill their box edge to edge: their hover fill rounds only the corners it shares with
-/// the box (its inner radius, inside the 1px ring), and their side padding keeps content 11px
-/// in.
-pub const INSPECTOR_ROW_RADIUS: f32 = INSPECTOR_BOX_RADIUS - 1.0;
-pub const INSPECTOR_ROW_PAD_X: f32 = 11.0;
+/// Side padding of a panel row: the 16px every grouped list row keeps
+/// ([`list_row`](crate::theme::list_row), Settings groups).
+pub const INSPECTOR_ROW_PAD_X: f32 = 16.0;
 
 /// Section label (13/18 `textSubtle`, 2px inset) above its body, 6px apart.
 pub fn inspector_section(
@@ -31,22 +26,9 @@ pub fn inspector_section(
         .into_any_element()
 }
 
-/// Rounds a box row's hover fill only at the box corners it touches: the top pair on the
-/// first row, the bottom pair on the last.
+/// Rounds a row's hover fill only at the list corners it touches: the top pair on the first
+/// row, the bottom pair on the last (the list's own corners don't clip it).
 pub fn box_row_corners<E: gpui::Styled>(row: E, first: bool, last: bool) -> E {
-    let radius = px(INSPECTOR_ROW_RADIUS);
-    let row = if first { row.rounded_t(radius) } else { row };
-    if last { row.rounded_b(radius) } else { row }
-}
-
-/// Box: rows on `canvas` inside a 1px `hair` ring with 10px corners; rows run edge to edge and
-/// show their own hover fill, not dividers.
-pub fn inspector_box(rows: impl IntoIterator<Item = AnyElement>, rush: RushTheme) -> Div {
-    v_flex()
-        .w_full()
-        .rounded(px(INSPECTOR_BOX_RADIUS))
-        .border_1()
-        .border_color(rush.hair)
-        .bg(rush.canvas)
-        .children(rows)
+    let row = if first { row.rounded_t(RADIUS_LG) } else { row };
+    if last { row.rounded_b(RADIUS_LG) } else { row }
 }

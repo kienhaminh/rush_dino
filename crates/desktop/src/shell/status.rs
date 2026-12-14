@@ -95,7 +95,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             }
             .into(),
             Some(err),
-            Some(("Retry", CardAction::Reconnect)),
+            Some((crate::theme::TRY_AGAIN, CardAction::Reconnect)),
         ),
         BannerKind::Stopped => (
             rush.attention,
@@ -107,7 +107,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             rush.attention,
             "Live updates paused".into(),
             Some(err),
-            Some(("Retry", CardAction::Reconnect)),
+            Some((crate::theme::TRY_AGAIN, CardAction::Reconnect)),
         ),
         BannerKind::ApiError(err) => (
             rush.attention,
@@ -118,7 +118,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             }
             .into(),
             Some(err),
-            Some(("Refresh", CardAction::Refresh)),
+            Some((crate::theme::TRY_AGAIN, CardAction::Refresh)),
         ),
         BannerKind::Sending => (
             rush.icon,

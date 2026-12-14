@@ -26,7 +26,6 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::spaces::{
     FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
     presence_line, valid_entry_name,
@@ -511,7 +510,11 @@ impl SpacesView {
                     )
             })
         };
-        action_icon("spaces-new", KitIcon::Plus, "Create a file or folder")
+        // One "+ New" button, as on the overview: everything that adds to this folder, creating
+        // or importing, is in its menu.
+        primary_button("spaces-new")
+            .icon(Icon::new(KitIcon::Plus).size(px(14.0)))
+            .label("New")
             .dropdown_menu(move |menu, _, _| {
                 let on = |f: fn(&mut SpacesView, &mut Window, &mut Context<SpacesView>)| {
                     let entity = entity.clone();
@@ -608,58 +611,51 @@ impl SpacesView {
         let name = space.name.clone();
         let app_state = self.app_state.clone();
         let managed = space.managed;
-        v_flex()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(TYPE_BODY)
-                    .text_color(rush.text)
-                    .child(if space.managed {
-                        "Space files are unavailable. Try again."
-                    } else {
-                        "Folder not found. Restore it at the saved path to access its files again."
-                    }),
+        let (title, detail) = if managed {
+            (
+                "Couldn't open this Space",
+                "Its files are unavailable on the server right now.".to_owned(),
             )
-            .when(!space.managed, |view| {
-                view.child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .font_family(MONO_FONT_FAMILY)
-                        .text_color(rush.text_muted)
-                        .child(tilde(&space.path)),
-                )
-            })
+        } else {
+            (
+                "Folder not found",
+                format!(
+                    "Restore it at {} to open its files again.",
+                    tilde(&space.path)
+                ),
+            )
+        };
+        let actions = h_flex()
+            .gap_2()
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        secondary_button("spaces-retry")
-                            .label("Retry")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.app_state
-                                    .update(cx, |state, cx| state.load_space_tree(&retry_id, cx));
-                            })),
+                crate::theme::retry_button("spaces-retry").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.app_state
+                            .update(cx, |state, cx| state.load_space_tree(&retry_id, cx));
+                    },
+                )),
+            )
+            .when(!space.is_personal(), |row| {
+                row.child(
+                    action_icon(
+                        "spaces-remove-missing",
+                        KitIcon::FolderMinus,
+                        "Remove from RushDino",
                     )
-                    .when(!space.is_personal(), |row| {
-                        row.child(
-                            action_icon(
-                                "spaces-remove-missing",
-                                KitIcon::FolderMinus,
-                                "Remove from RushDino",
-                            )
-                            .on_click(move |_, window, cx| {
-                                confirm_remove_space(
-                                    app_state.clone(),
-                                    remove_id.clone(),
-                                    &name,
-                                    managed,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        )
+                    .on_click(move |_, window, cx| {
+                        confirm_remove_space(
+                            app_state.clone(),
+                            remove_id.clone(),
+                            &name,
+                            managed,
+                            window,
+                            cx,
+                        );
                     }),
-            )
+                )
+            });
+        crate::theme::notice(title, detail, Some(actions.into_any_element()), &rush)
+            .py_8()
             .into_any_element()
     }
 
@@ -889,19 +885,26 @@ fn confirm_remove_space(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    let answer = window.prompt(
-        gpui::PromptLevel::Warning,
-        &format!("Remove {name} from RushDino?"),
-        Some(if managed { "Saved Results are removed, bots working in it stop, and its file windows close." } else { "The folder and its files stay on disk. Saved Results are removed, bots working in it stop, and its file windows close." }),
-        &["Remove", "Cancel"],
+    crate::theme::confirm_dialog(
+        crate::theme::Confirm {
+            title: format!("Remove {name} from RushDino?").into(),
+            body: if managed {
+                "Saved Results are removed, bots working in it stop, and its file windows close."
+            } else {
+                "The folder and its files stay on disk. Saved Results are removed, bots working \
+                 in it stop, and its file windows close."
+            }
+            .into(),
+            action: "Remove".into(),
+            destructive: true,
+        },
+        move |_, cx| {
+            let id = id.clone();
+            app_state.update(cx, |state, cx| state.remove_space(id, cx));
+        },
+        window,
         cx,
     );
-    cx.spawn(async move |cx| {
-        if answer.await == Ok(0) {
-            app_state.update(cx, |state, cx| state.remove_space(id, cx));
-        }
-    })
-    .detach();
 }
 
 fn section_heading(text: &'static str, rush: RushTheme) -> AnyElement {

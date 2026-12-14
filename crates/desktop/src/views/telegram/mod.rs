@@ -32,18 +32,19 @@ use std::time::Duration;
 use crate::client::{ApiClient, ApiError};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
+use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, destructive_button, dialog_entrance, dialog_surface, field_control, ghost_button,
-    primary_button, secondary_button, section_heading, toolbar_title,
+    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, action_icon,
+    destructive_button, field_control, ghost_button, primary_button,
 };
+use crate::theme::{DialogWidth, dialog_frame, dialog_title, field_invalid, form_label};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
     Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, WindowExt as _,
+    Disableable, IconName, WindowExt as _,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -60,7 +61,6 @@ use self::model::{
 
 /// How often the dialog re-reads the status while it waits for the pairing message.
 const PAIRING_POLL: Duration = Duration::from_millis(2500);
-const DIALOG_WIDTH: f32 = 420.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -119,7 +119,7 @@ pub fn open_telegram_dialog(
         let guard_ok = dialog.clone();
         let title = dialog.read(cx).title();
         let footer = dialog.update(cx, |view, cx| view.footer(cx));
-        d.title(
+        let titled = d.title(
             h_flex()
                 .mr_6()
                 .min_w_0()
@@ -129,28 +129,23 @@ pub fn open_telegram_dialog(
                     crate::brand_logos::render_provider_logo("telegram", 20.0, cx),
                     |row, logo| row.child(logo),
                 )
-                .child(toolbar_title(div()).min_w_0().truncate().child(title)),
-        )
-        .w(px(DIALOG_WIDTH))
-        .centered()
-        .px_5()
-        .py_4()
-        .child(dialog.clone())
-        .when_some(footer, |d, footer| d.footer(footer))
-        .close_button(!busy)
-        .on_cancel(move |_, _, cx| model::may_close(guard_cancel.read(cx).busy.is_some()))
-        // Enter never closes the dialog: it connects with the typed token (or says why it
-        // cannot) when the form is shown and nothing is running.
-        .on_ok(move |_, _, cx| {
-            guard_ok.update(cx, |d, cx| d.press_enter(cx));
-            false
-        })
-        // Runs on every close (×, Escape, backdrop): the typed token is wiped.
-        .on_close(move |_, window, cx| {
-            on_close.update(cx, |d, cx| d.wipe_token(window, cx));
-        })
-        .entrance(dialog_entrance())
-        .map(|d| dialog_surface(d, cx.rush_theme()))
+                .child(dialog_title(title)),
+        );
+        dialog_frame(titled, DialogWidth::Medium, cx)
+            .child(dialog.clone())
+            .when_some(footer, |d, footer| d.footer(footer))
+            .close_button(!busy)
+            .on_cancel(move |_, _, cx| model::may_close(guard_cancel.read(cx).busy.is_some()))
+            // Enter never closes the dialog: it connects with the typed token (or says why it
+            // cannot) when the form is shown and nothing is running.
+            .on_ok(move |_, _, cx| {
+                guard_ok.update(cx, |d, cx| d.press_enter(cx));
+                false
+            })
+            // Runs on every close (×, Escape, backdrop): the typed token is wiped.
+            .on_close(move |_, window, cx| {
+                on_close.update(cx, |d, cx| d.wipe_token(window, cx));
+            })
     });
 }
 
@@ -385,29 +380,7 @@ impl TelegramDialog {
 }
 
 fn note(text: impl Into<SharedString>, rush: &RushTheme) -> gpui::Div {
-    div()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
-        .text_color(rush.text_muted)
-        .child(text.into())
-}
-
-fn error_line(text: &str, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .gap_1p5()
-        .items_start()
-        .child(
-            Icon::new(IconName::CircleX)
-                .size(px(14.0))
-                .text_color(rush.danger),
-        )
-        .child(
-            div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
-                .text_color(rush.danger)
-                .child(text.to_owned()),
-        )
+    crate::theme::note(text, rush)
 }
 
 impl TelegramDialog {
@@ -479,8 +452,7 @@ impl TelegramDialog {
         let Some(status) = self.status.as_ref() else {
             return self.load_error.as_ref().map(|_| {
                 row.justify_end().child(
-                    secondary_button("telegram-retry")
-                        .label("Try again")
+                    crate::theme::retry_button("telegram-retry")
                         .disabled(!ready)
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.load_error = None;
@@ -571,16 +543,21 @@ impl TelegramDialog {
         v_flex()
             .w_full()
             .gap_1p5()
-            .child(section_heading(div()).child(if replacing {
-                "New bot token"
-            } else {
-                "Bot token"
-            }))
-            .child(
+            .child(form_label(
+                if replacing {
+                    "New bot token"
+                } else {
+                    "Bot token"
+                },
+                rush,
+            ))
+            .child(field_invalid(
                 field_control(Input::new(&self.token_input))
                     .mask_toggle()
                     .disabled(self.busy.is_some()),
-            )
+                self.validation_error.is_some(),
+                rush,
+            ))
             .child(match self.validation_error {
                 Some(err) => error_line(err, rush),
                 None if replacing => {

@@ -8,9 +8,8 @@
 //! [`crate::views::chat::roster`].
 
 use gpui::{
-    AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -22,7 +21,7 @@ use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, win
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
 use crate::state::{AppState, NavSection, ServerStatus};
-use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, TYPE_BODY, icon_button};
+use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, TYPE_BODY, icon_button, status_dot};
 use crate::views::chat::roster;
 use crate::views::{ChatView, SettingsView};
 
@@ -156,13 +155,13 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     let state = app_state.read(cx);
     let chat_dot = state.conversation_state.as_ref().and_then(|conv| {
         if !conv.pending_input_requests.is_empty() {
-            Some(rush.attention_fill)
+            Some(DotTone::Attention)
         } else if conv
             .active_run
             .as_ref()
             .is_some_and(ConversationRun::is_active)
         {
-            Some(rush.accent)
+            Some(DotTone::Live)
         } else {
             None
         }
@@ -201,18 +200,10 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
                     Icon::new(item.icon).size(px(16.0))
                 })
                 .child(div().flex_1().min_w_0().truncate().child(section.label()))
-                .when_some(dot, |row, color| row.child(status_dot(color)))
+                .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
                 .into_any_element()
         }))
         .into_any_element()
-}
-
-fn status_dot(color: Hsla) -> gpui::Div {
-    div()
-        .flex_shrink_0()
-        .size(px(6.0))
-        .rounded(RADIUS_PILL)
-        .bg(color)
 }
 
 /// The footer: a quota ring per subscription, a spacer, the update button (when there is
@@ -240,13 +231,13 @@ fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     let selected = state.active_section == NavSection::Settings;
     let (dot, tooltip) = match &state.server_status {
         ServerStatus::Ready(_) if state.feed_error.is_none() => {
-            (rush.success_fill, "Settings · Connected")
+            (DotTone::Ok, "Settings · Connected")
         }
-        ServerStatus::Ready(_) => (rush.attention_fill, "Settings · Feed reconnecting"),
-        ServerStatus::Starting => (rush.attention_fill, "Settings · Connecting"),
-        ServerStatus::Error(_) => (rush.danger, "Settings · Connection error"),
-        ServerStatus::Stopped => (rush.icon, "Settings · Stopped"),
-        ServerStatus::Unconfigured => (rush.icon, "Settings · Not connected"),
+        ServerStatus::Ready(_) => (DotTone::Attention, "Settings · Feed reconnecting"),
+        ServerStatus::Starting => (DotTone::Attention, "Settings · Connecting"),
+        ServerStatus::Error(_) => (DotTone::Bad, "Settings · Connection error"),
+        ServerStatus::Stopped => (DotTone::Stopped, "Settings · Stopped"),
+        ServerStatus::Unconfigured => (DotTone::Stopped, "Settings · Not connected"),
     };
     let app_state = app_state.clone();
     div()
@@ -267,6 +258,12 @@ fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
                 })
                 .child(Icon::new(KitIcon::Settings).size(px(16.0))),
         )
-        .child(status_dot(dot).absolute().top(px(4.0)).right(px(4.0)))
+        .child(
+            div()
+                .absolute()
+                .top(px(4.0))
+                .right(px(4.0))
+                .child(status_dot(dot, &rush)),
+        )
         .into_any_element()
 }

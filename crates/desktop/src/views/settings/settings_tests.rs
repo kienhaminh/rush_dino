@@ -413,7 +413,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     let rows = accounts(&subs, &clis, &[]);
     assert_eq!(
         account_status(&rows.subscriptions[0], false),
-        (DotTone::Live, "Sign in required", None)
+        (DotTone::Attention, "Sign in required", None)
     );
     assert_eq!(account_status(&rows.clis[0], false).1, "Ready");
 
@@ -422,7 +422,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     assert_eq!(
         account_status(&rows.clis[0], false),
         (
-            DotTone::Live,
+            DotTone::Attention,
             "Sign in required",
             Some("Run `opencode login` in your terminal".to_owned())
         )

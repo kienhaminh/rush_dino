@@ -160,7 +160,7 @@ pub(crate) fn render_agent_turn(
                 this.child(
                     ghost_button(retry_element_id)
                         .icon(IconName::RotateCw)
-                        .label("Retry")
+                        .label(crate::theme::TRY_AGAIN)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.send_text(prompt.to_string(), cx);
                         })),

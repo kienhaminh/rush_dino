@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::ApiClient;
-use crate::theme::{RushTheme, TYPE_MICRO, action_icon, destructive_button, ghost_button};
+use crate::theme::{RushTheme, action_icon};
 
 use super::SettingsView;
 use super::components::{
@@ -168,7 +168,7 @@ impl SettingsView {
         );
     }
 
-    fn undo_checkpoint(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn undo_checkpoint(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
@@ -255,18 +255,19 @@ pub fn render_sandbox_section(
 }
 
 fn note(text: &str, rush: &RushTheme) -> AnyElement {
-    div()
+    crate::theme::note(text.to_owned(), rush)
         .py_4()
-        .text_size(TYPE_MICRO)
-        .text_color(rush.text_muted)
-        .child(text.to_owned())
         .into_any_element()
 }
 
 fn load_error(err: &str, rush: &RushTheme) -> AnyElement {
     div()
         .py_3()
-        .child(inline_feedback(err, true, rush))
+        .child(inline_feedback(
+            &crate::theme::plain_reason(err),
+            true,
+            rush,
+        ))
         .into_any_element()
 }
 
@@ -287,8 +288,6 @@ fn render_checkpoints(
             .iter()
             .enumerate()
             .map(|(idx, checkpoint)| {
-                let confirming =
-                    view.sandbox.confirm_undo.as_deref() == Some(checkpoint.id.as_str());
                 let mut trailing: Vec<AnyElement> = Vec::new();
                 let mut status = None;
                 let detail = if let Some(restored) = &checkpoint.restored_at {
@@ -304,31 +303,6 @@ fn render_checkpoints(
                         "{}'s run · {}",
                         checkpoint.bot_id,
                         ago(&checkpoint.created_at, now)
-                    )
-                } else if confirming {
-                    let id = checkpoint.id.clone();
-                    trailing.push(
-                        ghost_button(("checkpoint-undo-cancel", idx))
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sandbox.confirm_undo = None;
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-                    trailing.push(
-                        destructive_button(("checkpoint-undo-confirm", idx))
-                            .label("Undo run")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.undo_checkpoint(id.clone(), cx);
-                            }))
-                            .into_any_element(),
-                    );
-                    format!(
-                        "Put the files back as they were before {}'s run? Files it added are \
-                         removed; its commits stay.",
-                        checkpoint.bot_id
                     )
                 } else {
                     let id = checkpoint.id.clone();

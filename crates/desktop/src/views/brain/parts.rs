@@ -6,25 +6,23 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Icon, IconName, Sizable as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner, v_flex,
-};
+use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    icon_button, secondary_button,
+    self, RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, icon_button,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
 
-/// A row's inner padding, so its text sits 10px in (mock `.br-m`); rows keep a 1px clear border
-/// for the focus ring, which takes the other pixel.
-const ROW_PAD_X: f32 = 9.0;
+/// A row's inner padding, so its text sits 16px in like every grouped list row; rows keep a 1px
+/// clear border for the focus ring, which takes the other pixel.
+const ROW_PAD_X: f32 = 15.0;
 const ROW_PAD_Y: f32 = 7.0;
 /// The trail's icon column (mock `.br-ev`).
 const TRAIL_ICON: f32 = 20.0;
@@ -49,22 +47,24 @@ fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme
         })
 }
 
-/// A titled group of list rows; the heading lines up with the rows' text.
-pub(super) fn group(
+/// A titled group of list rows: the heading over one grouped list, like every other list in
+/// the app. A row's hover, selection and focus ring round with the list at its ends.
+pub(super) fn group<R: Styled + IntoElement>(
     title: impl Into<SharedString>,
     count: Option<usize>,
-    rows: impl IntoIterator<Item = AnyElement>,
+    rows: Vec<R>,
     rush: RushTheme,
 ) -> AnyElement {
+    let last = rows.len().saturating_sub(1);
+    let rows = rows.into_iter().enumerate().map(|(index, row)| {
+        crate::views::inspector_box::box_row_corners(row, index == 0, index == last)
+            .into_any_element()
+    });
     v_flex()
         .w_full()
-        .child(
-            div()
-                .px(px(ROW_PAD_X + 1.0))
-                .pb_1()
-                .child(heading(title, count, rush)),
-        )
-        .children(rows)
+        .gap_1p5()
+        .child(div().px(px(2.0)).child(heading(title, count, rush)))
+        .child(theme::grouped_list(rows, &rush))
         .into_any_element()
 }
 
@@ -83,7 +83,6 @@ pub(super) fn list_row(
         .gap(px(2.0))
         .px(px(ROW_PAD_X))
         .py(px(ROW_PAD_Y))
-        .rounded(RADIUS_MD)
         .cursor_pointer()
         .map(|this| {
             if selected {
@@ -195,14 +194,8 @@ pub(super) fn section(title: &'static str, rows: Vec<AnyElement>, rush: RushThem
 
 /// The list column's loading line.
 pub(super) fn loading(label: &'static str, rush: RushTheme, padding: gpui::Pixels) -> AnyElement {
-    h_flex()
+    theme::loading_line(label, &rush)
         .p(padding)
-        .gap_2()
-        .items_center()
-        .text_size(TYPE_SECONDARY)
-        .text_color(rush.text_muted)
-        .child(Spinner::new().small().color(rush.text_muted))
-        .child(label)
         .into_any_element()
 }
 
@@ -214,30 +207,8 @@ pub(super) fn notice(
     rush: RushTheme,
     padding: gpui::Pixels,
 ) -> AnyElement {
-    v_flex()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap_2()
+    theme::notice(title, detail, action, &rush)
         .p(padding)
-        .child(
-            div()
-                .text_size(TYPE_HEADLINE)
-                .line_height(px(22.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(title),
-        )
-        .child(
-            div()
-                .max_w(px(420.0))
-                .text_center()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
-                .text_color(rush.text_muted)
-                .child(detail.into()),
-        )
-        .children(action.map(|action| div().pt_2().child(action)))
         .into_any_element()
 }
 
@@ -250,18 +221,9 @@ pub(super) fn load_error(
     rush: RushTheme,
     padding: gpui::Pixels,
 ) -> AnyElement {
-    notice(
-        title,
-        detail,
-        Some(
-            secondary_button(id)
-                .label("Try again")
-                .on_click(on_retry)
-                .into_any_element(),
-        ),
-        rush,
-        padding,
-    )
+    theme::load_failed(id, title, &detail, on_retry, &rush)
+        .p(padding)
+        .into_any_element()
 }
 
 /// A one-line note in the list column, such as a secondary source that failed.
@@ -270,12 +232,8 @@ pub(super) fn inline_note(
     rush: RushTheme,
     padding: gpui::Pixels,
 ) -> AnyElement {
-    div()
+    theme::error_line(&text.into(), &rush)
         .px(padding)
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
-        .text_color(rush.danger)
-        .child(text.into())
         .into_any_element()
 }
 

@@ -13,9 +13,14 @@ use gpui_kit_assets::IconName;
 use crate::models::agent_display_name;
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme as _, TYPE_MICRO, dialog_entrance, dialog_surface, field_control, ghost_button,
-    icon_button, primary_button, toolbar_title,
+    ActiveRushTheme as _, field_control, ghost_button, icon_button, primary_button,
 };
+use crate::theme::{
+    DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line, field_invalid,
+};
+
+/// The save stops here when the field is empty; the field shows it.
+const NAME_MISSING: &str = "Enter a name.";
 
 /// Leave the name centered at rest. Reveal a separate button so clicking the surrounding
 /// tile or header still performs its usual navigation.
@@ -87,55 +92,48 @@ fn open(app: Entity<AppState>, window: &mut Window, cx: &mut App) {
         let confirm = editor.clone();
         let enter = editor.clone();
         let cancel = editor.clone();
-        dialog
-            .title(toolbar_title(div()).child("Rename main bot"))
-            .centered()
-            .w(px(340.))
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        field_control(Input::new(&form.input))
-                            .aria_label("Main bot name")
-                            .disabled(saving),
-                    )
-                    .when_some(form.error.clone(), |el, err| {
-                        el.child(
-                            div()
-                                .text_size(TYPE_MICRO)
-                                .text_color(rush.danger)
-                                .child(err),
-                        )
-                    }),
-            )
-            .footer(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        ghost_button("cancel-rename")
-                            .label("Cancel")
-                            .disabled(saving)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        primary_button("save-name")
-                            .label(if saving { "Saving…" } else { "Save name" })
-                            .disabled(saving)
-                            .on_click(move |_, window, cx| {
-                                confirm.update(cx, |form, cx| form.save(window, cx))
-                            }),
-                    ),
-            )
-            .close_button(!saving)
-            .on_cancel(move |_, _, cx| !cancel.read(cx).saving)
-            .on_ok(move |_, window, cx| {
-                enter.update(cx, |form, cx| form.save(window, cx));
-                false
-            })
-            .entrance(dialog_entrance())
-            .map(|dialog| dialog_surface(dialog, &rush))
+        dialog_frame(
+            dialog.title(dialog_title("Rename main bot")),
+            DialogWidth::Small,
+            cx,
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .child(field_invalid(
+                    field_control(Input::new(&form.input))
+                        .aria_label("Main bot name")
+                        .disabled(saving),
+                    form.error.as_deref() == Some(NAME_MISSING),
+                    &rush,
+                ))
+                .when_some(form.error.clone(), |el, err| {
+                    el.child(error_line(&err, &rush))
+                }),
+        )
+        .footer(
+            dialog_footer()
+                .child(
+                    ghost_button("cancel-rename")
+                        .label("Cancel")
+                        .disabled(saving)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    primary_button("save-name")
+                        .label(if saving { "Saving…" } else { "Save name" })
+                        .disabled(saving)
+                        .on_click(move |_, window, cx| {
+                            confirm.update(cx, |form, cx| form.save(window, cx))
+                        }),
+                ),
+        )
+        .close_button(!saving)
+        .on_cancel(move |_, _, cx| !cancel.read(cx).saving)
+        .on_ok(move |_, window, cx| {
+            enter.update(cx, |form, cx| form.save(window, cx));
+            false
+        })
     });
     input.update(cx, |input, cx| {
         input.focus(window, cx);
@@ -152,7 +150,7 @@ impl NameEditor {
         let state = self.app.read(cx);
         let changed_server = "The active server changed. Reopen the name editor.";
         if name.is_empty() {
-            self.error = Some("Enter a name.".into());
+            self.error = Some(NAME_MISSING.into());
         } else if state.connection_generation != self.server_generation {
             self.error = Some(changed_server.into());
         } else if let Some(api) = state.api.clone().filter(|_| state.server_status.is_ready()) {
@@ -428,12 +426,7 @@ pub(super) fn identity_field(
                     ),
             )
             .when_some(edit.error.clone(), |el, err| {
-                el.child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.danger)
-                        .child(err),
-                )
+                el.child(error_line(&err, &rush))
             })
             .into_any_element();
     }

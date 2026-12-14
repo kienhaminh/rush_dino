@@ -52,7 +52,11 @@ impl SpacesView {
         let history = match state.spaces.releases.get(space) {
             Some(Load::Ready(history)) => history,
             Some(Load::Failed(e)) => return note(e, rush.danger),
-            _ => return note("Loading releases…", rush.text_subtle),
+            _ => {
+                return crate::theme::loading_line("Loading releases…", &rush)
+                    .py_2()
+                    .into_any_element();
+            }
         };
         if history.items.is_empty() {
             return note(

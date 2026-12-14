@@ -9,7 +9,7 @@ pub const UNAVAILABLE: &str = "—";
 pub const PRICE_UNAVAILABLE: &str = "Price unavailable";
 pub const NO_SERIES: &str = "Summary available; no time series to show.";
 pub const NO_MEASUREMENTS: &str = "No token or latency measurements in this range.";
-pub const LOAD_ERROR_TITLE: &str = "Unable to load usage";
+pub const LOAD_ERROR_TITLE: &str = "Couldn't load usage";
 pub const SERVER_NOT_READY: &str = "The server is not ready yet. Try again in a moment.";
 const TOP_MODELS: usize = 8;
 

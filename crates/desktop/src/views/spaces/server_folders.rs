@@ -17,11 +17,11 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::spaces::ServerFolders;
 use crate::state::AppState;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_SM, TYPE_MICRO, TYPE_SECONDARY, dialog_entrance, dialog_surface,
-    field_control, ghost_button, primary_button, secondary_button, toolbar_title,
+    ActiveRushTheme as _, RADIUS_SM, TYPE_MICRO, TYPE_SECONDARY, field_control, ghost_button,
+    primary_button, secondary_button,
 };
+use crate::theme::{DialogWidth, dialog_footer, dialog_frame, dialog_title};
 
-const DIALOG_WIDTH: f32 = 520.0;
 const LIST_HEIGHT: f32 = 280.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub(super) fn open_server_folder_picker(
         picker
     });
     window.open_dialog(cx, move |dialog, _, cx| {
-        let rush = *cx.rush_theme();
+        let _rush = *cx.rush_theme();
         let view = picker.read(cx);
         let cloning = view.busy == Some(Busy::Cloning);
         let can_add = view.busy.is_none()
@@ -79,35 +79,31 @@ pub(super) fn open_server_folder_picker(
                 .is_some_and(|folders| folders.can_select_current);
         let add = picker.clone();
         let guard = picker.clone();
-        dialog
-            .title(toolbar_title(div()).child("Add a folder on the server"))
-            .centered()
-            .w(px(DIALOG_WIDTH))
-            .child(picker.clone())
-            .footer(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        ghost_button("server-folder-cancel")
-                            .label("Cancel")
-                            .disabled(cloning)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        primary_button("server-folder-add")
-                            .label("Add this folder")
-                            .disabled(!can_add)
-                            .on_click(move |_, window, cx| {
-                                add.update(cx, |picker, cx| picker.add_current(window, cx))
-                            }),
-                    ),
-            )
-            .close_button(!cloning)
-            .on_cancel(move |_, _, cx| guard.read(cx).busy != Some(Busy::Cloning))
-            .entrance(dialog_entrance())
-            .map(|dialog| dialog_surface(dialog, &rush))
+        dialog_frame(
+            dialog.title(dialog_title("Add a folder on the server")),
+            DialogWidth::Large,
+            cx,
+        )
+        .child(picker.clone())
+        .footer(
+            dialog_footer()
+                .child(
+                    ghost_button("server-folder-cancel")
+                        .label("Cancel")
+                        .disabled(cloning)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    primary_button("server-folder-add")
+                        .label("Add this folder")
+                        .disabled(!can_add)
+                        .on_click(move |_, window, cx| {
+                            add.update(cx, |picker, cx| picker.add_current(window, cx))
+                        }),
+                ),
+        )
+        .close_button(!cloning)
+        .on_cancel(move |_, _, cx| guard.read(cx).busy != Some(Busy::Cloning))
     });
 }
 

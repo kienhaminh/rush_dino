@@ -16,12 +16,12 @@ use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE,
     TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, section_label,
 };
+use crate::theme::{RADIUS_LG, grouped_list, list_surface};
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{
-    INSPECTOR_BOX_RADIUS, INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, INSPECTOR_ROW_RADIUS,
-    box_row_corners, inspector_box, inspector_section,
+    INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, box_row_corners, inspector_section,
 };
 
 /// Bot info column with avatar and name, Work, Suggested, Communication and Setup.
@@ -187,16 +187,13 @@ pub fn render_inspector(
                         };
                         this.child(inspector_section(
                             "Personality",
-                            h_flex()
+                            list_surface(h_flex(), &rush)
                                 .id("inspector-personality")
                                 .w_full()
                                 .px(px(INSPECTOR_ROW_PAD_X))
                                 .py(px(10.0))
                                 .gap_2()
                                 .items_center()
-                                .rounded(px(INSPECTOR_BOX_RADIUS))
-                                .border_1()
-                                .border_color(rush.hair)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rush.fill))
                                 .on_click(move |_, window, cx| {
@@ -226,27 +223,26 @@ pub fn render_inspector(
                     })
                     .child(inspector_section(
                         "Work",
-                        inspector_box(Vec::<AnyElement>::new(), rush)
-                            .children(work_rows)
-                            .when_some(work_status, |this, text| {
-                                this.child(
+                        grouped_list(
+                            work_rows
+                                .into_iter()
+                                .chain(work_status.map(|text| {
                                     h_flex()
                                         .h(px(INSPECTOR_ROW_HEIGHT))
                                         .px(px(INSPECTOR_ROW_PAD_X))
                                         .text_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
-                                        .child(text),
-                                )
-                            })
-                            .when(has_more_work, |this| {
-                                this.child(
+                                        .child(text)
+                                        .into_any_element()
+                                }))
+                                .chain(has_more_work.then(|| {
                                     h_flex()
                                         .id("inspector-work-more")
                                         .w_full()
                                         .h(px(36.0))
                                         .justify_center()
                                         .items_center()
-                                        .rounded_b(px(INSPECTOR_ROW_RADIUS))
+                                        .rounded_b(RADIUS_LG)
                                         .cursor_pointer()
                                         .text_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
@@ -255,9 +251,11 @@ pub fn render_inspector(
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.show_more_work(cx);
                                         }))
-                                        .child("Show more"),
-                                )
-                            }),
+                                        .child("Show more")
+                                        .into_any_element()
+                                })),
+                            &rush,
+                        ),
                         rush,
                     ))
                     .child(suggested_section(
@@ -272,17 +270,13 @@ pub fn render_inspector(
                         {
                             let bot_id = active_bot_id.clone();
                             let bot_name = bot_name.clone();
-                            h_flex()
+                            list_surface(h_flex(), &rush)
                                 .id("inspector-telegram")
                                 .w_full()
                                 .gap(px(10.0))
-                                .px(px(10.0))
+                                .px(px(INSPECTOR_ROW_PAD_X))
                                 .py(px(8.0))
                                 .items_center()
-                                .rounded(px(INSPECTOR_BOX_RADIUS))
-                                .border_1()
-                                .border_color(rush.hair)
-                                .bg(rush.canvas)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rush.fill))
                                 .active(|s| s.bg(rush.selection))
@@ -327,7 +321,7 @@ pub fn render_inspector(
                     .when(!needs_provider, |this| {
                         this.child(inspector_section(
                             "Setup",
-                            inspector_box(setup_rows, rush),
+                            grouped_list(setup_rows, &rush),
                             rush,
                         ))
                     })
@@ -402,7 +396,7 @@ fn suggested_section(
             .px(px(INSPECTOR_ROW_PAD_X))
             .gap(px(10.0))
             .items_center()
-            .rounded(px(INSPECTOR_ROW_RADIUS))
+            .rounded(RADIUS_LG)
             .cursor_pointer()
             .text_size(TYPE_SECONDARY)
             .text_color(rush.text)
@@ -438,13 +432,13 @@ fn suggested_section(
                 .child(toggle),
         )
         .when(!hidden, |this| {
-            this.child(inspector_box(
+            this.child(grouped_list(
                 [row(
                     "inspector-suggest-routine",
                     KitIcon::Clock,
                     "Create a routine",
                 )],
-                rush,
+                &rush,
             ))
         })
         .into_any_element()

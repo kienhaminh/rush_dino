@@ -362,7 +362,7 @@ fn render_list(
             .into_iter()
             .map(|(label, items)| {
                 let count = items.len();
-                let rows: Vec<AnyElement> = items
+                let rows: Vec<_> = items
                     .into_iter()
                     .map(|entry| {
                         let is_selected = selected.as_deref() == Some(entry.id.as_str());
@@ -405,7 +405,7 @@ fn memory_row(
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let mut meta: Vec<AnyElement> = Vec::new();
     if let Some(recent) = recent_change(&entry.id, changes, now) {
         meta.push(
@@ -451,7 +451,6 @@ fn memory_row(
             .text_color(rush.text_subtle)
             .children(dotted(meta, rush)),
     )
-    .into_any_element()
 }
 
 /// Joins meta parts with a subtle middle dot.
@@ -507,7 +506,7 @@ fn render_history(
         return parts::notice(title, detail, None, rush, padding);
     }
     let count = shown.len();
-    let rows: Vec<AnyElement> = shown
+    let rows: Vec<_> = shown
         .into_iter()
         .map(|change| history_row(view, data, change, now, rush, cx))
         .collect();
@@ -572,7 +571,7 @@ fn history_row(
     now: &chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     cx: &mut Context<BrainView>,
-) -> AnyElement {
+) -> impl Styled + IntoElement + use<> {
     let target = change
         .record_id
         .clone()
@@ -665,7 +664,6 @@ fn history_row(
                     .child(parts::trail_detail(error, rush.danger)),
             )
         })
-        .into_any_element()
 }
 
 /// The History column for Undo / Undoing… / Undone, wide enough for the longest.

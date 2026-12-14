@@ -44,16 +44,13 @@ use gpui::{
     Styled, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px, relative,
     size,
 };
-use gpui_component::{
-    Disableable, Sizable as _, h_flex, spinner::Spinner, tooltip::Tooltip, v_flex,
-};
+use gpui_component::{Disableable, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{AgentSummary, agent_display_name};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_TITLE,
-    secondary_button, segmented,
+    ActiveRushTheme as _, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_TITLE, segmented,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -969,25 +966,33 @@ impl Render for MetricsPanel {
                     .child(refresh),
             );
 
+        // Without data the page is the failure: the shared notice with Try again. With older
+        // data still shown, a failed refresh is one error line above it.
         let error_block = |message: String, retry: bool, cx: &mut Context<Self>| {
-            v_flex()
-                .gap_2()
-                .p_3()
-                .rounded(RADIUS_XS)
-                .bg(rush.danger_surface)
-                .child(heading(LOAD_ERROR_TITLE, &rush))
-                .child(muted(message, &rush))
-                .when(retry, |this| {
-                    this.child(
-                        h_flex().child(
-                            secondary_button("metrics-retry")
-                                .label("Try again")
-                                .disabled(!ready || self.load.loading)
-                                .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-                        ),
-                    )
-                })
+            if retry {
+                crate::theme::notice(
+                    LOAD_ERROR_TITLE,
+                    crate::theme::plain_reason(&message),
+                    Some(
+                        crate::theme::retry_button("metrics-retry")
+                            .disabled(!ready || self.load.loading)
+                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+                            .into_any_element(),
+                    ),
+                    &rush,
+                )
+                .py_6()
                 .into_any_element()
+            } else {
+                crate::theme::error_line(
+                    &format!(
+                        "{LOAD_ERROR_TITLE}. {}",
+                        crate::theme::plain_reason(&message)
+                    ),
+                    &rush,
+                )
+                .into_any_element()
+            }
         };
 
         let tab = self.shown_tab(cx);
@@ -1029,12 +1034,7 @@ impl Render for MetricsPanel {
                 })
                 .into_any_element(),
             (None, Some(err)) => error_block(err, true, cx),
-            (None, None) => h_flex()
-                .gap_2()
-                .items_center()
-                .child(Spinner::new().small())
-                .child(muted("Loading usage…", &rush))
-                .into_any_element(),
+            (None, None) => crate::theme::loading_line("Loading usage…", &rush).into_any_element(),
         };
 
         v_flex().w_full().gap_6().child(header).child(body)

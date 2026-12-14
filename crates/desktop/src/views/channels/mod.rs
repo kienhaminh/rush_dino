@@ -41,11 +41,10 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
+    Disableable, Icon, IconName, h_flex,
     input::{InputEvent, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
-    spinner::Spinner,
     tooltip::Tooltip,
     v_flex,
 };
@@ -57,14 +56,14 @@ use crate::client::ApiError;
 use crate::models::AgentSummary;
 use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
+use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, dialog_entrance, dialog_surface, field_area, ghost_button, grouped_list,
-    primary_button, secondary_button, section_label,
+    self, ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_area,
+    grouped_list, secondary_button, section_label,
 };
-use crate::views::board::status_dot;
+use crate::views::board::board_dot;
 use crate::views::chat::avatar::render_bot_avatar;
-use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_box, inspector_section};
+use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_section};
 
 use self::model::{
     Channel, ChannelChange, ChannelMemory, ChannelMessage, ChannelPerson, ChannelState,
@@ -614,41 +613,20 @@ fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let body: SharedString = body.into();
-    window.open_dialog(cx, move |d, _, cx| {
-        let view = view.clone();
-        let on_ok = on_ok.clone();
-        d.title(title)
-            .w(px(440.0))
-            .child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(20.0))
-                    .child(body.clone()),
-            )
-            .footer(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        ghost_button("channels-confirm-cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        destructive_button("channels-confirm-ok")
-                            .label(ok_label)
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let on_ok = on_ok.clone();
-                                view.update(cx, |this, cx| on_ok(this, cx));
-                            }),
-                    ),
-            )
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
-    });
+    theme::confirm_dialog(
+        theme::Confirm {
+            title: title.into(),
+            body: body.into(),
+            action: ok_label.into(),
+            destructive: true,
+        },
+        move |_, cx| {
+            let on_ok = on_ok.clone();
+            view.update(cx, |this, cx| on_ok(this, cx));
+        },
+        window,
+        cx,
+    );
 }
 
 fn tone_color(tone: Tone, rush: &RushTheme) -> Hsla {
@@ -680,33 +658,6 @@ fn state_mark(state: ChannelState, rush: &RushTheme) -> AnyElement {
         .items_center()
         .child(dot(tone_color(state.tone(), rush)))
         .child(line(state.label(), TYPE_MICRO, rush.text_muted))
-        .into_any_element()
-}
-
-fn error_line(message: &str, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .gap_1p5()
-        .items_start()
-        .child(
-            Icon::new(IconName::CircleX)
-                .size(px(14.0))
-                .mt(px(1.0))
-                .text_color(rush.danger),
-        )
-        .child(div().flex_1().min_w_0().child(line(
-            message.to_owned(),
-            TYPE_MICRO,
-            rush.text_muted,
-        )))
-        .into_any_element()
-}
-
-fn loading_line(label: &'static str, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .gap_2()
-        .items_center()
-        .child(Spinner::new().small().color(rush.text_muted))
-        .child(line(label, TYPE_SECONDARY, rush.text_muted))
         .into_any_element()
 }
 
@@ -744,17 +695,12 @@ fn section_error(
     rush: &RushTheme,
     cx: &mut Context<ChannelsView>,
 ) -> AnyElement {
-    h_flex()
-        .w_full()
-        .gap_3()
-        .items_center()
-        .child(div().flex_1().min_w_0().child(error_line(message, rush)))
-        .child(
-            ghost_button(id)
-                .label("Try again")
-                .on_click(cx.listener(|this, _, _, cx| this.retry_detail(cx))),
-        )
-        .into_any_element()
+    theme::section_error(
+        message,
+        theme::retry_button(id).on_click(cx.listener(|this, _, _, cx| this.retry_detail(cx))),
+        rush,
+    )
+    .into_any_element()
 }
 
 /// A round initial avatar for a person, or a bot that is gone (mock `.ch-seat.person`).
@@ -832,16 +778,6 @@ fn panel_note(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
         .px(px(INSPECTOR_ROW_PAD_X))
         .py_2p5()
         .child(line(text, TYPE_MICRO, rush.text_muted))
-        .into_any_element()
-}
-
-/// The hairline between the bots and the people in the "In this chat" box.
-fn panel_divider(rush: &RushTheme) -> AnyElement {
-    div()
-        .mx(px(INSPECTOR_ROW_PAD_X))
-        .my_1()
-        .h(px(1.0))
-        .bg(rush.hair)
         .into_any_element()
 }
 
@@ -1256,7 +1192,12 @@ impl ChannelsView {
         const LABEL: &str = "Waiting messages";
         let messages = match &detail.held {
             None => {
-                return centre_section(LABEL, None, loading_line("Loading messages…", rush), rush);
+                return centre_section(
+                    LABEL,
+                    None,
+                    theme::loading_line("Loading messages…", rush).into_any_element(),
+                    rush,
+                );
             }
             Some(Err(_)) => {
                 return centre_section(
@@ -1336,11 +1277,11 @@ impl ChannelsView {
     ) -> AnyElement {
         let mut sections: Vec<AnyElement> = Vec::new();
         if let Some(err) = self.action_error.clone() {
-            sections.push(error_line(&err, rush));
+            sections.push(error_line(&err, rush).into_any_element());
         }
         let detail = self.detail.as_ref().filter(|d| d.channel_id == channel.id);
         match detail {
-            None => sections.push(loading_line("Loading…", rush)),
+            None => sections.push(theme::loading_line("Loading…", rush).into_any_element()),
             Some(detail) if channel.state == ChannelState::Pending => {
                 sections.push(self.render_held(detail, rush, cx));
                 sections.extend(self.render_work(detail, rush, cx));
@@ -1415,7 +1356,6 @@ impl ChannelsView {
                 })
                 .collect()
         };
-        members.push(panel_divider(rush));
 
         let people = self
             .detail
@@ -1453,7 +1393,7 @@ impl ChannelsView {
 
         vec![inspector_section(
             "In this chat",
-            inspector_box(members, *rush),
+            crate::theme::grouped_list(members, rush),
             *rush,
         )]
     }
@@ -1534,45 +1474,33 @@ impl ChannelsView {
     ) -> Option<AnyElement> {
         let ready = self.app_state.read(cx).server_status.is_ready();
         let body = match &self.channels {
-            None => loading_line(
+            None => theme::loading_line(
                 if ready {
                     "Loading channels…"
                 } else {
                     "Waiting for the server…"
                 },
                 rush,
-            ),
-            Some(Err(err)) => v_flex()
-                .gap_2()
-                .child(error_line(
-                    &format!("Channels are unavailable: {err}"),
-                    rush,
-                ))
-                .child(
-                    h_flex().child(
-                        primary_button("channels-retry")
-                            .label("Try again")
-                            .disabled(!ready)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.channels = None;
-                                this.reload(cx);
-                            })),
-                    ),
-                )
-                .into_any_element(),
-            Some(Ok(list)) if list.is_empty() => v_flex()
-                .gap_1()
-                .max_w(px(560.0))
-                .child(
-                    div()
-                        .text_size(TYPE_BODY)
-                        .line_height(px(20.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(EMPTY_TITLE),
-                )
-                .child(line(EMPTY_BODY, TYPE_SECONDARY, rush.text_muted))
-                .into_any_element(),
+            )
+            .into_any_element(),
+            Some(Err(err)) => theme::notice(
+                "Couldn't load Channels",
+                theme::plain_reason(err),
+                Some(
+                    theme::retry_button("channels-retry")
+                        .disabled(!ready)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.channels = None;
+                            this.reload(cx);
+                        }))
+                        .into_any_element(),
+                ),
+                rush,
+            )
+            .into_any_element(),
+            Some(Ok(list)) if list.is_empty() => {
+                theme::notice(EMPTY_TITLE, EMPTY_BODY, None, rush).into_any_element()
+            }
             Some(Ok(_)) => return None,
         };
         Some(
@@ -1584,7 +1512,7 @@ impl ChannelsView {
                         .h(WINDOW_HEADER_HEIGHT)
                         .flex_shrink_0(),
                 )
-                .child(div().p(padding).child(body))
+                .child(div().flex_1().min_h_0().p(padding).child(body))
                 .into_any_element(),
         )
     }
@@ -1690,7 +1618,7 @@ fn work_row(
                 .child(dot(rush.attention_fill)),
             ChipTone::Board(tone) => this
                 .text_color(rush.text_muted)
-                .child(status_dot(tone, *rush)),
+                .child(board_dot(tone, *rush)),
         })
         .child(label);
     let link = item.link();

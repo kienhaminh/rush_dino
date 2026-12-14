@@ -641,7 +641,7 @@ fn scenes() -> Vec<Scene> {
             "spaces_subfolder_new",
             setup_spaces,
             Some(|w, _| (426.0 + shift(w), 108.0)),
-            &[|w, _| (w - 443.0, 68.0)],
+            &[|w, _| (w - 356.0, 68.0)],
             None,
         ),
         // Knowledge in a Space's files: pages shared with the team are tagged, Dreaming's
@@ -679,14 +679,14 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("r e"),
         ),
-        // "New" opens the menu of folder, canvas, song, doc and upload.
-        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 417.0, 68.0)),
+        // "+ New" opens the menu of folder, canvas, song, doc and adding files.
+        click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 356.0, 68.0)),
         click_scene("spaces_all_folders", setup_spaces, SPACES_CRUMB_HOME),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
-            Some(|w, _| (w - 473.0, 68.0)),
-            &[|w, _| (w - 473.0, 159.0)],
+            Some(|w, _| (w - 434.0, 68.0)),
+            &[|w, _| (w - 434.0, 152.0)],
             None,
         ),
         // Bot Info dialogs: Telegram (Connect) and routines (Create a routine).
@@ -807,6 +807,12 @@ fn scenes() -> Vec<Scene> {
         ),
         click_scene("routines_dialog_list", setup_routines_list, CREATE_ROUTINE),
         click_scene("routines_dialog_form", setup_routines_form, CREATE_ROUTINE),
+        // A save stopped on an empty name: the Name field's edge turns red.
+        click_scene(
+            "routines_dialog_form_invalid",
+            setup_routines_form_invalid,
+            CREATE_ROUTINE,
+        ),
         click_scene(
             "routines_dialog_empty",
             setup_routines_empty,
@@ -899,7 +905,8 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_background",
             setup_settings_move_data_running,
-            |w, _| (815.0 + shift(w) / 2.0, 557.0),
+            // Dialogs sit in the middle of the window.
+            |w, _| (w / 2.0 + 195.0, 542.0),
         ),
         scene(
             "settings_move_data_summary",
@@ -909,7 +916,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_move_data_details",
             setup_settings_move_data_summary,
-            |w, _| (455.0 + shift(w) / 2.0, 459.0),
+            |w, _| (w / 2.0 - 212.0, 456.0),
         ),
         scene("settings_move_data_notice", setup_move_notice, false),
         click_scene(
@@ -1394,7 +1401,11 @@ fn capture_scene(
         effective &= before.as_raw() != after.as_raw();
     }
 
-    if scene.name == "settings_move_data_notice_open" {
+    // Let the notice open, or the dialog the click closed finish fading out.
+    if matches!(
+        scene.name,
+        "settings_move_data_notice_open" | "settings_move_data_background"
+    ) {
         cx.advance_clock(std::time::Duration::from_millis(550));
         settle(cx);
     }
@@ -3470,6 +3481,14 @@ fn routines_fixture() -> serde_json::Value {
 
 fn setup_routines_list(_: &mut AppState) {
     routines_snapshot::set(Some(routines_fixture()));
+}
+
+fn setup_routines_form_invalid(_: &mut AppState) {
+    let mut fixture = routines_fixture();
+    fixture["form"] = json!("new");
+    fixture["formError"] = json!("Name the routine.");
+    fixture["history"] = serde_json::Value::Null;
+    routines_snapshot::set(Some(fixture));
 }
 
 fn setup_routines_form(_: &mut AppState) {

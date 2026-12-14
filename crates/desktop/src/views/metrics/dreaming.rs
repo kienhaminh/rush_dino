@@ -277,23 +277,27 @@ impl MetricsPanel {
     pub(super) fn dream_view(&self, rush: &RushTheme, cx: &Context<Self>) -> AnyElement {
         let slot = &self.dream.data;
         let mut page = v_flex().w_full().gap_4();
-        if slot.error.is_some() {
-            page = page.child(muted(
-                "Could not load Dreaming. Refresh to try again.",
+        if let Some(err) = &slot.error {
+            page = page.child(crate::theme::section_error(
+                &format!(
+                    "Couldn't load Dreaming. {}",
+                    crate::theme::plain_reason(err)
+                ),
+                crate::theme::retry_button("dream-retry")
+                    .disabled(slot.loading)
+                    .on_click(cx.listener(|p, _, _, cx| p.load_dream(true, cx))),
                 rush,
             ));
         }
         let Some(data) = &slot.data else {
-            return page
-                .child(muted(
-                    if slot.loading {
-                        "Loading Dreaming…"
-                    } else {
-                        "No Dreaming data available."
-                    },
-                    rush,
-                ))
-                .into_any_element();
+            return if slot.loading {
+                page.child(crate::theme::loading_line("Loading Dreaming…", rush))
+            } else if slot.error.is_none() {
+                page.child(crate::theme::notice("No Dreaming data yet", "", None, rush).py_8())
+            } else {
+                page
+            }
+            .into_any_element();
         };
         let s = &data.summary;
         let figure = |name, value, detail| {

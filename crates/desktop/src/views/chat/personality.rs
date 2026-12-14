@@ -1,15 +1,13 @@
 //! Edit the user-authored personality of the selected bot.
 use crate::models::AgentSummary;
 use crate::state::AppState;
-use crate::theme::{
-    ActiveRushTheme as _, TYPE_MICRO, dialog_entrance, dialog_surface, field_area, ghost_button,
-    primary_button, toolbar_title,
-};
+use crate::theme::{ActiveRushTheme as _, field_area, ghost_button, primary_button};
+use crate::theme::{DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line};
 use gpui::{
-    App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window,
+    prelude::FluentBuilder as _,
 };
-use gpui_component::{Disableable as _, WindowExt as _, h_flex, input::TextareaState, v_flex};
+use gpui_component::{Disableable as _, WindowExt as _, input::TextareaState, v_flex};
 
 struct PersonalityEditor {
     app: Entity<AppState>,
@@ -42,45 +40,38 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
         let rush = *cx.rush_theme();
         let confirm = editor.clone();
         let cancel = editor.clone();
-        dialog
-            .title(toolbar_title(div()).child("Edit personality"))
-            .centered()
-            .w(px(480.))
-            .child(v_flex().gap_2().child(field_area(&form.input)).when_some(
-                form.error.clone(),
-                |el, err| {
-                    el.child(
-                        div()
-                            .text_size(TYPE_MICRO)
-                            .text_color(rush.danger)
-                            .child(err),
-                    )
-                },
-            ))
-            .footer(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        ghost_button("cancel-personality")
-                            .label("Cancel")
-                            .disabled(saving)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        primary_button("save-personality")
-                            .label(if saving { "Saving…" } else { "Save" })
-                            .disabled(saving)
-                            .on_click(move |_, window, cx| {
-                                confirm.update(cx, |form, cx| form.save(window, cx))
-                            }),
-                    ),
-            )
-            .close_button(!saving)
-            .on_cancel(move |_, _, cx| !cancel.read(cx).saving)
-            .entrance(dialog_entrance())
-            .map(|dialog| dialog_surface(dialog, &rush))
+        dialog_frame(
+            dialog.title(dialog_title("Edit personality")),
+            DialogWidth::Large,
+            cx,
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .child(field_area(&form.input))
+                .when_some(form.error.clone(), |el, err| {
+                    el.child(error_line(&err, &rush))
+                }),
+        )
+        .footer(
+            dialog_footer()
+                .child(
+                    ghost_button("cancel-personality")
+                        .label("Cancel")
+                        .disabled(saving)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    primary_button("save-personality")
+                        .label(if saving { "Saving…" } else { "Save" })
+                        .disabled(saving)
+                        .on_click(move |_, window, cx| {
+                            confirm.update(cx, |form, cx| form.save(window, cx))
+                        }),
+                ),
+        )
+        .close_button(!saving)
+        .on_cancel(move |_, _, cx| !cancel.read(cx).saving)
     });
     input.update(cx, |input, cx| input.focus(window, cx));
 }

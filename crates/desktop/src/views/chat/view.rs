@@ -19,7 +19,6 @@ use serde_json::Value;
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
-use crate::views::chat::bot_editor::render_bot_editor_overlay;
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
 use crate::views::chat::input_requests::RequestDraft;
@@ -34,6 +33,8 @@ pub(crate) struct BotEditorState {
     pub avatar: Option<super::avatar::ResolvedBotAvatar>,
     identity: Rc<()>,
     pub error: Option<String>,
+    /// The error is about the name (empty or taken), so the Name field shows it.
+    pub name_invalid: bool,
     pub saving: bool,
     /// Enter in Name saves.
     _submit_on_enter: Subscription,
@@ -71,6 +72,8 @@ pub struct ChatView {
     /// Inspector "Suggested" shortcuts folded away with Hide.
     suggested_hidden: bool,
     bot_editor: Option<BotEditorState>,
+    /// Whether the New bot dialog is open, so a render opens or closes it once.
+    pub(crate) bot_editor_dialog_open: bool,
     pub(crate) identity_edit: Option<super::main_name::IdentityEdit>,
 
     visible_turn_limit: usize,
@@ -175,6 +178,7 @@ impl ChatView {
             work_visible: WORK_PAGE_SIZE,
             suggested_hidden: false,
             bot_editor: None,
+            bot_editor_dialog_open: false,
             identity_edit: None,
             visible_turn_limit: INITIAL_VISIBLE_TURNS,
             creating_chat: false,
@@ -345,6 +349,7 @@ impl ChatView {
             avatar: None,
             identity: Rc::new(()),
             error: None,
+            name_invalid: false,
             saving: false,
             _submit_on_enter: submit_on_enter,
         });
@@ -407,6 +412,7 @@ impl ChatView {
         if let Err(err) = validate_bot_form(&values, &state.agents) {
             if let Some(ed) = &mut self.bot_editor {
                 ed.error = Some(err);
+                ed.name_invalid = true;
             }
             cx.notify();
             return;
@@ -420,6 +426,7 @@ impl ChatView {
         if let Some(ed) = &mut self.bot_editor {
             ed.saving = true;
             ed.error = None;
+            ed.name_invalid = false;
         }
         cx.notify();
 
@@ -779,29 +786,25 @@ impl Render for ChatView {
                     }),
             );
         let inspector = render_inspector(self, window, cx);
-        let editor_overlay = render_bot_editor_overlay(self, window, cx);
+        self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
 
-        div()
-            .size_full()
-            .relative()
-            .child(
-                h_flex()
-                    .size_full()
-                    .child(crate::shell::work_area(
-                        v_flex()
-                            .relative()
-                            .size_full()
-                            .child(transcript)
-                            .child(composer)
-                            .into_any_element(),
-                        rush,
-                        self.app_state.read(cx),
-                        window,
-                    ))
-                    .children(inspector),
-            )
-            .children(editor_overlay)
+        div().size_full().relative().child(
+            h_flex()
+                .size_full()
+                .child(crate::shell::work_area(
+                    v_flex()
+                        .relative()
+                        .size_full()
+                        .child(transcript)
+                        .child(composer)
+                        .into_any_element(),
+                    rush,
+                    self.app_state.read(cx),
+                    window,
+                ))
+                .children(inspector),
+        )
     }
 }
 

@@ -1,7 +1,13 @@
 use super::*;
 use crate::client::{ApiClient, ApiError};
 use crate::models::spaces::KnowledgePage;
-use crate::theme::{dialog_entrance, dialog_surface, toolbar_title};
+use crate::theme::{
+    DialogWidth, dialog_footer, dialog_frame, dialog_title, field_invalid, form_field,
+    select_button,
+};
+
+/// The save stops here when the topic is empty or too long; the field shows it.
+const TOPIC_INVALID: &str = "Enter a rule topic of up to 120 bytes.";
 use gpui_component::{Disableable as _, WindowExt as _, checkbox::Checkbox};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -157,13 +163,12 @@ pub(super) fn open(
     });
     window.open_dialog(cx, move |dialog, _, cx| {
         let title = editor.read(cx).page.title.clone();
-        dialog
-            .centered()
-            .w(px(520.0))
-            .title(toolbar_title(div()).child(format!("Manage rule · {title}")))
-            .child(editor.clone())
-            .entrance(dialog_entrance())
-            .map(|d| dialog_surface(d, cx.rush_theme()))
+        dialog_frame(
+            dialog.title(dialog_title(format!("Manage rule · {title}"))),
+            DialogWidth::Large,
+            cx,
+        )
+        .child(editor.clone())
     });
 }
 
@@ -230,7 +235,7 @@ impl PolicyEditor {
         }
         let topic = self.topic.read(cx).value().trim().to_owned();
         if revoke.is_none() && (topic.is_empty() || topic.len() > 120) {
-            self.error = Some("Enter a rule topic of up to 120 bytes.".into());
+            self.error = Some(TOPIC_INVALID.into());
             cx.notify();
             return;
         }
@@ -275,6 +280,7 @@ impl PolicyEditor {
     }
 
     fn picker(&self, recipient: bool, cx: &Context<Self>) -> AnyElement {
+        let rush = *cx.rush_theme();
         let (id, selected, options) = if recipient {
             ("rule-recipient", &self.subject, &self.subjects)
         } else {
@@ -283,9 +289,8 @@ impl PolicyEditor {
         let choices = options.clone();
         let current = selected.clone();
         let view = cx.entity();
-        secondary_button(id)
-            .label(selected.label.clone())
-            .icon(IconName::ChevronDown)
+        select_button(id, selected.label.clone(), &rush)
+            .w_full()
             .disabled(self.busy)
             .dropdown_menu(move |menu, _, _| {
                 choices.iter().fold(menu, |menu, item| {
@@ -352,13 +357,18 @@ impl Render for PolicyEditor {
             "Publish to this environment"
         };
         v_flex()
-            .gap_2()
-            .child(section_heading("Rule topic", rush))
-            .child(Input::new(&self.topic))
-            .child(section_heading("Applies to", rush))
-            .child(self.picker(true, cx))
-            .child(section_heading("Environment", rush))
-            .child(self.picker(false, cx))
+            .gap_3()
+            .child(form_field(
+                "Rule topic",
+                field_invalid(
+                    field_control(Input::new(&self.topic)),
+                    self.error.as_deref() == Some(TOPIC_INVALID),
+                    &rush,
+                ),
+                &rush,
+            ))
+            .child(form_field("Applies to", self.picker(true, cx), &rush))
+            .child(form_field("Environment", self.picker(false, cx), &rush))
             .child(
                 Checkbox::new("lock-context-rule")
                     .label("Keep local rules from overriding this rule")
@@ -370,23 +380,26 @@ impl Render for PolicyEditor {
             )
             .child(rows)
             .when_some(self.error.clone(), |body, error| {
-                body.child(note(&error, rush.danger))
+                body.child(crate::theme::error_line(&error, &rush))
             })
-            .when(
-                (!self.ready || self.error.is_some()) && !self.busy,
-                |body| {
-                    body.child(
-                        secondary_button("reload-rules")
-                            .label("Reload rules")
-                            .on_click(cx.listener(|editor, _, _, cx| editor.load(cx))),
-                    )
-                },
-            )
             .child(
-                primary_button("apply-context-rule")
-                    .label(action)
-                    .disabled(!self.ready || self.busy)
-                    .on_click(cx.listener(|editor, _, _, cx| editor.save(None, cx))),
+                dialog_footer()
+                    .when(
+                        (!self.ready || self.error.is_some()) && !self.busy,
+                        |footer| {
+                            footer.child(
+                                secondary_button("reload-rules")
+                                    .label("Reload rules")
+                                    .on_click(cx.listener(|editor, _, _, cx| editor.load(cx))),
+                            )
+                        },
+                    )
+                    .child(
+                        primary_button("apply-context-rule")
+                            .label(action)
+                            .disabled(!self.ready || self.busy)
+                            .on_click(cx.listener(|editor, _, _, cx| editor.save(None, cx))),
+                    ),
             )
     }
 }

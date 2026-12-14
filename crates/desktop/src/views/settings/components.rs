@@ -1,33 +1,14 @@
 use gpui::{
-    AnyElement, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement, SharedString,
+    Stateful, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
-use crate::theme::{
-    self, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, grouped_list, section_label,
-};
+use crate::theme::{self, RushTheme, TYPE_MICRO, TYPE_SECONDARY, grouped_list, section_label};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DotTone {
-    Ok,
-    Idle,
-    Live,
-    Bad,
-}
-
-impl DotTone {
-    pub fn color(self, rush: &RushTheme) -> Hsla {
-        match self {
-            Self::Ok => rush.success_fill,
-            Self::Idle => rush.icon,
-            Self::Live => rush.accent,
-            Self::Bad => rush.danger,
-        }
-    }
-}
+pub use crate::theme::{DotTone, status_dot};
 
 /// Space between a page's title and its groups, and between groups.
 pub const GROUP_GAP: gpui::Pixels = px(28.0);
@@ -248,41 +229,29 @@ pub fn status_line(
         .into_any_element()
 }
 
-/// A state as a 6px dot: filled, or a ring while idle.
-pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
-    let dot = div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL);
-    if tone == DotTone::Idle {
-        dot.border_1().border_color(rush.text_subtle)
-    } else {
-        dot.bg(tone.color(rush))
-    }
-    .into_any_element()
-}
-
+/// A short result under a form or list: a success line in `success`, or the shared
+/// [`theme::error_line`].
 pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
-    let fg = if is_error { rush.danger } else { rush.success };
-    let icon = if is_error {
-        IconName::CircleAlert
-    } else {
-        IconName::CircleCheck
-    };
+    if is_error {
+        return theme::error_line(message, rush).into_any_element();
+    }
     // A long message wraps beside the icon, which stays on the first line.
     h_flex()
         .items_start()
         .gap_1p5()
         .child(
-            div()
-                .h(px(16.0))
-                .flex()
-                .items_center()
-                .child(Icon::new(icon).small().text_color(fg)),
+            div().h(px(16.0)).flex().items_center().child(
+                Icon::new(IconName::CircleCheck)
+                    .small()
+                    .text_color(rush.success),
+            ),
         )
         .child(
             div()
                 .min_w_0()
                 .text_size(TYPE_MICRO)
                 .line_height(px(16.0))
-                .text_color(fg)
+                .text_color(rush.success)
                 .child(message.to_owned()),
         )
         .into_any_element()

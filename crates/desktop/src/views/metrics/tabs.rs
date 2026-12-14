@@ -11,9 +11,8 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable as _, h_flex,
+    Disableable, IconName, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
-    spinner::Spinner,
     tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
@@ -349,29 +348,15 @@ impl MetricsPanel {
             return None;
         }
         Some(match &slot.error {
-            // As the Overview's error: title, message, Try again.
-            Some(err) => v_flex()
-                .gap_2()
-                .p_3()
-                .rounded(RADIUS_XS)
-                .bg(rush.danger_surface)
-                .child(heading(LOAD_ERROR_TITLE, rush))
-                .child(muted(err.clone(), rush))
-                .child(
-                    h_flex().child(
-                        secondary_button(id)
-                            .label("Try again")
-                            .disabled(slot.loading)
-                            .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
-                    ),
-                )
-                .into_any_element(),
-            None => h_flex()
-                .gap_2()
-                .items_center()
-                .child(Spinner::new().small())
-                .child(muted(loading, rush))
-                .into_any_element(),
+            Some(err) => crate::theme::section_error(
+                &format!("{LOAD_ERROR_TITLE}. {}", crate::theme::plain_reason(err)),
+                crate::theme::retry_button(id)
+                    .disabled(slot.loading)
+                    .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
+                rush,
+            )
+            .into_any_element(),
+            None => crate::theme::loading_line(loading, rush).into_any_element(),
         })
     }
 
@@ -425,27 +410,15 @@ impl MetricsPanel {
         let activity: Result<Option<ToolActivity>, AnyElement> = if tool.is_empty() {
             Ok(data.tool_activity.clone())
         } else if let Some(err) = self.tabs.tool_activity.error.clone() {
-            Err(h_flex()
-                .gap_3()
-                .child(
-                    div()
-                        .text_size(TYPE_MICRO)
-                        .text_color(rush.danger)
-                        .child(ACTIVITY_LOAD_ERROR),
-                )
-                .child(muted(err, rush))
-                .child(
-                    secondary_button("metrics-tool-retry")
-                        .label("Retry")
-                        .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
-                )
-                .into_any_element())
+            Err(crate::theme::section_error(
+                &format!("{ACTIVITY_LOAD_ERROR} {}", crate::theme::plain_reason(&err)),
+                crate::theme::retry_button("metrics-tool-retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
+                rush,
+            )
+            .into_any_element())
         } else if self.tabs.tool_activity.data.is_none() {
-            Err(h_flex()
-                .gap_2()
-                .child(Spinner::new().small())
-                .child(muted("Loading tool activity…", rush))
-                .into_any_element())
+            Err(crate::theme::loading_line("Loading tool activity…", rush).into_any_element())
         } else {
             Ok(self.tabs.tool_activity.data.clone())
         };

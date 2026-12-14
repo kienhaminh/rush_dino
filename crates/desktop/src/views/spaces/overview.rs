@@ -18,25 +18,29 @@ impl SpacesView {
         let content = v_flex()
             .w_full().max_w(px(1000.0))
             .px(padding).pt_2().pb(padding).gap_6()
-            .when_some(spaces.action_error.clone(), |body, err| body.child(note(&err, rush.danger)))
+            .when_some(spaces.action_error.clone(), |body, err| body.child(crate::theme::error_line(&err, &rush).py_2().into_any_element()))
             .when_some(spaces.list_error.clone(), |body, err| body.child(
-                v_flex().items_start().gap_1()
-                    .child(note(&err, rush.danger))
-                    .child(secondary_button("overview-retry").label("Retry").on_click(cx.listener(|this, _, _, cx| {
+                crate::theme::section_error(
+                    &crate::theme::plain_reason(&err),
+                    crate::theme::retry_button("overview-retry").on_click(cx.listener(|this, _, _, cx| {
                         this.app_state.update(cx, |state, cx| state.refresh_spaces(cx));
-                    }))),
+                    })),
+                    &rush,
+                ),
             ))
             .when(!spaces.loaded && !has_spaces && spaces.list_error.is_none(), |body| {
-                body.child(note("Reading your files…", rush.text_subtle))
+                body.child(crate::theme::loading_line("Reading your files…", &rush).py_2().into_any_element())
             })
             .when(first_space && !self.opening_home, |body| body.child(
-                v_flex().items_start().gap_3().p_6().bg(rush.item).rounded(RADIUS_LG)
-                    .child(Icon::new(KitIcon::FolderOpen).size(px(28.0)).text_color(rush.icon))
-                    .child(crate::theme::page_title(div()).child("My Space is empty"))
-                    .child(div().text_size(TYPE_BODY).text_color(rush.text_muted)
-                        .child("Use + New to create a folder or document, upload files, or link an existing folder.")),
+                crate::theme::notice(
+                    "My Space is empty",
+                    "Use + New to create a folder or document, upload files, or link an existing folder.",
+                    None,
+                    &rush,
+                )
+                .py_8(),
             ))
-            .when(self.opening_home, |body| body.child(note("Opening My Space…", rush.text_muted)))
+            .when(self.opening_home, |body| body.child(crate::theme::loading_line("Opening My Space…", &rush).py_2().into_any_element()))
             .child(self.overview_sections(rush, cx));
         div()
             .id("spaces-overview")

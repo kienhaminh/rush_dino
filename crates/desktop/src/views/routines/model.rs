@@ -4,6 +4,33 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+const NAME_MISSING: &str = "Name the routine.";
+const PROMPT_MISSING: &str = "Write the routine's prompt.";
+const INTERVAL_NOT_NUMBER: &str = "Enter the interval as a whole number.";
+const INTERVAL_TOO_SMALL: &str = "Enter an interval of at least 1.";
+const INTERVAL_TOO_LONG: &str = "That interval is too long.";
+const CRON_MISSING: &str = "Enter a cron expression.";
+
+/// A form field a save can stop on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Name,
+    When,
+    Prompt,
+}
+
+/// The field a form error points at, for its red edge; `None` for an error from the server.
+pub fn invalid_field(error: &str) -> Option<Field> {
+    match error {
+        NAME_MISSING => Some(Field::Name),
+        PROMPT_MISSING => Some(Field::Prompt),
+        INTERVAL_NOT_NUMBER | INTERVAL_TOO_SMALL | INTERVAL_TOO_LONG | CRON_MISSING => {
+            Some(Field::When)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RoutineLoop {
@@ -270,11 +297,11 @@ impl RoutineDraft {
     fn checked(&self) -> Result<Map<String, Value>, &'static str> {
         let name = self.name.trim();
         if name.is_empty() {
-            return Err("Name the routine.");
+            return Err(NAME_MISSING);
         }
         let prompt = self.prompt.trim();
         if prompt.is_empty() {
-            return Err("Write the routine's prompt.");
+            return Err(PROMPT_MISSING);
         }
         let mut body = Map::new();
         body.insert("name".into(), json!(name));
@@ -286,13 +313,13 @@ impl RoutineDraft {
                     .replace(',', "")
                     .trim()
                     .parse()
-                    .map_err(|_| "Enter the interval as a whole number.")?;
+                    .map_err(|_| INTERVAL_NOT_NUMBER)?;
                 if count < 1 {
-                    return Err("Enter an interval of at least 1.");
+                    return Err(INTERVAL_TOO_SMALL);
                 }
                 let secs = count
                     .checked_mul(self.interval_unit.secs())
-                    .ok_or("That interval is too long.")?;
+                    .ok_or(INTERVAL_TOO_LONG)?;
                 body.insert("intervalSecs".into(), json!(secs));
             }
             cadence => {
@@ -301,7 +328,7 @@ impl RoutineDraft {
                     None => self.cron_expr.trim().to_owned(),
                 };
                 if cron.is_empty() {
-                    return Err("Enter a cron expression.");
+                    return Err(CRON_MISSING);
                 }
                 body.insert("cronExpr".into(), json!(cron));
             }

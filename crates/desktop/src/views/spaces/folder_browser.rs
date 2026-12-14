@@ -543,57 +543,39 @@ impl SpacesView {
                 .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"))
                 .is_some_and(|entry| entry.local_available && !entry.needs_relink);
         if empty && !truncated {
-            return v_flex()
-                .items_start()
-                .gap_2()
-                .px(px(ROW_PAD_X))
-                .py_5()
-                .rounded(RADIUS_LG)
-                .bg(rush.item)
-                .child(section_heading(
-                    if space.is_personal() && parent.is_empty() {
-                        "My Space is empty"
-                    } else if parent.is_empty() {
-                        "This Space is empty"
-                    } else {
-                        "This folder is empty"
-                    },
-                    rush,
-                ))
-                .when(parent.is_empty(), |view| {
-                    view.child(
-                        div()
-                            .text_size(TYPE_SECONDARY)
-                            .text_color(rush.text_muted)
-                            .child(
-                                "Files you add and work your bots save here appear in this Space.",
-                            ),
-                    )
-                })
-                .when(!local_unavailable, |view| {
-                    view.child(
-                        h_flex()
-                            .pt_1()
-                            .gap_2()
-                            .child(
-                                secondary_button("spaces-empty-file")
-                                    .label("New file")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.start_new_entry(true, window, cx)
-                                    })),
-                            )
-                            .child(
-                                action_icon(
-                                    "spaces-empty-folder",
-                                    KitIcon::FolderPlus,
-                                    "New folder",
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| this.start_new_folder(window, cx),
-                                )),
-                            ),
-                    )
-                })
+            let title = if space.is_personal() && parent.is_empty() {
+                "My Space is empty"
+            } else if parent.is_empty() {
+                "This Space is empty"
+            } else {
+                "This folder is empty"
+            };
+            let detail = if parent.is_empty() {
+                "Files you add and work your bots save here appear in this Space."
+            } else {
+                ""
+            };
+            let actions =
+                (!local_unavailable).then(|| {
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            secondary_button("spaces-empty-file")
+                                .label("New file")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.start_new_entry(true, window, cx)
+                                })),
+                        )
+                        .child(
+                            action_icon("spaces-empty-folder", KitIcon::FolderPlus, "New folder")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.start_new_folder(window, cx)
+                                })),
+                        )
+                        .into_any_element()
+                });
+            return crate::theme::notice(title, detail, actions, &rush)
+                .py_8()
                 .into_any_element();
         }
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -723,7 +705,7 @@ impl SpacesView {
                     tools = tools.child(self.render_filter_menu(contents.counts.clone(), cx));
                 }
                 if !home && (!in_local || mount_available) {
-                    tools = tools.child(self.render_new_menu(space, cx));
+                    tools = tools.child(div().ml_1().child(self.render_new_menu(space, cx)));
                 }
                 v_flex()
                     .gap_2()
@@ -748,7 +730,9 @@ impl SpacesView {
             Some(Load::Failed(TreeError::FolderMissing)) => {
                 self.render_missing_folder(space, rush, cx)
             }
-            _ => note("Reading the folder…", rush.text_subtle),
+            _ => crate::theme::loading_line("Reading the folder…", &rush)
+                .py_2()
+                .into_any_element(),
         };
         // Dreaming's proposals wait at the top of the Space, above its files.
         let proposals = if at_root && !missing {
@@ -809,10 +793,18 @@ impl SpacesView {
                     .pb(padding)
                     .gap_6()
                     .when(sending && action_error.is_none(), |body| {
-                        body.child(note("Sending files to the server…", rush.text_subtle))
+                        body.child(
+                            crate::theme::loading_line("Sending files to the server…", &rush)
+                                .py_2()
+                                .into_any_element(),
+                        )
                     })
                     .when_some(action_error, |body, err| {
-                        body.child(note(&err, rush.danger))
+                        body.child(
+                            crate::theme::error_line(&err, &rush)
+                                .py_2()
+                                .into_any_element(),
+                        )
                     })
                     .when_some(action_notice, |body, notice| {
                         body.child(note(&notice, rush.text_subtle))

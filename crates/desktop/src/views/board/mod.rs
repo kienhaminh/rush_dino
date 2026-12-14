@@ -9,11 +9,10 @@ use gpui::{
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
+    ActiveTheme as _, Icon, IconName, h_flex,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode},
-    spinner::Spinner,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -27,9 +26,8 @@ use crate::models::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme, TYPE_BODY,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button,
-    icon_button, primary_button,
+    self, ActiveRushTheme as _, DotTone, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -294,7 +292,7 @@ impl BoardView {
                                 .px_1()
                                 .gap_1p5()
                                 .items_center()
-                                .child(status_dot(board_status_tone(column.status), rush))
+                                .child(board_dot(board_status_tone(column.status), rush))
                                 .child(
                                     crate::theme::section_heading(div())
                                         .text_color(rush.text)
@@ -442,7 +440,7 @@ impl BoardView {
                     this.bg(rush.fill).text_color(rush.text_muted)
                 }
             })
-            .child(status_dot(tone, rush))
+            .child(board_dot(tone, rush))
             .child(column);
 
         let link = |id: &'static str, url: String, label: String, cx: &mut Context<Self>| {
@@ -632,47 +630,23 @@ impl Render for BoardView {
         let views = board_sidebar(&tasks, &agents, &self.filter.scope);
 
         let body = match &load {
-            BoardLoad::Loading => h_flex()
+            BoardLoad::Loading => theme::loading_line("Loading board…", &rush)
                 .px(padding)
                 .pt_4()
                 .pb(padding)
-                .gap_2()
-                .items_center()
-                .text_size(TYPE_SECONDARY)
-                .text_color(rush.text_muted)
-                .child(Spinner::new().small().color(rush.text_muted))
-                .child("Loading board…")
                 .into_any_element(),
-            BoardLoad::Error(err) => v_flex()
+            BoardLoad::Error(err) => div()
                 .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_2()
                 .p(padding)
-                .child(
-                    div()
-                        .text_size(TYPE_HEADLINE)
-                        .line_height(px(22.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child("Unable to load the board"),
-                )
-                .child(
-                    div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
-                        .text_color(rush.text_muted)
-                        .child(err.clone()),
-                )
-                .child(
-                    div()
-                        .pt_2()
-                        .child(primary_button("board-retry").label("Try again").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.app_state.update(cx, |s, cx| s.refresh_work(cx));
-                            }),
-                        )),
-                )
+                .child(theme::load_failed(
+                    "board-retry",
+                    "Couldn't load the board",
+                    err,
+                    cx.listener(|this, _, _, cx| {
+                        this.app_state.update(cx, |s, cx| s.refresh_work(cx));
+                    }),
+                    &rush,
+                ))
                 .into_any_element(),
             BoardLoad::Ready => {
                 self.render_columns(&tasks, &agents, open_id.as_deref(), padding, rush, cx)
@@ -777,17 +751,18 @@ fn agent_label(
         .into_any_element()
 }
 
-/// An 8px status dot: a `textSubtle` ring for queued work, `accent` running, `successFill`
-/// done, `icon` otherwise.
-pub(crate) fn status_dot(tone: BoardDotTone, rush: RushTheme) -> AnyElement {
-    let dot = div().flex_shrink_0().size(px(8.0)).rounded(RADIUS_PILL);
-    match tone {
-        BoardDotTone::Queued => dot.border(px(1.25)).border_color(rush.text_subtle),
-        BoardDotTone::Running => dot.bg(rush.accent),
-        BoardDotTone::Done => dot.bg(rush.success_fill),
-        BoardDotTone::Idle => dot.bg(rush.icon),
-    }
-    .into_any_element()
+/// A task state as the theme's status dot: a ring for queued work, `accent` running,
+/// `successFill` done, a filled `icon` dot otherwise.
+pub(crate) fn board_dot(tone: BoardDotTone, rush: RushTheme) -> AnyElement {
+    crate::theme::status_dot(
+        match tone {
+            BoardDotTone::Queued => DotTone::Idle,
+            BoardDotTone::Running => DotTone::Live,
+            BoardDotTone::Done => DotTone::Ok,
+            BoardDotTone::Idle => DotTone::Stopped,
+        },
+        &rush,
+    )
 }
 
 /// Three signal bars; the unlit ones are the same colour, faded.
