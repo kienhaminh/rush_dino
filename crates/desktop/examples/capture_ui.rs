@@ -1026,6 +1026,17 @@ fn scenes() -> Vec<Scene> {
             setup_settings_providers_not_installed,
             false,
         ),
+        // Install… asks first; Sign in… shows the command to run.
+        scene(
+            "settings_providers_install_confirm",
+            setup_settings_providers_install_confirm,
+            false,
+        ),
+        scene(
+            "settings_providers_cli_sign_in",
+            setup_settings_providers_cli_sign_in,
+            false,
+        ),
         scene(
             "settings_providers_installing",
             setup_settings_providers_installing,
@@ -3129,7 +3140,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
         id: id.to_owned(),
         label: None,
     };
-    vec![
+    let mut clis = vec![
         CliProviderStatus {
             id: "codex".to_owned(),
             name: "OpenAI Codex".to_owned(),
@@ -3143,6 +3154,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             plan: None,
             login_command: "codex login".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: vec![model("gpt-6.2-sol"), model("gpt-6.2-astra")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3160,6 +3172,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             plan: Some("Max (5x)".to_owned()),
             login_command: "claude auth login".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: vec![model("claude-opus-5-5")],
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
@@ -3177,6 +3190,7 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             plan: None,
             login_command: "agy".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: (0..20)
                 .map(|i| model(&format!("gemini-model-{i}")))
@@ -3196,11 +3210,24 @@ fn cli_providers_fixture() -> Vec<CliProviderStatus> {
             plan: None,
             login_command: "opencode auth login".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: Vec::new(),
             observed_at: "2026-12-03T06:00:00Z".to_owned(),
         },
-    ]
+    ];
+    for cli in &mut clis {
+        cli.install_guide = Some(
+            match cli.id.as_str() {
+                "codex" => "https://developers.openai.com/codex/cli",
+                "claude" => "https://code.claude.com/docs/en/setup",
+                "antigravity" => "https://antigravity.google/docs/cli/install",
+                _ => "https://opencode.ai/docs/",
+            }
+            .to_owned(),
+        );
+    }
+    clis
 }
 
 fn setup_settings_providers(state: &mut AppState) {
@@ -3942,6 +3969,24 @@ fn setup_settings_providers_not_installed(state: &mut AppState) {
     setup_settings_providers(state);
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(clis_not_installed())),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_install_confirm(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis_not_installed())),
+        cli_dialog: Some(("claude", true)),
+        ..Default::default()
+    }));
+}
+
+fn setup_settings_providers_cli_sign_in(state: &mut AppState) {
+    setup_settings_providers(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        cli_dialog: Some(("opencode", false)),
         ..Default::default()
     }));
 }

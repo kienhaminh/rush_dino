@@ -1,7 +1,9 @@
 //! Providers › CLIs: installs a coding agent CLI with its vendor's official script on the
 //! machine the server runs on (`POST /api/providers/clis/:cli/install`, then `GET
 //! /api/providers/clis/setup/:id` until it ends), then looks for CLIs again so the row reads
-//! the CLI's own state. One install runs at a time.
+//! the CLI's own state. One install runs at a time. Install asks first, in a dialog that names
+//! the script, where it comes from and where it runs; Sign in shows the command to run. Both
+//! offer the vendor's own guide for doing it by hand.
 
 use std::time::Duration;
 
@@ -11,6 +13,24 @@ use serde_json::json;
 
 use super::SettingsView;
 use super::components::DotTone;
+
+/// The dialog a CLI row opens, by the CLI's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliDialog {
+    /// Confirm installing it.
+    Install(String),
+    /// How to sign it in.
+    SignIn(String),
+}
+
+/// The site an install command downloads its script from (`claude.ai`), if it names one.
+pub(crate) fn script_host(command: &str) -> Option<&str> {
+    command
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix("https://"))
+        .and_then(|rest| rest.split('/').next())
+        .filter(|host| !host.is_empty())
+}
 
 /// How often a running install is read again.
 pub const CLI_INSTALL_POLL: Duration = Duration::from_millis(1500);
@@ -84,6 +104,13 @@ pub(crate) fn install_status(
 }
 
 impl SettingsView {
+    /// Opens a CLI row's dialog.
+    pub(crate) fn open_cli_dialog(&mut self, dialog: CliDialog, cx: &mut Context<Self>) {
+        self.cli_dialog = Some(dialog);
+        self.cli_command_copied = false;
+        cx.notify();
+    }
+
     /// Installs `cli` with its official script where the server runs.
     pub(crate) fn start_cli_install(&mut self, cli: String, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {

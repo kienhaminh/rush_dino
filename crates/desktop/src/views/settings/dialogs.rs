@@ -1,6 +1,7 @@
 //! The small dialogs Settings opens over a page to add or replace something: an API key (a
 //! model provider's or a service's), one way of adding a ready-made connector, an MCP server
-//! added by its address and changes to one, and the OAuth client a sign-in asks for.
+//! added by its address and changes to one, the OAuth client a sign-in asks for, and a coding
+//! CLI's install or sign-in.
 //!
 //! Which dialog shows follows the page's own state (`connectors.panel`, `connectors.client_form`),
 //! so an answer that arrives later (a save, or a sign-in asking for a client) opens, changes or
@@ -53,6 +54,10 @@ pub enum SettingsDialog {
     Remove(String),
     /// Confirm undoing the bot run of this checkpoint.
     UndoRun(String),
+    /// Confirm installing the coding CLI of this id.
+    CliInstall(String),
+    /// How to sign in to the coding CLI of this id.
+    CliSignIn(String),
     /// The OAuth client a connector's sign-in asks for.
     Client {
         connector: String,
@@ -161,6 +166,12 @@ impl SettingsView {
                     .map(SettingsDialog::UndoRun)
             })
             .or_else(|| {
+                self.cli_dialog.clone().map(|dialog| match dialog {
+                    super::cli_install::CliDialog::Install(id) => SettingsDialog::CliInstall(id),
+                    super::cli_install::CliDialog::SignIn(id) => SettingsDialog::CliSignIn(id),
+                })
+            })
+            .or_else(|| {
                 wanted_dialog(
                     self.connectors.panel.as_ref(),
                     self.connectors.client_form.as_ref(),
@@ -225,6 +236,8 @@ impl SettingsView {
         self.connectors.client_form = None;
         self.connectors.confirm_remove = None;
         self.sandbox.confirm_undo = None;
+        self.cli_dialog = None;
+        self.cli_command_copied = false;
         if self.move_data.as_ref().is_some_and(|data| !data.background) {
             self.close_move_data(cx);
         }
@@ -251,6 +264,7 @@ impl SettingsView {
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
             Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
             Some(SettingsDialog::MoveData) => self.move_data.as_ref().is_some_and(|d| d.running()),
+            Some(SettingsDialog::CliInstall(_) | SettingsDialog::CliSignIn(_)) => false,
             Some(_) => self.connectors.busy,
             None => false,
         }
@@ -271,6 +285,8 @@ impl SettingsView {
             Some(SettingsDialog::Custom) => self.add_custom(window, cx),
             Some(SettingsDialog::Edit(name)) => self.save_server_edit(name, false, cx),
             Some(SettingsDialog::Client { .. }) => self.save_client_and_sign_in(window, cx),
+            Some(SettingsDialog::CliInstall(id)) => self.confirm_cli_install(id, cx),
+            Some(SettingsDialog::CliSignIn(_)) => self.check_cli_sign_in(cx),
             // Enter never removes: only the red button does.
             Some(
                 SettingsDialog::MoveData | SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_),
@@ -305,6 +321,8 @@ impl SettingsView {
             SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
             SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
             SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
+            SettingsDialog::CliInstall(id) => self.cli_parts(&id, true, &rush, cx)?,
+            SettingsDialog::CliSignIn(id) => self.cli_parts(&id, false, &rush, cx)?,
             SettingsDialog::MoveData => {
                 let (body, footer, running) =
                     super::move_data::move_dialog_content(self, &rush, cx)?;
@@ -733,6 +751,139 @@ impl SettingsView {
             body: body.into_any_element(),
             footer: footer.into_any_element(),
             busy,
+        })
+    }
+
+    /// Install closes the dialog and runs in the CLI's row.
+    fn confirm_cli_install(&mut self, id: String, cx: &mut Context<Self>) {
+        self.cli_dialog = None;
+        self.start_cli_install(id, cx);
+    }
+
+    /// After signing in from a terminal: look for the CLIs again; the row shows the answer.
+    fn check_cli_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.cli_dialog = None;
+        self.refresh_cli_providers_and_usage(cx);
+    }
+
+    /// A coding CLI's install (`install`) or sign-in: what happens and where, the command to
+    /// run by hand with a copy icon, the vendor's guide, Cancel and the main action.
+    fn cli_parts(
+        &mut self,
+        id: &str,
+        install: bool,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<Parts> {
+        let cli = self
+            .cli_providers
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .iter()
+            .find(|cli| cli.id == id)?
+            .clone();
+        let remote = self.app_state.read(cx).server_is_remote();
+        let place = if remote {
+            "on the server"
+        } else {
+            "on this computer"
+        };
+        let (title, explain, label, command, after, main, guide_label) = if install {
+            let command = cli.install_command.clone()?;
+            let host = super::cli_install::script_host(&command).unwrap_or("its maker");
+            (
+                format!("Install {}?", cli.name),
+                format!(
+                    "RushDino downloads the official install script from {host} and runs it \
+                     {place}, as the account the server runs under. It installs into that \
+                     account's home folder and asks for no admin password."
+                ),
+                "What it runs",
+                command,
+                format!("To install it yourself instead, run this in a terminal {place}."),
+                "Install",
+                "Install guide",
+            )
+        } else {
+            (
+                format!("Sign in to {}", cli.name),
+                format!(
+                    "{} keeps its own sign-in, so RushDino can't sign in for it. Run this in a \
+                     terminal {place} and finish signing in.",
+                    cli.name
+                ),
+                "Command",
+                cli.login_command.clone(),
+                "Then check again: the row turns Ready once it is signed in.".to_owned(),
+                "Check again",
+                "Sign-in guide",
+            )
+        };
+        let copied = self.cli_command_copied;
+        let copy_text = command.clone();
+        let copy = crate::theme::action_icon(
+            "dialog-cli-copy",
+            if copied {
+                gpui_kit_assets::IconName::Check
+            } else {
+                gpui_kit_assets::IconName::Copy
+            },
+            if copied {
+                "Command copied"
+            } else {
+                "Copy the command"
+            },
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+            this.cli_command_copied = true;
+            cx.notify();
+        }));
+        let body = v_flex()
+            .w_full()
+            .gap_3()
+            .child(div().prose_size(TYPE_SECONDARY).child(explain))
+            .child(form_field(
+                label,
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .child(crate::theme::command_field(command, copy, rush))
+                    .child(note_line(after, rush)),
+                rush,
+            ));
+        let target = cli.id.clone();
+        let footer = h_flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .children(cli.install_guide.clone().map(|url| {
+                ghost_button("dialog-cli-guide")
+                    .label(guide_label)
+                    .icon(IconName::ExternalLink)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app_state.update(cx, |s, _| s.open_external_url(&url));
+                    }))
+            }))
+            .child(div().flex_1())
+            .child(self.cancel_button("dialog-cli-cancel", false, cx))
+            .child(
+                main_button("dialog-cli-main", main, false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if install {
+                            this.confirm_cli_install(target.clone(), cx);
+                        } else {
+                            this.check_cli_sign_in(cx);
+                        }
+                    },
+                )),
+            );
+        Some(Parts {
+            title: dialog_title(logo(&cli.id, rush, cx), title),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy: false,
         })
     }
 

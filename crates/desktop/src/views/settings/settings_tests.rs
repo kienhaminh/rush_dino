@@ -291,6 +291,7 @@ fn cli(id: &str, auth_state: &str, plan: Option<&str>) -> CliProviderStatus {
         plan: plan.map(str::to_owned),
         login_command: format!("{id} login"),
         install_command: None,
+        install_guide: None,
         note: None,
         models: vec![CliModelEntry {
             id: "m1".to_owned(),
@@ -852,4 +853,18 @@ fn an_install_speaks_for_its_row_until_the_cli_is_found() {
         "the reason reads without the address"
     );
     assert_eq!(install_status(&install("cancelled", None)), None);
+}
+
+#[test]
+fn the_install_dialog_names_the_site_its_script_comes_from() {
+    use super::cli_install::script_host;
+    assert_eq!(
+        script_host("curl -fsSL https://claude.ai/install.sh | bash"),
+        Some("claude.ai")
+    );
+    assert_eq!(
+        script_host("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+        Some("antigravity.google")
+    );
+    assert_eq!(script_host("codex login"), None);
 }

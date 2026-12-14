@@ -31,6 +31,8 @@ pub struct SettingsFixture {
     pub cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     /// A CLI install: the CLI's id, `running` or `failed`, and the server's message.
     pub cli_install: Option<(&'static str, &'static str, &'static str)>,
+    /// A CLI row's dialog open: the CLI's id, and Install (true) or Sign in (false).
+    pub cli_dialog: Option<(&'static str, bool)>,
     /// Seeded `/api/credentials` body (secrets masked) for `capture_ui`.
     pub credentials: Option<Value>,
     /// Seeded `/api/providers` profiles, which hold the model keys.

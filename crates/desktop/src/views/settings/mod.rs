@@ -143,6 +143,9 @@ pub struct SettingsView {
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
     /// The CLI install running on the server, or the last one that failed.
     pub(crate) cli_install: Option<cli_install::CliInstall>,
+    /// The install or sign-in dialog a CLI row opened, and whether its command was copied.
+    pub(crate) cli_dialog: Option<cli_install::CliDialog>,
+    pub(crate) cli_command_copied: bool,
 
     // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
@@ -262,6 +265,8 @@ impl SettingsView {
             cli_providers_loading: false,
             cli_providers_feedback: None,
             cli_install: None,
+            cli_dialog: None,
+            cli_command_copied: false,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
             dialog_open: false,
@@ -326,6 +331,13 @@ impl SettingsView {
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
+            view.cli_dialog = fixture.cli_dialog.map(|(id, install)| {
+                if install {
+                    cli_install::CliDialog::Install(id.to_owned())
+                } else {
+                    cli_install::CliDialog::SignIn(id.to_owned())
+                }
+            });
             view.cli_install =
                 fixture
                     .cli_install
@@ -465,6 +477,7 @@ impl SettingsView {
         self.cli_providers_loading = false;
         self.cli_providers_feedback = None;
         self.cli_install = None;
+        self.cli_dialog = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;

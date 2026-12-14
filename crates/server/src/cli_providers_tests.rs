@@ -314,6 +314,7 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
             plan: None,
             login_command: "codex login".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: vec![CliModelEntry {
                 id: "gpt-6.2-sol".to_owned(),
@@ -334,6 +335,7 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
             plan: None,
             login_command: "claude auth login".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: vec![],
             observed_at: "2026-12-03T00:00:00Z".to_owned(),
@@ -351,6 +353,7 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
             plan: None,
             login_command: "agy".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: vec![CliModelEntry {
                 id: "gemini-4-neon-high".to_owned(),
@@ -371,6 +374,7 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
             plan: None,
             login_command: "opencode auth login".to_owned(),
             install_command: None,
+            install_guide: None,
             note: None,
             models: vec![],
             observed_at: "2026-12-03T00:00:00Z".to_owned(),

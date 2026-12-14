@@ -46,6 +46,8 @@ pub struct CliRecipe {
     pub binary: &'static str,
     /// The vendor's install script, and the shell it is written for.
     pub installer: (&'static str, &'static str),
+    /// The vendor's own page on installing it and signing in.
+    pub guide: &'static str,
     pub sign_in: Option<SignInRecipe>,
 }
 
@@ -63,6 +65,7 @@ pub const RECIPES: &[CliRecipe] = &[
         name: "OpenAI Codex",
         binary: "codex",
         installer: ("https://chatgpt.com/codex/install.sh", "sh"),
+        guide: "https://developers.openai.com/codex/cli",
         sign_in: Some(SignInRecipe {
             args: &["login", "--device-auth"],
             asks_for_code: false,
@@ -73,6 +76,7 @@ pub const RECIPES: &[CliRecipe] = &[
         name: "Claude Code",
         binary: "claude",
         installer: ("https://claude.ai/install.sh", "bash"),
+        guide: "https://code.claude.com/docs/en/setup",
         sign_in: Some(SignInRecipe {
             args: &["auth", "login", "--claudeai"],
             asks_for_code: true,
@@ -83,6 +87,7 @@ pub const RECIPES: &[CliRecipe] = &[
         name: "Google Antigravity",
         binary: "agy",
         installer: ("https://antigravity.google/cli/install.sh", "bash"),
+        guide: "https://antigravity.google/docs/cli/install",
         sign_in: None,
     },
     CliRecipe {
@@ -90,6 +95,7 @@ pub const RECIPES: &[CliRecipe] = &[
         name: "OpenCode",
         binary: "opencode",
         installer: ("https://opencode.ai/install", "bash"),
+        guide: "https://opencode.ai/docs/",
         sign_in: None,
     },
 ];
@@ -99,6 +105,11 @@ pub fn recipe(id: &str) -> Result<&'static CliRecipe> {
         .iter()
         .find(|recipe| recipe.id == id)
         .ok_or_else(|| AppError::NotFound(format!("No coding agent CLI named {id}")))
+}
+
+/// The vendor's page on installing and signing in to the CLI `id`.
+pub fn install_guide(id: &str) -> Option<&'static str> {
+    recipe(id).ok().map(|recipe| recipe.guide)
 }
 
 /// The command a person runs in a terminal to install the CLI `id` by hand: the same vendor

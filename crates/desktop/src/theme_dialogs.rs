@@ -11,8 +11,9 @@ use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
 use super::TypeScale as _;
 use super::{
-    ActiveRushTheme as _, RushTheme, TYPE_SECONDARY, destructive_button, dialog_entrance,
-    dialog_surface, ghost_button, primary_button, section_heading, toolbar_title,
+    ActiveRushTheme as _, CONTROL_HEIGHT, FIELD_INSET, RADIUS_MD, RushTheme, TYPE_MICRO,
+    TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, ghost_button,
+    primary_button, section_heading, toolbar_title,
 };
 
 /// A confirmation or a one-field form.
@@ -116,6 +117,36 @@ pub(crate) fn choice_grid_rows(count: usize, columns: usize) -> Vec<Vec<Option<u
                 .collect()
         })
         .collect()
+}
+
+/// A command to copy and run in a terminal (an install or a sign-in): read-only mono text in a
+/// field's frame, wrapping when long, with `copy` (an `action_icon`) at its end.
+pub fn command_field(
+    command: impl Into<SharedString>,
+    copy: impl IntoElement,
+    rush: &RushTheme,
+) -> Div {
+    h_flex()
+        .w_full()
+        .min_h(CONTROL_HEIGHT)
+        .py_1()
+        .pl(FIELD_INSET)
+        .pr_1()
+        .gap_2()
+        .items_center()
+        .rounded(RADIUS_MD)
+        .border_1()
+        .border_color(rush.border)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_family(crate::fonts::MONO_FONT_FAMILY)
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text)
+                .child(command.into()),
+        )
+        .child(copy)
 }
 
 /// A form field's label alone (13/18 medium, `text`), for a field that keeps an action on the

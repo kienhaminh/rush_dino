@@ -211,6 +211,9 @@ pub struct CliProviderStatus {
     /// where the server cannot install (Windows).
     #[serde(default)]
     pub install_command: Option<String>,
+    /// The vendor's page on installing and signing in to it.
+    #[serde(default)]
+    pub install_guide: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]

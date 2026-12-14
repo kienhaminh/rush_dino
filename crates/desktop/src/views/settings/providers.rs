@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    Anchor, AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement,
-    ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Icon,
@@ -26,6 +26,7 @@ use crate::models::{CliProviderStatus, SubscriptionMetrics};
 use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
 
 use super::SettingsView;
+use super::cli_install::CliDialog;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_title_row, settings_group, settings_row,
     settings_row_with_leading, status_line,
@@ -598,65 +599,58 @@ fn account_row(
                 .into_any_element(),
         );
     }
-    // A CLI not installed yet: its official install command to copy, and Install, which runs
-    // that same script where the server runs. One install at a time.
+    // A CLI not installed yet: Install… asks first (what runs, from where, where), then runs
+    // the official script where the server runs; a failed install tries again at once. Without
+    // a script to run (a Windows server), the vendor's guide. One install at a time.
     if let Some(cli) = not_installed {
         let installing = install.is_some_and(|install| install.busy());
         let other_installing = view
             .cli_install
             .as_ref()
             .is_some_and(|other| other.busy() && other.cli != cli.id);
-        if let Some(command) = cli.install_command.clone() {
-            let where_ = if remote {
-                "on the server"
-            } else {
-                "in Terminal"
-            };
+        let failed = install.is_some_and(|install| install.state == "failed");
+        let id = cli.id.clone();
+        if cli.install_command.is_some() {
+            trailing.push(
+                secondary_button(("account-install", idx))
+                    .label(if failed { "Try again" } else { "Install…" })
+                    .loading(installing)
+                    .disabled(busy || installing || other_installing)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if failed {
+                            this.start_cli_install(id.clone(), cx);
+                        } else {
+                            this.open_cli_dialog(CliDialog::Install(id.clone()), cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        } else if let Some(url) = cli.install_guide.clone() {
             trailing.push(
                 action_icon(
-                    ("account-copy-install", idx),
-                    KitIcon::Copy,
-                    format!("Copy the install command to run {where_}"),
+                    ("account-install-guide", idx),
+                    KitIcon::ExternalLink,
+                    format!("How to install {}", cli.name),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                    this.cli_providers_feedback = Some((format!("Copied `{command}`."), false));
-                    this.hide_note_later(|v| Some(&mut v.cli_providers_feedback), cx);
-                    cx.notify();
+                    this.app_state.update(cx, |s, _| s.open_external_url(&url));
                 }))
                 .into_any_element(),
             );
-            let id = cli.id.clone();
-            let failed = install.is_some_and(|install| install.state == "failed");
-            trailing.push(
-                secondary_button(("account-install", idx))
-                    .label(if failed { "Try again" } else { "Install" })
-                    .loading(installing)
-                    .disabled(busy || installing || other_installing)
-                    .tooltip(format!("Install {} with its official installer", cli.name))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.start_cli_install(id.clone(), cx)),
-                    )
-                    .into_any_element(),
-            );
         }
     }
-    // A CLI signs in from a terminal: copy its command.
+    // A CLI keeps its own sign-in: Sign in… shows the command to run in a terminal and checks
+    // again after.
     if let Some(cli) = account.cli.filter(|cli| cli.auth_state == "needs_login") {
-        let cmd = cli.login_command.clone();
+        let id = cli.id.clone();
         trailing.push(
-            action_icon(
-                ("account-copy-login", idx),
-                KitIcon::Copy,
-                format!("Copy the {} sign-in command", cli.name),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
-                this.cli_providers_feedback = Some((format!("Copied `{cmd}`."), false));
-                this.hide_note_later(|v| Some(&mut v.cli_providers_feedback), cx);
-                cx.notify();
-            }))
-            .into_any_element(),
+            secondary_button(("account-cli-sign-in", idx))
+                .label("Sign in…")
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_cli_dialog(CliDialog::SignIn(id.clone()), cx)
+                }))
+                .into_any_element(),
         );
     }
     if expandable {
