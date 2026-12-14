@@ -20,7 +20,7 @@ pub const TELEGRAM_DM_HINT: &str = chat_hint!(
 );
 
 pub const WIDE_CHAT_HINT: &str = chat_hint!(
-    "Publish documents as Markdown Results in My Space when allowed. Separate Markdown blocks with blank lines and start table rows with `|`."
+    "When writing is allowed, use the space tool for new artifacts in My Space (default ~/.rushdino/space/). Publish documents as Markdown Results. For existing desktop files outside Space, use read, edit or write with the client target and the exact absolute or ~/ path supplied. Ask if the path is missing. Keep originals in place unless asked to copy them. Separate Markdown blocks with blank lines and start table rows with `|`."
 );
 
 /// The hint for a conversation, fixed by its `source` so the cached prompt
