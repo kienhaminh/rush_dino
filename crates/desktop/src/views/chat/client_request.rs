@@ -47,29 +47,13 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
         ClientTask::Codex {
             task,
             timeout_seconds,
-            space,
-        } => {
-            let scope = match space {
-                Some(id) => {
-                    let state = view.client_request_app_state().read(cx);
-                    let name = state
-                        .spaces
-                        .space(id)
-                        .map_or("this Space", |s| s.name.as_str());
-                    format!(
-                        "Codex can only read the verified folder linked to {name} on this computer. Without that link, the task stops."
-                    )
-                }
-                None => "No folder is shared with Codex.".to_owned(),
-            };
-            (
-                "Run Codex on this computer",
-                format!(
-                    "{scope} The server will receive the result. Time limit of {timeout_seconds}s.\n\n{task}"
-                ),
-                "Run once",
-            )
-        }
+        } => (
+            "Run Codex on this computer",
+            format!(
+                "No folder is shared with Codex. The server will receive the result. Time limit of {timeout_seconds}s.\n\n{task}"
+            ),
+            "Run once",
+        ),
     };
     let busy = view.client_request_state().busy.contains(&req.request_id);
     let has_output = view

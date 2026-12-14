@@ -5,7 +5,11 @@ use crate::models::spaces::{FileKind, FolderSpace, SpacesData, TreeEntry, file_n
 /// Files offered at once, most recently changed first.
 const MAX_FILES: usize = 6;
 const MAX_FOLDERS: usize = 3;
-const MAX_SPACES: usize = 3;
+const ROOT: &str = "@local";
+
+fn visible_path(path: &str) -> &str {
+    path.strip_prefix("@local/").unwrap_or_default()
+}
 
 /// The `@query` the cursor ends: its `@` byte offset and the text after it. A query ends at
 /// whitespace, and `@` must start the text or follow whitespace.
@@ -57,7 +61,7 @@ impl MentionItem {
                 format!("{}\u{1f}{}", space.id, entry.path)
             }
             Self::WholeFolder { space, path } => format!("{}\u{1f}{path}", space.id),
-            Self::Space(space) => format!("{}\u{1f}", space.id),
+            Self::Space(space) => format!("{}\u{1f}{ROOT}", space.id),
         }
     }
 
@@ -122,29 +126,30 @@ pub(super) fn with_members(
     list
 }
 
-/// The rows for `query`. A query with a `/` walks into the folder before its last `/` (in any
-/// read Space that has it) and filters that folder's entries by the rest.
+/// Walk visible folders while keeping the mount prefix on references sent to the bots.
 pub fn mention_items(data: &SpacesData, query: &str) -> MentionList {
     let needle =
         |name: &str, q: &str| q.is_empty() || name.to_lowercase().contains(&q.to_lowercase());
     if let Some((folder, rest)) = query.rsplit_once('/') {
         let folder = folder.trim_matches('/');
-        for space in &data.list {
+        let path = if folder.is_empty() {
+            ROOT.to_owned()
+        } else {
+            crate::models::spaces::join_path(ROOT, folder)
+        };
+        for space in data.list.iter().filter(|s| s.is_personal()) {
             let Some(tree) = data.trees.get(&space.id).and_then(|t| t.ready()) else {
                 continue;
             };
-            let is_folder = folder.is_empty()
-                || tree
-                    .entries
-                    .iter()
-                    .any(|e| e.path == folder && e.is_folder());
+            let is_folder =
+                folder.is_empty() || tree.entries.iter().any(|e| e.path == path && e.is_folder());
             if !is_folder {
                 continue;
             }
             let mut children: Vec<&TreeEntry> = tree
                 .entries
                 .iter()
-                .filter(|e| e.parent() == folder && needle(e.name(), rest))
+                .filter(|e| e.parent() == path && needle(e.name(), rest))
                 .collect();
             children.sort_by(|a, b| {
                 b.is_folder()
@@ -172,7 +177,7 @@ pub fn mention_items(data: &SpacesData, query: &str) -> MentionList {
             } else {
                 items.push(MentionItem::WholeFolder {
                     space: space.clone(),
-                    path: folder.to_owned(),
+                    path,
                 });
             }
             return MentionList {
@@ -182,7 +187,8 @@ pub fn mention_items(data: &SpacesData, query: &str) -> MentionList {
         }
         return MentionList::default();
     }
-    let recent = data.recent_files();
+    let mut recent = data.recent_files();
+    recent.retain(|(s, e)| s.is_personal() && e.path.starts_with("@local/"));
     let files = recent
         .iter()
         .filter(|(_, e)| !e.is_folder() && needle(e.name(), query))
@@ -202,8 +208,7 @@ pub fn mention_items(data: &SpacesData, query: &str) -> MentionList {
     let spaces = data
         .list
         .iter()
-        .filter(|s| needle(&s.name, query))
-        .take(MAX_SPACES)
+        .filter(|s| s.is_personal() && needle(&s.name, query))
         .map(|s| MentionItem::Space(s.clone()));
     MentionList {
         folder: None,
@@ -215,7 +220,7 @@ pub fn mention_items(data: &SpacesData, query: &str) -> MentionList {
 pub fn item_place(item: &MentionItem) -> String {
     match item {
         MentionItem::File { space, entry } | MentionItem::Folder { space, entry } => {
-            let parent = entry.parent();
+            let parent = visible_path(entry.parent());
             if parent.is_empty() {
                 space.name.clone()
             } else {
@@ -231,7 +236,7 @@ pub fn item_place(item: &MentionItem) -> String {
 /// The query after walking into `item`'s folder: its path and a `/`.
 pub fn walk_query(item: &MentionItem) -> Option<String> {
     match item {
-        MentionItem::Folder { entry, .. } => Some(format!("{}/", entry.path)),
+        MentionItem::Folder { entry, .. } => Some(format!("{}/", visible_path(&entry.path))),
         _ => None,
     }
 }

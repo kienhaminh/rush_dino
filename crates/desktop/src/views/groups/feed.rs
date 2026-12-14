@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    client::{ApiError, uploads::UploadTarget},
+    client::ApiError,
     state::AppState,
     theme::{
         ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
@@ -358,7 +358,7 @@ impl GroupFeed {
                 let uploaded = match cached {
                     Some(paths) => paths,
                     None if paths.is_empty() => Vec::new(),
-                    None => api.upload(UploadTarget::Chat, paths).await?,
+                    None => api.upload_chat_attachments(paths).await?,
                 };
                 let body = attached_source_text(&text, &uploaded);
                 let payload = json!({

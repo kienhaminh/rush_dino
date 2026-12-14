@@ -224,21 +224,6 @@ impl ApiClient {
             .map_err(|e| ApiError::new(format!("JSON decode error on PUT {path}: {e}"), None, None))
     }
 
-    pub async fn post_zip(&self, path: &str, bytes: Vec<u8>) -> Result<Value, ApiError> {
-        let resp = self
-            .request_with(
-                Method::POST,
-                path,
-                Some(bytes),
-                "application/zip",
-                Some(Duration::from_secs(120)),
-            )
-            .await?;
-        serde_json::from_slice(&resp).map_err(|e| {
-            ApiError::new(format!("JSON decode error on POST {path}: {e}"), None, None)
-        })
-    }
-
     /// Reads a response as it is (a downloaded file), allowing `timeout` for it.
     pub async fn get_bytes(&self, path: &str, timeout: Duration) -> Result<Vec<u8>, ApiError> {
         self.request_with(Method::GET, path, None, "application/json", Some(timeout))
@@ -972,14 +957,26 @@ impl ApiClient {
     pub fn dictation_ws_request(
         &self,
     ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
+        self.signed_ws_request("/api/ws/dictation")
+    }
+
+    pub fn client_fs_ws_request(
+        &self,
+    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
+        self.signed_ws_request("/api/ws/client-fs")
+    }
+
+    fn signed_ws_request(
+        &self,
+        path: &str,
+    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
         use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
 
-        const PATH: &str = "/api/ws/dictation";
-        let url = websocket_url(&self.base_url, PATH)?;
+        let url = websocket_url(&self.base_url, path)?;
         let mut request = url
             .into_client_request()
             .map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        let auth = self.authorization("GET", PATH, b"");
+        let auth = self.authorization("GET", path, b"");
         let value =
             HeaderValue::from_str(&auth).map_err(|e| ApiError::new(e.to_string(), None, None))?;
         request.headers_mut().insert("authorization", value);

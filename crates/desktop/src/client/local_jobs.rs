@@ -23,6 +23,12 @@ struct Job {
     size: u64,
     modified_at: String,
     lease_id: String,
+    write: Option<TextWrite>,
+}
+#[derive(Deserialize, Clone)]
+struct TextWrite {
+    content: String,
+    revision: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +56,8 @@ impl Job {
             return Err("Invalid create revision".into());
         }
         let (kind, suffix) = match self.local_id.as_str() {
+            "file" => (Some(NewFileKind::File), None),
+            "doc" => (Some(NewFileKind::Doc), Some(".md")),
             "song" => (Some(NewFileKind::Song), Some(".song")),
             "video" => (Some(NewFileKind::Video), Some(".rdvideo")),
             "canvas" => (Some(NewFileKind::Canvas), Some(".canvas")),
@@ -170,29 +178,56 @@ impl ApiClient {
                 {
                     break;
                 }
-                let receipt_path = job.receipt_path(self, space);
-                let (task, api, id, token, expected, cancel) = (
-                    job.clone(),
-                    self.clone(),
-                    space.to_owned(),
-                    token.to_owned(),
-                    root.clone(),
-                    revoked.clone(),
-                );
-                match self
-                    .disk(space, true, move |current| {
-                        if cancel.load(Ordering::Acquire)
-                            || current != expected
-                            || !api.local_access(&id, &token)
+                if job.local_id.starts_with("write:") {
+                    match job.write.clone() {
+                        Some(write)
+                            if write.content.len() <= 1024 * 1024
+                                && !job.path.to_ascii_lowercase().ends_with(".rdvideo") =>
                         {
-                            return Err("Local access changed".into());
+                            let saved = if write.revision.is_some() {
+                                self.save_local(space, &job.path, write.content, write.revision)
+                                    .await
+                                    .map(|_| ())
+                            } else {
+                                let path = job.path.clone();
+                                self.disk(space, true, move |dir| {
+                                    local_disk::create_bytes(dir, &path, &write.content).map(|_| ())
+                                })
+                                .await
+                            };
+                            if saved.is_ok() {
+                                job.path.clone()
+                            } else {
+                                "failed".into()
+                            }
                         }
-                        task.create_once(current, &receipt_path)
-                    })
-                    .await
-                {
-                    Ok(path) => path,
-                    Err(_) => "failed".into(),
+                        _ => "failed".into(),
+                    }
+                } else {
+                    let receipt_path = job.receipt_path(self, space);
+                    let (task, api, id, token, expected, cancel) = (
+                        job.clone(),
+                        self.clone(),
+                        space.to_owned(),
+                        token.to_owned(),
+                        root.clone(),
+                        revoked.clone(),
+                    );
+                    match self
+                        .disk(space, true, move |current| {
+                            if cancel.load(Ordering::Acquire)
+                                || current != expected
+                                || !api.local_access(&id, &token)
+                            {
+                                return Err("Local access changed".into());
+                            }
+                            task.create_once(current, &receipt_path)
+                        })
+                        .await
+                    {
+                        Ok(path) => path,
+                        Err(_) => "failed".into(),
+                    }
                 }
             } else if !job.matches(self, space, &root) {
                 if local_disk::inspect(&root, &job.path).is_ok() {
@@ -282,6 +317,7 @@ mod tests {
             size: 0,
             modified_at: String::new(),
             lease_id: "lease".into(),
+            write: None,
         }
     }
 

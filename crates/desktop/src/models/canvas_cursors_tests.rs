@@ -148,7 +148,7 @@ fn labels_name_what_the_bot_does_and_where() {
     );
     assert_eq!(
         step_label(&step(4, CursorAction::Run, None, true), None, None, None),
-        "Running a command"
+        "Rendering video"
     );
 }
 

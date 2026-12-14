@@ -653,7 +653,7 @@ fn default_local_port() -> u16 {
     28847
 }
 
-fn local_home() -> Option<PathBuf> {
+pub(super) fn local_home() -> Option<PathBuf> {
     std::env::var_os("RUSHDINO_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|home| home.join(".rushdino")))

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::board::BotTask;
 
-/// A folder the user added as a Space.
+/// My Space uses a stable ID. Only the desktop knows its absolute path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderSpace {
@@ -27,7 +27,7 @@ impl FolderSpace {
     pub const PERSONAL_ID: &'static str = "00000000-0000-4000-8000-000000000001";
 
     pub fn is_personal(&self) -> bool {
-        self.managed && self.id == Self::PERSONAL_ID
+        self.id == Self::PERSONAL_ID
     }
 }
 
@@ -40,7 +40,7 @@ pub enum FileKind {
     Song,
     Video,
     Doc,
-    Code,
+    #[serde(alias = "code")]
     Text,
     Image,
     Pdf,
@@ -66,8 +66,7 @@ impl FileKind {
             "md" | "markdown" | "mdx" => Self::Doc,
             "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "swift" | "go" | "c" | "h" | "cpp"
             | "java" | "kt" | "rb" | "sh" | "css" | "html" | "htm" | "json" | "toml" | "yaml"
-            | "yml" | "sql" => Self::Code,
-            "txt" | "csv" | "log" | "bib" => Self::Text,
+            | "yml" | "sql" | "txt" | "csv" | "log" | "bib" => Self::Text,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => Self::Image,
             "wav" | "mp3" | "m4a" | "flac" | "aiff" => Self::Audio,
             "pdf" => Self::Pdf,
@@ -82,7 +81,6 @@ impl FileKind {
             Self::Song => "Song",
             Self::Video => "Video",
             Self::Doc => "Doc",
-            Self::Code => "Code",
             Self::Text => "Text",
             Self::Image => "Image",
             Self::Pdf => "PDF",
@@ -96,7 +94,7 @@ impl FileKind {
     pub fn opens_in_window(self) -> bool {
         matches!(
             self,
-            Self::Canvas | Self::Song | Self::Video | Self::Doc | Self::Code | Self::Text
+            Self::Canvas | Self::Song | Self::Video | Self::Doc | Self::Text
         )
     }
 
@@ -106,7 +104,6 @@ impl FileKind {
             Self::Canvas => FileFilter::Canvas,
             Self::Song => FileFilter::Songs,
             Self::Doc | Self::Text | Self::Pdf => FileFilter::Docs,
-            Self::Code => FileFilter::Code,
             Self::Image | Self::Audio | Self::Video | Self::Footage => FileFilter::Media,
             Self::Folder => FileFilter::All,
             Self::Other => FileFilter::Other,
@@ -182,16 +179,14 @@ pub enum FileFilter {
     Canvas,
     Songs,
     Docs,
-    Code,
     Media,
     Other,
 }
 
 impl FileFilter {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::All,
         Self::Docs,
-        Self::Code,
         Self::Media,
         Self::Canvas,
         Self::Songs,
@@ -204,7 +199,6 @@ impl FileFilter {
             Self::Canvas => "Canvases",
             Self::Songs => "Songs",
             Self::Docs => "Documents",
-            Self::Code => "Code",
             Self::Media => "Media",
             Self::Other => "Other",
         }
@@ -357,151 +351,6 @@ pub struct KnowledgePage {
     pub superseded_by: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct ReleaseHistory {
-    pub active: Option<String>,
-    pub items: Vec<KnowledgeRelease>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KnowledgeRelease {
-    pub id: String,
-    pub created_at: String,
-    pub pages: std::collections::BTreeMap<String, String>,
-    pub changes: ReleaseChanges,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ReleaseChanges {
-    pub added: Vec<String>,
-    pub updated: Vec<String>,
-    pub removed: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KnowledgePromotion {
-    pub id: String,
-    pub space_id: String,
-    pub text: String,
-    pub status: String,
-    #[serde(default)]
-    pub reason: Option<String>,
-    #[serde(default)]
-    pub evidence: Vec<KnowledgeEvidence>,
-    /// The Knowledge page an applied proposal wrote.
-    #[serde(default)]
-    pub page_id: Option<String>,
-}
-
-/// Where a Space's Knowledge page stands in the team catalogue, the pages bots outside the
-/// Space can read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShareState {
-    NotShared,
-    /// The catalogue holds the revision the list shows.
-    Shared,
-    /// The catalogue holds an earlier revision of the page.
-    SharedEarlier,
-}
-
-impl ShareState {
-    /// The tag on the page's row, if any.
-    pub fn label(self) -> Option<&'static str> {
-        match self {
-            Self::NotShared => None,
-            Self::Shared => Some("Shared"),
-            Self::SharedEarlier => Some("Shared (earlier version)"),
-        }
-    }
-}
-
-/// How `page` stands in the shared catalogue `shared`.
-pub fn share_state(shared: &[KnowledgePage], page: &KnowledgePage) -> ShareState {
-    match shared
-        .iter()
-        .find(|item| item.space_id == page.space_id && item.path == page.path)
-    {
-        None => ShareState::NotShared,
-        Some(item) if item.revision == page.revision => ShareState::Shared,
-        Some(_) => ShareState::SharedEarlier,
-    }
-}
-
-/// A new Knowledge page typed as `name` in folder `parent`: its title, and its Markdown path
-/// named after the title.
-pub fn knowledge_page_path(parent: &str, name: &str) -> (String, String) {
-    let name = name.trim();
-    let title = name.strip_suffix(".md").unwrap_or(name).trim().to_owned();
-    let file = format!("{}.md", title.replace(['/', '\\'], "-"));
-    (title, join_path(parent, &file))
-}
-
-/// The Markdown files of a tree as they stand (path, time, size): when this changes, the
-/// Space's Knowledge pages may have new revisions.
-pub fn markdown_signature(tree: &SpaceTree) -> Vec<(&str, Option<&str>, Option<u64>)> {
-    tree.entries
-        .iter()
-        .filter(|entry| entry.path.to_ascii_lowercase().ends_with(".md"))
-        .map(|entry| {
-            (
-                entry.path.as_str(),
-                entry.modified_at.as_deref(),
-                entry.size,
-            )
-        })
-        .collect()
-}
-
-/// Dreaming's proposals for one Space that wait for the operator to promote or reject them.
-pub fn pending_promotions<'a>(
-    items: &'a [KnowledgePromotion],
-    space_id: &str,
-) -> Vec<&'a KnowledgePromotion> {
-    items
-        .iter()
-        .filter(|item| item.space_id == space_id && item.status == "pending")
-        .collect()
-}
-
-/// The applied proposal that wrote the Knowledge page at `path`, which the operator can undo.
-pub fn applied_promotion<'a>(
-    items: &'a [KnowledgePromotion],
-    space_id: &str,
-    path: &str,
-) -> Option<&'a KnowledgePromotion> {
-    items.iter().find(|item| {
-        item.space_id == space_id
-            && item.status == "applied"
-            && item.page_id.as_deref() == Some(path)
-    })
-}
-
-/// The reasons offered for rejecting or undoing a proposal: what the server stores, and the
-/// words after the action in its menu.
-pub const PROMOTION_REASONS: [(&str, &str); 3] = [
-    ("Wrong", "it is wrong"),
-    ("Unclear", "it is unclear"),
-    ("Not now", "not now"),
-];
-
-/// Who a proposal's evidence came from, for the line under it.
-pub fn evidence_source(provenance: &str) -> &'static str {
-    match provenance {
-        "user" => "You said",
-        "agent" => "A bot said",
-        "third_party" => "From the web",
-        _ => "System",
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct KnowledgeEvidence {
-    pub content: String,
-    pub provenance: String,
-}
-
 /// A bot working in the Space now: in a chat, or in one of its files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -611,75 +460,6 @@ pub struct FileContent {
     #[serde(default)]
     pub kind: FileKind,
     pub file: FileBody,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddSpaceRequest {
-    /// The folder to link; with `git_url`, the folder the clone goes into.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub git_url: Option<String>,
-}
-
-/// One folder of the server's disk, in the picker that adds a Space on a server elsewhere.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ServerFolder {
-    pub name: String,
-    pub path: String,
-    #[serde(default)]
-    pub is_git_repo: bool,
-    #[serde(default)]
-    pub selectable: bool,
-}
-
-/// A folder of the server's disk and the folders in it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ServerFolders {
-    pub current_path: String,
-    pub parent_path: Option<String>,
-    pub home_path: Option<String>,
-    #[serde(default)]
-    pub can_select_current: bool,
-    #[serde(default)]
-    pub entries: Vec<ServerFolder>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NewFolderRequest {
-    pub parent_path: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NewFileRequest {
-    pub parent_path: String,
-    pub name: String,
-    pub kind: NewFileKind,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportFilesRequest {
-    pub parent_path: String,
-    /// Absolute local paths, copied into the Space.
-    pub sources: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WriteFileRequest {
-    pub path: String,
-    pub content: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected_modified_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -952,20 +732,11 @@ pub struct SpacesData {
     /// The list has been read once, so an empty list means none were added.
     pub loaded: bool,
     pub list_error: Option<String>,
-    /// The selected folder. Without a selection, Spaces opens its overview.
-    pub selected: Option<String>,
     pub trees: std::collections::HashMap<String, Load<SpaceTree, TreeError>>,
     pub results: std::collections::HashMap<String, Load<Vec<SpaceResult>>>,
-    pub knowledge: std::collections::HashMap<String, Load<Vec<KnowledgePage>>>,
-    pub shared_knowledge: Load<Vec<KnowledgePage>>,
-    pub releases: std::collections::HashMap<String, Load<ReleaseHistory>>,
-    pub knowledge_promotions: Load<Vec<KnowledgePromotion>>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
-    pub action_notice: Option<String>,
-    /// Uploads of local files still going to a server on another machine.
-    pub sending: usize,
 }
 
 /// Search results borrow the registered Spaces and their cached tree entries.
@@ -996,7 +767,7 @@ impl SpacesData {
         let mut matches = Vec::new();
         for space in &self.list {
             let name = space.name.to_lowercase();
-            let root = if space.managed {
+            let root = if space.is_personal() || space.managed {
                 String::new()
             } else {
                 space.path.to_lowercase()
@@ -1012,9 +783,19 @@ impl SpacesData {
             };
             let mut full_path = format!("{}/", root.trim_end_matches('/'));
             let root_len = full_path.len();
-            for entry in tree.entries.iter().filter(|entry| !entry.is_folder()) {
+            for entry in &tree.entries {
+                let relative = if space.is_personal() {
+                    let Some(path) = entry.path.strip_prefix("@local/") else {
+                        continue;
+                    };
+                    path
+                } else if entry.is_folder() {
+                    continue;
+                } else {
+                    entry.path.as_str()
+                };
                 full_path.truncate(root_len);
-                full_path.push_str(&entry.path.to_lowercase());
+                full_path.push_str(&relative.to_lowercase());
                 let editor = entry.last_editor.as_deref().unwrap_or("").to_lowercase();
                 if !terms.iter().all(|term| {
                     full_path.contains(term) || name.contains(term) || editor.contains(term)
@@ -1066,16 +847,8 @@ impl SpacesData {
         )
     }
 
-    /// Never redirect a write intended for a missing selected folder to My Space.
     pub fn current_folder(&self) -> Option<&FolderSpace> {
-        match self.selected.as_ref() {
-            Some(_) => self.selected_space(),
-            None => self.list.iter().find(|space| space.is_personal()),
-        }
-    }
-
-    pub fn selected_space(&self) -> Option<&FolderSpace> {
-        self.space(self.selected.as_deref()?)
+        self.list.iter().find(|space| space.is_personal())
     }
 
     pub fn space(&self, id: &str) -> Option<&FolderSpace> {
@@ -1087,26 +860,6 @@ impl SpacesData {
             .iter()
             .filter_map(|space| Some((space, self.trees.get(&space.id)?.ready()?)))
             .flat_map(|(space, tree)| tree.entries.iter().map(move |entry| (space, entry)))
-    }
-
-    /// A short list for the overview. Only files with known modification times qualify.
-    pub fn latest_files(&self, limit: usize) -> Vec<(&FolderSpace, &TreeEntry)> {
-        let mut files: Vec<_> = self
-            .entries()
-            .filter(|(_, entry)| !entry.is_folder() && entry.modified_at.is_some())
-            .collect();
-        let newest_first = |a: &(&FolderSpace, &TreeEntry), b: &(&FolderSpace, &TreeEntry)| {
-            b.1.modified_at
-                .cmp(&a.1.modified_at)
-                .then_with(|| a.0.id.cmp(&b.0.id))
-                .then_with(|| a.1.path.cmp(&b.1.path))
-        };
-        if files.len() > limit {
-            files.select_nth_unstable_by(limit, newest_first);
-            files.truncate(limit);
-        }
-        files.sort_unstable_by(newest_first);
-        files
     }
 
     /// Entries across every read Space, most recently changed first: what @ offers first.

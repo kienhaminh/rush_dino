@@ -16,7 +16,7 @@ const MAX_OUTPUT_CHARS: usize = 4096;
 const MAX_TASK_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientTask {
     Capabilities,
     Read {
@@ -27,7 +27,6 @@ pub enum ClientTask {
     Codex {
         task: String,
         timeout_seconds: u64,
-        space: Option<String>,
     },
 }
 
@@ -87,7 +86,7 @@ pub async fn perform(
         }
     };
     let result = tokio::select! {
-        result = execute(&api, &task, selected_file) => result,
+        result = execute(&task, selected_file) => result,
         error = monitor => return Err(error),
     };
     claim(&api, &request_id, &claim_id, &task)
@@ -98,11 +97,7 @@ pub async fn perform(
         .map_err(ClientError::Operation)
 }
 
-async fn execute(
-    api: &ApiClient,
-    task: &ClientTask,
-    selected_file: Option<PathBuf>,
-) -> Result<String, String> {
+async fn execute(task: &ClientTask, selected_file: Option<PathBuf>) -> Result<String, String> {
     let output = match task {
         ClientTask::Capabilities => {
             if codex::locate().await?.is_some() {
@@ -118,18 +113,14 @@ async fn execute(
         ClientTask::Codex {
             task: prompt,
             timeout_seconds,
-            space,
         } => {
             if prompt.is_empty() || prompt.len() > MAX_TASK_BYTES {
                 return Err("Task must be between 1 and 65536 bytes".to_owned());
             }
             let seconds = (*timeout_seconds).clamp(1, 600);
-            tokio::time::timeout(
-                Duration::from_secs(seconds),
-                codex::run(api.clone(), prompt.clone(), space.clone()),
-            )
-            .await
-            .map_err(|_| "Codex timed out".to_owned())??
+            tokio::time::timeout(Duration::from_secs(seconds), codex::run(prompt.clone()))
+                .await
+                .map_err(|_| "Codex timed out".to_owned())??
         }
     };
     Ok(output)
@@ -273,6 +264,12 @@ mod tests {
         tokio::fs::write(&path, b"a\0b").await.unwrap();
         assert!(read_selected(&path, 0, 1).await.is_err());
         assert!(sensitive_path(&dir.path().join(".env.local")));
+    }
+
+    #[test]
+    fn legacy_space_tasks_cannot_fall_back_to_standalone_codex() {
+        let task = serde_json::json!({"kind": "codex", "task": "read", "timeout_seconds": 30, "space": "space-a"});
+        assert!(serde_json::from_value::<ClientTask>(task).is_err());
     }
 
     #[test]

@@ -210,7 +210,7 @@ impl Render for RootShell {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
-                s.spaces.selected_space().map(|space| space.name.clone()),
+                s.spaces.current_folder().map(|space| space.name.clone()),
                 s.server_status.clone(),
                 s.show_server_connect,
                 s.sidebar.shown(now),

@@ -551,7 +551,7 @@ pub(super) fn publish_render(
     result
 }
 
-fn create_bytes(root: &Path, path: &str, text: &str) -> Result<TreeEntry, String> {
+pub(super) fn create_bytes(root: &Path, path: &str, text: &str) -> Result<TreeEntry, String> {
     let (d, leaf) = parent(root, path)?;
     let mut f = open_at(&d, leaf, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
@@ -882,43 +882,6 @@ pub(super) fn import(
     Ok(imported)
 }
 
-/// Export only after an explicit user request; the destination must not exist.
-pub(super) fn export(root: &Path, path: &str, destination: &Path) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut source = existing(root, path)?;
-    let before = source.metadata().map_err(err)?;
-    if !before.is_file() {
-        return Err("Not a regular file".into());
-    }
-    if before.len() > super::uploads::MAX_TOTAL_BYTES {
-        return Err("This file exceeds the 4 GiB upload limit".into());
-    }
-    let mut out = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(destination)
-        .map_err(err)?;
-    let result = (|| {
-        std::io::copy(&mut source, &mut out).map_err(err)?;
-        out.sync_all().map_err(err)?;
-        let after = source.metadata().map_err(err)?;
-        if before.len() != after.len()
-            || before.mtime() != after.mtime()
-            || before.mtime_nsec() != after.mtime_nsec()
-            || before.ctime() != after.ctime()
-            || before.ctime_nsec() != after.ctime_nsec()
-        {
-            return Err("File changed during export".into());
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(destination);
-    }
-    result
-}
 /// Rename or move an entry without overwriting an existing destination.
 pub(super) fn rename(root: &Path, path: &str, to: &str) -> Result<TreeEntry, String> {
     let _lock = IO.lock().map_err(err)?;
@@ -1072,7 +1035,7 @@ mod tests {
         );
     }
     #[test]
-    fn rename_and_export_do_not_overwrite() {
+    fn rename_does_not_overwrite() {
         let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         fs::write(t.path().join("a.txt"), "source").unwrap();
         fs::write(t.path().join("b.txt"), "existing").unwrap();
@@ -1080,12 +1043,6 @@ mod tests {
         assert!(rename(t.path(), "@local/a.txt", "@local/b.txt").is_err());
         rename(t.path(), "@local/a.txt", "@local/c.txt").unwrap();
         assert_eq!(identity(t.path(), "@local/c.txt").unwrap(), id_before);
-        assert!(export(t.path(), "@local/c.txt", &t.path().join("b.txt")).is_err());
-        export(t.path(), "@local/c.txt", &t.path().join("copy.txt")).unwrap();
-        assert_eq!(
-            fs::read_to_string(t.path().join("copy.txt")).unwrap(),
-            "source"
-        );
         let root_link = t.path().with_extension("link");
         std::os::unix::fs::symlink(t.path(), &root_link).unwrap();
         assert!(scan(&root_link).is_err());

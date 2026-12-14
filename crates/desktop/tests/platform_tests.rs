@@ -492,8 +492,8 @@ fn conversation_selection_prefers_first_existing_when_desktop_absent() {
 #[test]
 fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
     // Environment changes stay in this test-only process and never inspect the caller's secret.
-    #[cfg(target_os = "macos")]
     if std::env::var_os("RUSHDINO_TEST_LOCAL_CHILD").is_none() {
+        let desktop = tempfile::tempdir().unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -501,6 +501,10 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
                 "--nocapture",
             ])
             .env("RUSHDINO_TEST_LOCAL_CHILD", "1")
+            .env(
+                "RUSHDINO_DESKTOP_SERVERS_PATH",
+                desktop.path().join("servers.json"),
+            )
             .env_remove("RUSHDINO_URL")
             .env_remove("RUSH_DINO_API_SECRET")
             .env_remove("RUSHDINO_HOME")
@@ -702,9 +706,8 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
             .await
             .expect_err("editing a missing peer must not create one");
         assert_eq!(missing.status_code, Some(404));
-        let _spaces = api.list_spaces().await.expect("GET /api/spaces");
-        space_round_trip(&api).await;
         upload_round_trip(&api).await;
+        space_round_trip(&api, &home).await;
         device_round_trip(&backend.base_url, &api, &backend.credential).await;
         let _profiles = api.list_profiles().await.expect("GET /api/profiles");
         let _config = api.get_config().await.expect("GET /api/config");
@@ -811,13 +814,8 @@ async fn device_round_trip(base_url: &str, operator: &ApiClient, operator_creden
         .expect("other devices keep working");
 }
 
-/// The folder Space routes as the Space screen and file windows call them, against the real
-/// server: every answer must parse into the desktop's models.
-/// Files sent the way a desktop on another machine sends them: a folder and a file in pieces to
-/// a chat's uploads folder, a file into a Space, and that Space file downloaded unchanged.
+/// Chat uploads go to the server, while imports remain in the desktop folder.
 async fn upload_round_trip(api: &ApiClient) {
-    use rushdino_desktop::client::uploads::UploadTarget;
-
     let local = tempfile_dir("rushdino-desktop-live-upload");
     let folder = local.join("Brief");
     std::fs::create_dir_all(folder.join("refs")).unwrap();
@@ -827,7 +825,7 @@ async fn upload_round_trip(api: &ApiClient) {
     std::fs::write(&photo, &big).unwrap();
 
     let paths = api
-        .upload(UploadTarget::Chat, vec![folder.clone(), photo.clone()])
+        .upload_chat_attachments(vec![folder.clone(), photo.clone()])
         .await
         .expect("chat upload");
     assert_eq!(paths.len(), 2, "{paths:?}");
@@ -841,73 +839,56 @@ async fn upload_round_trip(api: &ApiClient) {
     let space = api.personal_space().await.expect("open My Space");
     assert!(space.is_personal());
     let placed = api
-        .upload(
-            UploadTarget::Space {
-                id: space.id.clone(),
-                parent: String::new(),
-            },
-            vec![photo],
-        )
+        .import_local_space(&space.id, "@local", &[photo])
         .await
-        .expect("Space upload");
-    assert_eq!(placed, vec!["photo.bin".to_owned()]);
-    let back = api
-        .download_space_file(&space.id, "photo.bin")
-        .await
-        .expect("download");
+        .expect("Space import");
+    assert_eq!(placed, vec!["@local/photo.bin".to_owned()]);
+    let back = fs::read(api.local_space_path(&space.id, &placed[0]).unwrap()).unwrap();
     assert_eq!(back, big);
     let _ = std::fs::remove_dir_all(&local);
 }
 
-async fn space_round_trip(api: &ApiClient) {
+async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
     use rushdino_desktop::models::song::Song;
     use rushdino_desktop::models::spaces::{FileKind, NewFileKind};
 
-    let folder = tempfile_dir("rushdino-desktop-live-space");
-    let space = api
-        .add_space(folder.to_str().unwrap(), Some("Live"))
+    let folder = home.canonicalize().unwrap().join("space");
+    let space = api.personal_space().await.unwrap();
+    assert_eq!(api.list_spaces().await.unwrap(), vec![space.clone()]);
+    assert_eq!(std::path::Path::new(&space.path), folder);
+    api.space_new_folder(&space.id, "@local", "notes")
         .await
-        .expect("POST /api/spaces");
-    assert!(
-        api.list_spaces()
-            .await
-            .unwrap()
-            .iter()
-            .any(|s| s.id == space.id)
-    );
-    api.space_new_folder(&space.id, "", "notes")
+        .expect("create folder");
+    api.space_new_file(&space.id, "@local/notes", "Plan.md", NewFileKind::Doc)
         .await
-        .expect("POST folders");
-    api.space_new_file(&space.id, "notes", "Plan.md", NewFileKind::Doc)
+        .expect("create doc");
+    api.space_new_file(&space.id, "@local", "Theme.song", NewFileKind::Song)
         .await
-        .expect("POST files doc");
-    api.space_new_file(&space.id, "", "Theme.song", NewFileKind::Song)
+        .expect("create song");
+    api.space_new_file(&space.id, "@local", "App.canvas", NewFileKind::Canvas)
         .await
-        .expect("POST files song");
-    api.space_new_file(&space.id, "", "App.canvas", NewFileKind::Canvas)
-        .await
-        .expect("POST files canvas");
+        .expect("create canvas");
 
     let tree = api.space_tree(&space.id).await.expect("GET tree");
     let kind = |path: &str| tree.entries.iter().find(|e| e.path == path).map(|e| e.kind);
-    assert_eq!(kind("notes"), Some(FileKind::Folder));
-    assert_eq!(kind("notes/Plan.md"), Some(FileKind::Doc));
-    assert_eq!(kind("Theme.song"), Some(FileKind::Song));
-    assert_eq!(kind("App.canvas"), Some(FileKind::Canvas));
+    assert_eq!(kind("@local/notes"), Some(FileKind::Folder));
+    assert_eq!(kind("@local/notes/Plan.md"), Some(FileKind::Doc));
+    assert_eq!(kind("@local/Theme.song"), Some(FileKind::Song));
+    assert_eq!(kind("@local/App.canvas"), Some(FileKind::Canvas));
 
     // A doc saves, and a save against an old version is refused.
     let doc = api
-        .space_read_file(&space.id, "notes/Plan.md")
+        .space_read_file(&space.id, "@local/notes/Plan.md")
         .await
         .expect("GET file");
     assert!(
         doc.file.modified_at.is_some(),
-        "the server sends the file version inside `file`"
+        "the desktop reads the file version inside `file`"
     );
     let saved = api
         .space_write_file(
             &space.id,
-            "notes/Plan.md",
+            "@local/notes/Plan.md",
             "# Plan\n".to_owned(),
             doc.file.modified_at.clone(),
         )
@@ -920,7 +901,7 @@ async fn space_round_trip(api: &ApiClient) {
     let stale = api
         .space_write_file(
             &space.id,
-            "notes/Plan.md",
+            "@local/notes/Plan.md",
             "# Old\n".to_owned(),
             Some("2000-01-01T00:00:00.000Z".to_owned()),
         )
@@ -930,7 +911,7 @@ async fn space_round_trip(api: &ApiClient) {
 
     // A new song is a RushDino song the window can read and write back.
     let song_file = api
-        .space_read_file(&space.id, "Theme.song")
+        .space_read_file(&space.id, "@local/Theme.song")
         .await
         .expect("GET song");
     let mut song =
@@ -940,7 +921,7 @@ async fn space_round_trip(api: &ApiClient) {
     }
     api.space_write_file(
         &space.id,
-        "Theme.song",
+        "@local/Theme.song",
         song.to_text(),
         song_file.file.modified_at,
     )
@@ -948,39 +929,41 @@ async fn space_round_trip(api: &ApiClient) {
     .expect("PUT song");
 
     let canvas = api
-        .space_canvas(&space.id, "App.canvas")
+        .space_canvas(&space.id, "@local/App.canvas")
         .await
         .expect("GET canvas");
-    assert_eq!(canvas.path, "App.canvas");
+    assert_eq!(canvas.path, "@local/App.canvas");
 
     let opened = api
-        .space_open_file(&space.id, "App.canvas")
+        .space_open_file(&space.id, "@local/App.canvas")
         .await
         .expect("POST files/open");
     assert!(!opened.file.conversation_id.is_empty());
     let detail = api
-        .space_file_detail(&space.id, "App.canvas")
+        .space_file_detail(&space.id, "@local/App.canvas")
         .await
         .expect("GET files/detail");
     assert_eq!(detail.file.id, opened.file.id);
 
     api.space_results(&space.id).await.expect("GET results");
     api.space_presence(&space.id).await.expect("GET presence");
-    api.space_delete_entry(&space.id, "notes/Plan.md")
+    api.space_delete_entry(&space.id, "@local/notes/Plan.md")
         .await
         .expect("DELETE entries");
     let moved = folder.with_extension("moved");
     fs::rename(&folder, &moved).unwrap();
-    let err = api
-        .space_tree(&space.id)
+    api.space_tree(&space.id)
         .await
         .expect_err("folder moved after registration");
-    assert_eq!(err.code.as_deref(), Some("space_folder_missing"));
+    assert!(!folder.exists());
     api.space_results(&space.id)
         .await
         .expect("saved results remain available");
-    api.remove_space(&space.id).await.expect("DELETE space");
     assert!(moved.join("Theme.song").is_file());
+    assert!(
+        !home.join("space-files").exists(),
+        "backend created a second file root"
+    );
     let _ = fs::remove_dir_all(moved);
 }
 

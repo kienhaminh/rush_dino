@@ -178,14 +178,8 @@ impl GroupsView {
                 }))
                 .into_any_element(),
         ];
-        if let Some(space_id) = group.space_id.clone() {
-            let label = app
-                .spaces
-                .list
-                .iter()
-                .find(|s| s.id == space_id)
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| "Open Space".to_owned());
+        if group.space_id.as_deref() == Some(crate::models::spaces::FolderSpace::PERSONAL_ID) {
+            let label = "My Space";
             links.push(
                 h_flex()
                     .id("group-space")
@@ -205,7 +199,6 @@ impl GroupsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.app_state.update(cx, |state, cx| {
                             state.navigate(NavSection::Spaces, cx);
-                            state.select_space(&space_id, cx);
                         });
                     }))
                     .into_any_element(),

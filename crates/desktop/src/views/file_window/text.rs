@@ -1,4 +1,4 @@
-//! Docs, code and plain text: the file's text in an editor the user and the bots share. The
+//! Docs and plain text: the file's text in an editor the user and the bots share. The
 //! user's edits save with ⌘S or Save; a change on disk shows when the user has none open.
 
 mod document;
@@ -38,7 +38,6 @@ pub(super) struct TextState {
     rich_scroll: ScrollHandle,
     rich_original: String,
     rich_baseline: String,
-    knowledge_revision: Option<String>,
     /// The text as last read or saved, to tell the user's edits from it.
     saved: Option<String>,
     modified_at: Option<String>,
@@ -47,8 +46,6 @@ pub(super) struct TextState {
     saving: bool,
     /// The file changed on disk while the user had edits open.
     stale: bool,
-    /// The user was told a save would overwrite a newer version; the next save does.
-    overwrite: bool,
     source_mode: bool,
     preview: bool,
     #[cfg(target_os = "macos")]
@@ -60,7 +57,7 @@ pub(super) struct TextState {
 
 impl TextState {
     pub fn new(kind: FileKind, window: &mut Window, cx: &mut Context<FileWindow>) -> Self {
-        let input = matches!(kind, FileKind::Doc | FileKind::Code | FileKind::Text)
+        let input = matches!(kind, FileKind::Doc | FileKind::Text)
             .then(|| cx.new(|cx| TextareaState::new(window, cx).placeholder("Empty file")));
         let rich_scroll = ScrollHandle::new();
         let rich = (kind == FileKind::Doc).then(|| {
@@ -79,14 +76,12 @@ impl TextState {
             rich_scroll,
             rich_original: String::new(),
             rich_baseline: String::new(),
-            knowledge_revision: None,
             saved: None,
             modified_at: None,
             note: None,
             error: None,
             saving: false,
             stale: false,
-            overwrite: false,
             source_mode: false,
             preview: false,
             #[cfg(target_os = "macos")]
@@ -237,7 +232,6 @@ impl FileWindow {
                         }
                         let body = content.file.content.unwrap_or_default();
                         text.modified_at = content.file.modified_at;
-                        text.knowledge_revision = content.file.knowledge_revision;
                         text.saved = Some(body.clone());
                         text.stale = false;
                         text.error = None;
@@ -317,38 +311,25 @@ impl FileWindow {
         }
         let Some(api) = self.api(cx) else { return };
         let content = input.read(cx).value().to_string();
-        let expected = if self.text.overwrite {
-            None
-        } else {
-            self.text.modified_at.clone()
-        };
+        let expected = self.text.modified_at.clone();
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        let revision = self.text.knowledge_revision.clone();
         self.text.saving = true;
         let saved = content.clone();
         spawn_api(
             &self.app_state,
             cx,
-            async move {
-                if let Some(parent) = revision {
-                    api.edit_knowledge(&id, &path, &content, &parent).await
-                } else {
-                    api.space_write_file(&id, &path, content, expected).await
-                }
-            },
+            async move { api.space_write_file(&id, &path, content, expected).await },
             move |this, result, cx| {
                 this.text.saving = false;
                 match result {
                     Ok(answer) => {
                         let text = &mut this.text;
                         text.saved = Some(saved);
-                        text.knowledge_revision = answer["revision"].as_str().map(str::to_owned);
                         text.modified_at = answer
                             .get("modifiedAt")
                             .and_then(|v| v.as_str())
                             .map(str::to_owned);
                         text.stale = false;
-                        text.overwrite = false;
                         text.error = None;
                         if this.close_after_save && !this.text.dirty(cx) {
                             this.close_confirmed = true;
@@ -363,8 +344,9 @@ impl FileWindow {
                         this.close_after_save = false;
                         let text = &mut this.text;
                         text.stale = true;
-                        text.overwrite = text.knowledge_revision.is_none();
-                        text.error = Some(if text.overwrite {"Someone changed this file since you opened it. Save again to keep your version."} else {"This Knowledge page has a newer revision. Copy your edits before loading it."}.to_owned());
+                        text.error = Some(
+                            "The file changed on disk. Copy your edits before reloading.".into(),
+                        );
                     }
                     Err(err) => {
                         this.close_after_save = false;
@@ -379,7 +361,6 @@ impl FileWindow {
         self.text.modified_at = None;
         self.text.saved = None;
         self.text.stale = false;
-        self.text.overwrite = false;
         self.text.error = None;
         if let Some(input) = self.text.input.clone() {
             self.set_input_text(&input, String::new(), cx);

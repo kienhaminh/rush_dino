@@ -1,7 +1,7 @@
 //! An owner grant is local to this credential, server and Space. Only the explicitly
 //! constructed catalog request (never the binding itself) crosses the network.
-use super::{ApiClient, ApiError, local_disk, uploads::UploadTarget};
-use crate::models::spaces::TreeEntry;
+use super::{ApiClient, ApiError, local_disk};
+use crate::models::spaces::{FileKind, FolderSpace, SpaceTree, TreeEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +22,8 @@ struct Binding {
     token: String,
     #[serde(default)]
     pending_revocation: bool,
+    #[serde(default)]
+    pending_link: bool,
 }
 fn error(e: impl ToString) -> ApiError {
     ApiError::new(e.to_string(), None, None)
@@ -41,20 +43,27 @@ pub(super) fn directory() -> PathBuf {
 }
 
 pub(super) fn save(path: &Path, data: &impl Serialize) -> Result<(), ApiError> {
-    let dir = directory();
+    temporary(path, data)?.persist(path).map_err(error)?;
+    Ok(())
+}
+
+fn temporary(path: &Path, data: &impl Serialize) -> Result<tempfile::NamedTempFile, ApiError> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| error("Missing storage directory"))?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&dir)
+        .create(dir)
         .map_err(error)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(error)?;
     serde_json::to_writer(tmp.as_file_mut(), data).map_err(error)?;
     tmp.as_file().sync_all().map_err(error)?;
-    tmp.persist(path).map_err(error)?;
-    Ok(())
+    Ok(tmp)
 }
 
 impl Binding {
+    #[cfg(test)]
     fn new(root: &Path) -> Result<Self, ApiError> {
         if !root.is_absolute() || root.is_symlink() {
             return Err(error("Choose a project folder on this computer"));
@@ -97,6 +106,7 @@ impl Binding {
             device: meta.dev(),
             inode: meta.ino(),
             pending_revocation: false,
+            pending_link: false,
             token: uuid::Uuid::new_v4().to_string(),
         })
     }
@@ -184,6 +194,7 @@ impl ApiClient {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(stop);
     }
+    #[cfg(test)]
     fn stop_local_work(&self, id: &str) {
         let gate = self.gate(id);
         let mut cancel = gate.cancel.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,14 +213,6 @@ impl ApiClient {
         self.binding(id)
             .is_ok_and(|b| token == b.token && b.verify().is_ok())
     }
-    pub(super) fn forget_local_space(&self, id: &str) {
-        self.stop_local_work(id);
-        let _ = fs::remove_file(self.binding_path(id));
-        GATES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.local_scope(id));
-    }
     pub(crate) fn refresh_local(&self, id: &str) {
         *self
             .gate(id)
@@ -217,29 +220,103 @@ impl ApiClient {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
     }
-    // Pre-hybrid Spaces could contain a real server directory named @local.
-    // Only route writes there after explicitly observing that legacy root.
-    pub(super) async fn desktop_target(&self, id: &str, path: &str) -> Result<bool, ApiError> {
-        if !local(path) {
-            return Ok(false);
-        }
-        if self.has_link(id) {
-            return Ok(true);
-        }
-        let tree: crate::models::spaces::SpaceTree = self
-            .get(&format!("/api/spaces/{}/tree", Self::path_segment(id)))
-            .await?;
-        if tree
-            .entries
-            .iter()
-            .any(|e| e.path == "@local" && e.device_name.is_none())
-        {
-            return Ok(false);
-        }
-        Err(error("Open this file on its linked computer"))
+    #[cfg(not(test))]
+    fn personal_home(&self) -> Result<PathBuf, ApiError> {
+        super::backend::local_home().ok_or_else(|| error("Missing RushDino home"))
     }
-    pub(crate) fn has_link(&self, id: &str) -> bool {
-        self.binding_path(id).exists()
+
+    #[cfg(test)]
+    fn personal_home(&self) -> Result<PathBuf, ApiError> {
+        Ok(directory().join(self.local_scope("test-home")))
+    }
+
+    // Persist the grant before contacting the server. Never overwrite an old
+    // binding or silently recreate a moved root. Concurrent launches share the winner.
+    fn ensure_personal(&self) -> Result<FolderSpace, ApiError> {
+        let id = FolderSpace::PERSONAL_ID;
+        let path = self.binding_path(id);
+        if !path.try_exists().map_err(error)? {
+            let home = self.personal_home()?;
+            if !home.is_absolute() || home.is_symlink() {
+                return Err(error("My Space requires a real RushDino home directory"));
+            }
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&home)
+                .map_err(error)?;
+            let root = home.canonicalize().map_err(error)?.join("space");
+            match fs::DirBuilder::new().mode(0o700).create(&root) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(error(e)),
+            }
+            let meta = root.symlink_metadata().map_err(error)?;
+            if !meta.is_dir() || root.canonicalize().map_err(error)? != root {
+                return Err(error("My Space must be a real directory"));
+            }
+            let binding = Binding {
+                root,
+                device: meta.dev(),
+                inode: meta.ino(),
+                pending_revocation: false,
+                pending_link: true,
+                token: uuid::Uuid::new_v4().to_string(),
+            };
+            if let Err(e) = temporary(&path, &binding)?.persist_noclobber(&path)
+                && e.error.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(error(e));
+            }
+        }
+        let root = self.local_space_root(id)?;
+        Ok(FolderSpace {
+            id: id.into(),
+            name: "My Space".into(),
+            path: root.to_string_lossy().into_owned(),
+            managed: false,
+            ..Default::default()
+        })
+    }
+
+    pub async fn personal_space(&self) -> Result<FolderSpace, ApiError> {
+        let api = self.clone();
+        let space = tokio::task::spawn_blocking(move || api.ensure_personal())
+            .await
+            .map_err(error)??;
+        self.schedule_checks(&space.id);
+        Ok(space)
+    }
+
+    pub(super) async fn local_tree(&self, id: &str) -> Result<SpaceTree, ApiError> {
+        let space = if id == FolderSpace::PERSONAL_ID {
+            Some(self.personal_space().await?)
+        } else {
+            None
+        };
+        let entries = self
+            .disk(id, false, |root| {
+                let mut entries = vec![TreeEntry {
+                    path: "@local".into(),
+                    kind: FileKind::Folder,
+                    ..Default::default()
+                }];
+                for item in local_disk::scan(root)? {
+                    entries.push(serde_json::from_value(item).map_err(|e| e.to_string())?);
+                }
+                for entry in &mut entries {
+                    entry.local_owner = true;
+                    entry.local_available = true;
+                    entry.device_name = Some("This computer".into());
+                }
+                Ok(entries)
+            })
+            .await?;
+        Ok(SpaceTree {
+            space,
+            entries,
+            truncated: false,
+        })
     }
     fn binding_path(&self, id: &str) -> PathBuf {
         directory().join(self.local_scope(id))
@@ -247,22 +324,21 @@ impl ApiClient {
     fn binding(&self, id: &str) -> Result<Binding, ApiError> {
         let data = fs::read(self.binding_path(id))
             .map_err(|_| error("Open this file on its linked computer"))?;
-        serde_json::from_slice(&data).map_err(error)
+        let binding: Binding = serde_json::from_slice(&data).map_err(error)?;
+        if id == FolderSpace::PERSONAL_ID {
+            let home = self.personal_home()?;
+            if home.is_symlink()
+                || binding.root != home.canonicalize().map_err(error)?.join("space")
+            {
+                return Err(error("My Space is already linked to another folder"));
+            }
+        } else if !cfg!(test) {
+            return Err(error("Only My Space is available on this desktop"));
+        }
+        Ok(binding)
     }
     pub(super) fn local_space_root(&self, id: &str) -> Result<PathBuf, ApiError> {
         self.binding(id)?.verify()
-    }
-    pub(super) async fn verified_local_root(&self, id: &str) -> Result<PathBuf, ApiError> {
-        let _guard = self.gate(id).sync.clone().lock_owned().await;
-        let binding = self.binding(id)?;
-        binding.verify()?;
-        self.send_catalog(id, &binding, "check").await?;
-        let current = self.binding(id)?;
-        if current.token != binding.token {
-            return Err(error("The linked folder changed. Try again."));
-        }
-        binding.verify()?;
-        current.verify()
     }
     pub fn local_space_path(&self, id: &str, path: &str) -> Result<PathBuf, ApiError> {
         local_disk::resolve(&self.local_space_root(id)?, path).map_err(error)
@@ -308,6 +384,7 @@ impl ApiClient {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub async fn link_local_space(&self, id: &str, root: &Path) -> Result<(), ApiError> {
         let _guard = self.gate(id).sync.clone().lock_owned().await;
         let b = Binding::new(root)?;
@@ -343,6 +420,7 @@ impl ApiClient {
         }
         result
     }
+    #[cfg(test)]
     pub async fn unlink_local_space(&self, id: &str) -> Result<(), ApiError> {
         let _guard = self.gate(id).sync.clone().lock_owned().await;
         let _disk = self.gate(id).disk.clone().lock_owned().await;
@@ -377,42 +455,60 @@ impl ApiClient {
         {
             return Ok(());
         }
-        self.send_catalog(id, &b, "check").await?;
-        self.send_catalog(id, &b, "sync").await?;
+        if b.pending_link {
+            let personal: FolderSpace = self
+                .send_json(reqwest::Method::PUT, "/api/spaces/personal", None)
+                .await?;
+            if !personal.is_personal() {
+                return Err(error("Unexpected My Space identity"));
+            }
+            // A previous link may have succeeded even if the response was lost.
+            match self.send_catalog(id, &b, "check").await {
+                Ok(()) => self.send_catalog(id, &b, "sync").await?,
+                Err(e) if e.code.as_deref() == Some("local_link_forbidden") => {
+                    self.send_catalog(id, &b, "link").await?;
+                }
+                Err(e) => return Err(e),
+            }
+            save(
+                &self.binding_path(id),
+                &Binding {
+                    pending_link: false,
+                    ..b
+                },
+            )?;
+        } else {
+            self.send_catalog(id, &b, "check").await?;
+            self.send_catalog(id, &b, "sync").await?;
+        }
         let mut scanned = gate.scanned.lock().unwrap_or_else(|e| e.into_inner());
         if generation == gate.generation.load(std::sync::atomic::Ordering::Acquire) {
             *scanned = Some(std::time::Instant::now());
         }
         drop(scanned);
-        self.schedule_checks(id);
         Ok(())
     }
     pub(crate) fn schedule_checks(&self, id: &str) {
-        if let Ok(b) = self.binding(id) {
-            let api = self.clone();
-            let id = id.to_owned();
-            let Ok(mut last) = self.gate(&id).poll.clone().try_lock_owned() else {
-                return;
-            };
-            if last.is_some_and(|at| at.elapsed() < Duration::from_secs(4)) {
+        let api = self.clone();
+        let id = id.to_owned();
+        let Ok(mut last) = self.gate(&id).poll.clone().try_lock_owned() else {
+            return;
+        };
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(4)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+        tokio::spawn(async move {
+            let _guard = last;
+            if id == FolderSpace::PERSONAL_ID && api.ensure_personal().is_err() {
                 return;
             }
-            *last = Some(std::time::Instant::now());
-            tokio::spawn(async move {
-                let _guard = last;
-                if b.pending_revocation {
-                    let _guard = api.gate(&id).sync.clone().lock_owned().await;
-                    if api
-                        .binding(&id)
-                        .is_ok_and(|current| current.pending_revocation && current.token == b.token)
-                    {
-                        let _ = api.finish_unlink(&id, &b).await;
-                    }
-                } else {
-                    let _ = api.poll_local_jobs(&id, &b.token).await;
-                }
-            });
-        }
+            if api.sync_local(&id).await.is_ok()
+                && let Ok(b) = api.binding(&id)
+            {
+                let _ = api.poll_local_jobs(&id, &b.token).await;
+            }
+        });
     }
     pub(super) async fn disk<T: Send + 'static>(
         &self,
@@ -493,42 +589,6 @@ impl ApiClient {
         })
         .await
     }
-    /// Explicit single-file copy. Retain the original and its chat on both success and failure.
-    pub async fn relocate_space_file(&self, id: &str, path: &str) -> Result<String, ApiError> {
-        self.local_space_root(id)?;
-        let stage = tempfile::tempdir().map_err(error)?;
-        let leaf = Path::new(path)
-            .file_name()
-            .ok_or_else(|| error("Select a file"))?;
-        let file = stage.path().join(leaf);
-        let paths = if local(path) {
-            let dest = file.clone();
-            let src = path.to_string();
-            self.disk(id, false, move |root| local_disk::export(root, &src, &dest))
-                .await?;
-            self.upload(
-                UploadTarget::Space {
-                    id: id.into(),
-                    parent: String::new(),
-                },
-                vec![file],
-            )
-            .await?
-        } else {
-            let route = format!(
-                "/api/spaces/{}/download?path={}",
-                Self::path_segment(id),
-                Self::path_segment(path)
-            );
-            self.download_to_file(&route, &file, Duration::from_secs(600), &|_| {})
-                .await?;
-            self.import_local_space(id, "@local", &[file]).await?
-        };
-        paths
-            .into_iter()
-            .next()
-            .ok_or_else(|| error("No file was copied"))
-    }
 }
 
 #[cfg(test)]
@@ -538,7 +598,7 @@ mod tests {
     use axum::{
         Json, Router,
         extract::State,
-        routing::{get, post},
+        routing::{post, put},
     };
 
     type Events = Arc<Mutex<Vec<Value>>>;
@@ -546,6 +606,121 @@ mod tests {
         events.lock().unwrap().push(request);
         Json(json!({"ok":true}))
     }
+    #[tokio::test]
+    async fn personal_space_is_local_offline_and_refuses_replacements() {
+        let api = ApiClient::new("http://127.0.0.1:1", &"12".repeat(32)).unwrap();
+        let (first, second) = tokio::join!(api.list_spaces(), api.personal_space());
+        let space = second.unwrap();
+        assert_eq!(first.unwrap(), vec![space.clone()]);
+        assert!(space.is_personal());
+        let root = api
+            .personal_home()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join("space");
+        let id = &space.id;
+        assert_eq!(api.local_space_path(id, "@local").unwrap(), root);
+        api.space_new_folder(id, "@local", "Drafts").await.unwrap();
+        let path = "@local/Drafts/Note.md";
+        api.space_new_file(id, "@local/Drafts", "Note.md", NewFileKind::Doc)
+            .await
+            .unwrap();
+        let doc = api.space_read_file(id, path).await.unwrap().file;
+        api.space_write_file(id, path, "offline".into(), doc.modified_at)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("Drafts/Note.md")).unwrap(),
+            "offline"
+        );
+        assert!(api.space_read_file(id, "Drafts/Note.md").await.is_err());
+        assert!(api.space_new_folder(id, "", "Bad").await.is_err());
+        let tree = api.space_tree(id).await.unwrap();
+        assert_eq!(
+            tree.entries
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
+            ["@local", "@local/Drafts", path]
+        );
+        assert!(
+            tree.entries
+                .iter()
+                .all(|e| e.local_available && e.local_owner)
+        );
+        fs::rename(&root, root.with_extension("moved")).unwrap();
+        assert!(api.list_spaces().await.is_err());
+        assert!(!root.exists());
+        fs::create_dir(&root).unwrap();
+        assert!(api.space_tree(id).await.is_err());
+        assert!(api.space_new_folder(id, "@local", "Bad").await.is_err());
+    }
+
+    #[test]
+    fn personal_space_rejects_symlinks_and_unrelated_grants() {
+        let api = ApiClient::new("http://127.0.0.1:1", &"13".repeat(32)).unwrap();
+        let home = api.personal_home().unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let other = tempfile::Builder::new().prefix("prior").tempdir().unwrap();
+        std::os::unix::fs::symlink(other.path(), home.join("space")).unwrap();
+        assert!(api.ensure_personal().is_err());
+        fs::remove_file(home.join("space")).unwrap();
+        let path = api.binding_path(FolderSpace::PERSONAL_ID);
+        let old = Binding::new(other.path()).unwrap();
+        save(&path, &old).unwrap();
+        assert!(api.ensure_personal().is_err());
+        assert!(!home.join("space").exists());
+        assert_eq!(
+            serde_json::from_slice::<Binding>(&fs::read(path).unwrap())
+                .unwrap()
+                .token,
+            old.token
+        );
+    }
+
+    #[tokio::test]
+    async fn first_sync_provisions_personal_and_sends_only_metadata() {
+        let events = Events::default();
+        let id = FolderSpace::PERSONAL_ID;
+        let app = Router::new()
+            .route("/api/spaces/personal", put(||async{Json(json!({"id":FolderSpace::PERSONAL_ID,"managed":false,"name":"My Space","path":""}))}))
+            .route(&format!("/api/spaces/{id}/local"), post(|State(events): State<Events>, Json(body): Json<Value>| async move {
+                let mut all = events.lock().unwrap();
+                let denied = all.is_empty() && body["action"]=="check";
+                all.push(body);
+                if denied {
+                    (axum::http::StatusCode::FORBIDDEN,Json(json!({"code":"local_link_forbidden","error":"No grant"})))
+                } else {
+                    (axum::http::StatusCode::OK,Json(json!({})))
+                }
+            })).with_state(events.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = ApiClient::new(
+            format!("http://{}", listener.local_addr().unwrap()),
+            &"14".repeat(32),
+        )
+        .unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let space = api.ensure_personal().unwrap();
+        fs::write(Path::new(&space.path).join("draft.md"), "LOCAL_BYTES").unwrap();
+        api.sync_local(id).await.unwrap();
+        assert!(!api.binding(id).unwrap().pending_link);
+        api.refresh_local(id);
+        api.sync_local(id).await.unwrap();
+        let all = events.lock().unwrap();
+        assert_eq!(
+            all.iter()
+                .map(|e| e["action"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["check", "link", "check", "sync"]
+        );
+        assert_eq!(all[1]["entries"][0]["path"], "@local/draft.md");
+        let body = json!(*all).to_string();
+        assert!(!body.contains("LOCAL_BYTES") && !body.contains(&space.path));
+        server.abort();
+    }
+
     #[tokio::test]
     async fn only_metadata_crosses_the_link_even_for_a_large_movie() {
         let folder = tempfile::Builder::new()
@@ -561,10 +736,13 @@ mod tests {
             .set_len(10_u64 << 30)
             .unwrap();
         let events = Events::default();
-        let app=Router::new().route("/api/spaces/s/local",post(record))
-            .route("/api/spaces/s/files/messages",post(record))
-            .route("/api/spaces/s/local-jobs",post(||async{Json(json!({"job":null}))}))
-            .route("/api/spaces/s/tree",get(||async{Json(json!({"entries":[{"path":"@local","kind":"folder","deviceName":"Mac","localAvailable":true}]}))}))
+        let app = Router::new()
+            .route("/api/spaces/s/local", post(record))
+            .route("/api/spaces/s/files/messages", post(record))
+            .route(
+                "/api/spaces/s/local-jobs",
+                post(|| async { Json(json!({"job":null})) }),
+            )
             .with_state(events.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -579,7 +757,7 @@ mod tests {
         assert_eq!(link["entries"].as_array().unwrap().len(), 2);
         assert_eq!(link["entries"][1]["size"], 10_u64 << 30);
         assert!(owner.space_tree("s").await.unwrap().entries[0].local_available);
-        assert!(!guest.space_tree("s").await.unwrap().entries[0].local_available);
+        assert!(guest.space_tree("s").await.is_err());
         let path = "@local/Draft.txt";
         assert!(guest.local_space_path("s", path).is_err());
         assert!(owner.local_space_path("s", "@local/../Draft.txt").is_err());
@@ -738,6 +916,72 @@ mod tests {
         assert_eq!(events.last().unwrap()["action"], "unlink");
         server.abort();
     }
+    #[tokio::test]
+    async fn desktop_text_jobs_create_exclusively_and_check_revisions() {
+        async fn jobs(State(events): State<Events>, Json(req): Json<Value>) -> Json<Value> {
+            let mut all = events.lock().unwrap();
+            let mut job = Value::Null;
+            if req["action"] == "claim" {
+                let n = all.iter().filter(|r| r["action"] == "claim").count();
+                if n < 4 {
+                    let revision = all.iter().find(|r| r["action"] == "link").unwrap()["entries"]
+                        [0]["modifiedAt"]
+                        .clone();
+                    let write = match n {
+                        0 | 1 => json!({"content":format!("exclusive-{n}")}),
+                        _ => json!({"content":format!("updated-{n}"),"revision":revision}),
+                    };
+                    let path = if n < 2 {
+                        "@local/new.md"
+                    } else {
+                        "@local/existing.md"
+                    };
+                    job = json!({"kind":"create","id":uuid::Uuid::new_v4(),"leaseId":"lease","path":path,"localId":"write:test","size":0,"modifiedAt":"","write":write});
+                }
+            }
+            all.push(req);
+            Json(json!({"job":job}))
+        }
+        let events = Events::default();
+        let app = Router::new()
+            .route("/api/spaces/s/local", post(record))
+            .route("/api/spaces/s/local-jobs", post(jobs))
+            .with_state(events.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let root = tempfile::Builder::new()
+            .prefix("text-jobs")
+            .tempdir()
+            .unwrap();
+        fs::write(root.path().join("existing.md"), "before").unwrap();
+        let api = ApiClient::new(&url, &"32".repeat(32)).unwrap();
+        api.link_local_space("s", root.path()).await.unwrap();
+        api.poll_local_jobs("s", &api.binding("s").unwrap().token)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.path().join("new.md")).unwrap(),
+            "exclusive-0"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("existing.md")).unwrap(),
+            "updated-2"
+        );
+        let all = events.lock().unwrap();
+        let done: Vec<_> = all
+            .iter()
+            .filter(|r| r["action"] == "complete")
+            .map(|r| r["result"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            done,
+            ["@local/new.md", "failed", "@local/existing.md", "failed"]
+        );
+        assert!(!json!(*all).to_string().contains("updated-"));
+        server.abort();
+    }
+
     #[tokio::test]
     async fn creates_local_project_and_reports_only_its_relative_path() {
         async fn jobs(State(events): State<Events>, Json(req): Json<Value>) -> Json<Value> {

@@ -1,4 +1,4 @@
-//! Server sources are streamed to a private cache; linked local sources stay on this Mac.
+//! Resolve media directly in the local Space for preview and export.
 use std::{
     collections::HashMap,
     io::Write as _,
@@ -7,13 +7,12 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use gpui::{Context, PathPromptOptions};
 use rushdino_video::{Aspect, Edit, Project};
 
-use super::{FileWindow, Job, TreeEntry, spawn_api};
+use super::{FileWindow, Job, spawn_api};
 use crate::{
     client::ApiClient,
     models::{spaces::parent_path, video_media},
@@ -47,57 +46,14 @@ fn supported(path: &str) -> bool {
         || matches!(extension(path).as_str(), "jpg" | "jpeg" | "png" | "webp")
 }
 
-async fn stage(
-    api: &ApiClient,
-    id: &str,
-    path: &str,
-    dir: &Path,
-    cancel: &AtomicBool,
-) -> Result<PathBuf, String> {
-    if !supported(path) || subtitle(path) {
-        return Err(format!("Unsupported media file {path}"));
-    }
-    if path.starts_with("@local/") {
-        let file = api.local_space_path(id, path).map_err(|e| e.message)?;
-        if !file.is_file() {
-            return Err(format!("Local media is unavailable: {path}"));
-        }
-        return Ok(file);
-    }
-    let dest = dir.join(format!("source.{}", extension(path)));
-    let url = format!(
-        "/api/spaces/{}/download?path={}",
-        ApiClient::path_segment(id),
-        ApiClient::path_segment(path)
-    );
-    let download = api.download_to_file(&url, &dest, Duration::from_secs(3600), &|_| {});
-    tokio::pin!(download);
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Render cancelled".into());
-        }
-        tokio::select! {
-            result = &mut download => {
-                result.map_err(|e|format!("Cannot load {path}. {}", e.message))?;
-                return Ok(dest.clone());
-            }
-            _ = tokio::time::sleep(Duration::from_millis(150)) => (),
-        }
-    }
-}
-
-// Keep streamed sources while the window uses them. A new render checks the
-// Space revision of each input before reusing the private copy.
 #[derive(Clone, Default)]
 pub(super) struct MediaCache(HashMap<String, Source>);
 
 #[derive(Clone)]
 struct Source {
-    _folder: Arc<tempfile::TempDir>,
     strip: Arc<OnceLock<Option<video_media::strip::Strip>>>,
     file: PathBuf,
-    modified_at: Option<String>,
-    size: Option<u64>,
+    revision: (u64, std::time::SystemTime),
 }
 
 impl MediaCache {
@@ -105,50 +61,39 @@ impl MediaCache {
         self.0.get(path)?.strip.get()?.as_ref()
     }
 
-    async fn resolve(
+    fn resolve(
         &mut self,
         api: &ApiClient,
         id: &str,
         paths: &[String],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-        // A local preview/export must not depend on connectivity to the chat server.
-        let tree = if paths.iter().all(|path| path.starts_with("@local/")) {
-            Default::default()
-        } else {
-            api.space_tree(id).await.map_err(|e| e.message)?
-        };
-        let entries: HashMap<_, _> = tree.entries.iter().map(|e| (e.path.as_str(), e)).collect();
         for path in paths {
-            let entry = entries.get(path.as_str());
-            let modified_at = entry.and_then(|e| e.modified_at.clone());
-            let size = entry.and_then(|e| e.size);
-            if !path.starts_with("@local/")
-                && modified_at.is_some()
-                && self.0.get(path).is_some_and(|item| {
-                    item.modified_at == modified_at && item.size == size && item.file.is_file()
-                })
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Render cancelled".into());
+            }
+            if !supported(path) || subtitle(path) {
+                return Err(format!("Unsupported media file {path}"));
+            }
+            let file = api.local_space_path(id, path).map_err(|e| e.message)?;
+            let meta = file.metadata().map_err(|e| e.to_string())?;
+            if !meta.is_file() {
+                return Err(format!("Local media is unavailable: {path}"));
+            }
+            let revision = (meta.len(), meta.modified().map_err(|e| e.to_string())?);
+            if self
+                .0
+                .get(path)
+                .is_some_and(|src| src.file == file && src.revision == revision)
             {
                 continue;
-            }
-            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let file = stage(api, id, path, dir.path(), cancel).await?;
-            if let Some(size) = size
-                && file.metadata().map_err(|e| e.to_string())?.len() != size
-            {
-                return Err(format!("{path} changed during download. Try again."));
             }
             self.0.insert(
                 path.clone(),
                 Source {
                     file,
-                    _folder: Arc::new(dir),
+                    revision,
                     strip: Default::default(),
-                    modified_at,
-                    size,
                 },
             );
         }
@@ -171,9 +116,7 @@ async fn append_edits(
 ) -> Result<(Vec<Edit>, MediaCache), String> {
     let mut edits = Vec::new();
     let movies: Vec<_> = paths.iter().filter(|s| footage(s)).cloned().collect();
-    media
-        .resolve(api, id, &movies, &AtomicBool::new(false))
-        .await?;
+    media.resolve(api, id, &movies, &AtomicBool::new(false))?;
     for path in movies {
         let local = media.0[&path].file.clone();
         let duration_us = tokio::task::spawn_blocking(move || video_media::probe(&local))
@@ -220,7 +163,7 @@ async fn compose(
         .collect();
     required.sort();
     required.dedup();
-    media.resolve(&api, &id, &required, &cancel).await?;
+    media.resolve(&api, &id, &required, &cancel)?;
     let sources = media
         .0
         .iter()
@@ -321,9 +264,7 @@ impl FileWindow {
     }
 
     pub(super) fn import_video(&mut self, cx: &mut Context<Self>) {
-        if (self.app_state.read(cx).server_is_remote() && !self.path.starts_with("@local/"))
-            || self.video.importing
-        {
+        if !self.path.starts_with("@local/") || self.video.importing {
             return;
         }
         let prompt = cx.prompt_for_paths(PathPromptOptions {
@@ -367,9 +308,7 @@ impl FileWindow {
     ) {
         let Some(api) = self.api(cx) else { return };
         let local_project = self.path.starts_with("@local/");
-        if self.video.importing
-            || (import && self.app_state.read(cx).server_is_remote() && !local_project)
-        {
+        if self.video.importing || !local_project {
             return;
         }
         let id = self.space_id.clone();
@@ -384,20 +323,10 @@ impl FileWindow {
             cx,
             async move {
                 let paths = if import {
-                    if local_project {
-                        let sources: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-                        api.import_local_space(&id, &parent, &sources)
-                            .await
-                            .map_err(|e| e.message)?
-                    } else {
-                        let answer = api
-                            .space_import(&id, &parent, paths)
-                            .await
-                            .map_err(|e| e.message)?;
-                        let items: Vec<TreeEntry> = serde_json::from_value(answer["items"].clone())
-                            .map_err(|e| e.to_string())?;
-                        items.into_iter().map(|e| e.path).collect()
-                    }
+                    let sources: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+                    api.import_local_space(&id, &parent, &sources)
+                        .await
+                        .map_err(|e| e.message)?
                 } else {
                     paths
                 };

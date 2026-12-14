@@ -74,7 +74,7 @@ impl NavSection {
             Self::Groups => "Groups",
             Self::Board => "Board",
             Self::Channels => "Channels",
-            Self::Spaces => "Spaces",
+            Self::Spaces => "My Space",
             Self::Settings => "Settings",
         }
     }
@@ -333,6 +333,7 @@ pub struct AppState {
     feed_generation: u64,
     inspector_refresh_started: bool,
     board_refresh_started: bool,
+    client_fs_bridge: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// How often the inspector's Work and Telegram data refresh while the server is ready.
@@ -742,6 +743,7 @@ impl AppState {
             feed_generation: 0,
             inspector_refresh_started: false,
             board_refresh_started: false,
+            client_fs_bridge: None,
         }
     }
 
@@ -1028,6 +1030,13 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
+        if let Some(handle) = self.client_fs_bridge.take() {
+            handle.abort();
+        }
+        self.client_fs_bridge = Some(crate::client::local_fs::spawn_bridge(
+            self.runtime.handle(),
+            api.clone(),
+        ));
         self.api = Some(api);
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
@@ -1325,6 +1334,9 @@ impl AppState {
 
     fn reset_server_session_state(&mut self) {
         self.stop_feed();
+        if let Some(handle) = self.client_fs_bridge.take() {
+            handle.abort();
+        }
         if let Some(old) = self.backend.take() {
             self.runtime.spawn_blocking(move || drop(old));
         }
@@ -1427,7 +1439,6 @@ impl AppState {
                 self.board_task_id = None;
             }
             if section == NavSection::Spaces {
-                self.spaces.selected = None;
                 self.spaces.action_error = None;
             }
             if section == NavSection::Settings {
@@ -2215,6 +2226,9 @@ impl AppState {
             }
         }
         self.stop_feed();
+        if let Some(handle) = self.client_fs_bridge.take() {
+            handle.abort();
+        }
         dev_state::flush();
         if let Some(mut child) = self.backend.take() {
             child.stop();

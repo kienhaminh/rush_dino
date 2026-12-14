@@ -1,13 +1,11 @@
-//! The open Space's side panel: the bots working here now, what they delivered, and this
-//! computer's linked folder. Each section shows only when it has something
-//! to say. Below `PANEL_DOCK_MIN` the same sections stack under the files.
+//! Active bots and their Results stack below the files in narrow windows.
 
 use gpui_component::tooltip::Tooltip;
 
 use super::*;
-use crate::models::spaces::{SpaceTree, ago};
+use crate::models::spaces::ago;
 use crate::theme::TypeScale as _;
-use crate::theme::ghost_button;
+
 use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, box_row_corners, inspector_section};
 
 /// The panel docks beside the files once the page (beside the app sidebar) is this wide;
@@ -32,8 +30,6 @@ impl SpacesView {
                 .map(|body| inspector_section("Working now", body, rush)),
             self.render_results(space, &query, rush, cx)
                 .map(|body| inspector_section("Results", body, rush)),
-            self.render_this_computer(space, rush, cx)
-                .map(|body| inspector_section("This computer", body, rush)),
         ]
         .into_iter()
         .flatten()
@@ -92,7 +88,10 @@ impl SpacesView {
                     }
                 });
             let space_id = space.id.clone();
-            let path = p.path.clone().filter(|_| !missing);
+            let path = p
+                .path
+                .clone()
+                .filter(|path| !missing && path.starts_with("@local/"));
             box_row_corners(
                 h_flex()
                     .id(SharedString::from(format!("space-presence-{ix}")))
@@ -183,7 +182,8 @@ impl SpacesView {
                 let delivered = item.source_id.is_some() || item.manifest.is_some();
                 let summary = if item.summary.is_empty() {
                     item.path
-                        .clone()
+                        .as_deref()
+                        .map(display_local_path)
                         .or(item.conversation_title.clone())
                         .unwrap_or_else(|| item.kind.label().to_owned())
                 } else {
@@ -199,7 +199,10 @@ impl SpacesView {
                 let app_state = self.app_state.clone();
                 let title = item.title.clone();
                 let viewer_title = title.clone();
-                let path = item.path.clone().filter(|_| !missing);
+                let path = item
+                    .path
+                    .clone()
+                    .filter(|path| !missing && path.starts_with("@local/"));
                 let working_path = path.clone();
                 let source = item
                     .source_id
@@ -334,190 +337,6 @@ impl SpacesView {
                     true,
                 )
                 .into_any_element(),
-            );
-        }
-        Some(crate::theme::grouped_list(rows, &rush).into_any_element())
-    }
-
-    /// This computer's folder for the Space: link, relink, refresh or disconnect it, and any
-    /// check still running on it.
-    fn render_this_computer(
-        &self,
-        space: &FolderSpace,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let state = self.app_state.read(cx);
-        let tree: &SpaceTree = state.spaces.trees.get(&space.id).and_then(Load::ready)?;
-        let mount = tree.entries.iter().find(|e| e.path == "@local");
-        // Spaces from before linked folders keep their files in place: nothing to manage.
-        if mount.is_some_and(|m| m.device_name.is_none()) {
-            return None;
-        }
-        let check = mount.and_then(|m| m.pending_check.clone());
-        let manage = mount.is_none_or(|m| {
-            m.local_owner || m.local_available || m.needs_relink || m.pending_check.is_none()
-        });
-        if !manage && check.is_none() {
-            return None;
-        }
-        let (title, detail) = match mount {
-            None => (
-                "Not linked".to_owned(),
-                Some("Link a folder to keep work files on this computer."),
-            ),
-            Some(m) if m.needs_relink => (
-                "Folder needs relinking".to_owned(),
-                Some("Pick the folder again to reach its files."),
-            ),
-            Some(m) if !m.local_available => (
-                format!(
-                    "{} is unavailable",
-                    m.device_name.as_deref().unwrap_or("Linked computer")
-                ),
-                None,
-            ),
-            Some(m) => (
-                format!(
-                    "Linked to {}",
-                    m.device_name.as_deref().unwrap_or("this computer")
-                ),
-                None,
-            ),
-        };
-        let can_link = mount.is_none_or(|m| m.needs_relink);
-        let linked = mount.is_some_and(|m| m.local_owner || m.local_available);
-        let id = space.id.clone();
-        let status = v_flex()
-            .w_full()
-            .px(px(INSPECTOR_ROW_PAD_X))
-            .py_2p5()
-            .gap_2()
-            .child(
-                h_flex()
-                    .gap_2p5()
-                    .items_start()
-                    .child(
-                        div().pt(px(1.0)).child(
-                            Icon::new(KitIcon::Laptop)
-                                .size(crate::theme::ICON_LG)
-                                .text_color(rush.icon),
-                        ),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .text_color(rush.text)
-                                    .child(title),
-                            )
-                            .when_some(detail, |text, detail| {
-                                text.child(
-                                    div()
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_subtle)
-                                        .child(detail),
-                                )
-                            }),
-                    ),
-            )
-            .when(manage && (can_link || linked), |status| {
-                status.child(
-                    h_flex()
-                        .pl(px(26.0))
-                        .gap_1()
-                        .items_center()
-                        .when(can_link, |row| {
-                            row.child(
-                                secondary_button("space-link-local")
-                                    .label(if mount.is_some() {
-                                        "Relink folder"
-                                    } else {
-                                        "Link a folder"
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.link_local(window, cx)
-                                    })),
-                            )
-                        })
-                        .when(linked, |row| {
-                            let refresh_id = id.clone();
-                            let disconnect_id = id.clone();
-                            row.child(
-                                secondary_button("space-disconnect-local")
-                                    .label("Disconnect")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        let state = this.app_state.clone();
-                                        let id = disconnect_id.clone();
-                                        crate::theme::confirm_dialog(
-                                            crate::theme::Confirm {
-                                                title: "Disconnect this folder?".into(),
-                                                body: "The folder and its files stay on the \
-                                                       computer."
-                                                    .into(),
-                                                action: "Disconnect".into(),
-                                                destructive: true,
-                                            },
-                                            move |_, cx| {
-                                                let id = id.clone();
-                                                state.update(cx, |state, cx| {
-                                                    state.space_unlink_local(id, cx)
-                                                });
-                                            },
-                                            window,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                action_icon(
-                                    "space-refresh-local",
-                                    KitIcon::RefreshCw,
-                                    "Refresh files",
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.app_state.update(cx, |state, cx| {
-                                            if let Some(api) = &state.api {
-                                                api.refresh_local(&refresh_id);
-                                            }
-                                            state.load_space_tree(&refresh_id, cx)
-                                        })
-                                    },
-                                )),
-                            )
-                        }),
-                )
-            });
-        let mut rows = vec![status.into_any_element()];
-        if let Some(check) = check {
-            rows.push(
-                h_flex()
-                    .w_full()
-                    .px(px(INSPECTOR_ROW_PAD_X))
-                    .py_1p5()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(check.label()),
-                    )
-                    .child(ghost_button("cancel-space-check").label("Cancel").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.app_state.update(cx, |state, cx| {
-                                state.cancel_space_check(&id, check.id.clone(), cx)
-                            });
-                        }),
-                    ))
-                    .into_any_element(),
             );
         }
         Some(crate::theme::grouped_list(rows, &rush).into_any_element())

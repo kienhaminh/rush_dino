@@ -594,39 +594,24 @@ fn scenes() -> Vec<Scene> {
         // there, Results and this computer's folder.
         Scene {
             small: true,
-            ..click_scene("spaces", setup_spaces_overview, |w, _| {
+            ..click_scene("spaces", setup_spaces, |w, _| {
                 (side_width(w) + 180.0, 118.0)
             })
         },
-        scene(
-            "spaces_hybrid_online",
-            |s| setup_hybrid(s, true, false),
-            true,
-        ),
-        scene(
-            "spaces_hybrid_offline",
-            |s| setup_hybrid(s, false, false),
-            true,
-        ),
-        scene(
-            "spaces_hybrid_relink",
-            |s| setup_hybrid(s, false, true),
-            true,
-        ),
-        scene("spaces_overview", setup_spaces_overview, true),
-        click_scene("spaces_my_space", setup_spaces, SPACES_CRUMB_HOME),
+        scene("spaces_overview", setup_spaces, true),
+        scene("spaces_my_space", setup_spaces, false),
         steps_scene(
             "spaces_find_folder",
             setup_spaces,
-            Some(SPACES_CRUMB_HOME),
-            &[SPACES_OVERVIEW_SEARCH],
-            Some("a l b u m"),
+            Some(SPACES_OVERVIEW_SEARCH),
+            &[],
+            Some("m u s i c"),
         ),
         Scene {
             small: true,
             ..steps_scene(
                 "spaces_find_file",
-                setup_spaces_overview,
+                setup_spaces,
                 Some(SPACES_OVERVIEW_SEARCH),
                 &[],
                 Some("s o n g"),
@@ -642,7 +627,7 @@ fn scenes() -> Vec<Scene> {
             "spaces_parent_folder",
             setup_spaces,
             Some(|w, _| (426.0 + shift(w), 108.0)),
-            &[|w, _| (side_width(w) + 150.0, 23.0)],
+            &[SPACES_CRUMB_HOME],
             None,
         ),
         steps_scene(
@@ -652,32 +637,22 @@ fn scenes() -> Vec<Scene> {
             &[|w, _| (w - 356.0, 68.0)],
             None,
         ),
-        // Knowledge in a Space's files: pages shared with the team are tagged, Dreaming's
-        // pending proposals sit above the files, and the header's More menu holds the
-        // Knowledge bundles and releases.
-        Scene {
-            tall: true,
-            ..scene("spaces_knowledge", setup_spaces_knowledge, false)
-        },
-        click_scene("spaces_more_menu", setup_spaces_knowledge, |w, _| {
-            (w - 40.0, 23.0)
-        }),
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
         scene("spaces_loading", setup_spaces_loading, false),
         Scene {
             small: true,
-            ..click_scene("spaces_home_new", setup_personal, |w, _| (w - 52.0, 23.0))
+            ..click_scene("spaces_home_new", setup_spaces, |w, _| (w - 356.0, 68.0))
         },
         steps_scene(
             "spaces_home_folder",
-            setup_personal,
-            Some(|w, _| (w - 52.0, 23.0)),
-            &[|w, _| (w - 105.0, 64.0)],
+            setup_spaces,
+            Some(|w, _| (w - 356.0, 68.0)),
+            &[|w, _| (w - 330.0, 123.0)],
             Some("r e s e a r c h"),
         ),
-        click_scene("spaces_empty_new", setup_spaces_empty, |w, _| {
-            (w - 52.0, 23.0)
+        click_scene("spaces_empty_new", setup_spaces_empty_folder, |w, _| {
+            (w - 52.0, 68.0)
         }),
         scene("spaces_missing_folder", setup_spaces_missing_folder, true),
         // The Library search lists the open Space's matching files and Results.
@@ -690,7 +665,7 @@ fn scenes() -> Vec<Scene> {
         ),
         // "+ New" opens the menu of folder, canvas, song, doc and adding files.
         click_scene("spaces_new_menu", setup_spaces, |w, _| (w - 356.0, 68.0)),
-        click_scene("spaces_all_folders", setup_spaces, SPACES_CRUMB_HOME),
+        scene("spaces_all_folders", setup_spaces, false),
         steps_scene(
             "spaces_filtered",
             setup_spaces,
@@ -1673,7 +1648,14 @@ fn capture_canvas_cursors(
             FileCursor {
                 bot_id: "build-lead".to_owned(),
                 active: true,
-                doing: Some(step(16, CursorAction::Run, "bash", None, None, true)),
+                doing: Some(step(
+                    16,
+                    CursorAction::Run,
+                    "enqueue_local_render",
+                    None,
+                    None,
+                    true,
+                )),
                 at: None,
             },
         ],
@@ -2634,9 +2616,9 @@ fn setup_board(state: &mut AppState) {
             ..task("b1", "Dark mode for Board", "backlog", "medium", Some("main"), 0)
         },
         BotTask {
-            description: "Write the steps for installing a Space from a package folder or git URL.".to_owned(),
+            description: "Show how to import local files into My Space and organize them in folders.".to_owned(),
             labels: vec!["docs".to_owned(), "office:p-install".to_owned()],
-            ..task("b2", "Write docs for installing a Space from a package", "backlog", "low", Some("linh-nguyen"), 1)
+            ..task("b2", "Write docs for importing files into My Space", "backlog", "low", Some("linh-nguyen"), 1)
         },
         task("b3", "Plan Q1 roadmap", "backlog", "high", None, 2),
         BotTask {
@@ -2718,49 +2700,34 @@ fn setup_board_error(state: &mut AppState) {
         Some("error sending request for url (http://127.0.0.1:4100/api/tasks)".to_owned());
 }
 
-fn setup_hybrid(state: &mut AppState, available: bool, relink: bool) {
-    use rushdino_desktop::models::spaces::{Load, SpaceTree};
-    setup_spaces(state);
-    state.spaces.list[0].name = "Interview".into();
-    state.spaces.results.clear();
-    state.spaces.presence.clear();
-    let mut tree:SpaceTree=serde_json::from_value(json!({"entries":[
-        {"path":"Script.md","kind":"doc","size":4096},
-        {"path":"@local","kind":"folder","deviceName":"Mac","needsRelink":relink},
-        {"path":"@local/Interview.mov","kind":"footage","size":10737418240_u64,"deviceName":"Mac","needsRelink":relink}
-    ]})).unwrap();
-    for item in &mut tree.entries {
-        item.local_available = available && item.device_name.is_some();
-        item.local_owner = item.local_available;
+const PERSONAL_ID: &str = rushdino_desktop::models::spaces::FolderSpace::PERSONAL_ID;
+fn personal_tree(
+    mut tree: rushdino_desktop::models::spaces::SpaceTree,
+) -> rushdino_desktop::models::spaces::SpaceTree {
+    use rushdino_desktop::models::spaces::{FileKind, TreeEntry};
+    for entry in &mut tree.entries {
+        entry.path = format!("@local/{}", entry.path);
+        entry.local_available = true;
     }
-    if !available && !relink {
-        tree.entries[1].pending_check = Some(
-            serde_json::from_value(
-                json!({"id":"check","path":"@local/Interview.mov","device":"Mac","running":false}),
-            )
-            .unwrap(),
-        );
-    }
-    state
-        .spaces
-        .trees
-        .insert("s1".to_owned(), Load::Ready(tree));
+    tree.entries.push(TreeEntry {
+        path: "@local".into(),
+        kind: FileKind::Folder,
+        local_available: true,
+        ..Default::default()
+    });
+    tree
 }
 
 fn setup_spaces(state: &mut AppState) {
     use rushdino_desktop::models::spaces::{Load, SpacePresence, SpaceResult, SpaceTree};
     state.active_section = NavSection::Spaces;
-    let space = |id: &str, name: &str, path: &str| {
-        serde_json::from_value(json!({ "id": id, "name": name, "path": path, "createdAt": "2026-12-01T09:00:00Z", "updatedAt": "2026-12-06T09:00:00Z" }))
-            .expect("valid Space")
-    };
-    state.spaces.list = vec![
-        space("s1", "RushDino app", "/Users/operator/Code/RushDino"),
-        space("s2", "Album 2027", "/Users/operator/Music/Album 2027"),
-        space("s3", "Thesis", "/Users/operator/Documents/Thesis"),
-    ];
+    state.spaces.list = vec![rushdino_desktop::models::spaces::FolderSpace {
+        id: PERSONAL_ID.into(),
+        name: "My Space".into(),
+        managed: true,
+        ..Default::default()
+    }];
     state.spaces.loaded = true;
-    state.spaces.selected = Some("s1".to_owned());
     let tree: SpaceTree = serde_json::from_value(json!({
         "entries": [
             { "path": "design", "kind": "folder", "childCount": 2 },
@@ -2779,101 +2746,34 @@ fn setup_spaces(state: &mut AppState) {
     state
         .spaces
         .trees
-        .insert("s1".to_owned(), Load::Ready(tree));
+        .insert(PERSONAL_ID.to_owned(), Load::Ready(personal_tree(tree)));
     let results: Vec<SpaceResult> = serde_json::from_value(json!([
-        { "id": "r1", "title": "Onboarding review", "path": "notes/Release plan.md", "kind": "doc", "summary": "Three fixes before the release.", "botId": "reviewer", "botName": "Reviewer", "createdAt": "2026-12-06T08:00:00Z" },
-        { "id": "r2", "title": "Pick a folder, step 2", "path": "design/App.canvas", "kind": "canvas", "summary": "Recent folders first.", "botId": "architect", "botName": "Architect", "createdAt": "2026-12-05T18:00:00Z" }
+        { "id": "r1", "title": "Onboarding review", "path": "@local/notes/Release plan.md", "kind": "doc", "summary": "Three fixes before the release.", "botId": "reviewer", "botName": "Reviewer", "createdAt": "2026-12-06T08:00:00Z" },
+        { "id": "r2", "title": "Pick a folder, step 2", "path": "@local/design/App.canvas", "kind": "canvas", "summary": "Recent folders first.", "botId": "architect", "botName": "Architect", "createdAt": "2026-12-05T18:00:00Z" }
     ]))
     .expect("valid results");
     state
         .spaces
         .results
-        .insert("s1".to_owned(), Load::Ready(results));
+        .insert(PERSONAL_ID.to_owned(), Load::Ready(results));
     let presence: Vec<SpacePresence> = serde_json::from_value(json!([
-        { "botId": "architect", "botName": "Architect", "path": "design/App.canvas", "state": "running" }
+        { "botId": "architect", "botName": "Architect", "path": "@local/design/App.canvas", "state": "running" }
     ]))
     .expect("valid presence");
-    state.spaces.presence.insert("s1".to_owned(), presence);
-}
-
-fn setup_spaces_knowledge(state: &mut AppState) {
-    use rushdino_desktop::models::spaces::{KnowledgePage, KnowledgePromotion, Load, SpaceTree};
-
-    setup_spaces(state);
-    let tree: SpaceTree = serde_json::from_value(json!({
-        "entries": [
-            { "path": "design", "kind": "folder", "childCount": 2 },
-            { "path": "design/App.canvas", "kind": "canvas", "modifiedAt": "2026-12-06T08:40:00Z" },
-            { "path": "design/Onboarding.canvas", "kind": "canvas", "modifiedAt": "2026-12-05T16:00:00Z" },
-            { "path": "notes", "kind": "folder", "childCount": 1 },
-            { "path": "notes/Release plan.md", "kind": "doc", "size": 4200, "modifiedAt": "2026-12-04T10:00:00Z" },
-            { "path": "Deploy checklist.md", "kind": "doc", "size": 3100, "modifiedAt": "2026-12-06T09:30:00Z", "lastEditor": "Builder" },
-            { "path": "Writing style.md", "kind": "doc", "size": 1800, "modifiedAt": "2026-12-05T11:00:00Z" },
-            { "path": "Glossary.md", "kind": "doc", "size": 2600, "modifiedAt": "2026-11-20T10:00:00Z" },
-            { "path": "README.md", "kind": "doc", "size": 2100, "modifiedAt": "2026-12-02T10:00:00Z" }
-        ],
-        "truncated": false
-    }))
-    .expect("valid tree");
     state
         .spaces
-        .trees
-        .insert("s1".to_owned(), Load::Ready(tree));
-    let page = |path: &str, kind: &str, revision: &str, extra: serde_json::Value| {
-        let mut value = json!({
-            "spaceId": "s1", "path": path, "title": path, "type": kind, "status": "active",
-            "revision": revision
-        });
-        value
-            .as_object_mut()
-            .expect("object")
-            .extend(extra.as_object().cloned().unwrap_or_default());
-        serde_json::from_value::<KnowledgePage>(value).expect("valid page")
-    };
-    state.spaces.knowledge.insert(
-        "s1".to_owned(),
-        Load::Ready(vec![
-            page("Deploy checklist.md", "procedure", "r2", json!({})),
-            page("Writing style.md", "policy", "r5", json!({})),
-            page("Glossary.md", "reference", "r1", json!({ "stale": true })),
-        ]),
-    );
-    // Deploy is shared as it stands; the team still reads an earlier Writing style.
-    state.spaces.shared_knowledge = Load::Ready(vec![
-        page("Deploy checklist.md", "procedure", "r2", json!({})),
-        page("Writing style.md", "policy", "r4", json!({})),
-    ]);
-    let promotions: Vec<KnowledgePromotion> = serde_json::from_value(json!([
-        { "id": "p1", "spaceId": "s1", "status": "pending",
-          "text": "Release notes go in notes/, one file per version.",
-          "evidence": [{ "content": "Put the v0.3 notes in notes/v0.3.md like last time.", "provenance": "user" }] },
-        { "id": "p3", "spaceId": "s1", "status": "rejected", "reason": "Wrong",
-          "text": "Every page needs a summary.", "evidence": [] },
-        { "id": "p4", "spaceId": "s2", "status": "pending",
-          "text": "Mix at -14 LUFS.", "evidence": [] }
-    ]))
-    .expect("valid promotions");
-    state.spaces.knowledge_promotions = Load::Ready(promotions);
+        .presence
+        .insert(PERSONAL_ID.to_owned(), presence);
 }
 
 fn setup_spaces_missing_folder(state: &mut AppState) {
     use rushdino_desktop::models::spaces::{Load, TreeError};
 
     setup_spaces(state);
-    state
-        .spaces
-        .trees
-        .insert("s1".to_owned(), Load::Failed(TreeError::FolderMissing));
-}
-
-fn setup_personal(state: &mut AppState) {
-    setup_spaces_overview(state);
-    let root = &mut state.spaces.list[0];
-    root.name = "My Space".into();
-    root.managed = true;
-    root.id = rushdino_desktop::models::spaces::FolderSpace::PERSONAL_ID.into();
-    let tree = state.spaces.trees.remove("s1").unwrap();
-    state.spaces.trees.insert(root.id.clone(), tree);
+    state.spaces.trees.insert(
+        PERSONAL_ID.to_owned(),
+        Load::Failed(TreeError::FolderMissing),
+    );
 }
 
 /// The Space list still on its way.
@@ -2888,42 +2788,17 @@ fn setup_spaces_empty(state: &mut AppState) {
     state.spaces.loaded = true;
 }
 
-fn setup_spaces_overview(state: &mut AppState) {
-    use rushdino_desktop::models::spaces::{Load, SpaceTree};
-    setup_spaces(state);
-    state.spaces.selected = None;
-    for (id, entries) in [
-        (
-            "s2",
-            json!([
-                { "path": "Summer demo.song", "kind": "song", "modifiedAt": "2026-12-06T10:30:00Z" },
-                { "path": "Lyrics.md", "kind": "doc", "modifiedAt": "2026-12-04T12:00:00Z" }
-            ]),
-        ),
-        (
-            "s3",
-            json!([
-                { "path": "Interview notes.md", "kind": "doc", "modifiedAt": "2026-12-05T18:40:00Z" },
-                { "path": "References.pdf", "kind": "pdf", "modifiedAt": "2026-12-03T08:00:00Z" }
-            ]),
-        ),
-    ] {
-        let tree: SpaceTree = serde_json::from_value(json!({ "entries": entries })).unwrap();
-        state.spaces.trees.insert(id.into(), Load::Ready(tree));
-    }
-}
-
 fn setup_spaces_empty_folder(state: &mut AppState) {
     use rushdino_desktop::models::spaces::{Load, SpaceTree};
     setup_spaces(state);
-    state
-        .spaces
-        .trees
-        .insert("s1".into(), Load::Ready(SpaceTree::default()));
+    state.spaces.trees.insert(
+        PERSONAL_ID.into(),
+        Load::Ready(personal_tree(SpaceTree::default())),
+    );
     state
         .spaces
         .results
-        .insert("s1".into(), Load::Ready(vec![]));
+        .insert(PERSONAL_ID.into(), Load::Ready(vec![]));
     state.spaces.presence.clear();
 }
 
