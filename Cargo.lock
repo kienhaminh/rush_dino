@@ -2444,7 +2444,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-agent"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "axum",
@@ -2478,7 +2478,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-auth"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2533,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-common"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-providers"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2582,7 +2582,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-security"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aho-corasick",
  "arc-swap",
@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-server"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -2673,7 +2673,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-video"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",

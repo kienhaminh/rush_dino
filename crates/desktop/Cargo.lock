@@ -6305,7 +6305,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-desktop"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -6365,7 +6365,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-video"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
