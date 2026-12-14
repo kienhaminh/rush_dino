@@ -1,11 +1,12 @@
 use gpui::{Hsla, Pixels, Styled, px};
 
 use super::{
-    BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, MOTION_FAST,
-    RADIUS_CONTROL_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RADIUS_TRACK, RADIUS_XS,
-    RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, dialog_entrance, dialog_surface, field_control, field_control_sm, field_disabled,
-    field_invalid, floating_surface, motion_tokens, select_button, style_field_area,
+    BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM,
+    ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
+    TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    TYPE_TITLE, TypeScale as _, dialog_entrance, dialog_surface, field_control, field_control_sm,
+    field_disabled, field_invalid, floating_surface, line_height, motion_tokens, prose_line_height,
+    select_button, style_field_area,
 };
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
@@ -128,15 +129,9 @@ fn light_theme_meets_wcag_contrast_floors() {
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    let radii = [
-        RADIUS_XS,
-        RADIUS_CONTROL_SM,
-        RADIUS_SM,
-        RADIUS_TRACK,
-        RADIUS_MD,
-        RADIUS_LG,
-        RADIUS_PILL,
-    ];
+    // Four component corners, nothing between them (`DESIGN_RULES.md`).
+    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
+    assert_eq!(radii[..3], [px(5.0), px(10.0), px(14.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -158,6 +153,59 @@ fn radius_and_typography_scales_are_strictly_ordered() {
         (BUBBLE_MAX_SHARE - 0.8).abs() < f32::EPSILON,
         "bubbles cap at 80% of the column"
     );
+}
+
+#[test]
+fn every_text_size_has_one_ui_line_and_one_paragraph_line() {
+    let ui = [
+        (TYPE_EYEBROW, 14.0),
+        (TYPE_MICRO, 16.0),
+        (TYPE_SECONDARY, 18.0),
+        (TYPE_BODY, 20.0),
+        (TYPE_HEADLINE, 20.0),
+        (TYPE_TITLE, 26.0),
+        (TYPE_HEADING, 30.0),
+    ];
+    for (size, line) in ui {
+        assert_eq!(line_height(size), px(line), "UI line for {size:?}");
+        assert!(line_height(size) > size, "a line is taller than its text");
+    }
+    // Paragraphs read at one and a half lines, like the chat transcript.
+    let prose = [
+        (TYPE_MICRO, 18.0),
+        (TYPE_SECONDARY, 20.0),
+        (TYPE_BODY, 21.0),
+        (TYPE_HEADLINE, 23.0),
+    ];
+    for (size, line) in prose {
+        assert_eq!(
+            prose_line_height(size),
+            px(line),
+            "paragraph line for {size:?}"
+        );
+        assert!(prose_line_height(size) >= line_height(size));
+    }
+
+    let mut probe = gpui::div().type_size(TYPE_SECONDARY);
+    let style = probe.style().clone();
+    assert_eq!(style.text.font_size, Some(TYPE_SECONDARY.into()));
+    assert_eq!(style.text.line_height, Some(px(18.0).into()));
+}
+
+#[test]
+fn icons_come_in_three_sizes_with_a_tile_glyph_apart() {
+    assert_eq!([ICON_SM, ICON_MD, ICON_LG], [px(12.0), px(14.0), px(16.0)]);
+    // The glyph that stands in for a logo is sized with pictures, above every icon.
+    assert!(ICON_TILE > ICON_LG);
+    // A row's icon is no taller than the secondary line beside it.
+    assert!(ICON_MD <= line_height(TYPE_SECONDARY));
+    // Thin marks round less than any control.
+    assert!(RADIUS_MARK < RADIUS_SM);
+}
+
+#[test]
+fn a_tag_holds_its_line_with_a_pixel_to_spare() {
+    assert_eq!(TAG_HEIGHT - line_height(TYPE_MICRO), px(2.0));
 }
 
 #[derive(Default)]
@@ -223,7 +271,7 @@ fn sm_field_matches_sm_buttons_beside_it() {
     assert_eq!(field.size, Some(gpui_component::Size::XSmall));
     let style = field.style();
     assert_eq!(height_of(style), Some(px(24.0)));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL_SM));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
 }
 

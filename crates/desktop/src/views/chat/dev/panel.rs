@@ -30,6 +30,7 @@ use super::{SERVER_NOT_READY, request, snapshot_mode};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::ConversationMetrics;
 use crate::state::{AppState, NavSection};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     action_icon, ghost_button, secondary_button, segmented,
@@ -429,13 +430,13 @@ impl DevPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(r.title()),
                     )
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(r.amount()),
                     ),
@@ -457,7 +458,7 @@ impl DevPanel {
                     .child(
                         div()
                             .size(px(8.0))
-                            .rounded(px(2.0))
+                            .rounded(crate::theme::RADIUS_MARK)
                             .when(color > 0, |this| {
                                 this.bg(crate::views::metrics::series(rush, color))
                             })
@@ -470,7 +471,7 @@ impl DevPanel {
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .text_right()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text)
                             .child(amount),
                     )
@@ -586,7 +587,7 @@ impl DevPanel {
                     .child(
                         h_flex().justify_between().child(muted(label, rush)).child(
                             div()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text)
                                 .child(value),
                         ),
@@ -655,14 +656,14 @@ fn item(
                 .px_2()
                 .gap_2()
                 .items_center()
-                .rounded(px(7.0))
+                .rounded(crate::theme::RADIUS_SM)
                 .cursor_pointer()
                 .hover(|s| s.bg(rush.fill))
                 .on_click(on_toggle)
                 .child(
                     div()
                         .flex_1()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(title),
                 )
@@ -673,7 +674,7 @@ fn item(
                     } else {
                         IconName::ChevronDown
                     })
-                    .size(px(14.0))
+                    .size(crate::theme::ICON_MD)
                     .text_color(rush.icon),
                 ),
         )
@@ -736,7 +737,7 @@ impl Render for DevPanel {
         v_flex()
             .w_full()
             .p(px(3.0))
-            .rounded(px(10.0))
+            .rounded(crate::theme::RADIUS_MD)
             .border_1()
             .border_color(rush.hair)
             .bg(rush.canvas)
@@ -788,7 +789,7 @@ impl DevPanel {
 
 fn muted(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
     div()
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_muted)
         .child(text.into())
         .into_any_element()
@@ -861,7 +862,7 @@ fn open_context(
                 .child(crate::theme::dialog_title("Context details"))
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .font_weight(FontWeight::NORMAL)
                         .child(subtitle.clone()),
                 ),
@@ -906,7 +907,7 @@ impl Render for ContextDetails {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child("Could not load context."),
                 )
@@ -929,7 +930,7 @@ impl Render for ContextDetails {
                 .when_some(self.excerpt.clone().filter(|e| !e.is_empty()), |this, e| {
                     this.child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child("Saved input excerpt"),
                     )
@@ -997,7 +998,7 @@ impl Render for ContextDetails {
                                         .when_some(b.heading, |this, h| {
                                             this.child(
                                                 div()
-                                                    .text_size(TYPE_SECONDARY)
+                                                    .type_size(TYPE_SECONDARY)
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rush.text)
                                                     .child(h),
@@ -1006,7 +1007,7 @@ impl Render for ContextDetails {
                                         .when(!b.body.is_empty(), |this| {
                                             this.child(
                                                 div()
-                                                    .text_size(TYPE_SECONDARY)
+                                                    .type_size(TYPE_SECONDARY)
                                                     .text_color(rush.text)
                                                     .child(b.body),
                                             )
@@ -1054,7 +1055,7 @@ fn code(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
         .rounded(RADIUS_SM)
         .bg(rush.sunken)
         .font_family(MONO_FONT_FAMILY)
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(rush.text)
         .child(text.into())
         .into_any_element()

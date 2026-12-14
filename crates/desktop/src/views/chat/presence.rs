@@ -20,6 +20,7 @@ mod gaze;
 mod pacing;
 mod transition;
 use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, ConversationState};
+use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY};
 use crate::views::chat::avatar::{AvatarPose, BotAvatarExpression};
 pub use transition::render_presence_avatar;
@@ -461,8 +462,7 @@ pub fn render_presence_row(
 
     let line = if presence.needs_you() {
         div()
-            .text_size(TYPE_SECONDARY)
-            .line_height(px(18.0))
+            .type_size(TYPE_SECONDARY)
             .text_color(rush.attention)
             .child(status)
             .into_any_element()
@@ -472,8 +472,7 @@ pub fn render_presence_row(
         let text = status.clone();
         div()
             .id(SharedString::from(format!("{element_id}-status")))
-            .text_size(TYPE_SECONDARY)
-            .line_height(px(18.0))
+            .type_size(TYPE_SECONDARY)
             .text_color(base)
             .with_animation(
                 SharedString::from(format!("{element_id}-shimmer")),

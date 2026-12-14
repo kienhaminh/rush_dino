@@ -28,6 +28,7 @@ use crate::models::brain::{
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, EmbeddedField, RADIUS_SM, RushTheme, TYPE_MICRO, embedded_search,
     icon_button, segmented_labeled,
@@ -271,7 +272,7 @@ impl BrainView {
         let field = embedded_search(&self.search, &rush).bg(rush.item).suffix(
             div()
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child("/"),
         );
@@ -322,7 +323,7 @@ impl BrainView {
                 .p_0()
                 .rounded(RADIUS_SM)
                 .tooltip(search_label(self.tab))
-                .child(Icon::new(KitIcon::Search).size(px(16.0)))
+                .child(Icon::new(KitIcon::Search).size(crate::theme::ICON_LG))
                 .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
                 .into_any_element()
         };

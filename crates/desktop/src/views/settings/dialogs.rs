@@ -32,6 +32,7 @@ use super::connectors::{
     packages, shown_name, text_mark,
 };
 use super::providers::{MODEL_KEYS, SERVICE_KEYS};
+use crate::theme::TypeScale as _;
 
 const TITLE_LOGO: f32 = 20.0;
 
@@ -671,12 +672,7 @@ impl SettingsView {
         let body = v_flex()
             .w_full()
             .gap_3()
-            .child(
-                div()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(20.0))
-                    .child(what_goes),
-            )
+            .child(div().prose_size(TYPE_SECONDARY).child(what_goes))
             .children(self.connector_error().map(|error| error_line(&error, rush)));
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-remove-cancel", busy, cx))
@@ -716,13 +712,10 @@ impl SettingsView {
         let repo = super::sandbox::repo_name(&checkpoint.repo).to_owned();
         let busy = self.sandbox.busy;
         let target = id.to_owned();
-        let body = div()
-            .text_size(TYPE_SECONDARY)
-            .line_height(px(20.0))
-            .child(format!(
-                "The files in {repo} go back to how they were before {bot}'s run. Files it \
+        let body = div().prose_size(TYPE_SECONDARY).child(format!(
+            "The files in {repo} go back to how they were before {bot}'s run. Files it \
                  added are removed; its commits stay."
-            ));
+        ));
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-undo-cancel", busy, cx))
             .child(
@@ -887,8 +880,7 @@ fn logo(field: &str, rush: &RushTheme, cx: &App) -> AnyElement {
 
 fn note_line(text: String, rush: &RushTheme) -> gpui::Div {
     div()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_muted)
         .child(text)
 }
@@ -943,7 +935,7 @@ fn option_row(
                 .gap_0p5()
                 .child(
                     section_heading(div())
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(title),
                 )

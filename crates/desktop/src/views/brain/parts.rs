@@ -13,12 +13,13 @@ use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    self, RADIUS_CONTROL_SM, RADIUS_MD, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, icon_button,
+    self, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    icon_button,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
+use crate::theme::TypeScale as _;
 
 /// A row's inner padding, so its text sits 16px in like every grouped list row; rows keep a 1px
 /// clear border for the focus ring, which takes the other pixel.
@@ -41,7 +42,7 @@ fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme
             this.child(
                 div()
                     .font_weight(FontWeight::NORMAL)
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .child(count.to_string()),
             )
         })
@@ -102,8 +103,7 @@ pub(super) fn list_row(
 pub(super) fn row_title(text: impl Into<SharedString>, rush: RushTheme) -> gpui::Div {
     div()
         .truncate()
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(20.0))
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text)
         .child(text.into())
 }
@@ -112,8 +112,7 @@ pub(super) fn row_title(text: impl Into<SharedString>, rush: RushTheme) -> gpui:
 pub(super) fn row_meta(text: impl Into<SharedString>, color: Hsla) -> gpui::Div {
     div()
         .truncate()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .text_color(color)
         .child(text.into())
 }
@@ -124,7 +123,7 @@ pub(super) fn kv_row(label: &'static str, value: impl IntoElement, rush: RushThe
         .min_h(px(28.0))
         .gap_3()
         .items_center()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
         .child(div().flex_shrink_0().child(label))
         .child(
@@ -142,7 +141,7 @@ pub(super) fn kv_row(label: &'static str, value: impl IntoElement, rush: RushThe
 pub(super) fn mono(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .font_family(MONO_FONT_FAMILY)
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .child(text.into())
 }
 
@@ -164,16 +163,14 @@ pub(super) fn stats(tiles: [(&'static str, String); 3], rush: RushTheme) -> AnyE
                     // Labels stay on one line so the three tiles keep one height.
                     div()
                         .truncate()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(label),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(value),
@@ -274,7 +271,7 @@ pub(super) fn inspector(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_subtle)
                         .child(title),
                 )
@@ -282,7 +279,7 @@ pub(super) fn inspector(
                     icon_button("brain-inspector-close")
                         .tooltip("Close")
                         .on_click(on_close)
-                        .child(Icon::new(IconName::Close).size(px(14.0))),
+                        .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD)),
                 ),
         )
         .child(
@@ -322,8 +319,7 @@ pub(super) fn quote(text: impl Into<SharedString>, rush: RushTheme) -> AnyElemen
     let base = || {
         div()
             .w_full()
-            .text_size(TYPE_HEADLINE)
-            .line_height(px(24.0))
+            .prose_size(TYPE_HEADLINE)
             .font_weight(FontWeight::MEDIUM)
             .text_color(rush.text)
     };
@@ -358,11 +354,10 @@ fn quote_span(span: TextSpan, rush: RushTheme) -> AnyElement {
         .min_w_0()
         .px_1()
         .py(px(1.0))
-        .rounded(RADIUS_CONTROL_SM)
+        .rounded(RADIUS_SM)
         .bg(rush.fill)
         .font_family(MONO_FONT_FAMILY)
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
+        .type_size(TYPE_SECONDARY)
         .child(span.text)
         .into_any_element()
 }
@@ -370,8 +365,7 @@ fn quote_span(span: TextSpan, rush: RushTheme) -> AnyElement {
 /// Body text in the inspector.
 pub(super) fn body_text(text: impl Into<SharedString>, rush: RushTheme) -> AnyElement {
     div()
-        .text_size(TYPE_BODY)
-        .line_height(px(21.0))
+        .prose_size(TYPE_BODY)
         .text_color(rush.text_muted)
         .child(text.into())
         .into_any_element()
@@ -431,8 +425,7 @@ pub(super) fn trail(steps: Vec<TrailStep>, rush: RushTheme) -> Vec<AnyElement> {
                                         .flex_1()
                                         .min_w_0()
                                         .py(px(3.0))
-                                        .text_size(TYPE_SECONDARY)
-                                        .line_height(px(18.0))
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
                                         .child(step.line),
                                 )
@@ -462,8 +455,7 @@ pub(super) fn trail_icon(icon: Icon, rush: RushTheme) -> AnyElement {
 /// A trail step's detail line: a reason, earlier text or error.
 pub(super) fn trail_detail(text: impl Into<SharedString>, color: Hsla) -> AnyElement {
     div()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .text_color(color)
         .child(text.into())
         .into_any_element()
@@ -501,7 +493,7 @@ pub(super) fn avatar_stack(
             this.child(
                 div()
                     .pl_1()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(format!("+{}", ids.len() - shown)),
             )

@@ -74,8 +74,13 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
             .when_some(editor.error.clone(), |form, err| {
                 form.child(error_line(&err, &rush))
             });
-        let (cancel, save, guard, closed) =
-            (view.clone(), view.clone(), view.clone(), view.clone());
+        let (cancel, save, enter, guard, closed) = (
+            view.clone(),
+            view.clone(),
+            view.clone(),
+            view.clone(),
+            view.clone(),
+        );
         dialog_frame(
             dialog.title(dialog_title("New bot")),
             DialogWidth::Medium,
@@ -103,6 +108,11 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                 ),
         )
         .close_button(!saving)
+        // Return creates the bot, or says why it cannot; it never closes the dialog itself.
+        .on_ok(move |_, _, cx| {
+            enter.update(cx, |this, cx| this.save_bot_editor(cx));
+            false
+        })
         // A save in flight keeps the dialog open, so its answer is never lost.
         .on_cancel(move |_, _, cx| {
             guard

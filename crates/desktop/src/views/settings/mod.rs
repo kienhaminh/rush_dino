@@ -39,6 +39,7 @@ use serde_json::{Value, json};
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
+use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO};
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -915,13 +916,13 @@ impl SettingsView {
             .items_center()
             .rounded(RADIUS_SM)
             .cursor_pointer()
-            .text_size(TYPE_BODY)
+            .type_size(TYPE_BODY)
             .text_color(rush.text_muted)
             .hover(move |s| s.bg(rush.fill))
             .on_click(move |_, _, cx| {
                 app_state.update(cx, |s, cx| s.leave_settings(cx));
             })
-            .child(Icon::new(IconName::ChevronLeft).size(px(16.0)))
+            .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
             .child("Back to app");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
             let selected = kind == active;
@@ -934,7 +935,7 @@ impl SettingsView {
                 .items_center()
                 .rounded(RADIUS_SM)
                 .cursor_pointer()
-                .text_size(TYPE_BODY)
+                .type_size(TYPE_BODY)
                 .text_color(if selected { rush.text } else { rush.text_muted })
                 .when(selected, |row| {
                     row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
@@ -957,11 +958,10 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(9.0))
+                            .rounded(crate::theme::RADIUS_PILL)
                             .bg(rush.accent)
                             .text_color(rush.on_accent)
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(18.0))
+                            .type_size(TYPE_MICRO)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(count.to_string()),
                     )
@@ -981,7 +981,7 @@ impl SettingsView {
                     .px_2()
                     .pt_3()
                     .pb_1()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child("Settings"),
             )
@@ -1046,7 +1046,7 @@ impl Render for SettingsView {
                         this.child(
                             div()
                                 .pt_4()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child("Syncing settings with server…"),
                         )

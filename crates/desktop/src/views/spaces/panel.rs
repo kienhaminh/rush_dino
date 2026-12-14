@@ -6,6 +6,7 @@ use gpui_component::tooltip::Tooltip;
 
 use super::*;
 use crate::models::spaces::{SpaceTree, ago};
+use crate::theme::TypeScale as _;
 use crate::theme::ghost_button;
 use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, box_row_corners, inspector_section};
 
@@ -116,7 +117,7 @@ impl SpacesView {
                             .flex_shrink_0()
                             .max_w(px(120.0))
                             .truncate()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(name),
                     )
@@ -125,7 +126,7 @@ impl SpacesView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(if p.path.is_some() {
                                 rush.accent_text
                             } else {
@@ -281,16 +282,14 @@ impl SpacesView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .truncate()
-                                                .text_size(TYPE_SECONDARY)
-                                                .line_height(px(20.0))
+                                                .type_size(TYPE_SECONDARY)
                                                 .text_color(rush.text)
                                                 .child(title),
                                         )
                                         .child(
                                             div()
                                                 .flex_shrink_0()
-                                                .text_size(TYPE_MICRO)
-                                                .line_height(px(20.0))
+                                                .type_size(TYPE_MICRO)
                                                 .text_color(rush.text_subtle)
                                                 .child(when),
                                         ),
@@ -298,8 +297,7 @@ impl SpacesView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(TYPE_MICRO)
-                                        .line_height(px(16.0))
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text_subtle)
                                         .child(detail),
                                 ),
@@ -321,7 +319,7 @@ impl SpacesView {
                         .items_center()
                         .cursor_pointer()
                         .hover(|s| s.bg(rush.fill))
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child(if more > 0 {
                             format!("Show {more} more")
@@ -402,7 +400,7 @@ impl SpacesView {
                     .child(
                         div().pt(px(1.0)).child(
                             Icon::new(KitIcon::Laptop)
-                                .size(px(16.0))
+                                .size(crate::theme::ICON_LG)
                                 .text_color(rush.icon),
                         ),
                     )
@@ -412,16 +410,14 @@ impl SpacesView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
-                                    .line_height(px(18.0))
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text)
                                     .child(title),
                             )
                             .when_some(detail, |text, detail| {
                                 text.child(
                                     div()
-                                        .text_size(TYPE_MICRO)
-                                        .line_height(px(16.0))
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text_subtle)
                                         .child(detail),
                                 )
@@ -510,7 +506,7 @@ impl SpacesView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(check.label()),
                     )

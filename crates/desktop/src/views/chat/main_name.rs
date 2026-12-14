@@ -12,6 +12,7 @@ use gpui_kit_assets::IconName;
 
 use crate::models::agent_display_name;
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, field_control, ghost_button, icon_button, primary_button,
 };
@@ -448,7 +449,7 @@ pub(super) fn identity_field(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(match kind {
+                .type_size(match kind {
                     IdentityKind::Name => crate::theme::TYPE_HEADLINE,
                     IdentityKind::Label => crate::theme::TYPE_SECONDARY,
                 })
@@ -460,7 +461,7 @@ pub(super) fn identity_field(
         )
         .child(
             Icon::new(IconName::Pencil)
-                .size(px(12.))
+                .size(crate::theme::ICON_SM)
                 .flex_shrink_0()
                 .text_color(rush.icon),
         )

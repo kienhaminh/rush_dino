@@ -2,10 +2,11 @@ use gpui::{
     AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement, SharedString,
     Stateful, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
+use crate::theme::TypeScale as _;
 use crate::theme::{self, RushTheme, TYPE_MICRO, TYPE_SECONDARY, grouped_list, section_label};
 
 pub use crate::theme::{DotTone, status_dot};
@@ -75,8 +76,7 @@ pub fn settings_group(
         outer = outer.child(
             div()
                 .px(px(2.0))
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(foot.to_owned()),
         );
@@ -111,8 +111,7 @@ pub fn settings_row_with_leading(
 ) -> Div {
     let mut left_text = v_flex().flex_1().min_w_0().gap_0p5().child(
         div()
-            .text_size(TYPE_SECONDARY)
-            .line_height(px(18.0))
+            .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
             .child(label.into()),
     );
@@ -124,8 +123,7 @@ pub fn settings_row_with_leading(
     if let Some(det) = detail.filter(|d| !d.trim().is_empty()) {
         left_text = left_text.child(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(det),
         );
@@ -173,7 +171,7 @@ pub fn settings_add_row(
         .items_center()
         .gap_3()
         .cursor_pointer()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
         .hover(|s| s.text_color(rush.text))
         .child(
@@ -182,7 +180,7 @@ pub fn settings_add_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(KitIcon::Plus).size(px(14.0))),
+                .child(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD)),
         )
         .child(label.into())
 }
@@ -201,8 +199,7 @@ pub fn status_line(
         .min_w_0()
         .items_center()
         .gap_1p5()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .child(status_dot(tone, rush))
         .child(
             div()
@@ -242,15 +239,14 @@ pub fn inline_feedback(message: &str, is_error: bool, rush: &RushTheme) -> AnyEl
         .child(
             div().h(px(16.0)).flex().items_center().child(
                 Icon::new(IconName::CircleCheck)
-                    .small()
+                    .size(crate::theme::ICON_MD)
                     .text_color(rush.success),
             ),
         )
         .child(
             div()
                 .min_w_0()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.success)
                 .child(message.to_owned()),
         )

@@ -19,6 +19,7 @@ use super::avatar::{
 use super::presence::{BotPresence, render_presence_avatar, repaint_after, settle_presence};
 use crate::models::AgentSummary;
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, RADIUS_MD, RADIUS_PILL, TYPE_MICRO, TYPE_SECONDARY,
     floating_surface, ghost_button,
@@ -90,7 +91,7 @@ pub(super) fn avatar_picker(
                         .bg(cx.rush_theme().item)
                         .child(
                             Icon::new(KitIcon::Pencil)
-                                .size(px(15.0))
+                                .size(crate::theme::ICON_MD)
                                 .text_color(cx.rush_theme().text),
                         ),
                 ),
@@ -174,7 +175,7 @@ pub(super) fn avatar_picker(
                     .justify_between()
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(current.shape.name()),
                     )
@@ -191,7 +192,7 @@ pub(super) fn avatar_picker(
             .child(
                 h_flex()
                     .justify_between()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text)
                     .child("Skin color")
                     .child(div().text_color(rush.text_muted).child(current.color.id)),
@@ -200,7 +201,7 @@ pub(super) fn avatar_picker(
             .when(saving, |el| {
                 el.child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child("Saving…"),
                 )
@@ -208,7 +209,7 @@ pub(super) fn avatar_picker(
             .when_some(error, |el, error| {
                 el.child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_muted)
                         .child(error),
                 )

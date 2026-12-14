@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
+use super::TypeScale as _;
 use super::{
     ActiveRushTheme as _, RushTheme, TYPE_SECONDARY, destructive_button, dialog_entrance,
     dialog_surface, ghost_button, primary_button, section_heading, toolbar_title,
@@ -42,9 +43,12 @@ impl DialogWidth {
 }
 
 /// Frames a shared `Dialog` the one way: centred in the window, at `width`, 20px side and 16px
-/// top/bottom padding, on `raised`, entering with [`dialog_entrance`].
+/// top/bottom padding, on `raised`, entering with [`dialog_entrance`]. Return never closes it
+/// on its own (that would drop what was typed); a form that saves on Return sets `on_ok` after
+/// this, returning `false`.
 pub fn dialog_frame(dialog: Dialog, width: DialogWidth, cx: &App) -> Dialog {
     dialog
+        .on_ok(|_, _, _| false)
         .w(width.px())
         .centered()
         .px_5()
@@ -116,12 +120,7 @@ pub fn confirm_dialog(
             DialogWidth::Medium,
             cx,
         )
-        .child(
-            div()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(20.0))
-                .child(confirm.body.clone()),
-        )
+        .child(div().prose_size(TYPE_SECONDARY).child(confirm.body.clone()))
         .footer(
             dialog_footer()
                 .child(

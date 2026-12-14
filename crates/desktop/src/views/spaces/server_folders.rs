@@ -16,6 +16,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::spaces::ServerFolders;
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, TYPE_MICRO, TYPE_SECONDARY, field_control, ghost_button,
     primary_button, secondary_button,
@@ -216,7 +217,7 @@ impl Render for ServerFolderPicker {
                 list.child(
                     div()
                         .py_2()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_subtle)
                         .child("No folders in here."),
                 )
@@ -236,7 +237,7 @@ impl Render for ServerFolderPicker {
                     )
                     .child(
                         Icon::new(KitIcon::Folder)
-                            .size(px(14.0))
+                            .size(crate::theme::ICON_MD)
                             .text_color(rush.text_muted),
                     )
                     .child(
@@ -244,14 +245,14 @@ impl Render for ServerFolderPicker {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(folder.name),
                     )
                     .when(folder.is_git_repo, |row| {
                         row.child(
                             div()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child("Git repository"),
                         )
@@ -265,7 +266,7 @@ impl Render for ServerFolderPicker {
                     .items_center()
                     .child(
                         ghost_button("server-folder-up")
-                            .icon(Icon::new(KitIcon::ArrowLeft).size(px(14.0)))
+                            .icon(Icon::new(KitIcon::ArrowLeft).size(crate::theme::ICON_MD))
                             .tooltip("Enclosing folder")
                             .disabled(parent.is_none() || busy.is_some())
                             .on_click(
@@ -274,7 +275,7 @@ impl Render for ServerFolderPicker {
                     )
                     .child(
                         ghost_button("server-folder-home")
-                            .icon(Icon::new(KitIcon::House).size(px(14.0)))
+                            .icon(Icon::new(KitIcon::House).size(crate::theme::ICON_MD))
                             .tooltip("Home folder")
                             .disabled(home.is_none() || busy.is_some())
                             .on_click(
@@ -286,7 +287,7 @@ impl Render for ServerFolderPicker {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .font_family(MONO_FONT_FAMILY)
                             .text_color(rush.text_muted)
                             .child(place.unwrap_or_else(|| "Reading the server…".into())),
@@ -298,7 +299,7 @@ impl Render for ServerFolderPicker {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child("Or clone a git repository into this folder"),
                     )
@@ -329,7 +330,7 @@ impl Render for ServerFolderPicker {
             .when_some(self.error.clone(), |view, err| {
                 view.child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
                         .child(err),
                 )

@@ -34,6 +34,7 @@ use super::connectors::{Panel, ROW_LOGO, RowView, section};
 use super::usage::{
     awaiting_usage, headline_window, plan_label, quota_meter, render_quota_details,
 };
+use crate::theme::TypeScale as _;
 
 pub fn credential_is_set(credentials: Option<&Value>, field: &str) -> bool {
     credentials
@@ -389,7 +390,7 @@ pub fn render_providers_section(
         ))
         .child(
             div()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child("Models your bots think with and services they use with a key."),
         )
@@ -467,21 +468,19 @@ fn render_accounts(
     let mut cli_rows: Vec<AnyElement> = Vec::new();
     match &view.cli_providers {
         None if !remote && list.clis.is_empty() => cli_rows.push(
-            settings_row(
-                "Looking for CLIs…",
-                None,
-                None,
-                std::iter::empty::<AnyElement>(),
-                rush,
-            )
-            .into_any_element(),
+            div()
+                .py_3()
+                .child(crate::theme::loading_line("Looking for CLIs…", rush))
+                .into_any_element(),
         ),
         Some(Err(err)) if !remote => cli_rows.push(
             div()
                 .py_3()
-                .child(inline_feedback(
+                .child(crate::theme::section_error(
                     &crate::theme::plain_reason(err),
-                    true,
+                    crate::theme::retry_button("providers-clis-retry").on_click(
+                        cx.listener(|this, _, _, cx| this.refresh_cli_providers_and_usage(cx)),
+                    ),
                     rush,
                 ))
                 .into_any_element(),
@@ -594,7 +593,7 @@ fn account_row(
             } else {
                 KitIcon::ChevronDown
             })
-            .size(px(14.0))
+            .size(crate::theme::ICON_MD)
             .text_color(rush.icon)
             .into_any_element(),
         );

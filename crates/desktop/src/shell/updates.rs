@@ -17,6 +17,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::AppState;
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
     primary_button, secondary_button,
@@ -56,15 +57,15 @@ fn state_icon(state: FooterState, rush: &RushTheme) -> AnyElement {
             Spinner::new().small().color(color).into_any_element()
         }
         FooterState::Failed | FooterState::Mismatch => Icon::new(KitIcon::CircleAlert)
-            .size(px(16.0))
+            .size(crate::theme::ICON_LG)
             .text_color(color)
             .into_any_element(),
         FooterState::UpToDate => Icon::new(KitIcon::CircleCheck)
-            .size(px(16.0))
+            .size(crate::theme::ICON_LG)
             .text_color(color)
             .into_any_element(),
         FooterState::Ready => Icon::new(KitIcon::CircleArrowDown)
-            .size(px(16.0))
+            .size(crate::theme::ICON_LG)
             .text_color(color)
             .into_any_element(),
     }
@@ -130,8 +131,7 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(spec.title.clone()),
@@ -143,8 +143,7 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
     if let Some(note) = spec.note.clone() {
         card = card.child(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_muted)
                 .child(note),
         );
@@ -190,10 +189,11 @@ fn update_row(
         .gap_2()
         .items_start()
         .child(
-            div()
-                .flex_shrink_0()
-                .pt(px(1.0))
-                .child(Icon::new(icon).size(px(16.0)).text_color(rush.icon)),
+            div().flex_shrink_0().pt(px(1.0)).child(
+                Icon::new(icon)
+                    .size(crate::theme::ICON_LG)
+                    .text_color(rush.icon),
+            ),
         )
         .child(
             v_flex()
@@ -201,8 +201,7 @@ fn update_row(
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(row.title.clone()),
@@ -210,8 +209,7 @@ fn update_row(
                 .when_some(versions, |this, versions| {
                     this.child(
                         div()
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(16.0))
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(versions),
                     )
@@ -219,8 +217,7 @@ fn update_row(
                 .when_some(row.hint.clone(), |this, hint| {
                     this.child(
                         div()
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(16.0))
+                            .type_size(TYPE_MICRO)
                             .text_color(hint_color)
                             .child(hint),
                     )

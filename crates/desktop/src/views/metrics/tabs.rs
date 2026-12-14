@@ -41,8 +41,9 @@ use super::tools::{
 };
 use super::{MetricsPanel, grid, heading, legend, muted, series_color, x_axis};
 use crate::client::ApiClient;
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_XS, RushTheme, TYPE_MICRO, action_icon, secondary_button, section_heading, segmented,
+    RADIUS_SM, RushTheme, TYPE_MICRO, action_icon, secondary_button, section_heading, segmented,
 };
 
 const BAR_HEIGHT: f32 = 180.0;
@@ -505,7 +506,7 @@ impl MetricsPanel {
                     .children(kpis.into_iter().map(|(value, name)| {
                         v_flex()
                             .flex_1()
-                            .child(div().text_size(px(18.0)).text_color(rush.text).child(value))
+                            .child(div().type_size(px(18.0)).text_color(rush.text).child(value))
                             .child(muted(name, rush))
                     })),
             )
@@ -630,17 +631,18 @@ impl MetricsPanel {
                     .items_center()
                     .px_2()
                     .py_0p5()
-                    .rounded(RADIUS_XS)
+                    .rounded(RADIUS_SM)
                     .bg(rush.item)
                     .cursor_pointer()
-                    .child(div().size(px(8.0)).rounded(px(2.0)).bg(if on {
-                        qcolors[i]
-                    } else {
-                        rush.fill
-                    }))
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .size(px(8.0))
+                            .rounded(crate::theme::RADIUS_MARK)
+                            .bg(if on { qcolors[i] } else { rush.fill }),
+                    )
+                    .child(
+                        div()
+                            .type_size(TYPE_MICRO)
                             .text_color(if on {
                                 rush.text_muted
                             } else {
@@ -748,7 +750,7 @@ impl MetricsPanel {
                 .ml(px(-r))
                 .mt(px(-r))
                 .size(px(r * 2.0))
-                .rounded(px(r))
+                .rounded_full()
                 .bg(tone(t).opacity(0.8))
                 .when(is_selected, |this| this.border_2().border_color(rush.text))
                 .cursor_pointer()
@@ -1033,13 +1035,13 @@ impl MetricsPanel {
                             .child(
                                 div()
                                     .size(px(8.0))
-                                    .rounded(px(2.0))
+                                    .rounded(crate::theme::RADIUS_MARK)
                                     .bg(series_color(rush, *c)),
                             )
                             .child(div().flex_1().child(muted(*name, rush)))
                             .child(
                                 div()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text)
                                     .child(compact(Some(*t))),
                             )
@@ -1202,7 +1204,7 @@ impl MetricsPanel {
                         div()
                             .w(relative(0.2))
                             .text_right()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(color)
                             .child(text)
                     };
@@ -1231,7 +1233,7 @@ impl MetricsPanel {
                                 .child(
                                     div()
                                         .w(relative(0.4))
-                                        .text_size(TYPE_MICRO)
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text)
                                         .child(row.label),
                                 )
@@ -1562,7 +1564,7 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
                     .id(SharedString::from(format!("metrics-heat-{date}-{h}")))
                     .w(cell_w)
                     .h(px(14.0))
-                    .rounded(px(2.0))
+                    .rounded(crate::theme::RADIUS_MARK)
                     .map(|this| {
                         if !available {
                             this.bg(rush.fill).opacity(0.5)
@@ -1578,7 +1580,7 @@ fn heatmap(a: &ToolActivity, tz: i32, rush: &RushTheme) -> AnyElement {
     let swatch = |bg: Option<Hsla>, border: bool| {
         div()
             .size(px(10.0))
-            .rounded(px(2.0))
+            .rounded(crate::theme::RADIUS_MARK)
             .when_some(bg, |this, c| this.bg(c))
             .when(border, |this| this.border_1().border_color(rush.hair))
     };

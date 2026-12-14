@@ -4,7 +4,7 @@ use gpui::{
     Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _,
+    Icon, IconName,
     clipboard::Clipboard,
     h_flex,
     highlighter::HighlightTheme,
@@ -15,9 +15,10 @@ use gpui_component::{
 
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
 use crate::models::{AgentSummary, ConversationRun};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, icon_button,
+    TYPE_SECONDARY, ghost_button,
 };
 use crate::views::chat::avatar::{
     STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
@@ -46,8 +47,7 @@ pub fn render_direct_operator_message(
                 .rounded(RADIUS_LG)
                 .bg(rush.user_bubble)
                 .text_color(rush.on_user_bubble)
-                .text_size(TYPE_BODY)
-                .line_height(relative(1.5))
+                .prose_size(TYPE_BODY)
                 .child(crate::views::links::operator_source_text(
                     &crate::models::spaces::tags_as_text(&content),
                 )),
@@ -69,8 +69,7 @@ pub(super) fn render_assistant_markdown_bubble(
         .rounded(RADIUS_LG)
         .bg(rush.item)
         .text_color(rush.text)
-        .text_size(TYPE_BODY)
-        .line_height(relative(1.5))
+        .prose_size(TYPE_BODY)
         .child(
             TextView::markdown(element_id, markdown)
                 .on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))
@@ -87,7 +86,7 @@ pub(super) fn render_assistant_markdown_bubble(
                             this.child(
                                 div()
                                     .font(mono_font(gpui::FontWeight::NORMAL))
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .child(l),
                             )
@@ -211,8 +210,7 @@ pub fn render_agent_message_note(
         .items_center()
         .justify_center()
         .gap(px(2.0))
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_subtle)
         .child(prefix.to_owned());
 
@@ -300,9 +298,8 @@ pub fn trace_button_id(
     trace_id: String,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    icon_button(element_id)
+    crate::theme::icon_button_xs(element_id)
         .icon(IconName::Search)
-        .xsmall()
         .tooltip("View message trace")
         .on_click(cx.listener(move |this, _, window, cx| {
             crate::views::chat::dev::open_trace(
@@ -400,7 +397,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
         .child(
             div().h(px(18.0)).flex().items_center().child(
                 Icon::new(IconName::CircleAlert)
-                    .small()
+                    .size(crate::theme::ICON_MD)
                     .text_color(rush.danger),
             ),
         )
@@ -412,8 +409,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
                 .gap_0p5()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.danger)
                         .child("Run failed"),
@@ -422,8 +418,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
                     this.child(
                         div()
                             .font(mono_font(gpui::FontWeight::NORMAL))
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(16.0))
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(err.to_owned()),
                     )
@@ -437,7 +432,7 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
         .bg(rush.sunken)
         .rounded(RADIUS_MD)
         .font_family(MONO_FONT_FAMILY)
-        .text_size(TYPE_MICRO);
+        .type_size(TYPE_MICRO);
     code_block.overflow.x = Some(gpui::Overflow::Scroll);
 
     // An open table: rows ruled on the bubble fill, no frame of its own. A framed table needs
@@ -447,7 +442,7 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
     let mut table = StyleRefinement::default()
         .bg(gpui::transparent_black())
         .border_0()
-        .rounded(px(0.));
+        .rounded_none();
     table.overflow.x = Some(gpui::Overflow::Scroll);
     // The header row: heavier weight and a stronger rule under it than between body rows.
     let table_head = StyleRefinement::default()

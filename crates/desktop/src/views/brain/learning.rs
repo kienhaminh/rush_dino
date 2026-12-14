@@ -22,6 +22,7 @@ use crate::theme::{
 
 use super::parts;
 use super::{BrainContext, BrainView, Selected};
+use crate::theme::TypeScale as _;
 
 pub(super) fn render(
     view: &mut BrainView,
@@ -185,15 +186,14 @@ fn render_health(
                 .bg(rush.item)
                 .child(
                     Icon::new(IconName::TriangleAlert)
-                        .size(px(14.0))
+                        .size(crate::theme::ICON_MD)
                         .text_color(rush.danger),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(
                             "Judge calibration is below threshold. Automatic admission of new Guidance is paused.",
@@ -229,7 +229,7 @@ fn render_health(
             sections.push(
                 div()
                     .pt_2()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
                     .child(if entries.is_empty() {
                         "No improvement ledger entries yet."
@@ -398,8 +398,7 @@ fn render_sim_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(entry.edit_diff.trim().to_owned())
                     .into_any_element(),
@@ -462,7 +461,7 @@ fn render_agenda(
             .when_some(err, |this, msg| {
                 this.child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
                         .child(msg),
                 )
@@ -647,8 +646,7 @@ fn render_agenda_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(item.query.clone())
                     .into_any_element(),
@@ -770,8 +768,7 @@ fn render_research(
                 .child(
                     div()
                         .px_2()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(
                             "Third-party web research stays read-only and never edits prompts, Guidance, or skills directly.",
@@ -812,7 +809,7 @@ fn brief_row(
             .when(flagged, |this| {
                 this.child(
                     Icon::new(IconName::TriangleAlert)
-                        .size(px(13.0))
+                        .size(crate::theme::ICON_MD)
                         .text_color(rush.danger),
                 )
             })
@@ -878,8 +875,7 @@ fn render_brief_inspector(
                 .iter()
                 .map(|finding| {
                     div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
                         .child(finding.clone())
                         .into_any_element()
@@ -901,7 +897,7 @@ fn render_brief_inspector(
                         .when(!src.title.trim().is_empty(), |this| {
                             this.child(
                                 div()
-                                    .text_size(TYPE_SECONDARY)
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text)
                                     .child(src.title.clone()),
                             )

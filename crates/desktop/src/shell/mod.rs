@@ -291,7 +291,7 @@ pub fn header_icon_button(
         .p_0()
         .rounded(crate::theme::RADIUS_SM)
         .tooltip(tooltip)
-        .child(gpui_component::Icon::new(icon).size(gpui::px(16.0)))
+        .child(gpui_component::Icon::new(icon).size(crate::theme::ICON_LG))
 }
 
 #[cfg(test)]
