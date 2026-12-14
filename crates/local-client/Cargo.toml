@@ -1,0 +1,24 @@
+[package]
+name = "rushdino-local-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+dirs = { workspace = true }
+futures = { workspace = true }
+globset = "0.4"
+hex = { workspace = true }
+regex = "1"
+rushdino-client-rpc = { path = "../client-rpc" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = "3"
+tokio = { workspace = true }
+tokio-tungstenite = { version = "0.23", default-features = false }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+walkdir = "2"

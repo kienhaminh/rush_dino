@@ -197,10 +197,13 @@ pub async fn refresh_runtime_from_disk(
                         Ok(())
                     })
                 }));
-            // Re-register MCP tools into the fresh engine's tool registry.
+            // Re-register MCP and connected Local Client tools into the fresh engine's tool registry.
             if let Some(mgr) = mcp_manager {
                 mgr.register_into(&engine_inner.tool_registry);
             }
+            runtime
+                .client_gateway()
+                .attach_registry(&engine_inner.tool_registry);
             let engine = Arc::new(engine_inner);
             if let Some(previous) = runtime.engine_opt() {
                 previous.stop_background_work().await;

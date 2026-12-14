@@ -2,28 +2,15 @@ name: write
 description: >-
   Create a file or replace a whole text file after reading it. Prefer edit for partial changes.
   Server paths must be inside the workspace. Server overwrites reject stale reads, preserve line
-  endings and final newline, and return a unified diff. With target=client use an absolute or ~/
-  path on the connected desktop. Client overwrites require the latest expected_revision.
-  Omit it only to create a new file. Client writes return counts, not a diff. Re-read after changes.
+  endings and final newline, and return a unified diff. Re-read after changes.
 parameters:
   additionalProperties: false
   properties:
     content:
       description: The whole new content of the file
       type: string
-    expected_revision:
-      description: Revision from a direct client read. Required for client edits and overwrites. Omit for creation.
-      type:
-        - string
-        - 'null'
     path:
-      description: File to create or overwrite, inside the server workspace or an absolute or ~/ client path
-      type: string
-    target:
-      description: Server by default. With target=client, writes directly on the connected desktop computer.
-      enum:
-        - server
-        - client
+      description: File to create or overwrite, inside the server workspace
       type: string
   required:
     - path

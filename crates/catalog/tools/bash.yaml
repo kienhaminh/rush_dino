@@ -3,11 +3,6 @@ description: >-
   Work directly on server files. Inspect before editing and verify changes. Never run coding CLIs
   on the server, even through scripts. Use git_remote for network Git and github for gh. For long
   jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop.
-  Only an explicit Codex instruction in the current direct desktop message permits one matching
-  target=client action. For a run use codex exec <task> without preflight or confirmation. The
-  desktop uses the original task. For an explicit installation check only, use
-  command=capabilities. Codex starts in an empty folder. Space file chats disable CLI
-  requests. Never retry on another host.
 parameters:
   additionalProperties: false
   properties:
@@ -111,12 +106,6 @@ parameters:
         - type: 'null'
       description: Supervised server process operation. For start, the top-level command and cwd are
         used.
-    target:
-      description: Defaults to server. Omit cwd, process, async_after_ms and widen for client requests.
-      enum:
-        - server
-        - client
-      type: string
     timeout_seconds:
       default: null
       description: >-

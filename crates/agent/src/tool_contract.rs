@@ -19,12 +19,20 @@ use rushdino_common::{AppError, Result};
 /// Explicit execution context handed to every tool invocation without relying on `task_local!`.
 pub type ToolContext = crate::runtime_context::ToolExecutionContext;
 
+/// Where a tool executes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecutionTarget {
+    Cloud,
+    Client { client_id: String },
+}
+
 /// Origin of a tool inside the registry.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ToolSource {
     BuiltIn,
     ServerCore,
     Mcp(String),
+    Client(String),
 }
 
 impl ToolSource {
@@ -32,15 +40,32 @@ impl ToolSource {
         matches!(self, Self::Mcp(_))
     }
 
+    pub fn is_client(&self) -> bool {
+        matches!(self, Self::Client(_))
+    }
+
+    pub fn is_dynamic(&self) -> bool {
+        matches!(self, Self::Mcp(_) | Self::Client(_))
+    }
+
     pub fn is_core(&self) -> bool {
         matches!(self, Self::BuiltIn | Self::ServerCore)
     }
 
+    pub fn execution_target(&self) -> ExecutionTarget {
+        match self {
+            Self::Client(client_id) => ExecutionTarget::Client {
+                client_id: client_id.clone(),
+            },
+            Self::BuiltIn | Self::ServerCore | Self::Mcp(_) => ExecutionTarget::Cloud,
+        }
+    }
+
     pub fn source_label(&self) -> &'static str {
-        if self.is_external() {
-            "external"
-        } else {
-            "core"
+        match self {
+            Self::Client(_) => "client",
+            Self::Mcp(_) => "external",
+            Self::BuiltIn | Self::ServerCore => "core",
         }
     }
 }
@@ -134,6 +159,21 @@ impl ToolMetadata {
             name: name.into(),
             category: ToolCategory::Registered,
             source: ToolSource::Mcp(server.into()),
+            max_calls_per_turn: None,
+            concurrency_safe: false,
+            timeout: Some(Duration::from_secs(60)),
+        }
+    }
+
+    pub fn client(
+        client_id: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
+        category: ToolCategory,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            category,
+            source: ToolSource::Client(client_id.into()),
             max_calls_per_turn: None,
             concurrency_safe: false,
             timeout: Some(Duration::from_secs(60)),

@@ -291,72 +291,11 @@ pub trait ImageGenerator: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub struct ClientEditSpec {
-    pub old_text: String,
-    pub new_text: String,
-    #[serde(default)]
-    pub replace_all: bool,
-}
+pub trait SystemBroker: ShellExecutor + UserInputBroker + ImageGenerator {}
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum ClientFsOp {
-    Read {
-        path: String,
-        offset: u64,
-        limit: u64,
-    },
-    // Older desktops must never silently ignore the revision check.
-    #[serde(rename = "checked_edit")]
-    Edit {
-        expected_revision: String,
-        path: String,
-        edits: Vec<ClientEditSpec>,
-    },
-    #[serde(rename = "checked_write")]
-    Write {
-        expected_revision: Option<String>,
-        path: String,
-        content: String,
-    },
-    Glob {
-        pattern: String,
-        path: String,
-        limit: u64,
-    },
-    Grep {
-        pattern: String,
-        path: String,
-        glob: Option<String>,
-        output_mode: String,
-        context_lines: u64,
-        case_insensitive: bool,
-        max_results: u64,
-    },
-}
-
-#[async_trait]
-pub trait ClientFsBroker: Send + Sync {
-    fn client_fs_connected(&self) -> bool {
-        false
-    }
-
-    async fn client_fs_call(&self, _op: ClientFsOp) -> Result<Value> {
-        Err(rushdino_common::AppError::Agent(
-            "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
-                .to_owned(),
-        ))
-    }
-}
-
-pub trait SystemBroker: ShellExecutor + UserInputBroker + ImageGenerator + ClientFsBroker {}
-
-impl<T: ShellExecutor + UserInputBroker + ImageGenerator + ClientFsBroker> SystemBroker for T {}
+impl<T: ShellExecutor + UserInputBroker + ImageGenerator> SystemBroker for T {}
 
 pub type SharedShellExecutor = Arc<dyn ShellExecutor>;
 pub type SharedUserInputBroker = Arc<dyn UserInputBroker>;
 pub type SharedImageGenerator = Arc<dyn ImageGenerator>;
-pub type SharedClientFsBroker = Arc<dyn ClientFsBroker>;
 pub type SharedSystemBroker = Arc<dyn SystemBroker>;

@@ -1140,7 +1140,6 @@ async fn main_inbox_worker_does_not_consume_teammate_semaphore_permits() {
         }
     }
     impl crate::system_broker::ImageGenerator for TestBroker {}
-    impl crate::system_broker::ClientFsBroker for TestBroker {}
 
     let main_provider = spawn_sse_provider("main-woke-immediately").await;
     let engine_home = temp_dir.join("engine");

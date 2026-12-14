@@ -424,7 +424,8 @@ pub(crate) fn check_server_coding_cli(command: &str) -> Result<()> {
             "codex" | "claude" | "agy" | "opencode" => {
                 return Err(AppError::Validation(
                     "Work on server files directly. Do not retry a coding CLI through a script. \
-                     Use target=client only for an explicit Codex CLI request in the current direct desktop message.".into(),
+                     Use a connected desktop device with an explicit local cwd when running local commands."
+                        .into(),
                 ));
             }
             "env" | "command" | "exec" | "nohup" | "sudo" | "npx" | "time" | "!" | "if"

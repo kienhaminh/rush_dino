@@ -100,6 +100,23 @@ pub struct ToolExecutionContext {
     pub run_pool: Option<Arc<SqlitePool>>,
     /// Event-driven cancellation signal for the active run and its descendants.
     pub cancellation_token: Option<tokio_util::sync::CancellationToken>,
+    /// Shared active runtime pin for the turn (`"cloud"`, a `device_id`, or device name).
+    pub active_runtime: Arc<RwLock<Option<String>>>,
+}
+
+impl ToolExecutionContext {
+    pub fn active_runtime(&self) -> Option<String> {
+        self.active_runtime
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn set_active_runtime(&self, runtime: Option<String>) {
+        if let Ok(mut guard) = self.active_runtime.write() {
+            *guard = runtime;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

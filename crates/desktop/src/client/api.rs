@@ -948,10 +948,10 @@ impl ApiClient {
         self.signed_ws_request("/api/ws/dictation")
     }
 
-    pub fn client_fs_ws_request(
+    pub fn client_gateway_ws_request(
         &self,
     ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
-        self.signed_ws_request("/api/ws/client-fs")
+        self.signed_ws_request("/api/ws/client-gateway")
     }
 
     fn signed_ws_request(

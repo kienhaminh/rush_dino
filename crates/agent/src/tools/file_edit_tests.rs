@@ -149,39 +149,56 @@ async fn malformed_edit_arguments_are_refused() {
 }
 
 #[tokio::test]
-async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
-    use std::sync::Mutex;
+async fn remote_client_tool_dispatches_for_teammates_and_blocks_channels() {
+    use std::{sync::Mutex, time::Duration};
 
     use crate::{
         caller::Turn,
-        system_broker::{ClientFsBroker, ClientFsOp},
+        client_gateway::{ClientGateway, RemoteClientTool},
         tool_contract::ToolContext,
     };
+    use rushdino_client_rpc::RemoteToolSpec;
 
-    struct MockClientFs(Mutex<Vec<ClientFsOp>>);
+    struct MockGateway(Mutex<Vec<(String, String, serde_json::Value)>>);
 
     #[async_trait::async_trait]
-    impl ClientFsBroker for MockClientFs {
-        fn client_fs_connected(&self) -> bool {
+    impl ClientGateway for MockGateway {
+        fn is_client_connected(&self, _client_id: &str) -> bool {
             true
         }
 
-        async fn client_fs_call(
+        fn connected_clients(&self) -> Vec<String> {
+            vec!["desktop-1".into()]
+        }
+
+        async fn invoke_tool(
             &self,
-            op: ClientFsOp,
+            client_id: &str,
+            tool_name: &str,
+            arguments: serde_json::Value,
+            _timeout: Option<Duration>,
         ) -> rushdino_common::Result<serde_json::Value> {
-            self.0.lock().unwrap().push(op);
+            self.0
+                .lock()
+                .unwrap()
+                .push((client_id.to_owned(), tool_name.to_owned(), arguments));
             Ok(json!("Edited ~/Code/app.rs (1 edit, 1 replacement)."))
         }
     }
 
-    let fixture = Fixture::new();
-    let broker = Arc::new(MockClientFs(Mutex::new(Vec::new())));
-    let tool = FileEditTool::new(
-        fixture.dir.path().to_path_buf(),
-        Arc::new(FileStateStore::default()),
-    )
-    .with_client_fs(broker.clone());
+    let gateway = Arc::new(MockGateway(Mutex::new(Vec::new())));
+    let tool = RemoteClientTool::new(
+        "desktop-1",
+        RemoteToolSpec {
+            name: "edit".into(),
+            description: "Edit local file".into(),
+            parameters: json!({"type": "object"}),
+            category: Some("files".into()),
+            concurrency_safe: false,
+            timeout_secs: Some(30),
+        },
+        gateway.clone(),
+    );
 
     let teammate_ctx = ToolContext {
         turn: Turn::Agent,
@@ -193,7 +210,6 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .execute_with_context(
             &teammate_ctx,
             json!({
-                "target": "client",
                 "path": "~/Code/app.rs",
                 "expected_revision": "rev",
                 "old_text": "foo",
@@ -203,38 +219,7 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .await
         .unwrap();
     assert!(out.contains("Edited ~/Code/app.rs"));
-    assert!(matches!(broker.0.lock().unwrap().as_slice(),
-        [ClientFsOp::Edit { expected_revision, .. }] if expected_revision == "rev"));
-    let err = tool
-        .execute_with_context(
-            &teammate_ctx,
-            json!({
-                "target": "client", "path": "~/Code/app.rs", "old_text": "foo", "new_text": "bar"
-            }),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("expected_revision"));
-
-    let write = FileWriteTool::new(
-        fixture.dir.path().to_path_buf(),
-        Arc::new(FileStateStore::default()),
-    )
-    .with_client_fs(broker.clone());
-    for revision in [None, Some("rev")] {
-        write
-            .execute_with_context(
-                &teammate_ctx,
-                json!({
-                    "target": "client", "path": "~/Code/app.rs", "content": "changed",
-                    "expected_revision": revision
-                }),
-            )
-            .await
-            .unwrap();
-        assert!(matches!(broker.0.lock().unwrap().last(),
-            Some(ClientFsOp::Write { expected_revision, .. }) if expected_revision.as_deref() == revision));
-    }
+    assert_eq!(gateway.0.lock().unwrap().len(), 1);
 
     let channel_ctx = ToolContext {
         channel_group: true,
@@ -244,7 +229,6 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .execute_with_context(
             &channel_ctx,
             json!({
-                "target": "client",
                 "path": "~/Code/app.rs",
                 "expected_revision": "rev",
                 "old_text": "foo",

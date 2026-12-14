@@ -174,6 +174,7 @@ pub fn build_engine_deps(
         tool_timeout_secs: config.tool_timeout_secs,
         pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         commit_notifier,
+        runtimes: registry.runtimes().clone(),
     });
     for contributor in tool_contributors {
         registry.register_contributor(contributor.as_ref());

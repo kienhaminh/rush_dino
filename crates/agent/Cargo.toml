@@ -31,6 +31,7 @@ toml.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 walkdir.workspace = true
+rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-common = { path = "../common" }
 rushdino-providers = { path = "../providers" }
 rushdino-security = { path = "../security" }

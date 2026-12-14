@@ -6304,6 +6304,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rushdino-client-rpc"
+version = "0.1.5"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rushdino-desktop"
 version = "0.1.5"
 dependencies = [
@@ -6339,7 +6347,9 @@ dependencies = [
  "rand 0.9.5",
  "regex",
  "reqwest",
+ "rushdino-client-rpc",
  "rushdino-dino",
+ "rushdino-local-client",
  "rushdino-video",
  "rustls",
  "rustls-webpki",
@@ -6364,6 +6374,29 @@ version = "0.1.0"
 dependencies = [
  "tiny-skia-path",
  "zeno",
+]
+
+[[package]]
+name = "rushdino-local-client"
+version = "0.1.5"
+dependencies = [
+ "async-trait",
+ "dirs 5.0.1",
+ "futures",
+ "globset",
+ "hex",
+ "regex",
+ "rushdino-client-rpc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "walkdir",
 ]
 
 [[package]]

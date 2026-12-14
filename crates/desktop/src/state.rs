@@ -333,7 +333,7 @@ pub struct AppState {
     feed_generation: u64,
     inspector_refresh_started: bool,
     board_refresh_started: bool,
-    client_fs_bridge: Option<tokio::task::JoinHandle<()>>,
+    client_gateway: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// How often the inspector's Work and Telegram data refresh while the server is ready.
@@ -743,7 +743,7 @@ impl AppState {
             feed_generation: 0,
             inspector_refresh_started: false,
             board_refresh_started: false,
-            client_fs_bridge: None,
+            client_gateway: None,
         }
     }
 
@@ -1030,10 +1030,10 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
-        if let Some(handle) = self.client_fs_bridge.take() {
+        if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
-        self.client_fs_bridge = Some(crate::client::local_fs::spawn_bridge(
+        self.client_gateway = Some(crate::client::local_gateway::spawn_gateway(
             self.runtime.handle(),
             api.clone(),
         ));
@@ -1334,7 +1334,7 @@ impl AppState {
 
     fn reset_server_session_state(&mut self) {
         self.stop_feed();
-        if let Some(handle) = self.client_fs_bridge.take() {
+        if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
         if let Some(old) = self.backend.take() {
@@ -2226,7 +2226,7 @@ impl AppState {
             }
         }
         self.stop_feed();
-        if let Some(handle) = self.client_fs_bridge.take() {
+        if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
         dev_state::flush();

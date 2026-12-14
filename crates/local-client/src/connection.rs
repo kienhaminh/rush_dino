@@ -1,0 +1,203 @@
+//! `ConnectionManager`: maintains a bidirectional WSS/RPC connection to the server's
+//! `ClientGateway`, performs the `Hello`/`HelloAck` handshake, and dispatches incoming
+//! `ToolInvoke` / `ToolCancel` messages to `LocalToolExecutor`.
+
+use std::{sync::Arc, time::Duration};
+
+use futures::{Sink, SinkExt, Stream, StreamExt};
+use rushdino_client_rpc::{ClientHello, RpcMessage, PROTOCOL_VERSION};
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use crate::executor::LocalToolExecutor;
+
+pub struct ConnectionManager {
+    device_id: String,
+    device_name: String,
+    platform: String,
+    arch: String,
+    capabilities: Vec<String>,
+    executor: Arc<LocalToolExecutor>,
+}
+
+impl ConnectionManager {
+    pub fn new(
+        device_id: impl Into<String>,
+        device_name: impl Into<String>,
+        executor: Arc<LocalToolExecutor>,
+    ) -> Self {
+        Self {
+            device_id: device_id.into(),
+            device_name: device_name.into(),
+            platform: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            capabilities: vec!["fs".into(), "shell".into()],
+            executor,
+        }
+    }
+
+    pub fn with_platform(mut self, platform: impl Into<String>, arch: impl Into<String>) -> Self {
+        self.platform = platform.into();
+        self.arch = arch.into();
+        self
+    }
+
+    pub fn with_capabilities(mut self, capabilities: Vec<String>) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Runs a single connected WebSocket session until close or error.
+    pub async fn run_session<S>(&self, ws_stream: S) -> Result<(), String>
+    where
+        S: Stream<Item = Result<Message, WsError>>
+            + Sink<Message, Error = WsError>
+            + Unpin
+            + Send
+            + 'static,
+    {
+        let (mut sink, mut source) = ws_stream.split();
+
+        let hello = RpcMessage::Hello(ClientHello {
+            protocol_version: PROTOCOL_VERSION,
+            device_id: self.device_id.clone(),
+            device_name: self.device_name.clone(),
+            platform: self.platform.clone(),
+            arch: self.arch.clone(),
+            capabilities: self.capabilities.clone(),
+            tools: self.executor.specs(),
+        });
+        let hello_text =
+            serde_json::to_string(&hello).map_err(|e| format!("Failed to serialize Hello: {e}"))?;
+        sink.send(Message::Text(hello_text))
+            .await
+            .map_err(|e| format!("Failed to send Hello: {e}"))?;
+
+        let ack_msg = tokio::time::timeout(Duration::from_secs(15), source.next())
+            .await
+            .map_err(|_| "Timed out waiting for HelloAck".to_owned())?
+            .ok_or_else(|| "Connection closed before HelloAck".to_owned())?
+            .map_err(|e| format!("WebSocket error during handshake: {e}"))?;
+
+        match ack_msg {
+            Message::Text(text) => {
+                let parsed: RpcMessage = serde_json::from_str(&text)
+                    .map_err(|e| format!("Invalid HelloAck payload: {e}"))?;
+                match parsed {
+                    RpcMessage::HelloAck { accepted: true, .. } => {}
+                    RpcMessage::HelloAck {
+                        accepted: false,
+                        error,
+                        ..
+                    } => {
+                        return Err(error.unwrap_or_else(|| "Handshake rejected".to_owned()));
+                    }
+                    other => {
+                        return Err(format!("Expected HelloAck, got {other:?}"));
+                    }
+                }
+            }
+            _ => return Err("Expected text HelloAck frame".to_owned()),
+        }
+
+        let (resp_tx, mut resp_rx) = mpsc::channel::<String>(64);
+
+        loop {
+            tokio::select! {
+                outgoing = resp_rx.recv() => {
+                    let Some(text) = outgoing else { break };
+                    if sink.send(Message::Text(text)).await.is_err() {
+                        break;
+                    }
+                }
+                incoming = source.next() => {
+                    match incoming {
+                        Some(Ok(Message::Text(text))) => {
+                            self.handle_incoming(&text, &resp_tx).await;
+                        }
+                        Some(Ok(Message::Ping(payload))) => {
+                            if sink.send(Message::Pong(payload)).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(Ok(Message::Pong(_))) => {}
+                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                        Some(Ok(_)) => {}
+                    }
+                }
+            }
+        }
+
+        self.executor.cancel_all();
+        Ok(())
+    }
+
+    async fn handle_incoming(&self, text: &str, resp_tx: &mpsc::Sender<String>) {
+        let Ok(msg) = serde_json::from_str::<RpcMessage>(text) else {
+            tracing::warn!("ignoring malformed RPC message from server");
+            return;
+        };
+
+        match msg {
+            RpcMessage::ToolInvoke {
+                request_id,
+                tool_name,
+                arguments,
+                timeout_ms,
+            } => {
+                let executor = self.executor.clone();
+                let tx = resp_tx.clone();
+                tokio::spawn(async move {
+                    let reply = executor
+                        .invoke(request_id, &tool_name, arguments, timeout_ms)
+                        .await;
+                    if let Ok(encoded) = serde_json::to_string(&reply) {
+                        let _ = tx.send(encoded).await;
+                    }
+                });
+            }
+            RpcMessage::ToolCancel { request_id, .. } => {
+                self.executor.cancel(&request_id);
+            }
+            RpcMessage::Ping { ts } => {
+                if let Ok(encoded) = serde_json::to_string(&RpcMessage::Pong { ts }) {
+                    let _ = resp_tx.send(encoded).await;
+                }
+            }
+            RpcMessage::Pong { .. }
+            | RpcMessage::Hello(_)
+            | RpcMessage::HelloAck { .. }
+            | RpcMessage::ToolsUpdated { .. }
+            | RpcMessage::ToolResult { .. } => {}
+        }
+    }
+
+    /// Connects in a resilient reconnect loop with exponential backoff (2s -> 10s).
+    pub async fn run_forever<F, Fut, S>(self: Arc<Self>, mut connect: F)
+    where
+        F: FnMut() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<S, String>> + Send,
+        S: Stream<Item = Result<Message, WsError>>
+            + Sink<Message, Error = WsError>
+            + Unpin
+            + Send
+            + 'static,
+    {
+        let mut backoff = Duration::from_secs(2);
+        loop {
+            match connect().await {
+                Ok(ws) => {
+                    backoff = Duration::from_secs(2);
+                    if let Err(err) = self.run_session(ws).await {
+                        tracing::debug!("local-client session ended: {err}");
+                    }
+                }
+                Err(err) => {
+                    tracing::debug!("local-client connect failed: {err}");
+                }
+            }
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(10));
+        }
+    }
+}

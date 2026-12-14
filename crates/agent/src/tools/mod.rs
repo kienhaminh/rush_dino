@@ -2,7 +2,6 @@ mod arg_types;
 pub mod background_process;
 pub mod bash;
 pub mod channel_delivery;
-mod cli_intent;
 pub mod computer;
 pub mod context_handoff;
 pub mod file_edit;
@@ -19,6 +18,7 @@ pub mod memory;
 pub mod message_agent;
 pub mod request_user_input;
 pub mod routines;
+pub mod runtime;
 pub mod send_message;
 pub mod skill_load;
 pub mod skill_search;
@@ -61,6 +61,7 @@ use memory::MemoryTool;
 use message_agent::MessageAgentTool;
 use request_user_input::RequestUserInputTool;
 use routines::RoutinesTool;
+use runtime::RuntimeTool;
 use send_message::SendUserTool;
 use skill_load::SkillLoadTool;
 use skill_search::SkillSearchTool;
@@ -88,6 +89,7 @@ pub struct BuiltinToolContributor {
     pub tool_timeout_secs: u64,
     pub pinned_instructions_max_chars: usize,
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
+    pub runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
 }
 
 impl ToolContributor for BuiltinToolContributor {
@@ -110,33 +112,22 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_provider(self.provider.clone())
                     .with_allowed_hosts(self.allowed_external_hosts.clone()),
             ),
-            Arc::new(
-                FileReadTool::new(self.home_dir.clone(), self.file_states.clone())
-                    .with_operator(self.system_broker.clone())
-                    .with_client_fs(self.system_broker.clone()),
-            ),
+            Arc::new(FileReadTool::new(
+                self.home_dir.clone(),
+                self.file_states.clone(),
+            )),
             Arc::new(
                 FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
-                    .with_pool(self.pool.clone())
-                    .with_client_fs(self.system_broker.clone()),
+                    .with_pool(self.pool.clone()),
             ),
             Arc::new(
                 FileEditTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
-                    .with_pool(self.pool.clone())
-                    .with_client_fs(self.system_broker.clone()),
+                    .with_pool(self.pool.clone()),
             ),
-            Arc::new(
-                GlobSearchTool::new(self.home_dir.clone())
-                    .starting_in_work()
-                    .with_client_fs(self.system_broker.clone()),
-            ),
-            Arc::new(
-                GrepSearchTool::new(self.home_dir.clone())
-                    .starting_in_work()
-                    .with_client_fs(self.system_broker.clone()),
-            ),
+            Arc::new(GlobSearchTool::new(self.home_dir.clone()).starting_in_work()),
+            Arc::new(GrepSearchTool::new(self.home_dir.clone()).starting_in_work()),
             Arc::new(
                 ShellExecTool::new(
                     self.tool_timeout_secs,
@@ -149,6 +140,7 @@ impl ToolContributor for BuiltinToolContributor {
             Arc::new(GitRemoteTool::new(self.home_dir.clone())),
             Arc::new(GithubTool::new(self.home_dir.clone())),
             Arc::new(RequestUserInputTool::new(self.system_broker.clone())),
+            Arc::new(RuntimeTool::new(self.runtimes.clone())),
             Arc::new(
                 SendUserTool::new(self.pool.clone())
                     .with_commit_notifier(self.commit_notifier.clone()),

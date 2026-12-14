@@ -142,35 +142,53 @@ async fn symlink_to_credentials_toml_is_denied() {
 }
 
 #[tokio::test]
-async fn client_fs_allows_main_and_delegated_teammates_but_blocks_channels() {
-    use std::sync::Mutex;
+async fn remote_client_read_allows_main_and_teammates_but_blocks_channels() {
+    use std::{sync::Mutex, time::Duration};
 
     use crate::{
         caller::Turn,
-        system_broker::{ClientFsBroker, ClientFsOp},
+        client_gateway::{ClientGateway, RemoteClientTool},
         tool_contract::ToolContext,
     };
+    use rushdino_client_rpc::RemoteToolSpec;
 
-    struct MockClientFs(Mutex<Vec<ClientFsOp>>);
+    struct MockGateway(Mutex<Vec<serde_json::Value>>);
 
     #[async_trait::async_trait]
-    impl ClientFsBroker for MockClientFs {
-        fn client_fs_connected(&self) -> bool {
+    impl ClientGateway for MockGateway {
+        fn is_client_connected(&self, _client_id: &str) -> bool {
             true
         }
 
-        async fn client_fs_call(
+        fn connected_clients(&self) -> Vec<String> {
+            vec!["desktop-1".into()]
+        }
+
+        async fn invoke_tool(
             &self,
-            op: ClientFsOp,
+            _client_id: &str,
+            _tool_name: &str,
+            arguments: serde_json::Value,
+            _timeout: Option<Duration>,
         ) -> rushdino_common::Result<serde_json::Value> {
-            self.0.lock().unwrap().push(op);
+            self.0.lock().unwrap().push(arguments);
             Ok(json!("1\thello from desktop\n"))
         }
     }
 
-    let home_dir = tempfile::tempdir().unwrap();
-    let broker = Arc::new(MockClientFs(Mutex::new(Vec::new())));
-    let tool = make_tool(home_dir.path().to_path_buf()).with_client_fs(broker.clone());
+    let gateway = Arc::new(MockGateway(Mutex::new(Vec::new())));
+    let tool = RemoteClientTool::new(
+        "desktop-1",
+        RemoteToolSpec {
+            name: "read".into(),
+            description: "Read local file".into(),
+            parameters: json!({"type": "object"}),
+            category: Some("files".into()),
+            concurrency_safe: true,
+            timeout_secs: Some(30),
+        },
+        gateway.clone(),
+    );
 
     let main_ctx = ToolContext {
         turn: Turn::Main,
@@ -186,15 +204,12 @@ async fn client_fs_allows_main_and_delegated_teammates_but_blocks_channels() {
 
     for ctx in [&main_ctx, &teammate_ctx] {
         let out = tool
-            .execute_with_context(
-                ctx,
-                json!({"target": "client", "path": "~/Code/RushDino/README.md"}),
-            )
+            .execute_with_context(ctx, json!({"path": "~/Code/RushDino/README.md"}))
             .await
             .unwrap();
         assert_eq!(out, "1\thello from desktop\n");
     }
-    assert_eq!(broker.0.lock().unwrap().len(), 2);
+    assert_eq!(gateway.0.lock().unwrap().len(), 2);
 
     for channel_ctx in [
         ToolContext {
@@ -211,10 +226,7 @@ async fn client_fs_allows_main_and_delegated_teammates_but_blocks_channels() {
         },
     ] {
         let err = tool
-            .execute_with_context(
-                &channel_ctx,
-                json!({"target": "client", "path": "~/Code/RushDino/README.md"}),
-            )
+            .execute_with_context(&channel_ctx, json!({"path": "~/Code/RushDino/README.md"}))
             .await
             .unwrap_err()
             .to_string();

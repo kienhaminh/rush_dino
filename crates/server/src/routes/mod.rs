@@ -4,7 +4,7 @@ pub mod background_processes;
 pub mod bot_tasks;
 pub mod channels;
 pub mod chat;
-pub mod client_fs;
+pub mod client_gateway;
 pub(crate) mod common;
 pub mod config;
 pub mod connectors;

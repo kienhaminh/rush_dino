@@ -57,8 +57,8 @@ api_routes! {
     "/api/ws/dictation" {
         GET routes::dictation::socket => "Dictation WebSocket",
     }
-    "/api/ws/client-fs" {
-        GET routes::client_fs::socket => "Desktop client filesystem WebSocket",
+    "/api/ws/client-gateway" {
+        GET routes::client_gateway::socket => "Desktop client WSS/RPC gateway",
     }
     "/api/dictation/capabilities" {
         GET routes::dictation::capabilities => "Dictation engines available here",

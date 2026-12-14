@@ -9,7 +9,7 @@ pub mod discovery;
 pub mod feed;
 pub mod keychain;
 mod local_disk;
-pub mod local_fs;
+pub mod local_gateway;
 mod local_jobs;
 mod local_render;
 mod local_spaces;

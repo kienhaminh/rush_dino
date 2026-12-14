@@ -210,12 +210,18 @@ pub(crate) async fn check_scope(
 ) -> Result<(), &'static str> {
     if crate::mission_folders::desktop_mission(call.context.mission_id.as_deref())
         && matches!(tool.name(), "read" | "write" | "edit")
-        && (!crate::tools::computer::is_client(&call.arguments)
-            || !call.arguments["path"]
-                .as_str()
-                .is_some_and(|path| supplied_file(&call.context, path)))
     {
-        return Err("Use space for artifacts. Other files require target=client and the exact path supplied by the user.");
+        if !tool.metadata().source.is_client() {
+            return Err(
+                "Use space for artifacts. Cloud file operations are disabled in a Space chat.",
+            );
+        }
+        if !call.arguments["path"]
+            .as_str()
+            .is_some_and(|path| supplied_file(&call.context, path))
+        {
+            return Err("Use space for artifacts. Local desktop files require the exact path supplied by the user.");
+        }
     }
     if crate::tool_registry::unavailable_in_space(call.context.mission_id.as_deref(), tool.name()) {
         return Err("Use the space tool for files on the desktop. Backend file operations are disabled in a Space chat.");

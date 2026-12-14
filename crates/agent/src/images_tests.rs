@@ -95,8 +95,6 @@ impl crate::system_broker::ImageGenerator for ImageBroker {
     }
 }
 
-impl crate::system_broker::ClientFsBroker for ImageBroker {}
-
 fn image_request(provider: &str) -> ImageRequest {
     serde_json::from_value(json!({"prompt":"a cat", "name":"cat", "provider":provider})).unwrap()
 }

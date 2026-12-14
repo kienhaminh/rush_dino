@@ -5,15 +5,14 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use futures::FutureExt;
-use rushdino_common::{AppError, RichContent};
+use rushdino_common::RichContent;
 use rushdino_security::taint::TaintLevel;
 use tokio::sync::mpsc;
 
 use crate::{
     engine::present_message::PresentMessageResult,
     react_loop::StreamingEvent,
-    tool_call_metrics::{StartedInvocation, ToolCallObserver, ToolFailure, NOT_CONFIGURED},
+    tool_call_metrics::{StartedInvocation, ToolCallObserver, ToolFailure},
     tool_contract::ToolInvocation,
     tool_registry::ToolRegistry,
 };
@@ -297,22 +296,42 @@ async fn run_guarded(
         );
     }
 
-    let Some(tool) = registry.get(&invocation.tool_name) else {
-        tracing::warn!(tool = %invocation.tool_name, "tool call failed: tool not found");
-        let kind = if registry.is_disabled(&invocation.tool_name) {
-            "disabled_tool"
-        } else {
-            "unknown_tool"
-        };
-        let msg = "tool not found".to_owned();
-        emit_tool_end(event_tx, invocation, &msg, true).await;
-        return (
-            msg,
-            true,
-            0,
-            Some(ToolFailure::new(kind, kind == "disabled_tool")),
-            None,
-        );
+    let tool = match crate::harness::ExecutionRouter::resolve(registry, invocation) {
+        Ok(route) => route.tool,
+        Err(crate::harness::RouteError::AmbiguousRuntime {
+            tool_name,
+            available,
+        }) => {
+            let msg = format!(
+                "Multiple connected devices provide `{tool_name}`: {}. Call the `runtime` tool with action=\"select\" to pick which runtime to target.",
+                available.join(", ")
+            );
+            emit_tool_end(event_tx, invocation, &msg, true).await;
+            return (
+                msg,
+                true,
+                0,
+                Some(ToolFailure::new("invalid_arguments", true)),
+                None,
+            );
+        }
+        Err(crate::harness::RouteError::NotFound) => {
+            tracing::warn!(tool = %invocation.tool_name, "tool call failed: tool not found");
+            let kind = if registry.is_disabled(&invocation.tool_name) {
+                "disabled_tool"
+            } else {
+                "unknown_tool"
+            };
+            let msg = "tool not found".to_owned();
+            emit_tool_end(event_tx, invocation, &msg, true).await;
+            return (
+                msg,
+                true,
+                0,
+                Some(ToolFailure::new(kind, kind == "disabled_tool")),
+                None,
+            );
+        }
     };
 
     if let Err(reason) = crate::action_review::check_scope(tool.as_ref(), invocation).await {
@@ -342,49 +361,30 @@ async fn run_guarded(
     .await;
 
     let start = Instant::now();
-    let execution = std::panic::AssertUnwindSafe(
-        tool.execute_with_context(&invocation.context, invocation.arguments.clone()),
-    )
-    .catch_unwind();
-    let finished = match tool.timeout() {
-        Some(limit) => tokio::time::timeout(limit, execution)
+    let exec_result = match tool.metadata().source.execution_target() {
+        crate::tool_contract::ExecutionTarget::Cloud => {
+            crate::cloud_executor::execute_cloud_tool(
+                tool.as_ref(),
+                &invocation.context,
+                invocation.arguments.clone(),
+            )
             .await
-            .map_err(|_| limit),
-        None => Ok(execution.await),
-    };
-    let (mut output, mut is_error, mut failure) = match finished {
-        Ok(Ok(Ok(value))) => (value, false, None),
-        Ok(Ok(Err(err))) => {
-            let failure = ToolFailure::from_error(&err);
-            let output = match err {
-                AppError::ProviderFailed(failure) => failure.message,
-                AppError::Refused {
-                    code: NOT_CONFIGURED,
-                    message,
-                    ..
-                } => message,
-                err => err.to_string(),
-            };
-            (output, true, Some(failure))
         }
-        Ok(Err(panic)) => {
-            let message = format!(
-                "`{}` panicked: {}",
-                invocation.tool_name,
-                panic_message(&*panic)
-            );
-            tracing::error!(tool = %invocation.tool_name, %message, "tool call panicked");
-            (message, true, Some(ToolFailure::new("crashed", false)))
-        }
-        Err(limit) => {
-            let message = format!(
-                "`{}` did not finish within {}s",
-                invocation.tool_name,
-                limit.as_secs()
-            );
-            (message, true, Some(ToolFailure::new("timeout", false)))
+        crate::tool_contract::ExecutionTarget::Client { client_id } => {
+            crate::cloud_executor::execute_client_tool(
+                tool.as_ref(),
+                &invocation.context,
+                invocation.arguments.clone(),
+                &client_id,
+            )
+            .await
         }
     };
+    let (mut output, mut is_error, mut failure) = (
+        exec_result.output,
+        exec_result.is_error,
+        exec_result.failure,
+    );
     let duration_ms = start.elapsed().as_millis() as i64;
     let mut presented = None;
     if !is_error && invocation.tool_name == "send_user" {
@@ -407,7 +407,7 @@ async fn run_guarded(
         }
     }
 
-    if !is_error && !crate::tools::computer::is_client(&invocation.arguments) {
+    if !is_error && !tool.metadata().source.is_client() {
         if let Some(note) = registry
             .repo_context()
             .note(
@@ -465,12 +465,4 @@ async fn emit_tool_end(
         },
     )
     .await;
-}
-
-fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
-    panic
-        .downcast_ref::<&str>()
-        .map(|message| (*message).to_owned())
-        .or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "the tool panicked".to_owned())
 }

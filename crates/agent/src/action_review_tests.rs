@@ -341,24 +341,69 @@ async fn artifact_chat_uses_only_the_named_client_file() {
             calls: calls.clone(),
         });
         let before = calls.load(Ordering::SeqCst);
-        for args in [
+        invoke(
+            registry.clone(),
+            &ctx,
+            name,
             json!({"path":"/tmp/report.txt"}),
-            json!({"target":"client","path":"~/Downloads/my"}),
-            json!({"target":"client","path":"~/Downloads/my report"}),
-            json!({"target":"client","path":"/tmp/other.txt"}),
-            json!({"target":"client","path":"/tmp/report.txt/../other"}),
+        )
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), before);
+    }
+    struct ClientCountedTool(&'static str, Arc<AtomicUsize>);
+    #[async_trait::async_trait]
+    impl Tool for ClientCountedTool {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "client test handler"
+        }
+        fn parameters(&self) -> Value {
+            json!({"type":"object"})
+        }
+        fn metadata(&self) -> ToolMetadata {
+            ToolMetadata::client(
+                "desktop-1",
+                self.0,
+                crate::tool_contract::ToolCategory::Files,
+            )
+        }
+        async fn execute_with_context(
+            &self,
+            _: &ToolContext,
+            _: Value,
+        ) -> rushdino_common::Result<String> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Ok("handler executed".into())
+        }
+    }
+    for name in ["read", "edit", "write"] {
+        let client_registry = Arc::new(ToolRegistry::new());
+        client_registry
+            .runtimes()
+            .register_device(rushdino_client_rpc::DeviceDescriptor {
+                device_id: "desktop-1".into(),
+                device_name: "Desktop".into(),
+                platform: "macos".into(),
+                arch: "aarch64".into(),
+                capabilities: vec!["fs".into()],
+                tools: vec![],
+                connected_at_unix: 1,
+            });
+        client_registry.register(ClientCountedTool(name, calls.clone()));
+        let before = calls.load(Ordering::SeqCst);
+        for args in [
+            json!({"path":"~/Downloads/my"}),
+            json!({"path":"~/Downloads/my report"}),
+            json!({"path":"/tmp/other.txt"}),
+            json!({"path":"/tmp/report.txt/../other"}),
         ] {
-            invoke(registry.clone(), &ctx, name, args).await;
+            invoke(client_registry.clone(), &ctx, name, args).await;
         }
         assert_eq!(calls.load(Ordering::SeqCst), before);
         for path in ["~/Downloads/my report.md", "/tmp/report.txt"] {
-            invoke(
-                registry.clone(),
-                &ctx,
-                name,
-                json!({"target":"client","path":path}),
-            )
-            .await;
+            invoke(client_registry.clone(), &ctx, name, json!({"path":path})).await;
         }
         assert_eq!(calls.load(Ordering::SeqCst), before + 2);
     }
