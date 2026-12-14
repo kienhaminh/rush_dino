@@ -28,7 +28,8 @@ pub(super) async fn render(path: &Path, width: u32, height: u32) -> Result<Vec<u
         AppError::Agent(format!("Could not start Python for HTML preview: {e}. Install Python 3 and its Playwright package with a local Chromium or Chrome browser."))
     })?;
     // Browser descendants must also be terminated on timeout or task cancellation.
-    let _group = crate::sidecar_process::ProcessGroup::new(child.id());
+    #[cfg(unix)]
+    let _group = crate::process_group::ProcessGroup::new(child.id());
     let output = tokio::time::timeout(TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| AppError::Agent("HTML preview timed out after 30 seconds".into()))??;

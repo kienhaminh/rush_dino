@@ -51,6 +51,8 @@ mod operator;
 pub mod parent_lifeline;
 mod pending_map;
 mod pending_oauth;
+#[cfg(unix)]
+mod process_group;
 mod provider_profiles;
 mod provider_runtime;
 mod remote;
