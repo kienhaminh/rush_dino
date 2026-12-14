@@ -59,8 +59,7 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// Retires `mission_id`'s folder when its Space or file is removed. The row stays with an
 /// empty folder, so a message still queued on the mission fails instead of running unfenced, and
-/// keeps the folder it had in `retired_folder`. The caller also stops the mission's background
-/// processes.
+/// keeps the folder it had in `retired_folder`.
 pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
     RETIRED
         .lock()
@@ -77,17 +76,6 @@ pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
     .execute(pool)
     .await?;
     Ok(())
-}
-
-/// Retires `mission_id` and stops its background processes; returns how many it stopped. A
-/// command already running finishes or meets its own time limit.
-pub async fn retire_and_stop(
-    pool: &SqlitePool,
-    processes: &crate::background_processes::BackgroundProcesses,
-    mission_id: &str,
-) -> Result<usize> {
-    retire(pool, mission_id).await?;
-    Ok(processes.stop_mission(mission_id).await)
 }
 
 /// Refuses work for a mission retired while its turn was running.
@@ -178,23 +166,26 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
 /// directories. Used by the in-process file tools, which do not run under the shell fence.
 pub fn check_write(folder: &Path, target: &Path) -> Result<()> {
     let resolved = resolve_existing_prefix(target);
-    let inside = std::iter::once(folder.to_path_buf())
-        .chain(crate::shell_runner::temp_roots())
-        .any(|root| resolved.starts_with(root));
-    if inside && resolved.strip_prefix(folder).is_ok_and(touches_git_dir) {
-        Err(AppError::Validation(format!(
-            "`{}` is inside a `.git` folder; bots on a Space mission do not write git internals",
-            target.display()
-        )))
-    } else if inside {
-        Ok(())
-    } else {
-        Err(AppError::Validation(format!(
-            "`{}` is outside this mission's Space folder `{}`; write inside it",
-            target.display(),
-            folder.display()
-        )))
+    if let Ok(relative) = resolved.strip_prefix(folder) {
+        if touches_git_dir(relative) {
+            return Err(AppError::Validation(format!(
+                "`{}` is inside a `.git` folder; bots on a Space mission do not write git internals",
+                target.display()
+            )));
+        }
+        return Ok(());
     }
+    if crate::shell_runner::temp_roots()
+        .iter()
+        .any(|root| resolved.starts_with(root))
+    {
+        return Ok(());
+    }
+    Err(AppError::Validation(format!(
+        "`{}` is outside this mission's Space folder `{}`; write inside it",
+        target.display(),
+        folder.display()
+    )))
 }
 
 /// Whether `rel` (relative to the mission's folder) goes through a `.git` entry, in any case.

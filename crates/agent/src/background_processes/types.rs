@@ -27,7 +27,6 @@ pub mod reason {
     pub const SHUTDOWN: &str = "server_shutdown";
     pub const SIGNAL: &str = "signal";
     pub const DELEGATION_ENDED: &str = "delegation_ended";
-    pub const MISSION_RETIRED: &str = "mission_retired";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,9 +54,6 @@ pub struct Owner {
     pub run: Option<String>,
     #[serde(skip)]
     pub(super) caller_run: Option<String>,
-    /// The pinned mission (a Space file's) the caller worked for, if any.
-    #[serde(skip)]
-    pub(super) mission: Option<String>,
 }
 
 impl Owner {
@@ -69,7 +65,6 @@ impl Owner {
             root_conversation: caller.root_conversation.clone(),
             run: caller.root_run.clone().or_else(|| caller.run.clone()),
             caller_run: caller.run.clone(),
-            mission: caller.mission_id.clone(),
         }
     }
 }

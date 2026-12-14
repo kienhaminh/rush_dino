@@ -5,10 +5,6 @@ use crate::caller::Caller;
 
 use super::types::Owner;
 
-pub(super) fn belongs_to_mission(owner: Option<&Owner>, mission: &str) -> bool {
-    owner.is_some_and(|owner| owner.mission.as_deref() == Some(mission))
-}
-
 /// An agent sees the processes it started; the operator sees all.
 pub(super) fn visible(caller: Option<&Caller>, owner: Option<&Owner>) -> bool {
     let Some(caller) = caller else {

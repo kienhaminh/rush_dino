@@ -598,14 +598,6 @@ impl BackgroundProcesses {
         .await
     }
 
-    /// Stops the processes started for `mission`, when its Space or file is removed.
-    pub async fn stop_mission(&self, mission: &str) -> usize {
-        self.stop_where(reason::MISSION_RETIRED, |owner| {
-            helpers::belongs_to_mission(owner, mission)
-        })
-        .await
-    }
-
     /// Stops the processes started by `run`.
     pub async fn stop_run(&self, run: &str, why: &'static str) -> usize {
         self.stop_where(why, |owner| {
