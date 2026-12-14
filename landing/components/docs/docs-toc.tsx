@@ -36,8 +36,8 @@ export function DocsToc({ items }: { items: DocsTocItem[] }) {
   if (items.length === 0) return null;
 
   return (
-    <aside className="hidden w-[220px] shrink-0 xl:block">
-      <ScrollArea className="sticky top-28 max-h-[calc(100vh-8rem)]" viewportClassName="pr-3">
+    <aside className="sticky top-28 hidden w-[220px] shrink-0 self-start xl:block">
+      <ScrollArea className="max-h-[calc(100vh-8rem)]" viewportClassName="pr-3">
         <p className="mb-3 text-[11px] font-semibold tracking-[0.06em] text-fg-subtle uppercase">
           On this page
         </p>

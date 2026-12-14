@@ -279,8 +279,8 @@ export function DocsShell({ tabs, searchIndex, basePath, children }: Props) {
       ) : null}
 
       <div className="mx-auto flex max-w-[1400px] gap-8 px-4 py-8 sm:px-6 lg:gap-10 lg:px-8 lg:py-10">
-        <aside className="hidden w-[230px] shrink-0 lg:block">
-          <ScrollArea className="sticky top-28 h-[calc(100vh-8rem)]" viewportClassName="pr-3">
+        <aside className="sticky top-28 hidden h-[calc(100vh-8rem)] w-[230px] shrink-0 self-start lg:block">
+          <ScrollArea className="h-full" viewportClassName="pr-3">
             <nav aria-label="Section pages">
               <SidebarGroups
                 groups={activeTab.groups}
