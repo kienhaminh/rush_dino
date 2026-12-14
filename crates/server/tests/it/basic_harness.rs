@@ -117,6 +117,8 @@ async fn main_turns_send_the_basic_tools() {
     assert!(bash.contains("Never run coding CLIs") && bash.contains("through scripts"));
     assert!(bash.contains("target=client") && bash.contains("approval"));
     let system = system_text(&request);
+    assert_eq!(system.matches("search installed skills").count(), 1);
+    assert_eq!(system.matches("look up teammates early").count(), 1);
     assert!(!system.contains("target=client"), "{system}");
     assert!(
         system.contains("Reply in the user's language")
@@ -146,6 +148,123 @@ async fn main_turns_send_the_basic_tools() {
     assert!(!sent.contains("PRIVATE_TAIL_MARKER"));
     assert!(system.contains("You are Dino."));
     assert!(!system.contains("## Peer Bots"));
+}
+
+#[tokio::test]
+async fn main_uses_the_same_guidance_before_and_after_discovery_in_a_session() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |_| {}).await;
+    let (status, session) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/conversations",
+            Some(json!({"source": "session", "title": "Analysis"})),
+        )
+        .await;
+    assert!(status.is_success(), "{session}");
+    let chat = session["id"].as_str().unwrap();
+    let (_, first) = h
+        .tool_request(
+            chat,
+            "tool_search",
+            json!({"query": "skill_search, skill_load, team_tasks"}),
+        )
+        .await;
+    let (_, next) = h
+        .tool_request(chat, "tool_search", json!({"query": "group_chat"}))
+        .await;
+    let guide = system_text(&first);
+    assert_eq!(guide.matches("look up teammates early").count(), 1);
+    assert_eq!(guide.matches("the main implementation").count(), 1);
+    assert!(!guide.contains("team_room"));
+    assert!(guide.contains("reuse a suitable group"));
+    assert_eq!(guide.matches("When seeking review").count(), 1);
+    assert_eq!(guide.matches("search installed skills").count(), 1);
+    assert_eq!(guide, system_text(&next));
+    assert!(tool_names(&first).iter().any(|name| name == "team_tasks"));
+    assert!(tool_names(&next).iter().any(|name| name == "group_chat"));
+    assert!(!guide.contains("## Peer Bots"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn disabled_discovery_does_not_direct_main_to_unavailable_tools() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["skill_load".into(), "team_tasks".into()];
+    })
+    .await;
+    let (_, request) = h
+        .tool_request("desktop", "tool_search", json!({"query":"*"}))
+        .await;
+    let guide = system_text(&request);
+    assert!(!guide.contains("look up teammates early"));
+    assert!(!guide.contains("my_board"));
+    assert!(!guide.contains("search installed skills"));
+    let search = request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["function"]["name"] == "tool_search")
+        .unwrap();
+    let hint = search["function"]["description"].as_str().unwrap();
+    assert!(!hint.contains("skill_load") && !hint.contains("list_agents"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn main_can_delegate_without_group_chat() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |config| {
+        config.capabilities.disabled_tools = vec!["group_chat".into()];
+    })
+    .await;
+    let (_, request) = h
+        .tool_request("desktop", "tool_search", json!({"query":"team_tasks"}))
+        .await;
+    let guide = system_text(&request);
+    assert!(guide.contains("the main implementation"));
+    assert!(!guide.contains("team_room"));
+    assert!(!guide.contains("reuse a suitable group"));
+    assert!(guide.contains("When seeking review"));
+    assert!(tool_names(&request).iter().any(|name| name == "team_tasks"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn workspace_discovers_and_loads_bundled_guidance_on_demand() {
+    let home = tempfile::tempdir().unwrap();
+    let h = support::tool_llm::ToolHarness::start(home.path(), |_| {}).await;
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query":"skill_search, skill_load"}))],
+                vec![("skill_search", json!({"query":"typography accessibility"}))],
+                vec![("skill_load", json!({"name":"visual-design"}))],
+                vec![("skill_search", json!({"query":"positioning"}))],
+                vec![("skill_load", json!({"name":"product-marketing"}))],
+            ],
+        )
+        .await;
+    let found: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
+    let loaded: Value = serde_json::from_str(results[2]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(found["skills"][0]["name"], "visual-design");
+    assert_eq!(loaded["name"], found["skills"][0]["name"]);
+    assert!(loaded["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("design system"));
+    let found: Value = serde_json::from_str(results[3]["content"].as_str().unwrap()).unwrap();
+    let loaded: Value = serde_json::from_str(results[4]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(found["skills"][0]["name"], "product-marketing");
+    assert_eq!(loaded["name"], found["skills"][0]["name"]);
+    assert!(loaded["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("audience"));
+    h.stop().await;
 }
 
 #[tokio::test]
@@ -251,6 +370,13 @@ async fn discovery_abstains_before_loading_an_explicit_choice_and_traces_misses(
             .iter()
             .filter_map(|r| r["tools"].as_array())
             .collect();
+        let discovery = menus[0]
+            .iter()
+            .find(|t| t["function"]["name"] == "tool_search")
+            .unwrap();
+        let description = discovery["function"]["description"].as_str().unwrap();
+        assert!(description.contains("list_agents"));
+        assert!(!description.contains("manage_bots"));
         assert_eq!(menus.len(), 5);
         assert_eq!(menus[0], menus[1]);
         assert_eq!(menus[1], menus[2]);

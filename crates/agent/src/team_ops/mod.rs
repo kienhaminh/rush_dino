@@ -10,7 +10,7 @@ mod teammates;
 mod validation;
 
 pub use assign::assign_work;
-pub(crate) use assign::assign_work_with_root;
+pub(crate) use assign::{assign_work_with_root, AssignmentRoute};
 pub(crate) use bot_access::is_peer_operator_turn;
 pub use bot_access::{
     ensure_main_operator_turn, ensure_main_operator_turn_to, is_main_operator_turn,

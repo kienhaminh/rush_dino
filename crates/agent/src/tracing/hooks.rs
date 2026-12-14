@@ -25,6 +25,7 @@ pub struct LlmCall {
     pub(crate) started: Instant,
     purpose: Purpose,
     estimate: PromptEstimate,
+    tool_images: usize,
 }
 
 impl LlmCall {
@@ -38,6 +39,11 @@ impl LlmCall {
             started: Instant::now(),
             purpose,
             estimate: PromptEstimate::of(request),
+            tool_images: request
+                .messages
+                .iter()
+                .filter(|m| m.tool_image.is_some())
+                .count(),
         }
     }
 
@@ -65,6 +71,9 @@ impl LlmCall {
             .render(reported.map(|usage| u64::from(usage.prompt_tokens)));
         let mut attributes = Map::new();
         attributes.insert("purpose".into(), self.purpose.as_str().into());
+        if self.tool_images != 0 {
+            attributes.insert("toolImageCount".into(), self.tool_images.into());
+        }
         attributes.insert("promptBreakdown".into(), breakdown);
         attributes.insert("breakdownScaled".into(), scaled.into());
         let offered = self.estimate.offered_skills();

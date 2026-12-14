@@ -1,6 +1,4 @@
-//! The @ picker's rules: which `@query` the cursor stands in, and the files, folders and Spaces
-//! it offers. Bots are never offered here: each bot has its own chat, and a file window's whole
-//! team joins by itself.
+//! The @ picker offers files, folders and Spaces. In a group, its members appear first.
 
 use crate::models::spaces::{FileKind, FolderSpace, SpacesData, TreeEntry, file_name};
 
@@ -28,6 +26,11 @@ pub fn mention_query(text: &str, cursor: usize) -> Option<(usize, &str)> {
 /// One row the picker offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MentionItem {
+    Bot {
+        id: String,
+        slug: String,
+        name: String,
+    },
     File {
         space: FolderSpace,
         entry: TreeEntry,
@@ -49,6 +52,7 @@ impl MentionItem {
     /// The inline token's id: what the message carries for it.
     pub fn token_id(&self) -> String {
         match self {
+            Self::Bot { id, .. } => id.clone(),
             Self::File { space, entry } | Self::Folder { space, entry } => {
                 format!("{}\u{1f}{}", space.id, entry.path)
             }
@@ -60,6 +64,7 @@ impl MentionItem {
     /// What the token shows in the text.
     pub fn token_label(&self) -> String {
         match self {
+            Self::Bot { slug, .. } => slug.clone(),
             Self::File { entry, .. } => entry.name().to_owned(),
             Self::Folder { entry, .. } => format!("{}/", entry.name()),
             Self::WholeFolder { path, .. } => format!("{}/", file_name(path)),
@@ -86,6 +91,35 @@ pub struct MentionList {
     /// Inside a folder: "Space / folder".
     pub folder: Option<(String, String)>,
     pub items: Vec<MentionItem>,
+}
+
+/// A member mention is sent as a literal @slug so the inbox router can address it.
+pub(super) fn with_members(
+    mut list: MentionList,
+    members: &[String],
+    agents: &[crate::models::AgentSummary],
+    query: &str,
+) -> MentionList {
+    if members.is_empty() || query.contains('/') {
+        return list;
+    }
+    let query = query.to_lowercase();
+    let bots = agents
+        .iter()
+        .filter(|bot| {
+            members.contains(&bot.id)
+                && !bot.slug.is_empty()
+                && (bot.name.to_lowercase().contains(&query)
+                    || bot.slug.to_lowercase().contains(&query))
+        })
+        .take(6)
+        .map(|bot| MentionItem::Bot {
+            id: bot.id.clone(),
+            slug: bot.slug.clone(),
+            name: bot.name.clone(),
+        });
+    list.items.splice(0..0, bots);
+    list
 }
 
 /// The rows for `query`. A query with a `/` walks into the folder before its last `/` (in any
@@ -188,6 +222,7 @@ pub fn item_place(item: &MentionItem) -> String {
                 format!("{} / {parent}", space.name)
             }
         }
+        MentionItem::Bot { slug, .. } => format!("@{slug}"),
         MentionItem::WholeFolder { .. } => String::new(),
         MentionItem::Space(_) => String::new(),
     }

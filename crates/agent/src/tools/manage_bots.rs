@@ -53,7 +53,7 @@ pub struct ManageBotsArgs {
     pub rules: Option<String>,
     /// Optional permanent personality trait at creation
     pub temperament: Option<String>,
-    /// Relevant installed skills for recurring work. An empty list clears.
+    /// Optional exact installed skill names from skill_search. Omit if unknown. An empty list clears.
     #[serde(default, deserialize_with = "deserialize_names")]
     pub skills: Option<Vec<String>>,
     /// Emoji icon
@@ -131,7 +131,9 @@ impl TypedTool for ManageBotsTool {
     }
 
     fn description(&self) -> &str {
-        "Manage bots on direct desktop requests. Check team_tasks list_agents before creating. For a team, infer rules, claim_tags and reports_to \
+        "Manage bots on direct desktop requests. Check team_tasks list_agents before creating. \
+         For create, send slug and display_name, with duties in rules. Assign only verified skill names. \
+         For a team, infer rules, claim_tags and reports_to \
          for each role. Create managers first. Read get before changing lasting duties. Route one-off \
          work via team_tasks or message_agent. Roles share enabled tools and cannot grant admin rights. \
          Delete clearly requested peers in one call without reconfirming. Clarify ambiguous targets."

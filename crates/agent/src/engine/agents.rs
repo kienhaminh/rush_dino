@@ -13,6 +13,10 @@ use crate::{
 };
 
 impl super::AgentEngine {
+    pub fn groups(&self) -> crate::groups::Groups {
+        crate::groups::Groups::new(self.message_store.clone())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn list_team_activity_messages_filtered(
         &self,
@@ -152,6 +156,25 @@ impl super::AgentEngine {
         .await
     }
 
+    pub async fn dispatch_board_task(
+        &self,
+        id: &str,
+        input: crate::team_ops::AssignWorkInput,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        let selected = self.background.selected_profile().await?;
+        crate::team_ops::assign_work_with_root(
+            &self.agent_manager,
+            &self.message_store,
+            &self.conversation,
+            input,
+            &selected.profile_id,
+            selected.provider.model(),
+            None,
+            crate::team_ops::AssignmentRoute::Board(id),
+        )
+        .await
+    }
+
     /// Admit one retriable operator assignment with a durable receipt.
     pub async fn assign_work_to_agent_once(
         &self,
@@ -183,8 +206,7 @@ impl super::AgentEngine {
             &selected.profile_id,
             selected.provider.model(),
             None,
-            None,
-            Some(request_id),
+            crate::team_ops::AssignmentRoute::Retriable(request_id),
         )
         .await
     }
@@ -217,8 +239,7 @@ impl super::AgentEngine {
             &selected.profile_id,
             selected.provider.model(),
             None,
-            Some(root_conversation_id),
-            None,
+            crate::team_ops::AssignmentRoute::Direct(root_conversation_id),
         )
         .await
     }

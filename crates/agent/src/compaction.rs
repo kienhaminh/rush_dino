@@ -41,7 +41,12 @@ pub(crate) fn estimate_message_tokens(message: &Message) -> usize {
             estimate_tokens(&call.name) + estimate_tokens(&args)
         })
         .sum::<usize>();
-    content_tokens + tool_tokens
+    // Conservative patch budget for transient images; the provider reports
+    // actual usage separately.
+    let image_tokens = message.tool_image.as_ref().map_or(0, |image| {
+        image.width.div_ceil(32) as usize * image.height.div_ceil(32) as usize * 2
+    });
+    content_tokens + tool_tokens + image_tokens
 }
 
 /// Estimates tokens across active tool schemas presented to the model.

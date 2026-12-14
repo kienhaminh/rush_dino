@@ -248,15 +248,12 @@ impl AgentMessageStore {
         Ok(())
     }
 
-    /// Messages in a mission, not counting team room wakes: a room keeps its own budget.
+    /// Legacy scheduler notifications never consumed the direct-message hop budget.
     pub async fn mission_hop_count(&self, mission_id: &str) -> Result<i64> {
-        let count = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_messages WHERE mission_id = ?1 AND from_agent <> ?2",
-        )
-        .bind(mission_id)
-        .bind(crate::team_room::ROOM_SENDER)
-        .fetch_one(self.pool.as_ref())
-        .await?;
+        let count = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE mission_id = ?1 AND from_agent <> 'system:room'")
+            .bind(mission_id)
+            .fetch_one(self.pool.as_ref())
+            .await?;
         Ok(count)
     }
 
@@ -324,6 +321,10 @@ impl AgentMessageStore {
             }
             let content: String = row.try_get("output_text")?;
             if let Some(message) = self.get(&id).await? {
+                if crate::groups::wakes::is_group_sender(&message.from_agent) {
+                    crate::groups::wakes::after_turn(self, &id, &content).await?;
+                    continue;
+                }
                 let enabled_teammate: bool = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?1 AND inbox_enabled=1)",
                 )
@@ -484,8 +485,7 @@ impl AgentMessageStore {
     /// Who hears that teammate `agent_id` could not finish `message`: the bot that gave it the
     /// work, when that bot is waiting on the answer and takes inbox messages now (it exists, its
     /// inbox is on and it is not auto-paused); otherwise Main, for work Main gave or a chat
-    /// started. None for Main's own messages, a team room's steps (the room reports its own,
-    /// docs/features/team.md#team-rooms), and past the mission hop bound.
+    /// started. None for Main's own messages, group wakes, or past the mission hop bound.
     pub(crate) async fn blocker_recipient(
         &self,
         agent_id: &str,
@@ -504,7 +504,7 @@ impl AgentMessageStore {
             .fetch_one(&mut *conn)
             .await?;
         if agent_id == main_id
-            || crate::team_room::is_room_sender(&message.from_agent)
+            || crate::groups::wakes::is_group_sender(&message.from_agent)
             || message.hop_count >= MAX_MISSION_HOPS
         {
             return Ok(None);

@@ -1,7 +1,7 @@
 # expected_tool	task_query
 space	Find my named project and list its saved deliverables.
 request_user_input	Ask me whether I prefer blue or orange before continuing.
-team_room	Bring the writer and reviewer together to debate the proposal and agree on tasks.
+group_chat	Change the lead of our group chat and add a member.
 team_tasks	Mark the Kanban board card as blocked and record why.
 browser	Visit the signed-in site, select the account tab and capture the page.
 channel_send	Post the release announcement to our Telegram group.
@@ -34,3 +34,5 @@ background_process	Check the output from the running development server.
 manage_bots	Delete these teammates from the team.
 manage_bots	Resume the suspended bot and inspect its role.
 manage_bots	Read and update this bot's instructions.
+view_image	Inspect the composition of an existing WebP picture.
+render_preview	Show how my local HTML page looks on desktop.

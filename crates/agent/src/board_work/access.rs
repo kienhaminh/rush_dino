@@ -3,11 +3,16 @@
 
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
-use crate::{bot_tasks::BotTask, team_hierarchy::Org, team_ops::normalize_agent_name};
+use crate::{
+    bot_tasks::BotTask,
+    team_hierarchy::{BoardGrant, Org},
+    team_ops::normalize_agent_name,
+};
 
 pub(crate) struct Access<'a> {
     pub actor: &'a str,
     pub org: &'a Org,
+    pub grants: &'a [BoardGrant],
 }
 
 impl Access<'_> {
@@ -25,11 +30,25 @@ impl Access<'_> {
         }
         task.assigned_agent
             .as_deref()
-            .is_some_and(|bot| self.owns_branch_of(bot))
+            .is_some_and(|bot| self.owns_branch_of(bot) || self.granted(bot, false))
+    }
+
+    fn granted(&self, board: &str, edit: bool) -> bool {
+        self.grants.iter().any(|grant| {
+            grant.board == board
+                && (!edit || grant.scope == "edit")
+                && chrono::DateTime::parse_from_rfc3339(&grant.expires_at)
+                    .is_ok_and(|expiry| expiry > chrono::Utc::now())
+        })
     }
 
     pub fn check_edit(&self, task: &BotTask) -> Result<()> {
-        if self.can_see(task) {
+        if self.has_native_edit(task)
+            || task
+                .assigned_agent
+                .as_deref()
+                .is_some_and(|bot| self.granted(bot, true))
+        {
             return Ok(());
         }
         let holder = task.assigned_agent.as_deref().unwrap_or("another bot");
@@ -37,6 +56,26 @@ impl Access<'_> {
             "task {} is on {holder}'s board, outside your branch; message {holder} or use `request_work`",
             task.id
         )))
+    }
+
+    /// Delegation permits editing in place, not moving or splitting work into another board.
+    pub fn check_native_edit(&self, task: &BotTask) -> Result<()> {
+        if self.has_native_edit(task) {
+            Ok(())
+        } else {
+            Err(forbidden(
+                "temporary board access does not permit dispatching, moving or splitting tasks",
+            ))
+        }
+    }
+
+    fn has_native_edit(&self, task: &BotTask) -> bool {
+        self.is_root()
+            || task.created_by == self.actor
+            || task
+                .assigned_agent
+                .as_deref()
+                .is_some_and(|bot| self.owns_branch_of(bot))
     }
 
     pub fn check_delete(&self, task: &BotTask) -> Result<()> {
@@ -90,3 +129,7 @@ fn forbidden(message: &str) -> AppError {
         message: message.to_owned(),
     }
 }
+
+#[cfg(test)]
+#[path = "access_tests.rs"]
+mod tests;

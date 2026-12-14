@@ -182,6 +182,10 @@ impl AgentEngine {
             generated_channel_images: None,
             actor_id: self.agent_manager.get_main().id,
             actor_is_main: true,
+            group_task_receipt: match origin {
+                AdmissionOrigin::GroupTask(receipt) => Some(receipt.to_string()),
+                _ => None,
+            },
             channel_receipt_id: match origin {
                 AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),
                 _ => None,

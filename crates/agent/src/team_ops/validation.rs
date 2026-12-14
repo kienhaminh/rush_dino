@@ -27,7 +27,7 @@ pub fn validate_capabilities(
         .find(|name| skills.is_disabled(name) || skills.load(name).is_err())
     {
         return Err(AppError::Validation(format!(
-            "skill is unavailable: {name}"
+            "skill is unavailable: {name}. Use an exact installed name from skill_search or omit skills and describe the work in rules."
         )));
     }
     Ok(())

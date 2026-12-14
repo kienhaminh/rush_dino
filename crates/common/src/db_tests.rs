@@ -509,3 +509,55 @@ async fn desktop_peer_history_tracks_only_direct_exchanges() {
         ("user".into(), "desktop_peer".into(), "2026-01-08".into())
     );
 }
+
+#[tokio::test]
+async fn retiring_rooms_stops_only_legacy_work_and_preserves_history() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO team_rooms(id,title,lead,brief,phase,phase_started_at,created_at,updated_at)
+            VALUES('r','project','lead','brief','work','t','t','t');
+         INSERT INTO team_room_posts(id,room_id,seq,author,kind,body,created_at)
+            VALUES('p','r',1,'lead','note','history','t');
+         INSERT INTO bot_tasks(id,title,status,created_at,updated_at)
+            VALUES('a','old','backlog','t','t'),('b','other','backlog','t','t'),('c','finished','done','t','t');
+         INSERT INTO team_room_tasks(task_id,room_id,task_key,created_at)
+            VALUES('a','r','a','t'),('c','r','c','t');
+         INSERT INTO agent_messages(id,from_agent,to_agent,content,created_at)
+            VALUES('wake','system:room','lead','start','t'),('dm','peer','lead','hello','t');
+         INSERT INTO team_room_wakes(message_id,room_id,bot_id,purpose,created_at)
+            VALUES('wake','r','lead','work','t');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../migrations/20261219000000_retire_team_rooms.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let cards: Vec<String> = sqlx::query_scalar("SELECT status FROM bot_tasks ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(cards, ["blocked", "backlog", "done"]);
+    let messages: Vec<String> = sqlx::query_scalar("SELECT state FROM agent_messages ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(messages, ["pending", "failed"]);
+    let history: (String, String, String) = sqlx::query_as(
+        "SELECT r.phase,w.state,p.body FROM team_rooms r
+         JOIN team_room_wakes w ON w.room_id=r.id JOIN team_room_posts p ON p.room_id=r.id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        ("closed".into(), "skipped".into(), "history".into())
+    );
+}

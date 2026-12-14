@@ -48,6 +48,17 @@ pub(super) async fn stream(
                 bridge.server_name
             ),
         ]);
+        // The per-turn loopback bridge already enforces the active group's membership,
+        // leadership and board permissions. Headless Codex cannot show a second prompt.
+        if bridge.server_name == "rushdino"
+            && bridge.url.starts_with("http://127.0.0.1:")
+            && bridge.tool_names.iter().any(|name| name == "group_chat")
+        {
+            cmd.args([
+                "-c",
+                "mcp_servers.rushdino.tools.group_chat.approval_mode=\"approve\"",
+            ]);
+        }
     }
 
     cmd.arg("-");

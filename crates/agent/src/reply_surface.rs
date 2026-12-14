@@ -28,7 +28,7 @@ pub const WIDE_CHAT_HINT: &str = chat_hint!(
 /// prefix stays the same turn to turn.
 pub fn reply_surface_hint(source: &str) -> Option<&'static str> {
     match source {
-        "desktop" | "session" | "desktop_peer" => Some(WIDE_CHAT_HINT),
+        "desktop" | "session" | "desktop_peer" | "group" => Some(WIDE_CHAT_HINT),
         TELEGRAM_DM_SOURCE => Some(TELEGRAM_DM_HINT),
         _ => None,
     }

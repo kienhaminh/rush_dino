@@ -35,7 +35,6 @@ async fn valid_scope(pool: &SqlitePool, kind: &str, id: &str) -> Result<bool> {
             let Some(account)=id.strip_prefix("telegram:").filter(|s|s.parse::<u64>().is_ok()) else{return Ok(false);};
             return Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_channel_accounts WHERE connection_id=?) OR EXISTS(SELECT 1 FROM conversations JOIN bots WHERE source='telegram_dm' AND owner_id='local' AND conversations.id GLOB 'telegram-dm:'||bots.id||':'||?||':*')").bind(id).bind(account).fetch_one(pool).await?);
         }
-        "room" => "SELECT EXISTS(SELECT 1 FROM team_rooms WHERE id=?)",
         "bot" => "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)",
         "space" => "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?)",
         "conversation" => "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND archived_at IS NULL)",
@@ -53,7 +52,7 @@ pub(crate) async fn activate(state: &AppState, mut req: Activation) -> Result<Va
         req.subject_id =
             crate::agent_workspace_service::validate_assigned_agent(state, &req.subject_id).await?;
     }
-    if !matches!(req.subject_kind.as_str(), "team" | "room" | "bot")
+    if !matches!(req.subject_kind.as_str(), "team" | "bot")
         || !matches!(
             req.scope_kind.as_str(),
             "all"

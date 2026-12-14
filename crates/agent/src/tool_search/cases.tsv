@@ -7,10 +7,8 @@ request_user_input	Ask me which of these three deployment regions I prefer, then
 request_user_input	Pause and collect the missing project name and deadline in a form.
 request_user_input	Ask me to choose one of three deployment regions and continue after my answer.
 request_user_input	Pause and use a form to collect the missing project name and deadline.
-team_room	Convene the designer and engineer to critique options, agree a plan and review each other's work.
-team_room	Open a collaborative room for multiple bots to coordinate dependent tasks and a decision.
-team_room	Invite the design bot and engineer to discuss options, agree on a plan, and review each other’s work.
-team_room	Open a collaboration room for several bots to coordinate dependent work and make a shared decision.
+group_chat	Create a persistent group chat and invite our project bots.
+group_chat	Read the group messages and post a note in the group thread.
 team_tasks	Create a Kanban card for the migration and dispatch it to the engineer.
 team_tasks	Show the shared board's blocked tasks and inspect the assigned bot's details.
 team_tasks	Create a data migration card on the Kanban board and dispatch it to the engineer.
@@ -115,3 +113,7 @@ manage_bots	Remove the team of bots.
 manage_bots	Resume a paused bot.
 manage_bots	Inspect a bot's role responsibilities and instructions.
 manage_bots	Edit the bot instructions and responsibilities.
+view_image	Examine a local PNG screenshot and describe its colors.
+view_image	Look at this JPEG photograph to identify what is visible.
+render_preview	Preview the local HTML layout at a phone viewport.
+render_preview	Render the responsive design from index.html for review.

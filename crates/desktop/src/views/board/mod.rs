@@ -391,6 +391,27 @@ impl BoardView {
                     .text_color(rush.text)
                     .child(task.title.clone()),
             )
+            .when_some(
+                task.wait
+                    .as_ref()
+                    .and_then(|wait| match wait.state.as_str() {
+                        "waiting" => Some("Waiting"),
+                        "overdue" => Some("Overdue"),
+                        _ => None,
+                    }),
+                |this, label| {
+                    this.child(
+                        div()
+                            .text_size(TYPE_MICRO)
+                            .text_color(if label == "Overdue" {
+                                rush.danger
+                            } else {
+                                rush.text_muted
+                            })
+                            .child(label),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .w_full()
@@ -417,6 +438,7 @@ impl BoardView {
     fn render_drawer(
         &self,
         task: &BotTask,
+        tasks: &[BotTask],
         agents: &[AgentSummary],
         rush: RushTheme,
         cx: &mut Context<Self>,
@@ -483,6 +505,94 @@ impl BoardView {
                 .into_any_element(),
             rush,
         ));
+        if let Some(wait) = &task.wait {
+            let state = match wait.state.as_str() {
+                "waiting" => "Waiting",
+                "overdue" => "Overdue",
+                "resumed" => "Resumed",
+                "cancelled" => "Cancelled",
+                _ => "Unknown",
+            };
+            fields.push(drawer_field(
+                "Wait status",
+                div()
+                    .when(state == "Overdue", |el| el.text_color(rush.danger))
+                    .child(state)
+                    .into_any_element(),
+                rush,
+            ));
+            if !wait.reason.trim().is_empty() {
+                fields.push(drawer_field(
+                    "Reason",
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(wait.reason.clone())
+                        .into_any_element(),
+                    rush,
+                ));
+            }
+            if !wait.waiting_for.is_empty() {
+                let name = if wait.waiting_for == "main"
+                    || wait.waiting_for == "operator"
+                    || agents.iter().any(|agent| agent.id == wait.waiting_for)
+                {
+                    board_agent_name(&wait.waiting_for, agents)
+                } else {
+                    "Unavailable bot".to_owned()
+                };
+                fields.push(drawer_field(
+                    "Participant",
+                    div().w_full().min_w_0().child(name).into_any_element(),
+                    rush,
+                ));
+            }
+            if let Some(id) = &wait.dependency_id {
+                let title = tasks
+                    .iter()
+                    .find(|other| &other.id == id)
+                    .map(|other| other.title.as_str())
+                    .unwrap_or("Unavailable task");
+                fields.push(drawer_field(
+                    "Dependency",
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(title.to_owned())
+                        .into_any_element(),
+                    rush,
+                ));
+            }
+            if let Some(due) = wait.due_at.as_deref().filter(|due| !due.trim().is_empty()) {
+                let formatted = chrono::DateTime::parse_from_rfc3339(due)
+                    .map(|date| {
+                        date.with_timezone(&chrono::Local)
+                            .format("%b %-d, %Y %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|_| due.to_owned());
+                fields.push(drawer_field(
+                    "Due",
+                    div().w_full().min_w_0().child(formatted).into_any_element(),
+                    rush,
+                ));
+            }
+            if let Some(outcome) = wait
+                .outcome
+                .as_deref()
+                .filter(|outcome| !outcome.trim().is_empty())
+            {
+                fields.push(drawer_field(
+                    "Outcome",
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .child(outcome.to_owned())
+                        .into_any_element(),
+                    rush,
+                ));
+            }
+        }
         match board_expected_proof(task.expected_proof.as_deref()) {
             BoardProof::None => {}
             BoardProof::PullRequest { url, number } => fields.push(drawer_field(
@@ -682,7 +792,7 @@ impl Render for BoardView {
             )
             .child(body)
             .when_some(open_task, |this, task| {
-                this.child(self.render_drawer(&task, &agents, rush, cx))
+                this.child(self.render_drawer(&task, &tasks, &agents, rush, cx))
             })
             .into_any_element();
 

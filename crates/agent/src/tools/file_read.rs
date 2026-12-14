@@ -24,8 +24,8 @@ pub struct FileReadArgs {
     /// Server by default. On client the operator chooses the file to share.
     #[serde(default)]
     pub target: super::computer::ComputerTarget,
-    /// Absolute path to any file on the filesystem, or a relative path resolved from the rushdino home directory
-    /// (e.g. `documents/notes.txt`, `memory/daily/2026-03-21.md`).
+    /// Absolute path or relative path. Relative reads check the current workspace (default work
+    /// folder) first and fall back to the RushDino home for paths such as `documents/notes.txt`.
     pub path: String,
     /// Line number to start reading from (0-indexed, default 0)
     pub offset: Option<u64>,
@@ -82,6 +82,36 @@ pub(crate) fn read_root(ctx: &ToolContext, home: &Path, relative: &str) -> PathB
     } else {
         home.to_path_buf()
     }
+}
+
+/// Resolve files for server-side visual tools without exposing protected
+/// runtime state. A Space mission stays inside the project it was given.
+pub fn visual_input_path(ctx: &ToolContext, home: &Path, input: &str) -> Result<PathBuf> {
+    let path = Path::new(input);
+    let root = read_root(ctx, home, input);
+    let target = root.join(path);
+    let resolved = if ctx.workspace_fenced || path.is_relative() {
+        let allowed = if ctx.workspace_fenced {
+            ctx.workspace_override
+                .as_ref()
+                .ok_or_else(|| AppError::Validation("Missing workspace".into()))?
+        } else {
+            &root
+        };
+        validate_path(&target, std::slice::from_ref(allowed))
+            .map_err(|e| AppError::Validation(format!("Invalid visual input: {e}")))?
+    } else {
+        target.canonicalize()?
+    };
+    if !resolved.is_file()
+        || file_edit_ops::is_read_denied(&target, home)
+        || file_edit_ops::is_read_denied(&resolved, home)
+    {
+        return Err(AppError::Validation(
+            "Expected a readable project file".into(),
+        ));
+    }
+    Ok(resolved)
 }
 
 #[async_trait]
@@ -143,7 +173,17 @@ impl TypedTool for FileReadTool {
             let root = read_root(ctx, &self.home_dir, &args.path);
             let target = root.join(&args.path);
             let canonical = validate_path(&target, std::slice::from_ref(&root))
-                .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
+                .map_err(|e| {
+                    if path.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir))
+                        && matches!(target.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        return AppError::Validation(format!(
+                            "File not found: {}. Check the path and list the parent directory before retrying.",
+                            args.path
+                        ));
+                    }
+                    AppError::Validation(format!("invalid path: {e}"))
+                })?;
             if file_edit_ops::is_read_denied(&canonical, &self.home_dir) {
                 return Err(AppError::Validation(
                     "Access denied: this file contains private credentials or protected runtime state. \

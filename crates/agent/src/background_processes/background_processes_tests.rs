@@ -475,6 +475,9 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
         "nohup ./server",
         "./server & disown",
         "setsid ./watch.sh",
+        "cat <<'EOF'\n&data\nEOF\nserver &",
+        "cat <<'EOF'\n&data\nEOF\nnohup server",
+        "cat <<'EOF' &\ntext\nEOF",
     ] {
         let hint = backgrounding_hint(command).unwrap_or_else(|| panic!("{command}"));
         assert!(hint.contains("process:"), "{hint}");
@@ -490,6 +493,7 @@ fn bash_points_backgrounded_commands_at_rushdino_process() {
         "curl 'http://x/?a=1&b=2'",
         "ls | grep nohup.txt",
         "true || false",
+        "cat >> tests.rs <<'RS'\nlet value = &app;\nRS\ngit diff --check",
     ] {
         assert!(backgrounding_hint(command).is_none(), "{command}");
     }

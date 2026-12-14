@@ -10,7 +10,7 @@ use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
 use crate::{
-    agent_manager::AgentManager,
+    agent_manager::{AgentManager, AgentTemplate},
     agent_message_store::AgentMessageStore,
     board_work::{BoardWork, Dispatch, NewSubtask, NewTask},
     bot_tasks::{BotTaskPriority, BotTaskStatus, UpdateBotTaskInput},
@@ -47,6 +47,11 @@ pub enum TeamTaskAction {
     Split,
     /// Pause or resume a bot pulling its next task by itself.
     PauseAutopull,
+    /// Block your active card until one dependency completes, one review is decided,
+    /// or a new note from agent_id arrives. Send any request separately.
+    WaitFor,
+    /// Stop waiting without automatically restarting work.
+    CancelWait,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -75,7 +80,7 @@ impl TeamTaskStatusArg {
 pub struct TeamTasksArgs {
     /// Operation to execute
     pub action: TeamTaskAction,
-    /// Task id (for `get`, `update`, `delete`, `dispatch`) or bot id (for `get_agent`)
+    /// Task id (for `get`, `update`, `delete`, `dispatch`, `complete`) or bot id (for `get_agent`)
     pub id: Option<String>,
     /// Task title (`create`, `update`)
     pub title: Option<String>,
@@ -106,6 +111,12 @@ pub struct TeamTasksArgs {
     pub areas: Option<Vec<String>>,
     /// `pause_autopull`: true pauses, false resumes
     pub paused: Option<bool>,
+    /// For wait_for, choose exactly one of dependency_id, review_id or agent_id.
+    pub dependency_id: Option<String>,
+    /// A pending document review requested by you for this card.
+    pub review_id: Option<String>,
+    /// Optional RFC3339 deadline for a single escalation. Never implies approval.
+    pub due_at: Option<String>,
     /// Subtasks for `split`
     pub subtasks: Option<Vec<SubtaskArg>>,
 }
@@ -122,8 +133,16 @@ pub struct SubtaskArg {
     pub areas: Option<Vec<String>>,
 }
 
+#[derive(serde::Serialize)]
+struct RosterEntry {
+    #[serde(flatten)]
+    profile: BotSummary,
+    auto_paused: bool,
+}
+
 /// In-process Kanban board (`bot_tasks`) and bot roster tool.
 pub struct TeamTasksTool {
+    pool: Arc<SqlitePool>,
     board: BoardWork,
     agent_manager: Arc<AgentManager>,
 }
@@ -135,6 +154,7 @@ impl TeamTasksTool {
         agent_manager: Arc<AgentManager>,
     ) -> Self {
         Self {
+            pool: pool.clone(),
             board: BoardWork::new(pool, message_store, agent_manager.clone()),
             agent_manager,
         }
@@ -164,7 +184,10 @@ impl TypedTool for TeamTasksTool {
     fn description(&self) -> &str {
         "Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`) \
          and discover Main and teammates with `list_agents` or `get_agent` (id, description, \
-         claim tags, assigned skills). Use `skill_load` to read an assigned skill's instructions."
+         claim tags, assigned skills). Check inbox_enabled and auto_paused before assigning work. \
+         An auto-paused bot cannot process new assignments until resumed. \
+         For work that depends on a specific result, use wait_for with the card id and note. \
+         Inspect get for evidence and wait status. Use `skill_load` to read an assigned skill's instructions."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -191,7 +214,51 @@ impl TeamTasksTool {
                 let (task, notes) = board.get(args.id).await?;
                 let mut value = json!(task);
                 value["notes"] = json!(notes);
+                crate::task_waits::decorate(&self.pool, std::slice::from_mut(&mut value)).await?;
                 Ok(value)
+            }
+            TeamTaskAction::WaitFor | TeamTaskAction::CancelWait => {
+                use crate::task_waits::{self, Signal};
+                let actor = if ctx.is_main() {
+                    self.agent_manager.get_main().id
+                } else {
+                    self.agent_manager.resolve(ctx.actor_or_main())?
+                };
+                let id = require_non_empty(args.id, "id")?;
+                if matches!(args.action, TeamTaskAction::CancelWait) {
+                    task_waits::cancel(&self.pool, &actor, &id).await?;
+                    return Ok(json!({"state":"cancelled","status":"blocked"}));
+                }
+                let reason = require_non_empty(args.note, "note")?;
+                let signal = match (args.dependency_id, args.review_id, args.agent_id) {
+                    (Some(key), None, None) => {
+                        let (dependency, _) = board.get(Some(key)).await?;
+                        if actor != board.org().main_id()
+                            && actor != dependency.created_by
+                            && !dependency
+                                .assigned_agent
+                                .as_deref()
+                                .is_some_and(|a| a == actor || board.org().manages(&actor, a))
+                        {
+                            return Err(AppError::Validation(
+                                "a temporary grant cannot create a persistent dependency".into(),
+                            ));
+                        }
+                        Signal::Task(dependency.id)
+                    }
+                    (None, Some(key), None) => Signal::Review(key),
+                    (None, None, Some(peer)) => Signal::Note(if peer == "operator" {
+                        peer
+                    } else {
+                        self.agent_manager.resolve(&peer)?
+                    }),
+                    _ => {
+                        return Err(AppError::Validation(
+                            "choose one dependency_id, review_id or agent_id".into(),
+                        ))
+                    }
+                };
+                task_waits::arm(&self.pool, &actor, &id, signal, &reason, args.due_at).await
             }
             TeamTaskAction::Create => {
                 let task = board
@@ -261,21 +328,26 @@ impl TeamTasksTool {
                     "possible_overlaps": overlaps,
                 }),
             }),
-            TeamTaskAction::ListAgents => {
-                let items: Vec<Value> = std::iter::once(self.agent_manager.get_main())
-                    .chain(self.agent_manager.list())
-                    .map(|a| json!(BotSummary::of(a, board.org())))
-                    .collect();
-                Ok(json!({ "items": items }))
-            }
-            TeamTaskAction::GetAgent => {
+            action @ (TeamTaskAction::ListAgents | TeamTaskAction::GetAgent) => {
+                let paused = board.auto_paused_agents().await?;
+                let entry = |agent: AgentTemplate| RosterEntry {
+                    auto_paused: paused.contains(&agent.id),
+                    profile: BotSummary::of(agent, board.org()),
+                };
+                if matches!(action, TeamTaskAction::ListAgents) {
+                    let items: Vec<_> = std::iter::once(self.agent_manager.get_main())
+                        .chain(self.agent_manager.list())
+                        .map(entry)
+                        .collect();
+                    return Ok(json!({ "items": items }));
+                }
                 let raw_id = require_non_empty(args.id, "id")?;
                 let id = normalize_agent_name(&raw_id);
                 let agent = self
                     .agent_manager
                     .get(&id)
                     .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
-                Ok(json!(BotSummary::of(agent, board.org())))
+                Ok(json!(entry(agent)))
             }
             TeamTaskAction::MyBoard => Ok(json!(board.my_board().await?)),
             TeamTaskAction::AddNote => {

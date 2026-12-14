@@ -11,7 +11,7 @@ The operator works with RushDino through one conversation with Main. Main answer
 
 ### One conversation
 
-- Main can accept a Board follow-up in a private operator conversation. A scheduled check runs separately from foreground chat. The result reaches the originating chat only when the requested condition is satisfied. An explicit pause, cancellation or change of time invalidates the older check. Chat-created routines also remember their destination. Quiet routine runs retain a receipt without inserting their prompt, progress or empty result into the user chat. Run history includes the execution and trace IDs when available. It shows token counts when the provider reported them for every successful model call and the totals agree. While a quiet run is deciding whether to report, its tools cannot send to users, teammates or channels, ask for input, change a Team Room, dispatch Board work or start a background process. Normal Board edits remain available. A routine that needs explicit outbound actions can run with quiet mode off.
+- Main can accept a Board follow-up in a private operator conversation. A scheduled check runs separately from foreground chat. The result reaches the originating chat only when the requested condition is satisfied. An explicit pause, cancellation or change of time invalidates the older check. Chat-created routines also remember their destination. Quiet routine runs retain a receipt without inserting their prompt, progress or empty result into the user chat. Run history includes the execution and trace IDs when available. It shows token counts when the provider reported them for every successful model call and the totals agree. While a quiet run is deciding whether to report, its tools cannot send to users, teammates or channels, ask for input, dispatch Board work or start a background process. Normal Board edits remain available. A routine that needs explicit outbound actions can run with quiet mode off.
 
 - **Main plus deliberately opened general sessions.** The operator types in one Main conversation; what the operator sees there is those requests and their results. The operator can open a separate general session through the API (`POST /api/conversations` with source `session`). Main may start a turn in it with `rushdino run start --conversation-id`, and only Main among agents lists or opens it. No app screen opens one yet. Paired Telegram DMs accept new messages from Telegram. Other historical user conversations are read-only.
 - **Agent transcripts are execution state,** not conversations the operator joins.
@@ -25,6 +25,10 @@ The operator works with RushDino through one conversation with Main. Main answer
 - **Home and a paired Telegram DM share context.** When the operator switches channels, the same bot sees recent questions and answers from the other channel and can look up older exchanges with `memory`. Each message and reply stays in the transcript where it was sent. This applies to Main and to direct chats with teammates. See [Telegram accounts](channels.md#accounts).
 
 Why: the operator needs one place that is always there to start from. A correction should change ongoing work rather than wait behind the answer it corrects; aborting and restarting the turn could repeat completed effects. General sessions keep separate work, such as CLI runs and evaluation trials, out of Main's transcript while Home allows talking directly to any teammate when desired.
+
+### Group conversations
+
+Open **Groups** in the sidebar to talk to several bots in one place. The group transcript contains shared posts and replies. Each direct chat keeps its own history. A message can show pending, processing, completed or failed delivery for each recipient. See [group chats](team.md#group-chats) for mention routing and limits.
 
 ### When agents ask
 

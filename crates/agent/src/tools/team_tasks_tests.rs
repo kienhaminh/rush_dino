@@ -4,6 +4,41 @@ use crate::{
 };
 
 #[tokio::test]
+async fn roster_tracks_inbox_pauses_and_resume_without_exposing_failure_details() {
+    use crate::safety::{AutoPause, ItemKind};
+
+    let (_dir, manager, _, _, tool) = setup_team_tasks_with_bots().await;
+    let mut peer = crate::agent_manager::default_main_template();
+    peer.id = "designer".into();
+    peer.inbox_enabled = true;
+    manager.save_bot(&peer).await.unwrap();
+    let id = manager.resolve("designer").unwrap();
+    let pauses = AutoPause::new(manager.pool.as_deref().unwrap().clone(), 2);
+    let get = json!({"action":"get_agent","id":id});
+    for (failure, expected) in [("private-run-1", false), ("private-run-2", true)] {
+        pauses
+            .record_failure(ItemKind::Agent, &id, failure)
+            .await
+            .unwrap();
+        let roster = run(&tool, "main", json!({"action":"list_agents"}))
+            .await
+            .unwrap();
+        let items = roster["items"].as_array().unwrap();
+        let agent = items.iter().find(|a| a["id"] == id).unwrap();
+        assert_eq!(agent["inbox_enabled"], true);
+        assert_eq!(agent["auto_paused"], expected);
+        assert_eq!(
+            items.iter().filter(|a| a["auto_paused"] == true).count(),
+            usize::from(expected)
+        );
+        assert_eq!(*agent, run(&tool, "main", get.clone()).await.unwrap());
+        assert!(!roster.to_string().contains(failure));
+    }
+    pauses.reset(ItemKind::Agent, &id).await.unwrap();
+    assert_eq!(run(&tool, "main", get).await.unwrap()["auto_paused"], false);
+}
+
+#[tokio::test]
 async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
     let dir = tempfile::tempdir().unwrap();
     let pool = Arc::new(
@@ -452,4 +487,172 @@ async fn concurrent_dispatch_retry_keeps_one_inbox_brief() {
         .unwrap();
     let messages = AgentMessageStore::new(Arc::new(pool));
     assert_eq!(messages.inbox(&builder_id, true).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let card = |title: &str| json!({"action":"create","title":title,"status":"in_progress","assigned_agent":"pm"});
+    let a = run(&tool, "pm", card("First")).await.unwrap();
+    let b = run(&tool, "pm", card("Second")).await.unwrap();
+    let wait = |source: &Value, target: &Value| json!({"action":"wait_for","id":source["id"],"dependency_id":target["id"],"note":"Need result"});
+    run(&tool, "pm", wait(&a, &b)).await.unwrap();
+    assert!(run(&tool, "pm", wait(&b, &a)).await.is_err());
+    crate::task_waits::tick(&store).await.unwrap();
+    let get = json!({"action":"get","id":a["id"]});
+    let blocked = run(&tool, "pm", get.clone()).await.unwrap();
+    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["wait"]["dependency_id"], b["id"]);
+    run(
+        &tool,
+        "pm",
+        json!({"action":"complete","id":b["id"],"note":"finished"}),
+    )
+    .await
+    .unwrap();
+    let (one, two) = tokio::join!(
+        crate::task_waits::tick(&store),
+        crate::task_waits::tick(&store)
+    );
+    one.unwrap();
+    two.unwrap();
+    let ready = run(&tool, "pm", get.clone()).await.unwrap();
+    assert_eq!(ready["wait"]["state"], "resumed");
+    assert_eq!(ready["status"], "in_progress");
+    let wake = ready["last_message_id"].as_str().unwrap();
+    assert_eq!(
+        store.get(wake).await.unwrap().unwrap().state,
+        crate::agent_message_store::AgentMessageState::Pending
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:board'")
+            .fetch_one(store.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+    run(
+        &tool,
+        "main",
+        json!({"action":"update","id":a["id"],"assigned_agent":"dev"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.get(wake).await.unwrap().unwrap().state,
+        crate::agent_message_store::AgentMessageState::Failed
+    );
+}
+
+#[tokio::test]
+async fn wait_for_ignores_wrong_note_escalates_once_and_can_be_cancelled() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let task = run(
+        &tool,
+        "pm",
+        json!({"action":"create","title":"Report","status":"in_progress","assigned_agent":"dev"}),
+    )
+    .await
+    .unwrap();
+    let wait = json!({"action":"wait_for","id":task["id"],"agent_id":"pm","note":"Need sources","due_at":"2025-01-02T03:04:05Z"});
+    let get = json!({"action":"get","id":task["id"]});
+    assert!(run(&tool, "pm", wait.clone()).await.is_err());
+    run(&tool, "dev", wait.clone()).await.unwrap();
+    let note = json!({"action":"add_note","id":task["id"],"note":"see report"});
+    run(&tool, "main", note.clone()).await.unwrap();
+    for _ in 0..2 {
+        crate::task_waits::tick(&store).await.unwrap();
+    }
+    assert_eq!(
+        run(&tool, "dev", get.clone()).await.unwrap()["wait"]["state"],
+        "overdue"
+    );
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE kind='blocker'")
+        .fetch_one(store.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    run(
+        &tool,
+        "dev",
+        json!({"action":"cancel_wait","id":task["id"]}),
+    )
+    .await
+    .unwrap();
+    run(&tool, "pm", note.clone()).await.unwrap();
+    crate::task_waits::tick(&store).await.unwrap();
+    assert_eq!(
+        run(&tool, "dev", get.clone()).await.unwrap()["wait"]["state"],
+        "cancelled"
+    );
+    run(&tool, "dev", wait).await.unwrap();
+    run(&tool, "pm", note).await.unwrap();
+    crate::task_waits::tick(&store).await.unwrap();
+    assert_eq!(
+        run(&tool, "dev", get).await.unwrap()["wait"]["state"],
+        "resumed"
+    );
+}
+
+#[tokio::test]
+async fn review_feedback_resumes_only_the_requester_and_preserves_group_scope() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let task = run(
+        &tool,
+        "dev",
+        json!({"action":"create","title":"Brief","status":"in_progress"}),
+    )
+    .await
+    .unwrap();
+    let id = task["id"].as_str().unwrap();
+    let dev = tool.agent_manager.resolve("dev").unwrap();
+    let qa = tool.agent_manager.resolve("qa").unwrap();
+    let group = crate::groups::Groups::new(store.clone())
+        .create(
+            &dev,
+            crate::groups::CreateGroup {
+                title: "Brief".into(),
+                lead: dev.clone(),
+                members: vec![qa.clone()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let pool = store.pool().as_ref();
+    sqlx::query("UPDATE bot_tasks SET origin_group_id=? WHERE id=?")
+        .bind(&group.id)
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO spaces(id,name,path) VALUES('docs','Docs','/test-docs');
+        INSERT INTO knowledge_revisions(space_id,path,revision,content) VALUES('docs','brief.md','v1','Draft');").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO document_reviews(id,space_id,path,revision,task_id,requested_by,reviewer,created_at) VALUES('r','docs','brief.md','v1',?,?,?,'now')")
+        .bind(id).bind(&dev).bind(qa).execute(pool).await.unwrap();
+    let wait = json!({"action":"wait_for","id":id,"review_id":"r","note":"Review the draft"});
+    assert!(run(&tool, "qa", wait.clone()).await.is_err());
+    run(&tool, "dev", wait).await.unwrap();
+    crate::task_waits::tick(&store).await.unwrap();
+    let get = json!({"action":"get","id":id});
+    assert_eq!(
+        run(&tool, "dev", get.clone()).await.unwrap()["wait"]["state"],
+        "waiting"
+    );
+    sqlx::query("UPDATE document_reviews SET status='changes_requested' WHERE id='r'")
+        .execute(pool)
+        .await
+        .unwrap();
+    crate::task_waits::tick(&store).await.unwrap();
+    let task = run(&tool, "dev", get).await.unwrap();
+    assert_eq!(task["status"], "in_progress");
+    let wake = store
+        .get(task["last_message_id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(wake.content.contains("changes_requested"));
+    assert_eq!(
+        wake.root_chat_conversation_id,
+        Some(crate::groups::wakes::conversation_id(&group.id, &dev))
+    );
 }

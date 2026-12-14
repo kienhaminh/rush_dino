@@ -297,6 +297,13 @@ api_routes! {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
         POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
     }
+    "/api/tasks/board-grants" {
+        GET routes::bot_tasks::list_board_grants => "Inspect temporary board grants",
+        POST routes::bot_tasks::create_board_grant [body crate::routes::bot_tasks::CreateBoardGrantRequest] => "Grant temporary board access",
+    }
+    "/api/tasks/board-grants/:id" {
+        DELETE routes::bot_tasks::revoke_board_grant => "Revoke temporary board access",
+    }
     "/api/tasks/:id" {
         GET routes::bot_tasks::get_task => "Get one Kanban board bot task",
         PATCH routes::bot_tasks::update_task [body rushdino_agent::UpdateBotTaskInput] => "Update a Kanban board bot task",
@@ -309,11 +316,19 @@ api_routes! {
     "/api/tasks/:id/dispatch" {
         POST routes::bot_tasks::dispatch_task [body crate::routes::bot_tasks::DispatchTaskRequest] => "Dispatch a Kanban board task to a bot inbox",
     }
-    "/api/rooms" {
-        GET routes::team_rooms::list_rooms => "List team rooms, with details for one chat's rooms",
+    "/api/groups" {
+        GET routes::groups::list => "List group chats",
+        POST routes::groups::create [body rushdino_agent::groups::CreateGroup] => "Create a group chat",
     }
-    "/api/rooms/:id" {
-        GET routes::team_rooms::get_room => "Get one team room with its members, tasks and posts",
+    "/api/groups/:id" {
+        GET routes::groups::get => "Read group messages and linked work",
+        PATCH routes::groups::update [body rushdino_agent::groups::UpdateGroup] => "Edit group settings and membership",
+    }
+    "/api/groups/:id/messages" {
+        POST routes::groups::post [body rushdino_agent::groups::PostMessage] => "Post a group message or reply",
+    }
+    "/api/groups/:id/tasks" {
+        POST routes::groups::create_task [body crate::routes::groups::TaskRequest] => "Add a group task to Kanban",
     }
     "/api/agents/:id/telegram" {
         GET routes::telegram::get_connection => "Read a bot's Telegram connection status",

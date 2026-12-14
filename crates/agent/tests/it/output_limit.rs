@@ -372,6 +372,38 @@ async fn output_limit_exhaustion_fails_instead_of_completing_with_partial_text()
 }
 
 #[tokio::test]
+async fn empty_tool_turn_retries_once_without_persisting_repair_instructions() {
+    for recover in [true, false] {
+        let mut replies = vec![json!({"reason":"tool_calls"})];
+        if recover {
+            replies.push(json!({"text":"Recovered"}));
+        }
+        let fixture = Fixture::new(Wire::Completions, replies).await;
+        let result = fixture
+            .run(
+                Arc::new(ToolRegistry::new()),
+                &rushdino_agent::runtime_context::ToolExecutionContext::default(),
+                0,
+            )
+            .await;
+        assert_eq!(fixture.script.requests.lock().unwrap().len(), 2);
+        if recover {
+            let (response, history, calls) = result.unwrap();
+            assert_eq!(response.content, "Recovered");
+            assert!(calls.is_empty());
+            assert!(!history
+                .iter()
+                .any(|m| m.content.contains("no usable tool call")));
+        } else {
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("without a usable call"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn only_output_limits_request_continuation() {
     for reason in ["stop", "content_filter", "unknown"] {
         let fixture = Fixture::new(

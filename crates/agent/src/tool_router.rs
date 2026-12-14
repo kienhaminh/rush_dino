@@ -19,6 +19,8 @@ use crate::{
     tool_registry::ToolRegistry,
 };
 
+pub(crate) const MAX_TOOL_IMAGES: usize = 4;
+
 /// Timing data for a single tool execution, returned from the react loop for persistence.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolTimingRecord {
@@ -102,11 +104,28 @@ pub(crate) async fn dispatch_tool_calls(
                 .is_some_and(|tool| tool.concurrency_safe_for_args(&call.arguments))
         })
         .collect();
+    // Bound the pixels sent in a single model request. Assign slots in call
+    // order before launching tools, independent of their completion order.
+    let mut image_slots = MAX_TOOL_IMAGES;
     let futures = allowed.into_iter().map(|call| {
         let mut context = exec_ctx.clone();
         if context.turn_provider.is_none() {
             context.turn_provider = provider.clone();
         }
+        let wants_image = matches!(call.name.as_str(), "view_image" | "render_preview")
+            || (call.name == "browser" && call.arguments["action"] == "screenshot");
+        context.tool_image = if wants_image
+            && image_slots > 0
+            && context
+                .turn_provider
+                .as_deref()
+                .is_some_and(|p| p.supports_tool_images())
+        {
+            image_slots -= 1;
+            Some(Arc::default())
+        } else {
+            None
+        };
         let invocation = ToolInvocation {
             call_id: call.id,
             tool_name: call.name,
@@ -228,7 +247,15 @@ pub(crate) async fn dispatch_tool_calls(
             duration_ms: outcome.duration_ms,
             span_id,
         });
-        messages.push(Message::new(call_id, Role::Tool, payload));
+        let mut message = Message::new(call_id, Role::Tool, payload);
+        if !outcome.is_error {
+            message.tool_image = outcome
+                .invocation
+                .context
+                .tool_image
+                .and_then(|slot| slot.get().cloned());
+        }
+        messages.push(message);
     }
 
     DispatchOutcome {

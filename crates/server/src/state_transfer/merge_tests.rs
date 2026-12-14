@@ -198,6 +198,9 @@ const SOURCE: &[&str] = &[
      ('ms', 'c-source', 'user', 'only there', '2026-12-02T01:00:00Z'), \
      ('tm1', 'tg-source', 'user', 'hello from Telegram', '2026-12-02T01:00:00Z')",
     "INSERT INTO spaces (id, name, path, managed) VALUES ('s-space', 'Notes there', '/x/notes', 1)",
+    "INSERT INTO group_chats (id, title, lead, space_id, created_at, updated_at) VALUES \
+     ('notes-team', 'Notes team', '22222222-2222-4222-8222-222222222222', 's-space', '2026-12-02', '2026-12-02')",
+    "INSERT INTO group_members (group_id, bot_id) VALUES ('notes-team', '22222222-2222-4222-8222-222222222222')",
     "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
      ('sf1', 's-space', 'a.md', 'c-source', 'm-1')",
     "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, polarity, text, \
@@ -377,6 +380,14 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM spaces").await, 1);
     assert_eq!(
         text(&pool, "SELECT space_id FROM space_files WHERE id = 'sf1'").await,
+        "t-space"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT g.space_id FROM group_chats g JOIN group_members m ON m.group_id=g.id AND m.bot_id=g.lead WHERE g.id='notes-team'"
+        )
+        .await,
         "t-space"
     );
     // The same prompt is this server's epoch.

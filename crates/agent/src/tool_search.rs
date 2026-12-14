@@ -47,7 +47,39 @@ impl TurnTools {
             loaded: Mutex::default(),
             index: OnceLock::new(),
         });
-        core.push(crate::tool_registry::tool_to_definition(search.clone()));
+        let mut definition = crate::tool_registry::tool_to_definition(search.clone());
+        for (name, hint) in [
+            (
+                "team_tasks",
+                " To find existing teammates, load team_tasks and call list_agents.",
+            ),
+            (
+                "manage_bots",
+                " To create a requested teammate, load manage_bots.",
+            ),
+            (
+                "group_chat",
+                " For persistent group conversations, load group_chat.",
+            ),
+            (
+                "skill_search",
+                " To find installed skills, load skill_search.",
+            ),
+            ("skill_load", " Read matching skills with skill_load."),
+            (
+                "view_image",
+                " Inspect local images visually with view_image.",
+            ),
+            (
+                "render_preview",
+                " See a local HTML render at a chosen viewport with render_preview.",
+            ),
+        ] {
+            if search.catalog.iter().any(|tool| tool.name == name) {
+                definition.description.push_str(hint);
+            }
+        }
+        core.push(definition);
         registry.insert(search.clone());
         Self {
             initial: core,

@@ -59,6 +59,7 @@ pub enum NavSection {
     #[serde(alias = "team")]
     Chat,
     Brain,
+    Groups,
     Board,
     Channels,
     Spaces,
@@ -70,6 +71,7 @@ impl NavSection {
         match self {
             Self::Chat => "Home",
             Self::Brain => "Brain",
+            Self::Groups => "Groups",
             Self::Board => "Board",
             Self::Channels => "Channels",
             Self::Spaces => "Spaces",
@@ -278,9 +280,6 @@ pub struct AppState {
     pub has_older_messages: bool,
     pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
-    /// Team rooms opened from the open chat (`models::rooms`).
-    pub team_rooms: Vec<crate::models::TeamRoom>,
-    pub rooms_version: u64,
     pub direct_bot_messages: Vec<TeamMessage>,
     pub conversation_state: Option<ConversationState>,
     pub live_draft: Option<LiveStreamDraft>,
@@ -298,6 +297,8 @@ pub struct AppState {
     pub attention_items: Vec<AttentionItem>,
     /// Whether the first Work load finished (success or error).
     pub work_loaded: bool,
+    // A slower refresh must not put a reassigned card back in the previous queue.
+    work_generation: u64,
     pub work_error: Option<String>,
     /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
@@ -702,8 +703,6 @@ impl AppState {
             has_older_messages: false,
             loading_older_messages: false,
             team_activity: Vec::new(),
-            team_rooms: Vec::new(),
-            rooms_version: 0,
             direct_bot_messages: Vec::new(),
             conversation_state: None,
             live_draft: None,
@@ -719,6 +718,7 @@ impl AppState {
             bot_tasks: Vec::new(),
             attention_items: Vec::new(),
             work_loaded: false,
+            work_generation: 0,
             work_error: None,
             board_task_id: None,
             sidebar: Default::default(),
@@ -1342,8 +1342,6 @@ impl AppState {
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.team_activity.clear();
-        self.team_rooms.clear();
-        self.rooms_version = self.rooms_version.wrapping_add(1);
         self.direct_bot_messages.clear();
         self.conversation_state = None;
         self.live_draft = None;
@@ -1356,6 +1354,7 @@ impl AppState {
         self.feed_connected = false;
         self.feed_error = None;
         self.last_error = None;
+        self.work_generation = self.work_generation.wrapping_add(1);
         self.bot_tasks.clear();
         self.attention_items.clear();
         self.work_loaded = false;
@@ -1468,6 +1467,10 @@ impl AppState {
                 }
                 self.refresh_setup_catalog(cx);
             }
+            NavSection::Groups => {
+                self.refresh_agents(cx);
+                self.refresh_spaces(cx);
+            }
             NavSection::Brain | NavSection::Channels => {}
         }
     }
@@ -1540,9 +1543,6 @@ impl AppState {
             return;
         }
         self.active_conversation_id = next;
-        self.team_rooms.clear();
-        self.rooms_version = self.rooms_version.wrapping_add(1);
-        self.refresh_team_rooms(cx);
         self.messages = Arc::new(Vec::new());
         self.has_older_messages = false;
         self.loading_older_messages = false;
@@ -1599,6 +1599,7 @@ impl AppState {
             } else {
                 self.refresh_team_activity(cx);
             }
+            self.refresh_work(cx);
             self.refresh_telegram(cx);
             cx.notify();
         }
@@ -1822,6 +1823,8 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        self.work_generation = self.work_generation.wrapping_add(1);
+        let generation = self.work_generation;
         self.spawn_tokio(
             cx,
             async move {
@@ -1832,7 +1835,10 @@ impl AppState {
                 let attention = attention_res.map(|a| a.items).unwrap_or_default();
                 Ok::<_, crate::client::ApiError>((tasks.items, attention))
             },
-            |state, result, _| {
+            move |state, result, _| {
+                if generation != state.work_generation {
+                    return;
+                }
                 state.work_loaded = true;
                 match result {
                     Ok((tasks, attention)) => {
@@ -1942,32 +1948,7 @@ impl AppState {
         .detach();
     }
 
-    /// Reloads the team rooms of the open chat; the chat shows each as a card.
-    pub fn refresh_team_rooms(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let conversation_id = self.active_conversation_id.clone();
-        let target = conversation_id.clone();
-        self.spawn_tokio(
-            cx,
-            async move { api.list_team_rooms(&conversation_id).await },
-            move |state, result, _| {
-                if state.active_conversation_id != target {
-                    return;
-                }
-                if let Ok(page) = result
-                    && state.team_rooms != page.items
-                {
-                    state.team_rooms = page.items;
-                    state.rooms_version = state.rooms_version.wrapping_add(1);
-                }
-            },
-        );
-    }
-
     pub fn refresh_team_activity(&mut self, cx: &mut Context<Self>) {
-        self.refresh_team_rooms(cx);
         let Some(api) = self.api.clone() else {
             return;
         };

@@ -156,8 +156,11 @@ async fn run_guarded(
                 .get(key)
                 .is_some_and(|value| !value.is_null())
         }),
-        "team_room" => !matches!(action, Some("status" | "list")),
-        "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
+        "group_chat" => !matches!(action, Some("get" | "list")),
+        "team_tasks" => matches!(
+            action,
+            Some("dispatch" | "request_work" | "wait_for" | "cancel_wait")
+        ),
         "background_process" => action == Some("start"),
         "bash" => {
             invocation.arguments["process"]["action"] == "start"

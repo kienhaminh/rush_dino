@@ -62,6 +62,18 @@ pub(super) fn lookup(name: &str) -> Option<Metadata> {
             "interactive session site form field screenshot logged login website navigate click fill snapshot",
             ["open and interact with a website", "fill out a form on a site"]
         ),
+        "view_image" => entry!(
+            "Look at a local image or screenshot with vision.",
+            ["inspect image", "open image", "view screenshot"],
+            "visual review inspect png jpeg webp picture photograph pixels composition critique",
+            ["look at this screenshot", "visually inspect a local picture"]
+        ),
+        "render_preview" => entry!(
+            "Render a local HTML file offline and inspect its appearance.",
+            ["html preview", "render html", "visual preview"],
+            "local web page viewport screenshot layout responsive design desktop mobile visual review",
+            ["preview a local HTML file at mobile width", "render a responsive page for visual review"]
+        ),
         "generate_image" => entry!(
             "Generate an image from a visual prompt.",
             ["image generation", "create image"],
@@ -110,11 +122,11 @@ pub(super) fn lookup(name: &str) -> Option<Metadata> {
             "create delete remove teammate team bot definition reports manager model instructions configure rename main resume role responsibilities inspect",
             ["add or delete teammates", "resume a bot or inspect and edit its role instructions", "read and update this bot's instructions"]
         ),
-        "team_room" => entry!(
-            "Coordinate a shared decision or dependent tasks with teammates.",
-            ["team room", "team discussion"],
-            "collaboration convene coordinate critique options agree consensus joint decision discuss dependent tasks review",
-            ["open a team discussion", "invite teammates to review options"]
+        "group_chat" => entry!(
+            "Manage group chats and send messages to teammates.",
+            ["group chat", "group messages"],
+            "group chat member invite remove mention thread reply lead history shared space kanban discuss",
+            ["create a group chat", "invite a bot to a group", "read a group thread", "start a group discussion"]
         ),
         "routines" => entry!(
             "Manage recurring scheduled routines and their run history.",

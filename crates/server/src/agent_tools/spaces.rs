@@ -34,6 +34,14 @@ pub enum SpaceAction {
     ListFiles,
     /// One file's text.
     ReadFile,
+    /// Read the exact retained Markdown revision given path and base_revision.
+    ReadDocumentRevision,
+    /// Request a review of the current Markdown revision for a task by a named bot.
+    RequestDocumentReview,
+    /// Decide a review assigned to this bot.
+    DecideDocumentReview,
+    /// List review evidence for a Markdown path, including whether its revision is current.
+    ListDocumentReviews,
     /// The pages and frames of a `*.canvas`.
     ReadCanvas,
     /// Read a page of a video timeline.
@@ -105,8 +113,18 @@ pub struct SpaceArgs {
     pub source_path: Option<String>,
     /// Two clip indexes for compare_takes.
     pub clip_indexes: Option<Vec<usize>>,
-    /// SHA-256 revision returned by video reads.
+    /// SHA-256 revision returned by document or video reads.
     pub base_revision: Option<String>,
+    /// Task to which the review applies.
+    pub task_id: Option<String>,
+    /// Bot ID assigned to review.
+    pub reviewer: Option<String>,
+    /// Review request ID.
+    pub review_id: Option<String>,
+    /// approved or changes_requested.
+    pub decision: Option<String>,
+    /// Review decision comment.
+    pub comment: Option<String>,
     /// all or captions_only.
     pub scope: Option<String>,
     /// List of edits with op and camelCase fields. Examples: {"op":"split","at":60},
@@ -148,7 +166,7 @@ impl TypedTool for SpaceTool {
          files, write text, make folders or files. Save reports, documents and other generated artifacts \
          as actual files in the Space for the task. In a Space file chat or its delegated work, omit \
          space_id to use that same Space. In other chats use the requested Space or call default_space if unspecified. import_artifact \
-         copies an existing file from your workspace or generated documents into it. Call save_result \
+         copies an existing file from your workspace or generated documents into it. For document review, read_file gives a revision; request_document_review binds it to a task and reviewer. Send the reviewer the review ID with message_agent; this request does not notify them. The task assignee who requested it can use team_tasks wait_for with review_id. The reviewer reads the pinned bytes with read_document_revision and decides with decide_document_review. list_document_reviews reports whether evidence is current. Call save_result \
          with the saved relative path and a stable unique operation_id so it shows in Results; \
          use manifest_paths for additional project files. Reuse that ID only to retry the same \
          publication; use a new ID for a new delivery. Delivered snapshot links are added to the reply. \
@@ -254,7 +272,49 @@ impl SpaceTool {
             SpaceAction::ListFiles => self.store.tree(&id).await,
             SpaceAction::ReadFile => {
                 let path = require_non_empty(args.path, "path")?;
-                self.store.read(&id, &path).await
+                let value = self.store.read(&id, &path).await?;
+                Ok(SpaceStore::document_read(value))
+            }
+            SpaceAction::ReadDocumentRevision => {
+                let path = require_non_empty(args.path, "path")?;
+                let revision = require_non_empty(args.base_revision, "base_revision")?;
+                let actor = rushdino_common::bot_identity::resolve(self.store.pool(), &bot).await?;
+                self.store
+                    .read_document_revision(&id, &path, &revision, &actor)
+                    .await
+            }
+            SpaceAction::RequestDocumentReview => {
+                self.store.check_turn_may_change(ctx, &id).await?;
+                let path = require_non_empty(args.path, "path")?;
+                let revision = require_non_empty(args.base_revision, "base_revision")?;
+                let task = require_non_empty(args.task_id, "task_id")?;
+                let reviewer = require_non_empty(args.reviewer, "reviewer")?;
+                let actor = rushdino_common::bot_identity::resolve(self.store.pool(), &bot).await?;
+                let reviewer =
+                    rushdino_common::bot_identity::resolve(self.store.pool(), &reviewer).await?;
+                self.store
+                    .request_document_review(&id, &path, &revision, &task, &actor, &reviewer)
+                    .await
+            }
+            SpaceAction::DecideDocumentReview => {
+                self.store.check_turn_may_change(ctx, &id).await?;
+                let review = require_non_empty(args.review_id, "review_id")?;
+                let decision = require_non_empty(args.decision, "decision")?;
+                let actor = rushdino_common::bot_identity::resolve(self.store.pool(), &bot).await?;
+                self.store
+                    .decide_document_review(
+                        &id,
+                        &review,
+                        &actor,
+                        &decision,
+                        args.comment.as_deref(),
+                    )
+                    .await
+            }
+            SpaceAction::ListDocumentReviews => {
+                let path = require_non_empty(args.path, "path")?;
+                let actor = rushdino_common::bot_identity::resolve(self.store.pool(), &bot).await?;
+                Ok(json!({"items": self.store.list_document_reviews(&id, &path, &actor).await?}))
             }
             SpaceAction::ReadCanvas => {
                 let path = require_non_empty(args.path, "path")?;

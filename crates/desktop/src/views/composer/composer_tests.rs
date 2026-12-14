@@ -45,6 +45,7 @@ fn pending_copy_remains_snapshotted_during_an_intervening_edit() {
     let pending = vec![("copy".into(), original.clone(), Some(snapshot.clone()))];
     let draft = ComposerDraft {
         text: "edited while copy finishes".into(),
+        group_note: false,
         attachments: durable_paths(&visible, &pending),
         tokens: Vec::new(),
         request_id: "request".into(),

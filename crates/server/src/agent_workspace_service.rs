@@ -499,12 +499,12 @@ pub(crate) async fn dispatch_board_task(
 
     let message_id = if let Some(engine) = state.engine_opt() {
         let record = engine
-            .assign_work_to_agent(
+            .dispatch_board_task(
+                &task.id,
                 AssignWorkInput {
                     agent_id: target_agent.clone(),
                     message: prompt,
                 },
-                None,
             )
             .await?;
         record.assignment_id
@@ -515,25 +515,29 @@ pub(crate) async fn dispatch_board_task(
             .ok_or_else(|| AppError::Validation(format!("unknown agent: {target_agent}")))?;
         let messages = AgentMessageStore::new(state.pool());
         let delivered = messages
-            .send_structured(SendMessageOptions {
-                from: OPERATOR_ID.to_owned(),
-                to: target_agent.clone(),
-                content: prompt,
-                state: if teammate.inbox_enabled {
-                    AgentMessageState::Pending
-                } else {
-                    AgentMessageState::Processed
+            .send_board_task(
+                &task.id,
+                SendMessageOptions {
+                    from: OPERATOR_ID.to_owned(),
+                    to: target_agent.clone(),
+                    content: prompt,
+                    state: if teammate.inbox_enabled {
+                        AgentMessageState::Pending
+                    } else {
+                        AgentMessageState::Processed
+                    },
+                    kind: Some("assignment".to_owned()),
+                    ..Default::default()
                 },
-                kind: Some("assignment".to_owned()),
-                ..Default::default()
-            })
+            )
             .await?;
         delivered.id
     };
 
     let updated = store
-        .mark_dispatched(&task.id, &target_agent, &message_id)
-        .await?;
+        .get(&task.id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("unknown task: {task_id}")))?;
     let overlaps = rushdino_agent::team_board::flag_overlaps(
         state.pool(),
         &AgentMessageStore::new(state.pool()),

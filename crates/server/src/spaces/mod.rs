@@ -19,6 +19,7 @@ pub(crate) mod hybrid;
 pub(crate) mod kinds;
 mod legacy;
 pub(crate) mod local_jobs;
+mod reviews;
 pub(crate) mod safe_fs;
 mod store;
 mod turns;

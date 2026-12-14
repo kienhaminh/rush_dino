@@ -120,12 +120,6 @@ pub(super) fn open(
             .iter()
             .map(|a| Choice::new("bot", &a.id, &a.name)),
     );
-    subjects.extend(
-        state
-            .team_rooms
-            .iter()
-            .map(|r| Choice::new("room", &r.id, format!("Room · {}", r.title))),
-    );
     let mut scopes = vec![scope.clone(), Choice::new("all", "", "All environments")];
     for chat in &state.conversations {
         if chat.source.starts_with("channel") {

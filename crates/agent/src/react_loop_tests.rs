@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn comparison_survives_task_updates_but_pixels_never_reach_the_transcript() {
+    let mut messages = vec![];
+    for i in 0..5 {
+        let mut image = Message::new(format!("call-{i}"), Role::Tool, "metadata");
+        image.tool_image = Some(rushdino_common::models::ToolImage {
+            data: Arc::from([i]),
+            mime_type: "image/png",
+            width: 1,
+            height: 1,
+        });
+        messages.push(Message::new("assistant", Role::Assistant, ""));
+        messages.push(image);
+        retain_comparison_images(&mut messages);
+    }
+    messages.push(Message::new("next", Role::Tool, "task updated"));
+    retain_comparison_images(&mut messages);
+    assert_eq!(
+        messages
+            .iter()
+            .filter_map(|m| m.tool_image.as_ref().map(|im| im.data[0]))
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
+    let transcript = completion_transcript(messages, vec![]);
+    assert!(transcript.iter().all(|m| m.tool_image.is_none()));
+    assert_eq!(transcript[9].content, "metadata");
+    assert_eq!(transcript.last().unwrap().content, "task updated");
+}
+
+#[test]
 fn tool_assessment_task_for_a_follow_up_keeps_the_earlier_turns() {
     let messages = vec![
         Message::new("create", Role::User, "Create todo.md with eggs and milk."),

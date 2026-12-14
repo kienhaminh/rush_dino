@@ -23,7 +23,7 @@ use crate::models::ConversationRun;
 use crate::state::{AppState, NavSection, ServerStatus};
 use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, TYPE_BODY, icon_button, status_dot};
 use crate::views::chat::roster;
-use crate::views::{ChatView, SettingsView};
+use crate::views::{ChatView, GroupsView, SettingsView};
 
 const NAV_ROW_HEIGHT: f32 = 30.0;
 const FOOTER_HEIGHT: f32 = 44.0;
@@ -75,6 +75,7 @@ struct NavItem {
 pub fn render(
     app_state: &Entity<AppState>,
     chat_view: &Entity<ChatView>,
+    groups_view: &Entity<GroupsView>,
     settings_view: Option<&Entity<SettingsView>>,
     window: &mut Window,
     cx: &mut Context<RootShell>,
@@ -91,6 +92,7 @@ pub fn render(
             .into_any_element();
     }
     let roster = chat_view.update(cx, |view, cx| roster::render(view, window, cx));
+    let groups = groups_view.update(cx, |view, cx| view.render_sidebar(cx));
     v_flex()
         .id("app-sidebar")
         .w(APP_SIDEBAR_WIDTH)
@@ -99,6 +101,7 @@ pub fn render(
         .child(header(chat_view, window))
         .child(navigation(app_state, cx))
         .child(div().h(px(8.0)).flex_shrink_0())
+        .child(groups)
         .child(roster)
         .child(footer(app_state, cx))
         .into_any_element()

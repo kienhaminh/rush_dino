@@ -142,8 +142,7 @@ const BATCH_SENDER_MARK: &str = "### Message from `";
 const APP_ACTORS: [&str; 2] = ["recovery", "loop"];
 /// How the server names an outside chat as a sender or recipient: `channel:<id>`.
 pub const OUTSIDE_CHAT_PREFIX: &str = "channel:";
-/// Prefixes of the app's own senders: an outside chat, an event trigger, and a team room step
-/// (the room's card in the chat shows it instead).
+/// Prefixes of app-generated turns, including legacy room steps in saved conversations.
 const APP_SENDER_PREFIXES: [&str; 3] = [OUTSIDE_CHAT_PREFIX, "trigger:", "system:room"];
 
 /// The bots whose message started a turn of Dino's, or `None` when `content` is the

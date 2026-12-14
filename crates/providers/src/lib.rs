@@ -47,6 +47,15 @@ pub enum ProviderService {
 }
 
 impl ProviderService {
+    /// Whether this transport can send transient images in tool results.
+    pub fn supports_tool_images(&self) -> bool {
+        match self {
+            Self::OpenAI(provider) => provider.is_codex(),
+            Self::Anthropic(_) => true,
+            _ => false,
+        }
+    }
+
     pub fn from_config(config: &ProviderConfig) -> Result<Self> {
         match config {
             ProviderConfig::OpenAI {

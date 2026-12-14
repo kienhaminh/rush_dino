@@ -22,6 +22,37 @@ pub const MAX_AUTOPULL_STREAK: i64 = 10;
 /// The operator acting through the app; like Main it manages every board.
 pub const OPERATOR: &str = "operator";
 
+/// An operator-issued, temporary permission on one bot's board.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardGrant {
+    pub id: String,
+    pub delegate: String,
+    pub board: String,
+    pub scope: String,
+    pub expires_at: String,
+    pub created_at: String,
+    pub revoked_at: Option<String>,
+}
+
+fn grant_time(millis: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(millis)
+        .expect("board grant timestamp is valid")
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn grant_from_row(row: sqlx::sqlite::SqliteRow) -> BoardGrant {
+    BoardGrant {
+        id: row.get("id"),
+        delegate: row.get("delegate"),
+        board: row.get("board"),
+        scope: row.get("scope"),
+        expires_at: grant_time(row.get("expires_at")),
+        created_at: grant_time(row.get("created_at")),
+        revoked_at: row.get::<Option<i64>, _>("revoked_at").map(grant_time),
+    }
+}
+
 /// A snapshot of the reporting lines among bots.
 #[derive(Debug, Clone, Default)]
 pub struct Org {
@@ -236,6 +267,73 @@ pub struct HierarchyStore {
 impl HierarchyStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self { pool }
+    }
+
+    pub async fn create_board_grant(
+        &self,
+        delegate: &str,
+        board: &str,
+        scope: &str,
+        expires_at: &str,
+    ) -> Result<BoardGrant> {
+        let delegate = rushdino_common::bot_identity::resolve(self.pool.as_ref(), delegate).await?;
+        let board = rushdino_common::bot_identity::resolve(self.pool.as_ref(), board).await?;
+        if delegate == board {
+            return Err(AppError::Validation(
+                "a bot already has access to its own board".into(),
+            ));
+        }
+        if !matches!(scope, "read" | "edit") {
+            return Err(AppError::Validation("scope must be read or edit".into()));
+        }
+        let expiry = chrono::DateTime::parse_from_rfc3339(expires_at)
+            .map_err(|_| AppError::Validation("expiresAt must be an RFC3339 timestamp".into()))?
+            .timestamp_millis();
+        let now = chrono::Utc::now().timestamp_millis();
+        if expiry <= now {
+            return Err(AppError::Validation(
+                "expiresAt must be in the future".into(),
+            ));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO board_grants (id, delegate, board, scope, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(&id).bind(&delegate).bind(&board).bind(scope).bind(expiry).bind(now)
+            .execute(self.pool.as_ref()).await?;
+        Ok(BoardGrant {
+            id,
+            delegate,
+            board,
+            scope: scope.to_owned(),
+            expires_at: grant_time(expiry),
+            created_at: grant_time(now),
+            revoked_at: None,
+        })
+    }
+
+    pub async fn list_board_grants(&self) -> Result<Vec<BoardGrant>> {
+        let rows = sqlx::query("SELECT id, delegate, board, scope, expires_at, created_at, revoked_at FROM board_grants ORDER BY created_at DESC, id")
+            .fetch_all(self.pool.as_ref()).await?;
+        Ok(rows.into_iter().map(grant_from_row).collect())
+    }
+
+    pub async fn revoke_board_grant(&self, id: &str) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE board_grants SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?",
+        )
+        .bind(chrono::Utc::now().timestamp_millis())
+        .bind(id)
+        .execute(self.pool.as_ref())
+        .await?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!("unknown board grant: {id}")));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn active_board_grants(&self, delegate: &str) -> Result<Vec<BoardGrant>> {
+        let rows = sqlx::query("SELECT id, delegate, board, scope, expires_at, created_at, revoked_at FROM board_grants WHERE delegate = ? AND revoked_at IS NULL AND expires_at > ?")
+            .bind(delegate).bind(chrono::Utc::now().timestamp_millis()).fetch_all(self.pool.as_ref()).await?;
+        Ok(rows.into_iter().map(grant_from_row).collect())
     }
 
     /// Loads the org from `bots`.

@@ -820,3 +820,86 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[tokio::test]
+async fn owner_can_inspect_waits_and_revoke_temporary_board_access() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, state) = create_test_app(home.path()).await;
+    let mut bots = vec![];
+    for name in ["planner", "editor"] {
+        let (_, bot) = send_json(
+            &app,
+            Method::POST,
+            "/api/agents",
+            Some(json!({"name":name,"greet":false,"create":true})),
+        )
+        .await;
+        bots.push(bot["id"].as_str().unwrap().to_owned());
+    }
+    let (_, task) = send_json(
+        &app,
+        Method::POST,
+        "/api/tasks",
+        Some(json!({"assignedAgent":bots[0],"status":"in_progress","title":"Brief"})),
+    )
+    .await;
+    let id = task["id"].as_str().unwrap();
+    let engine = state.engine().unwrap();
+    let tool = engine.tool_registry().get("team_tasks").unwrap();
+    let ctx = |i: usize| rushdino_agent::runtime_context::ToolExecutionContext {
+        actor_id: bots[i].clone(),
+        ..Default::default()
+    };
+    let read = json!({"action":"get","id":id});
+    assert!(tool
+        .execute_with_context(&ctx(1), read.clone())
+        .await
+        .is_err());
+    let grants = "/api/tasks/board-grants";
+    let (status,grant)=send_json(&app,Method::POST,grants,Some(json!({"delegate":bots[1],"board":bots[0],"scope":"read","expiresAt":(chrono::Utc::now()+chrono::Duration::hours(1)).to_rfc3339()}))).await;
+    assert_eq!(status, StatusCode::OK, "{grant}");
+    let (_, listed) = send_json(&app, Method::GET, grants, None).await;
+    assert_eq!(listed["items"][0]["id"], grant["id"]);
+    assert!(tool
+        .execute_with_context(&ctx(1), read.clone())
+        .await
+        .is_ok());
+    assert!(tool
+        .execute_with_context(&ctx(1), json!({"action":"update","id":id,"status":"done"}))
+        .await
+        .is_err());
+    let (status, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("{grants}/{}", grant["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(tool.execute_with_context(&ctx(1), read).await.is_err());
+    tool.execute_with_context(
+        &ctx(0),
+        json!({"action":"wait_for","id":id,"agent_id":"operator","note":"Confirm brief"}),
+    )
+    .await
+    .unwrap();
+    let (_, list) = send_json(&app, Method::GET, "/api/tasks", None).await;
+    let (_, detail) = send_json(&app, Method::GET, &format!("/api/tasks/{id}"), None).await;
+    assert_eq!(detail["wait"]["waitingFor"], "operator");
+    assert_eq!(list["items"][0]["wait"], detail["wait"]);
+    assert_eq!(detail["status"], "blocked");
+    let (_, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/tasks/{id}/notes"),
+        Some(json!({"body":"Confirmed"})),
+    )
+    .await;
+    let marked: bool =
+        sqlx::query_scalar("SELECT note_id IS NOT NULL FROM task_waits WHERE task_id=?")
+            .bind(id)
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+    assert!(marked);
+}

@@ -230,7 +230,21 @@ impl AgentEngine {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DESKTOP_CONVERSATION_ID);
-        let routine_conversation = if message.loop_id.is_some() {
+        let group_input = if crate::groups::wakes::is_group_sender(&message.from_agent) {
+            Some(
+                crate::groups::wakes::turn_input(&self.pool, &message.id)
+                    .await?
+                    .ok_or_else(|| AppError::Agent("group wake is no longer available".into()))?,
+            )
+        } else {
+            None
+        };
+        let routine_conversation = if let Some((id, _)) = &group_input {
+            self.conversation
+                .create_agent_conversation_with_id(id, "Group turn")
+                .await?;
+            Some(id.clone())
+        } else if message.loop_id.is_some() {
             let id = format!("routine:{}", message.id);
             self.conversation
                 .create_agent_conversation_with_id(&id, "Routine run")
@@ -240,6 +254,13 @@ impl AgentEngine {
             None
         };
         let conversation_id = routine_conversation.as_deref().unwrap_or(destination_id);
+        if group_input.is_none()
+            && crate::groups::wakes::group_of_conversation(conversation_id).is_some()
+        {
+            self.conversation
+                .create_agent_conversation_with_id(conversation_id, "Group work")
+                .await?;
+        }
         let main_bot = self.agent_manager.get_main();
         let wake_caller = Caller {
             actor: if messages.len() > 1 {
@@ -303,7 +324,9 @@ impl AgentEngine {
             if let Some(note) = outside_note(message) {
                 details.push(note);
             }
-            if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
+            if let Some((_, input)) = &group_input {
+                input.clone()
+            } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
                 crate::agent_message_store::telegram_card_input(&message.content)
             } else if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
                 crate::channel_turn::channel_turn_input(
@@ -317,15 +340,6 @@ impl AgentEngine {
                 )
             } else if crate::process_wake::is_process_sender(&message.from_agent) {
                 crate::process_wake::turn_input(&message.content)
-            } else if crate::team_room::is_room_sender(&message.from_agent) {
-                match crate::team_room::turn_input(&self.pool, &message.id).await {
-                    Ok(Some(input)) => input,
-                    Ok(None) => message.content.clone(),
-                    Err(error) => {
-                        tracing::warn!(message_id = %message.id, %error, "could not build the room turn input");
-                        message.content.clone()
-                    }
-                }
             } else if message.from_agent == "loop" {
                 format!("Scheduled routine for Dino.\n\n{}", message.content)
             } else {
@@ -341,6 +355,10 @@ impl AgentEngine {
                 )
             }
         };
+        let mut body = body;
+        let group_task = messages.len() == 1
+            && group_input.is_none()
+            && crate::group_work::attach_discussion(&self.pool, message, &mut body).await?;
         let input = caller::turn_input(Some(&wake_caller), &body);
         let mut outside_sources: Vec<String> = Vec::new();
         for item in messages {
@@ -427,12 +445,23 @@ impl AgentEngine {
             && message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER
         {
             AdmissionOrigin::TelegramCardSelection
+        } else if group_task {
+            Uuid::parse_str(&message.id)
+                .map(AdmissionOrigin::GroupTask)
+                .unwrap_or(AdmissionOrigin::Untrusted)
         } else {
             AdmissionOrigin::Untrusted
         };
-        let (_snapshot, rx) = self
+        let (snapshot, rx) = self
             .admit_assistant_run(conversation_id, conversation_id, &input, origin, overrides)
             .await?;
+        if group_input.is_some() {
+            sqlx::query("INSERT OR REPLACE INTO peer_inbox_runs(message_id,run_id) VALUES(?,?)")
+                .bind(&message.id)
+                .bind(&snapshot.id)
+                .execute(self.pool.as_ref())
+                .await?;
+        }
         match rx.await {
             Ok(Ok(out)) => Ok((out.response.content, provisional)),
             Ok(Err(err)) => Err(AppError::Agent(err)),
@@ -473,18 +502,26 @@ impl AgentEngine {
         self.safety.check_spend_budget().await?;
         let (completion_tx, result_rx) = oneshot::channel();
         let mission_id = overrides.mission_id.clone();
-        let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) {
+        let group_conversation =
+            crate::groups::wakes::group_of_conversation(conversation_id).is_some();
+        let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) || group_conversation {
             let record = self
                 .conversation
                 .get_conversation_record(conversation_id)
                 .await?;
-            if !conversation_id.starts_with("routine:")
+            if !(conversation_id.starts_with("routine:")
+                && matches!(origin, AdmissionOrigin::Routine(_))
+                || group_conversation
+                    && matches!(
+                        origin,
+                        AdmissionOrigin::Untrusted | AdmissionOrigin::GroupTask(_)
+                    ))
                 || record.conversation.owner_id != "local"
                 || record.conversation.source != "agent"
                 || record.conversation.kind != rushdino_common::models::ConversationKind::Agent
             {
                 return Err(AppError::Validation(
-                    "invalid routine execution conversation".into(),
+                    "invalid internal execution conversation".into(),
                 ));
             }
             record.conversation

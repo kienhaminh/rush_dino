@@ -64,3 +64,47 @@ fn assistant_message_ids_remain_stable_across_array_shifts() {
     assert!(long_id.starts_with("msg_"));
     assert!(long_id.len() <= 64);
 }
+
+#[test]
+fn tool_images_preserve_call_correlation_and_text_only_output() {
+    use rushdino_common::models::{ToolCall, ToolImage};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let id = "call-1|fc_1";
+    let mut assistant = Message::new("assistant", Role::Assistant, "");
+    assistant.tool_calls = Some(vec![ToolCall {
+        id: id.into(),
+        name: "read".into(),
+        arguments: json!({}),
+    }]);
+    let mut image_result = Message::new(id, Role::Tool, "image metadata");
+    image_result.tool_image = Some(ToolImage {
+        data: Arc::from(&b"abc"[..]),
+        mime_type: "image/png",
+        width: 2,
+        height: 3,
+    });
+    let plain = Message::new("call-2", Role::Tool, "plain result");
+    let providers = HashSet::from(["openai-codex".to_owned()]);
+    let result = convert_responses_messages(
+        &[assistant, image_result, plain],
+        None,
+        false,
+        &providers,
+        "openai-codex",
+        &ConvertResponsesMessagesOptions::default(),
+    );
+    assert_eq!(result[0]["call_id"], result[1]["call_id"]);
+    assert_eq!(
+        result[1]["output"],
+        json!([
+            {"type":"input_text", "text":"image metadata"},
+            {"type":"input_image", "image_url":"data:image/png;base64,YWJj"}
+        ])
+    );
+    assert_eq!(
+        result[2],
+        json!({"type":"function_call_output", "call_id":"call-2", "output":"plain result"})
+    );
+}

@@ -56,8 +56,8 @@ pub fn render_inspector(
         }
     });
 
-    let below = crate::models::bots_below(&app_state.agents, &active_bot_id);
-    let work = work_items(&app_state.bot_tasks, &active_bot_id, &below);
+    let work = work_items(&app_state.bot_tasks, &active_bot_id, agent.as_ref());
+    let mut queued = 0;
     let work_total = work.len();
     let work_visible = view.work_visible();
     let has_more_work = work_total > work_visible;
@@ -67,19 +67,11 @@ pub fn render_inspector(
         .take(work_visible)
         .enumerate()
         .map(|(index, item)| {
-            let status = task_status_label(&item.status);
-            // Dino sees the whole team's list and a manager its reports' tasks, so a row from
-            // another bot's board also names who it is for.
-            let meta = if is_main_id(&active_bot_id)
-                || item.assigned_agent.as_deref() != Some(active_bot_id.as_str())
-            {
-                let who = match item.assigned_agent.as_deref() {
-                    Some(id) => agent_display_name(&app_state.agents, id),
-                    None => "Unassigned".to_owned(),
-                };
-                format!("{status} · {who}")
+            let meta = if item.status == "backlog" {
+                queued += 1;
+                format!("Queued · #{queued}")
             } else {
-                status.to_owned()
+                task_status_label(&item.status).to_owned()
             };
             let task_id = Some(item.id.clone());
             let last = index == last_work_row && !has_more_work;
@@ -97,7 +89,7 @@ pub fn render_inspector(
     } else if let Some(err) = app_state.work_error.clone() {
         Some(err)
     } else if app_state.work_loaded {
-        Some("Nothing on the to-do list.".to_owned())
+        Some("No tasks assigned.".to_owned())
     } else {
         Some("Loading work…".to_owned())
     };
@@ -222,7 +214,7 @@ pub fn render_inspector(
                         ))
                     })
                     .child(inspector_section(
-                        "Work",
+                        "Task queue",
                         grouped_list(
                             work_rows
                                 .into_iter()
@@ -646,16 +638,4 @@ fn work_mark(mark: WorkMark, rush: RushTheme) -> AnyElement {
 
 fn is_main_id(id: &str) -> bool {
     id == "main"
-}
-
-/// Bot display name for a task assignee (`main` is Dino).
-fn agent_display_name(agents: &[crate::models::AgentSummary], id: &str) -> String {
-    if is_main_id(id) {
-        return crate::models::agent_display_name(id, agents).to_owned();
-    }
-    agents
-        .iter()
-        .find(|a| a.id == id)
-        .map(|a| a.name.clone())
-        .unwrap_or_else(|| "Another bot".to_owned())
 }

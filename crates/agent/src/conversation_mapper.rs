@@ -52,6 +52,7 @@ pub fn map_message(row: sqlx::sqlite::SqliteRow) -> Result<Message> {
     let thinking: Option<String> = row.try_get("thinking").unwrap_or(None);
 
     Ok(Message {
+        tool_image: None,
         id: row.try_get("id")?,
         role: parse_role(&role),
         content,

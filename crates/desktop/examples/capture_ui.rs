@@ -231,10 +231,6 @@ fn scenes() -> Vec<Scene> {
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
         scene("home_table", setup_home_table, false),
-        scene("home_team_room", setup_team_room, true),
-        click_scene("home_team_room_details", setup_team_room, |_, _| {
-            (847.0, 690.0)
-        }),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
@@ -339,6 +335,8 @@ fn scenes() -> Vec<Scene> {
         // scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
+        scene("work_wait", setup_board_wait, true),
+        scene("work_member", setup_member_queue, true),
         scene("board_empty", setup_board_empty, false),
         scene("board_loading", setup_board_loading, false),
         scene("board_error", setup_board_error, false),
@@ -1871,33 +1869,6 @@ fn setup_quota_exhausted_bots(state: &mut AppState) {
     }
 }
 
-fn setup_team_room(state: &mut AppState) {
-    state.messages = Arc::new(vec![
-        message(
-            "release-request",
-            ChatRole::User,
-            "Check the release with the team.",
-            "2026-12-04T09:00:00Z",
-        ),
-        message(
-            "release-start",
-            ChatRole::Assistant,
-            "I’ve opened a room for the release review.",
-            "2026-12-04T09:01:00Z",
-        ),
-    ]);
-    state.team_rooms = vec![serde_json::from_value(json!({
-        "id": "release-room", "title": "Release review", "lead": "architect", "phase": "work",
-        "createdAt": "2026-12-04T09:02:00Z",
-        "members": [{"botId": "builder"}, {"botId": "reviewer"}],
-        "tasks": [
-            {"id": "build", "title": "Check the build", "assignedAgent": "builder", "status": "done"},
-            {"id": "notes", "title": "Review release notes", "assignedAgent": "reviewer", "status": "blocked"}
-        ],
-        "posts": [{"id": "update", "seq": 1, "kind": "update", "author": "reviewer", "body": "Waiting for the updated release notes."}]
-    })).expect("team room fixture")];
-}
-
 fn dev_trace() -> serde_json::Value {
     let span = |id: &str,
                 parent: Option<&str>,
@@ -2416,6 +2387,25 @@ fn setup_home_form_long_choice(state: &mut AppState) {
     );
 }
 
+fn setup_member_queue(state: &mut AppState) {
+    setup_home_bot(state);
+    for (id, title, status, priority) in [
+        ("w1", "Verify migration rollback", "in_progress", "high"),
+        ("w2", "Document the schema changes", "backlog", "medium"),
+        ("w3", "Check index coverage", "backlog", "high"),
+        ("w4", "Confirm the lock order", "blocked", "high"),
+    ] {
+        state.bot_tasks.push(BotTask {
+            id: id.into(),
+            title: title.into(),
+            status: status.into(),
+            priority: priority.into(),
+            assigned_agent: Some("architect".into()),
+            ..Default::default()
+        });
+    }
+}
+
 fn setup_home_bot(state: &mut AppState) {
     state.active_bot_id = Some("architect".to_owned());
     state.direct_bot_messages = vec![
@@ -2619,6 +2609,19 @@ fn setup_board_collapsed_task(state: &mut AppState) {
 fn setup_board_task(state: &mut AppState) {
     setup_board(state);
     state.board_task_id = Some("r1".to_owned());
+}
+
+fn setup_board_wait(state: &mut AppState) {
+    setup_board(state);
+    let task = state.bot_tasks.iter_mut().find(|t| t.id == "k1").unwrap();
+    task.wait = Some(rushdino_desktop::models::BotTaskWait {
+        state: "overdue".into(),
+        reason: "Confirm the lock order before the migration dry run.".into(),
+        waiting_for: "operator".into(),
+        due_at: Some("2026-11-30T09:00:00Z".into()),
+        ..Default::default()
+    });
+    state.board_task_id = Some(task.id.clone());
 }
 
 fn setup_board_empty(state: &mut AppState) {
@@ -5091,7 +5094,6 @@ fn apply_base_fixture(state: &mut AppState) {
     });
     state.developer_mode = false;
     state.team_activity.clear();
-    state.team_rooms.clear();
     state.direct_bot_messages.clear();
     state.feed_error = None;
     state.last_error = None;
@@ -5278,7 +5280,7 @@ fn apply_base_fixture(state: &mut AppState) {
             Some("build-lead"),
             Some("2026-11-29T15:00:00Z"),
         ),
-        task("t7", "Plan Q1 roadmap", "backlog", None, None),
+        task("t7", "Plan Q1 roadmap", "backlog", Some("main"), None),
     ];
     state.work_loaded = true;
     state.work_error = None;

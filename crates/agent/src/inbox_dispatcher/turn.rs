@@ -96,7 +96,20 @@ impl InboxDispatcher {
             .join("workspace");
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
-        let conv_id = if message.loop_id.is_some() {
+        let group_input = if crate::groups::wakes::is_group_sender(&message.from_agent) {
+            match crate::groups::wakes::turn_input(self.store.pool().as_ref(), &message.id).await? {
+                Some(input) => Some(input),
+                None => {
+                    crate::groups::wakes::skip(&self.store, &message.id).await?;
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        let conv_id = if let Some((id, _)) = &group_input {
+            id.clone()
+        } else if message.loop_id.is_some() {
             format!("routine:{}", message.id)
         } else {
             crate::agent_message_store::inbox_conversation_id(agent_name, queue_key)
@@ -204,6 +217,8 @@ impl InboxDispatcher {
                 Some(rushdino_common::models::TELEGRAM_DM_SOURCE)
             } else if desktop_turn {
                 Some("desktop_peer")
+            } else if group_input.is_some() {
+                Some("group")
             } else {
                 None
             },
@@ -221,15 +236,12 @@ impl InboxDispatcher {
         .await?;
 
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
-        let room_wake = crate::team_room::is_room_sender(&message.from_agent);
-        let user_content = if is_operator_direct {
+        let mut user_content = if is_operator_direct {
             message.content.clone()
         } else if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
             crate::bot_greeting::turn_input()
-        } else if room_wake {
-            crate::team_room::turn_input(&pool, &message.id)
-                .await?
-                .unwrap_or_else(|| message.content.clone())
+        } else if let Some((_, input)) = &group_input {
+            input.clone()
         } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
             crate::agent_message_store::telegram_card_input(&message.content)
         } else if from_channel {
@@ -321,9 +333,13 @@ impl InboxDispatcher {
                 reply_hint
             )
         };
+        let group_task = !outside
+            && group_input.is_none()
+            && !from_trigger
+            && crate::group_work::attach_discussion(&pool, &message, &mut user_content).await?;
         if !outside
             && !is_operator_direct
-            && !room_wake
+            && group_input.is_none()
             && !from_trigger
             && message.loop_id.is_none()
         {
@@ -451,8 +467,7 @@ impl InboxDispatcher {
                 .await
                 .is_ok();
             if registered {
-                if !room_wake
-                    && message.loop_id.is_none()
+                if message.loop_id.is_none()
                     && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
                     && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
                 {
@@ -531,6 +546,20 @@ impl InboxDispatcher {
                 .as_ref()
                 .map(|_| Arc::from(message.content.as_str())),
             generated_channel_images: None,
+            internal_peer_assignment: !group_task
+                && group_input.is_none()
+                && !outside
+                && !from_trigger
+                && message.loop_id.is_none()
+                && message.outside_sources.is_empty()
+                && message.reply_to_message_id.is_none()
+                && matches!(message.kind.as_str(), "request" | "handoff")
+                && self
+                    .turn
+                    .agent_manager
+                    .get_by_id(&message.from_agent)
+                    .is_some(),
+            group_task_receipt: group_task.then(|| message.id.clone()),
             channel_receipt_id: (message.loop_id.is_none()
                 && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
             .then(|| message.id.clone()),
@@ -621,19 +650,8 @@ impl InboxDispatcher {
             let _ = runtime.mark_completed(rid, &response.content).await;
         }
 
-        if room_wake {
-            // The answer is the bot's post in the room, not a reply to the sender. The room hears
-            // of the turn before the message is marked processed (team_room::Rooms::after_turn).
-            self.settle_board_task(agent_name, &message).await;
-            if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
-                .after_turn(&message, agent_name, &response.content)
-                .await
-            {
-                tracing::warn!(agent = agent_name, message_id = %message.id, %error, "team room could not take the turn's post");
-            }
-            self.store.mark_processed(&message.id).await?;
-            self.log_task(agent_name, &message, &user_content, &response.content)
-                .await;
+        if group_input.is_some() {
+            crate::groups::wakes::after_turn(&self.store, &message.id, &response.content).await?;
             return Ok(());
         }
         let mut quiet_routine = false;
@@ -783,6 +801,15 @@ impl InboxDispatcher {
         if messages.len() == 1 && self.block_unavailable_routine(&messages[0]).await? {
             return Ok(());
         }
+        if messages.len() == 1
+            && crate::groups::wakes::is_group_sender(&messages[0].from_agent)
+            && crate::groups::wakes::turn_input(self.store.pool().as_ref(), &messages[0].id)
+                .await?
+                .is_none()
+        {
+            crate::groups::wakes::skip(&self.store, &messages[0].id).await?;
+            return Ok(());
+        }
         let Some(engine) = self.upgrade_engine() else {
             for message in &messages {
                 self.store.requeue(&message.id).await?;
@@ -857,15 +884,10 @@ impl InboxDispatcher {
                     )
                     .await?;
             }
-            if crate::team_room::is_room_sender(&message.from_agent) {
-                if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
-                    .after_turn(message, &self.turn.agent_manager.get_main().id, &reply)
-                    .await
-                {
-                    tracing::warn!(message_id = %message.id, %error, "team room could not take Main's post");
-                }
+            if crate::groups::wakes::is_group_sender(&message.from_agent) {
+                crate::groups::wakes::after_turn(&self.store, &message.id, &reply).await?;
             }
-            if !from_channel {
+            if !from_channel && !crate::groups::wakes::is_group_sender(&message.from_agent) {
                 self.store.mark_processed(&message.id).await?;
             }
             self.settle_board_task(&self.turn.agent_manager.get_main().id, message)

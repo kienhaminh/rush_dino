@@ -14,7 +14,6 @@ mod motion;
 mod personality;
 pub(crate) mod presence;
 pub(crate) mod roster;
-mod team_room_card;
 mod transcript;
 mod turn_cards;
 mod view;
@@ -22,6 +21,8 @@ mod view;
 #[cfg(test)]
 mod chat_tests;
 
+pub(crate) use helpers::format_day_label_with_today;
+pub(crate) use transcript::render_day_divider;
 pub use view::ChatView;
 
 /// Render a persisted reply through the production transcript presentation in native fixtures.
@@ -41,4 +42,26 @@ pub fn fixture_reply(message: &crate::models::ChatMessage, cx: &gpui::App) -> gp
 #[cfg(feature = "visual-snapshot")]
 pub fn fixture_reply_markdown(message: &crate::models::ChatMessage) -> String {
     helpers::renderable_message_markdown(message)
+}
+
+/// Present a group message with the same bubble, alignment and Markdown behavior as a direct chat.
+pub(crate) fn group_bubble(
+    id: &str,
+    body: &str,
+    is_user: bool,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    use crate::theme::ActiveRushTheme as _;
+    let rush = *cx.rush_theme();
+    if is_user {
+        turn_cards::render_direct_operator_message(body.to_owned().into(), false, rush)
+    } else {
+        turn_cards::render_direct_bot_reply(
+            format!("group-message-{id}").into(),
+            format!("group-copy-{id}").into(),
+            body.to_owned().into(),
+            rush,
+            turn_cards::build_markdown_style(&rush),
+        )
+    }
 }

@@ -43,8 +43,6 @@ const BOT_ROW_RADIUS: f32 = 8.0;
 const CLOCK_BADGE_SIZE: f32 = 13.0;
 const CLOCK_BADGE_RING: f32 = 2.0;
 const CLOCK_GLYPH_SIZE: f32 = 9.0;
-/// Extra left inset per team level.
-const TEAM_INDENT: f32 = 18.0;
 
 /// Sentence-case label for a conversation source key (`desktop` → `Desktop`).
 fn conversation_source_label(source: &str) -> String {
@@ -97,11 +95,7 @@ fn quota_clock_badge(
 // Bots and conversation hits share one scroll owner. The list creates
 // elements (and hence animation clocks) only for the visible range.
 enum RosterRow {
-    Bot {
-        id: String,
-        depth: usize,
-        presence: BotPresence,
-    },
+    Bot { id: String, presence: BotPresence },
     Message(&'static str),
     Heading,
     Conversation(ConversationSummary),
@@ -163,13 +157,15 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
         .filter(|a| !a.is_main())
         .filter(|a| matches_query(a))
         .collect();
-    // With no search, bots show in team order: each manager followed by the bots that report
-    // to it, indented one step per level. A search lists matches flat, by name.
+    // Keep teammates together without exposing reporting levels in chat.
     let ordered = if query_lower.is_empty() {
         crate::models::team_order(&app_state.agents, &peers)
+            .into_iter()
+            .map(|(agent, _)| agent)
+            .collect()
     } else {
         peers.sort_by_cached_key(|a| (a.name.to_ascii_lowercase(), &a.id));
-        peers.into_iter().map(|agent| (agent, 1)).collect()
+        peers
     };
 
     // Presence per bot: Main from its live run, peers from messages they are working on.
@@ -201,15 +197,13 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
     if main_listed {
         rows.push(RosterRow::Bot {
             id: "main".to_owned(),
-            depth: 1,
             presence: settle("main", main_raw),
         });
     }
-    for (agent, depth) in ordered {
+    for agent in ordered {
         let raw = BotPresence::of_peer(agent, working_peers.contains(&agent.id));
         rows.push(RosterRow::Bot {
             id: agent.id.clone(),
-            depth,
             presence: settle(&agent.id, raw),
         });
     }
@@ -258,11 +252,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         .pb_1()
                         .px_2()
                         .into_any_element(),
-                    RosterRow::Bot {
-                        id,
-                        depth,
-                        presence,
-                    } => {
+                    RosterRow::Bot { id, presence } => {
                         let is_main = id == "main";
                         let agent = agents.iter().find(|agent| agent.matches_id(id));
                         if agent.is_none() && !is_main {
@@ -292,7 +282,6 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         };
 
                         let id = id.clone();
-                        let indent = depth.saturating_sub(1);
                         let row_group = SharedString::from(format!("bot-row-{id}"));
                         let avatar_id = SharedString::from(format!("roster-avatar-{id}"));
                         let name_label = div()
@@ -311,9 +300,6 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .gap(px(8.0))
                             .px(px(6.0))
                             .h(px(BOT_ROW_HEIGHT))
-                            .when(indent > 0, |this| {
-                                this.pl(px(6.0 + TEAM_INDENT * indent as f32))
-                            })
                             .rounded(px(BOT_ROW_RADIUS))
                             .cursor_pointer()
                             .bg(if selected {

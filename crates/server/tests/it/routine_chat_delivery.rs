@@ -186,7 +186,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     assert_eq!(other_before, other_after);
     let notifications: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_notifications WHERE run_id IN (SELECT id FROM runtime_runs WHERE source='routine')").fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(notifications, 0);
-    // Provisional turns cannot escape by waking another bot, starting a room/process,
+    // Provisional turns cannot escape by waking another bot, starting a process,
     // dispatching Board work, publishing a channel message or prompting the operator.
     *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|request| {
         let messages = request["messages"].as_array()?;
@@ -205,7 +205,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         let prior = messages.iter().filter(|m| m["role"] == "tool").count();
         let calls = [
             json!({"tool":"message_agent", "args":{"to":target, "content":"provisional escape"}}),
-            json!({"tool":"team_room", "args":{"action":"open", "title":"escape", "brief":"escape", "members":[target]}}),
+            json!({"tool":"group_chat", "args":{"action":"create", "title":"escape", "members":[target]}}),
             json!({"tool":"team_tasks", "args":{"action":"dispatch", "id":"missing"}}),
             json!({"tool":"bash", "args":{"process":{"action":"start"}, "command":"true"}}),
             json!({"tool":"bash", "args":{"async_after_ms":1, "command":"true"}}),

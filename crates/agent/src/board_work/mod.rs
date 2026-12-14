@@ -4,7 +4,7 @@
 
 mod access;
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -19,7 +19,7 @@ use crate::{
         BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
     },
     team_board,
-    team_hierarchy::{HierarchyStore, Org},
+    team_hierarchy::{BoardGrant, HierarchyStore, Org},
     team_inbox::{SendAgentMessageInput, TeamInbox},
     team_ops::normalize_agent_name,
     tool_contract::ToolContext,
@@ -42,6 +42,7 @@ pub(crate) struct BoardWork {
 }
 
 /// A task a bot adds to a board.
+#[derive(Default)]
 pub(crate) struct NewTask {
     pub title: Option<String>,
     pub description: Option<String>,
@@ -96,6 +97,7 @@ pub(crate) struct MyBoard {
     pub direct_reports: Vec<String>,
     pub autopull_paused: bool,
     pub boards: Map<String, Value>,
+    pub temporary_access: Vec<BoardGrant>,
 }
 
 #[derive(Serialize)]
@@ -125,15 +127,18 @@ impl BoardWork {
 
     /// Board work done as the bot of `ctx`.
     pub(crate) async fn for_turn<'a>(&'a self, ctx: &'a ToolContext) -> Result<BoardTurn<'a>> {
+        let actor = if ctx.is_main() {
+            self.agent_manager.get_main().id
+        } else {
+            self.resolve_bot(ctx.actor_or_main())?
+        };
+        let grants = self.hierarchy.active_board_grants(&actor).await?;
         Ok(BoardTurn {
             work: self,
             ctx,
-            actor: if ctx.is_main() {
-                self.agent_manager.get_main().id
-            } else {
-                self.resolve_bot(ctx.actor_or_main())?
-            },
+            actor,
             org: self.hierarchy.org().await?,
+            grants,
         })
     }
 
@@ -192,6 +197,7 @@ pub(crate) struct BoardTurn<'a> {
     ctx: &'a ToolContext,
     actor: String,
     org: Org,
+    grants: Vec<BoardGrant>,
 }
 
 impl BoardTurn<'_> {
@@ -199,12 +205,25 @@ impl BoardTurn<'_> {
         Access {
             actor: &self.actor,
             org: &self.org,
+            grants: &self.grants,
         }
     }
 
     /// The team's reporting lines, as this turn read them.
     pub(crate) fn org(&self) -> &Org {
         &self.org
+    }
+
+    /// Failure pauses hold inbox delivery even if the bot's inbox is enabled.
+    /// Read once per roster request, separately from board auto-pull preferences.
+    pub(crate) async fn auto_paused_agents(&self) -> Result<HashSet<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT item_id FROM auto_pause WHERE item_kind = 'agent' AND paused_reason IS NOT NULL",
+        )
+        .fetch_all(self.work.pool.as_ref())
+        .await?
+        .into_iter()
+        .collect())
     }
 
     /// A task the actor may see; others' tasks read as unknown.
@@ -242,6 +261,19 @@ impl BoardTurn<'_> {
     }
 
     pub(crate) async fn create(&self, new: NewTask) -> Result<BotTask> {
+        let group = self
+            .ctx
+            .conversation_id
+            .as_deref()
+            .and_then(crate::groups::wakes::group_of_conversation);
+        self.create_in_group(new, group).await
+    }
+
+    pub(crate) async fn create_in_group(
+        &self,
+        new: NewTask,
+        group: Option<&str>,
+    ) -> Result<BotTask> {
         let title = required(new.title, "title")?;
         let assigned = self
             .work
@@ -252,19 +284,22 @@ impl BoardTurn<'_> {
         let task = self
             .work
             .tasks
-            .create(CreateBotTaskInput {
-                title,
-                description: new.description.unwrap_or_default(),
-                status: new.status,
-                priority: new.priority,
-                assigned_agent: assigned.clone(),
-                expected_proof: new.expected_proof,
-                labels: new.labels.unwrap_or_default(),
-                areas: new.areas.unwrap_or_default(),
-                parent_id: None,
-                created_by: Some(self.actor.clone()),
-                origin_channel_id: crate::channel_turn::channel_of_context(self.ctx),
-            })
+            .create_in_group(
+                CreateBotTaskInput {
+                    title,
+                    description: new.description.unwrap_or_default(),
+                    status: new.status,
+                    priority: new.priority,
+                    assigned_agent: assigned.clone(),
+                    expected_proof: new.expected_proof,
+                    labels: new.labels.unwrap_or_default(),
+                    areas: new.areas.unwrap_or_default(),
+                    parent_id: None,
+                    created_by: Some(self.actor.clone()),
+                    origin_channel_id: crate::channel_turn::channel_of_context(self.ctx),
+                },
+                group,
+            )
             .await?;
         self.work
             .touched_by_other(&self.actor, assigned.as_deref())
@@ -288,6 +323,7 @@ impl BoardTurn<'_> {
         if let Some(next) = change.assigned_agent.as_deref() {
             let next = normalize_agent_name(next);
             if existing.assigned_agent.as_deref() != Some(next.as_str()) {
+                access.check_native_edit(&existing)?;
                 access.check_assign(Some(&next).filter(|s| !s.is_empty()).map(|s| s.as_str()))?;
             }
         }
@@ -319,7 +355,7 @@ impl BoardTurn<'_> {
         let _admission = self.work.dispatch_lock.lock().await;
         let task = self.work.get_task(&id).await?;
         let access = self.access();
-        access.check_edit(&task)?;
+        access.check_native_edit(&task)?;
         let target_agent = self
             .work
             .resolve_optional_bot(agent_id.as_deref())?
@@ -357,7 +393,7 @@ impl BoardTurn<'_> {
         let delivered = self
             .work
             .inbox
-            .send_message(
+            .send_with_task(
                 self.ctx,
                 SendAgentMessageInput {
                     to: target_agent.clone(),
@@ -366,6 +402,7 @@ impl BoardTurn<'_> {
                     expected_proof: task.expected_proof.clone(),
                     ..SendAgentMessageInput::default()
                 },
+                Some(&id),
             )
             .await?;
         if delivered.blocked_reason.is_some() {
@@ -376,11 +413,7 @@ impl BoardTurn<'_> {
                 blocked_reason: delivered.blocked_reason,
             });
         }
-        let updated = self
-            .work
-            .tasks
-            .mark_dispatched(&id, &target_agent, &delivered.message.id)
-            .await?;
+        let updated = self.work.get_task(&id).await?;
         self.work
             .touched_by_other(&self.actor, Some(&target_agent))
             .await;
@@ -397,8 +430,9 @@ impl BoardTurn<'_> {
     pub(crate) async fn my_board(&self) -> Result<MyBoard> {
         let actor = &self.actor;
         let mut bots: Vec<String> = self.org.branch(actor).into_iter().collect();
+        bots.extend(self.grants.iter().map(|grant| grant.board.clone()));
         bots.sort();
-        bots.retain(|b| b == actor || self.org.manages(actor, b));
+        bots.dedup();
         let since = (chrono::Utc::now() - chrono::Duration::hours(24))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let items = self.work.tasks.board_for(&bots, Some(&since)).await?;
@@ -406,7 +440,9 @@ impl BoardTurn<'_> {
         for bot in &bots {
             let mine: Vec<&BotTask> = items
                 .iter()
-                .filter(|t| t.assigned_agent.as_deref() == Some(bot.as_str()))
+                .filter(|t| {
+                    t.assigned_agent.as_deref() == Some(bot.as_str()) && self.access().can_see(t)
+                })
                 .collect();
             if bot == actor || !mine.is_empty() {
                 boards.insert(bot.clone(), serde_json::json!(mine));
@@ -418,6 +454,7 @@ impl BoardTurn<'_> {
             direct_reports: self.org.reports_of(actor),
             autopull_paused: self.work.hierarchy.autopull_paused(actor).await?,
             boards,
+            temporary_access: self.grants.clone(),
         })
     }
 
@@ -598,7 +635,7 @@ impl BoardTurn<'_> {
         let id = required(id, "id")?;
         let parent = self.work.get_task(&id).await?;
         let access = self.access();
-        access.check_edit(&parent)?;
+        access.check_native_edit(&parent)?;
         if subtasks.is_empty() || subtasks.len() > MAX_SUBTASKS {
             return Err(AppError::Validation(format!(
                 "split takes 1 to {MAX_SUBTASKS} subtasks"

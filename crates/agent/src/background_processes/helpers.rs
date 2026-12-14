@@ -70,6 +70,8 @@ fn shell_quote(word: &str) -> String {
 /// `disown`, `setsid`) that the call's process group would kill or that would escape every
 /// stop; such a process belongs in `rushdino process start`.
 pub fn backgrounding_hint(command: &str) -> Option<String> {
+    let shell = without_literal_input(command);
+    let command = shell.as_ref();
     let background_ampersand = has_unquoted_background_ampersand(command);
     let detaches = unquoted_words(command)
         .iter()
@@ -78,6 +80,46 @@ pub fn backgrounding_hint(command: &str) -> Option<String> {
         return None;
     }
     Some("Use bash with process: { action: \"start\" } for long jobs. Remove shell backgrounding and use process actions to inspect or stop the job.".to_owned())
+}
+
+/// A simple leading quoted here-document feeds literal data to a command. Keep
+/// checking the command and everything after its terminator. Leave ambiguous
+/// headers (pipelines, substitutions, multiple redirects) to the normal scan.
+fn without_literal_input(command: &str) -> std::borrow::Cow<'_, str> {
+    let Some((header, body)) = command.split_once('\n') else {
+        return command.into();
+    };
+    let Some((prefix, delimiter)) = header.split_once("<<") else {
+        return command.into();
+    };
+    if !prefix
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b" \t_./:->".contains(&b))
+    {
+        return command.into();
+    }
+    let delimiter = delimiter.trim_matches([' ', '\t']);
+    let Some(marker) = delimiter
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    else {
+        return command.into();
+    };
+    if marker.is_empty()
+        || !marker
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return command.into();
+    }
+    let mut rest = body;
+    for line in body.split_inclusive('\n') {
+        rest = &rest[line.len()..];
+        if line.strip_suffix('\n').unwrap_or(line) == marker {
+            return format!("{header}\n{rest}").into();
+        }
+    }
+    command.into()
 }
 
 /// Returns `true` if `command` contains an unquoted, unescaped backgrounding `&`

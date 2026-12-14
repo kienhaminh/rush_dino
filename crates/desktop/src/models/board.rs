@@ -32,6 +32,22 @@ pub struct BotTask {
     pub created_by: String,
     #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
+    pub wait: Option<BotTaskWait>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTaskWait {
+    pub state: String,
+    pub reason: String,
+    pub waiting_for: String,
+    #[serde(default)]
+    pub dependency_id: Option<String>,
+    #[serde(default)]
+    pub due_at: Option<String>,
+    #[serde(default)]
+    pub outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,26 +93,21 @@ pub struct WorkItem {
     pub title: String,
     pub mark: WorkMark,
     pub status: String,
-    pub assigned_agent: Option<String>,
 }
 
-/// A bot's Work: the to-do items on its plate, not what it has done. Only open tasks
-/// (in progress, blocked, review, to do); a peer bot lists those assigned to it and to the bots
-/// below it (`below`, from the reporting lines), Dino lists the whole team's. Ordered by how live the task is, then priority, then board order.
+/// Show only this bot's assignments. Backlog order follows BotTaskStore::next_backlog_for.
 pub fn work_items(
     tasks: &[BotTask],
     agent_id: &str,
-    below: &std::collections::HashSet<String>,
+    agent: Option<&AgentSummary>,
 ) -> Vec<WorkItem> {
-    let is_main = agent_id == "main";
     let mut open: Vec<&BotTask> = tasks
         .iter()
         .filter(|t| t.status != "done")
         .filter(|t| {
-            is_main
-                || t.assigned_agent
-                    .as_deref()
-                    .is_some_and(|bot| bot == agent_id || below.contains(bot))
+            t.assigned_agent.as_deref().is_some_and(|owner| {
+                owner == agent_id || agent.is_some_and(|a| a.matches_id(owner))
+            })
         })
         .collect();
     open.sort_by_key(|t| {
@@ -104,6 +115,7 @@ pub fn work_items(
             status_rank(&t.status),
             priority_rank(&t.priority),
             t.position,
+            t.created_at.as_str(),
         )
     });
     open.into_iter()
@@ -116,7 +128,6 @@ pub fn work_items(
                 _ => WorkMark::Todo,
             },
             status: t.status.clone(),
-            assigned_agent: t.assigned_agent.clone(),
         })
         .collect()
 }
@@ -128,8 +139,8 @@ fn completed_at(task: &BotTask) -> &str {
 fn status_rank(status: &str) -> u8 {
     match status {
         "in_progress" => 0,
-        "blocked" => 1,
-        "review" => 2,
+        "backlog" => 1,
+        "blocked" => 2,
         _ => 3,
     }
 }
@@ -613,33 +624,20 @@ mod tests {
     }
 
     #[test]
-    fn work_is_the_bots_open_to_do_list_most_live_first() {
+    fn main_queue_accepts_both_main_ids_and_excludes_unassigned_and_peer_work() {
+        let mut main = agent("main-uuid", "Dino");
+        main.is_main = true;
         let tasks = vec![
-            task("old", "done", Some("main"), Some("2026-11-02T00:00:00Z")),
-            task("todo", "backlog", Some("main"), None),
-            task("run", "in_progress", Some("main"), None),
+            task("old", "done", Some("main"), None),
             task("check", "review", Some("main"), None),
+            task("todo", "backlog", Some("main"), None),
+            task("run", "in_progress", Some("main-uuid"), None),
             task("stuck", "blocked", None, None),
             task("theirs", "in_progress", Some("builder"), None),
         ];
-        let items = work_items(&tasks, "main", &Default::default());
+        let items = work_items(&tasks, "main", Some(&main));
         let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["run", "theirs", "stuck", "check", "todo"],
-            "the team's open work, none done"
-        );
-        let marks: Vec<_> = items.iter().map(|i| i.mark).collect();
-        assert_eq!(
-            marks,
-            [
-                WorkMark::Running,
-                WorkMark::Running,
-                WorkMark::Waiting,
-                WorkMark::Waiting,
-                WorkMark::Todo
-            ]
-        );
+        assert_eq!(ids, ["run", "todo", "check"]);
     }
 
     #[test]
@@ -660,7 +658,7 @@ mod tests {
                 Some("2026-11-03T00:00:00Z"),
             ),
         ];
-        let ids: Vec<_> = work_items(&tasks, "builder", &Default::default())
+        let ids: Vec<_> = work_items(&tasks, "builder", None)
             .into_iter()
             .map(|i| i.id)
             .collect();
@@ -668,16 +666,24 @@ mod tests {
     }
 
     #[test]
-    fn manager_lists_its_reports_tasks_too() {
-        let tasks = vec![
-            task("mine", "in_progress", Some("pm"), None),
-            task("dev's", "in_progress", Some("dev"), None),
-            task("writer's", "in_progress", Some("writer"), None),
+    fn queue_tracks_reassignment_and_breaks_priority_ties_like_autopull() {
+        let mut tasks = vec![
+            task("newer", "backlog", Some("pm"), None),
+            task("older", "backlog", Some("pm"), None),
+            task("blocked", "blocked", Some("pm"), None),
         ];
-        let below = std::collections::HashSet::from(["dev".to_owned()]);
-        let items = work_items(&tasks, "pm", &below);
-        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, vec!["mine", "dev's"]);
+        tasks[0].created_at = "2026-12-02".into();
+        tasks[1].created_at = "2026-12-01".into();
+        let queue = |tasks: &[BotTask], bot| {
+            work_items(tasks, bot, None)
+                .into_iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(queue(&tasks, "pm"), ["older", "newer", "blocked"]);
+        tasks[1].assigned_agent = Some("dev".into());
+        assert_eq!(queue(&tasks, "pm"), ["newer", "blocked"]);
+        assert_eq!(queue(&tasks, "dev"), ["older"]);
     }
 
     #[test]
@@ -710,6 +716,23 @@ mod tests {
             position,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn wait_metadata_is_optional_and_preserves_the_expected_participant() {
+        let old: BotTask = serde_json::from_value(serde_json::json!({
+            "id": "old", "title": "Old", "status": "review"
+        }))
+        .unwrap();
+        assert!(old.wait.is_none());
+        let waiting: BotTask = serde_json::from_value(serde_json::json!({
+            "id": "waiting", "title": "Waiting", "status": "blocked",
+            "assignedAgent": "builder", "wait": {"state": "overdue", "reason": "Review",
+                "waitingFor": "reviewer", "dependencyId": "old", "dueAt": "2026-12-14T00:00:00Z"}
+        }))
+        .unwrap();
+        assert_eq!(waiting.wait.as_ref().unwrap().waiting_for, "reviewer");
+        assert_eq!(waiting.wait.unwrap().state, "overdue");
     }
 
     fn agent(id: &str, name: &str) -> AgentSummary {

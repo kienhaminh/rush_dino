@@ -110,6 +110,7 @@ pub(super) const MATCHES: &[Match] = &[
             ("context_policy_bindings", "space_id"),
             ("context_promotions", "space_id"),
             ("bot_task_log", "space_id"),
+            ("group_chats", "space_id"),
             ("mission_folders", "space_id"),
             ("space_edits", "space_id"),
             ("space_files", "space_id"),

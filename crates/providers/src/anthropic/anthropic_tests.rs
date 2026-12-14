@@ -3,6 +3,46 @@ use rushdino_common::models::ToolCall;
 use serde_json::json;
 
 #[test]
+fn tool_result_image_is_nested_with_metadata_and_preserves_ids() {
+    use rushdino_common::models::{Message, Role, ToolImage};
+    use std::sync::Arc;
+    let mut image = Message::new("call-a", Role::Tool, "image metadata");
+    image.tool_image = Some(ToolImage {
+        data: Arc::from(&b"abc"[..]),
+        mime_type: "image/png",
+        width: 2,
+        height: 3,
+    });
+    let plain = Message::new("call-b", Role::Tool, "plain result");
+    let req = ChatRequest {
+        messages: vec![image, plain],
+        tools: None,
+        temperature: None,
+        max_tokens: None,
+        model: None,
+        thinking_level: None,
+        prompt_cache_key: None,
+        system_layers: None,
+        mcp_bridge: None,
+        cli_sandbox: Default::default(),
+    };
+    for oauth in [false, true] {
+        let body = to_anthropic_body(req.clone(), "claude-sonnet-4-6".into(), false, oauth);
+        let blocks = body["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(blocks[0]["tool_use_id"], "call-a");
+        assert_eq!(
+            blocks[0]["content"],
+            json!([
+                {"type":"text", "text":"image metadata"},
+                {"type":"image", "source":{"type":"base64", "media_type":"image/png", "data":"YWJj"}}
+            ])
+        );
+        assert_eq!(blocks[1]["tool_use_id"], "call-b");
+        assert_eq!(blocks[1]["content"], "plain result");
+    }
+}
+
+#[test]
 fn append_tool_partial_routes_by_slot() {
     // Two pending tool calls
     let mut tools: Vec<ToolCall> = vec![

@@ -73,3 +73,32 @@ async fn freshly_initialized_home_discovers_embedded_skills() {
     let loaded = skill_manager.load("cli-delegation").unwrap();
     assert!(loaded.instructions.contains("capabilities"));
 }
+
+#[tokio::test]
+async fn current_work_is_ephemeral_and_tracks_only_the_bots_open_assignments() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::test_db::file_pool(&home.path().join("db"))
+        .await
+        .unwrap();
+    for (id, owner, status) in [
+        ("first", "a", "in_progress"),
+        ("waiting", "a", "blocked"),
+        ("reviewing", "a", "review"),
+        ("finished", "a", "done"),
+        ("another", "b", "in_progress"),
+    ] {
+        sqlx::query("INSERT INTO bot_tasks(id,title,assigned_agent,status,created_at,updated_at) VALUES (?1,?1,?2,?3,'now','now')")
+            .bind(id).bind(owner).bind(status).execute(&pool).await.unwrap();
+    }
+    let msg = current_work(&pool, "a").await.unwrap().unwrap();
+    assert_eq!(msg.is_ephemeral, Some(true));
+    for title in ["first", "waiting", "reviewing"] {
+        assert!(msg.content.contains(title));
+    }
+    assert!(!msg.content.contains("another") && !msg.content.contains("finished"));
+    sqlx::query("UPDATE bot_tasks SET status='done' WHERE assigned_agent='a'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(current_work(&pool, "a").await.unwrap().is_none());
+}

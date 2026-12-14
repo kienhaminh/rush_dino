@@ -75,6 +75,15 @@ impl TeamInbox {
         context: &ToolExecutionContext,
         input: SendAgentMessageInput,
     ) -> Result<SendAgentMessageResult> {
+        self.send_with_task(context, input, None).await
+    }
+
+    pub(crate) async fn send_with_task(
+        &self,
+        context: &ToolExecutionContext,
+        input: SendAgentMessageInput,
+        board_task: Option<&str>,
+    ) -> Result<SendAgentMessageResult> {
         if context.turn == Turn::Background {
             return Err(AppError::Validation(
                 "background sessions cannot send team messages".into(),
@@ -273,26 +282,25 @@ impl TeamInbox {
             });
         }
 
-        let msg = self
-            .store
-            .send_structured(
-                SendMessageOptions {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    content: content.to_owned(),
-                    state: initial_state,
-                    assignment_tier,
-                    assignment_profile_id,
-                    assignment_model,
-                    kind: Some(kind),
-                    expected_proof: input.expected_proof,
-                    boundaries: input.boundaries,
-                    artifact_refs: input.artifact_refs,
-                    ..Default::default()
-                }
-                .with_execution_context(context),
-            )
-            .await?;
+        let options = SendMessageOptions {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            content: content.to_owned(),
+            state: initial_state,
+            assignment_tier,
+            assignment_profile_id,
+            assignment_model,
+            kind: Some(kind),
+            expected_proof: input.expected_proof,
+            boundaries: input.boundaries,
+            artifact_refs: input.artifact_refs,
+            ..Default::default()
+        }
+        .with_execution_context(context);
+        let msg = match board_task {
+            Some(task) => self.store.send_board_task(task, options).await?,
+            None => self.store.send_structured(options).await?,
+        };
 
         let status = if initial_state == AgentMessageState::Pending {
             "queued"

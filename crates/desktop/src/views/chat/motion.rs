@@ -30,8 +30,7 @@ pub(crate) enum EnterMotion {
 impl EnterMotion {
     pub(crate) fn for_row(row: &TranscriptRow) -> Option<Self> {
         match row {
-            // A room card changes in place as the room moves on; it never slides in again.
-            TranscriptRow::LoadOlder { .. } | TranscriptRow::TeamRoom { .. } => None,
+            TranscriptRow::LoadOlder { .. } => None,
             TranscriptRow::DayDivider(_) => Some(Self::Divider),
             TranscriptRow::MainUserTurn { .. } | TranscriptRow::PeerOperatorMessage { .. } => {
                 Some(Self::Sent)

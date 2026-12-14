@@ -19,7 +19,8 @@ use crate::shell::{app_sidebar, notch, status};
 use crate::state::{AppState, NavSection, ServerStatus};
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
 use crate::views::{
-    BoardView, BrainView, ChannelsView, ChatView, ServerConnectView, SettingsView, SpacesView,
+    BoardView, BrainView, ChannelsView, ChatView, GroupsView, ServerConnectView, SettingsView,
+    SpacesView,
 };
 
 /// Root GPUI window shell: the `chrome` frame holding the 256px app sidebar (the traffic
@@ -31,6 +32,8 @@ pub struct RootShell {
     connect_view: Option<Entity<ServerConnectView>>,
     chat_view: Option<Entity<ChatView>>,
     brain_view: Option<Entity<BrainView>>,
+    groups_view: Option<Entity<GroupsView>>,
+    groups_sub: Option<Subscription>,
     board_view: Option<Entity<BoardView>>,
     channels_view: Option<Entity<ChannelsView>>,
     spaces_view: Option<Entity<SpacesView>>,
@@ -82,6 +85,8 @@ impl RootShell {
             connect_view: None,
             chat_view: None,
             brain_view: None,
+            groups_view: None,
+            groups_sub: None,
             board_view: None,
             channels_view: None,
             spaces_view: None,
@@ -108,6 +113,20 @@ impl RootShell {
         self.chat_sub = Some(cx.observe(&chat_view, |_, _, cx| cx.notify()));
         self.chat_view = Some(chat_view.clone());
         chat_view
+    }
+
+    fn ensure_groups_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<GroupsView> {
+        if let Some(view) = &self.groups_view {
+            return view.clone();
+        }
+        let view = cx.new(|cx| GroupsView::new(self.app_state.clone(), window, cx));
+        self.groups_sub = Some(cx.observe(&view, |_, _, cx| cx.notify()));
+        self.groups_view = Some(view.clone());
+        view
     }
 
     /// The Settings view, made on first use. Its sidebar list is drawn by the shell (the
@@ -141,6 +160,7 @@ impl RootShell {
         let app_state = self.app_state.clone();
         match section {
             NavSection::Chat => self.ensure_chat_view(window, cx).into_any_element(),
+            NavSection::Groups => self.ensure_groups_view(window, cx).into_any_element(),
             NavSection::Brain => self
                 .brain_view
                 .get_or_insert_with(|| cx.new(|cx| BrainView::new(app_state, window, cx)))
@@ -172,6 +192,7 @@ fn paints_own_panel(section: NavSection) -> bool {
     matches!(
         section,
         NavSection::Chat
+            | NavSection::Groups
             | NavSection::Brain
             | NavSection::Board
             | NavSection::Channels
@@ -214,6 +235,7 @@ impl Render for RootShell {
         };
         // The chat view always exists: the app sidebar's roster is rendered through it.
         let chat_view = self.ensure_chat_view(window, cx);
+        let groups_view = self.ensure_groups_view(window, cx);
         // Settings lists its own pages in the sidebar, in place of the app's.
         let settings_view = (active_section == NavSection::Settings && !show_connect)
             .then(|| self.ensure_settings_view(window, cx));
@@ -228,6 +250,7 @@ impl Render for RootShell {
                 .child(app_sidebar::render(
                     &self.app_state,
                     &chat_view,
+                    &groups_view,
                     settings_view.as_ref(),
                     window,
                     cx,

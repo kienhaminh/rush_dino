@@ -28,6 +28,19 @@ use crate::{
     tool_router::{compute_base_taint, dispatch_tool_calls, DispatchContext, DispatchOutcome},
 };
 
+// Task updates and other text-only calls can intervene before the model reports
+// what it saw. Keep a bounded window through the report, never across turns.
+fn retain_comparison_images(history: &mut [Message]) {
+    for message in history
+        .iter_mut()
+        .rev()
+        .filter(|m| m.tool_image.is_some())
+        .skip(crate::tool_router::MAX_TOOL_IMAGES)
+    {
+        message.tool_image = None;
+    }
+}
+
 fn tool_task_index(messages: &[Message]) -> Option<usize> {
     messages
         .iter()
@@ -244,10 +257,14 @@ async fn drive(
                             && message.is_ephemeral != Some(true)
                             && !retained.contains(message.id.as_str())
                     })
-                    .map(|(_, message)| message),
+                    .map(|(_, mut message)| {
+                        message.tool_image = None;
+                        message
+                    }),
             );
             messages = compacted;
         }
+        let mut retry_empty_call = false;
         let mut continuation_messages = Vec::new();
         let mut content = String::new();
         let mut thinking: Option<String> = None;
@@ -281,6 +298,29 @@ async fn drive(
             prepare.finish();
             let mut response = turns.call(request, &call).await?;
             crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+            // A provider may discard malformed arguments but still signal a tool turn.
+            // Nothing in this batch was dispatched. Never infer a call from free text.
+            if matches!(response.finish_reason.as_str(), "tool_calls" | "tool_use")
+                && response.tool_calls.is_empty()
+                && response.content.trim().is_empty()
+            {
+                if retry_empty_call {
+                    return Err(AppError::Agent(
+                        "Provider signaled a tool call twice without a usable call or reply".into(),
+                    ));
+                }
+                retry_empty_call = true;
+                let mut reminder = Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::User,
+                    "[runtime context — ephemeral] The last response contained no usable tool call. \
+                     No action from it ran. Send one valid call with a JSON object matching the tool schema, \
+                     or answer directly. Do not repeat earlier successful actions.",
+                );
+                reminder.is_ephemeral = Some(true);
+                continuation_messages.push(reminder);
+                continue;
+            }
             let limited = matches!(response.finish_reason.as_str(), "length" | "max_tokens");
             if !limited && continuation_messages.is_empty() {
                 break response;
@@ -429,6 +469,7 @@ async fn drive(
         )
         .await;
         messages.extend(outcome.messages);
+        retain_comparison_images(&mut messages);
         if let Some(rc) = outcome.presented {
             last_sent_user_content = Some(rc);
         }
@@ -648,6 +689,9 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
         .take_while(|message| message.role == Role::System || message.is_ephemeral == Some(true))
         .count();
     messages.splice(prefix..prefix, archived);
+    for message in &mut messages {
+        message.tool_image = None;
+    }
     messages
 }
 

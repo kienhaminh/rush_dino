@@ -86,9 +86,6 @@ pub struct ChatView {
 
     request_drafts: HashMap<String, RequestDraft>,
     client_request_state: super::client_request::ClientRequestState,
-    /// Team room cards opened to show their discussion.
-    pub(crate) expanded_rooms: std::collections::HashSet<String>,
-    pub(crate) rooms_expanded_version: u64,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -189,23 +186,12 @@ impl ChatView {
             last_composer_placeholder: "Message Dino…".to_owned(),
             request_drafts: HashMap::new(),
             client_request_state: Default::default(),
-            expanded_rooms: std::collections::HashSet::new(),
-            rooms_expanded_version: 0,
             _subscriptions: vec![state_sub, search_sub, composer_sub, picker_sub],
         }
     }
 
     pub(crate) fn app_state(&self) -> &Entity<AppState> {
         &self.app_state
-    }
-
-    /// Opens or folds a team room card's tasks and discussion.
-    pub(crate) fn toggle_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
-        if !self.expanded_rooms.remove(room_id) {
-            self.expanded_rooms.insert(room_id.to_owned());
-        }
-        self.rooms_expanded_version = self.rooms_expanded_version.wrapping_add(1);
-        cx.notify();
     }
 
     pub(crate) fn search_input(&self) -> &Entity<InputState> {
@@ -297,6 +283,10 @@ impl ChatView {
     pub(crate) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
         let open = self.inspector_open;
+        if open {
+            self.app_state
+                .update(cx, |state, cx| state.refresh_work(cx));
+        }
         self.dev_panel
             .update(cx, |p, cx| p.set_inspector_open(open, cx));
         cx.notify();

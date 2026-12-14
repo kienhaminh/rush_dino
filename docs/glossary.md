@@ -92,9 +92,8 @@ A bot's learned self rules and versioned seat notes (`bot_seat_notes`), maintain
 **Write scope**:
 An area a teammate may change: its workspace, or the temporary directories shared by agent shells in one runtime home. See [Team messaging](features/team.md#peer-messaging).
 
-**Team room**:
-A request worked by a lead bot and the teammates it invites, through fixed steps the server moves on: each member's own analysis, critique, the lead's decision split into board tasks that wait for each other, a review of every task, and one answer. See [Team rooms](features/team.md#team-rooms).
-_Avoid_: Channel (an outside chat), group chat
+**Group chat**:
+A persistent conversation between the operator and a set of bots. Members share a transcript, can reply to individual messages and can link a Space and board work. See [Group chats](features/team.md#group-chats).
 
 **Mission**:
 One linked chain of inter-agent messages (`mission_id`) started from a turn, carrying the originating chat, verified operator task provenance, and a bounded hop count (`max_mission_hops`).

@@ -1,11 +1,11 @@
 use std::{
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
 
 use chrono::{Local, SecondsFormat, Utc};
 use chrono_tz::Tz;
-use rushdino_common::models::Role;
+use rushdino_common::models::{Role, ToolImage};
 use rushdino_providers::{types::ChatRequest, Provider};
 use sqlx::SqlitePool;
 
@@ -42,6 +42,9 @@ pub struct ToolExecutionContext {
     pub source_reads: crate::source_reads::SourceReads,
     /// Current invocation, set by the tool dispatcher. Identifies a replay within a run.
     pub tool_call_id: Option<String>,
+    /// One slot per native invocation. The dispatcher never parses attachments
+    /// from text, including output controlled by external tools.
+    pub tool_image: Option<Arc<OnceLock<ToolImage>>>,
     /// Current request as presented to this turn, captured before any model output. It is
     /// evidence for reviewing an action, never proof of the sender's identity or authority.
     pub action_request: Option<Arc<str>>,
@@ -49,6 +52,10 @@ pub struct ToolExecutionContext {
     pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.
     pub channel_receipt_id: Option<String>,
+    /// Inbox delivery of an assigned group card. Tools recheck the assignment on use.
+    pub group_task_receipt: Option<String>,
+    /// A request from a known teammate in the internal inbox, without outside provenance.
+    pub internal_peer_assignment: bool,
     /// Bound paired DM for an untrusted Telegram card selection, never inherited by delegates.
     pub telegram_card_dm_id: Option<String>,
     /// The channel turn serves a Telegram group or topic, where a bot can read the channel's

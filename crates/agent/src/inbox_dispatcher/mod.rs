@@ -170,6 +170,9 @@ impl InboxDispatcher {
                     }
                 }
                 if heartbeat_fired {
+                    if let Err(error) = crate::task_waits::tick(&self.store).await {
+                        tracing::warn!(%error, "could not reconcile board waits");
+                    }
                     let goals = crate::heartbeat::HeartbeatStore::new(
                         self.turn.conversation.pool().as_ref().clone(),
                     );
@@ -179,12 +182,6 @@ impl InboxDispatcher {
                     }
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");
-                    }
-                    if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
-                        .tick()
-                        .await
-                    {
-                        tracing::warn!(%error, "team rooms heartbeat tick error");
                     }
                 }
                 let queue_keys = match self.pending_agents().await {

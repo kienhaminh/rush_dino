@@ -33,7 +33,7 @@ pub fn task_brief(task: &BotTask) -> String {
         prompt.push_str(proof);
     }
     prompt.push_str(
-        "\n\nWhen you finish, mark this task yourself with `team_tasks` action `complete` \
+        "\n\nWhen you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
          (status `done`, or `review` / `blocked` with a short reason) and a one-line result note.",
     );
     prompt
@@ -308,21 +308,27 @@ pub async fn settle_and_pull(
     let org = hierarchy.org().await?;
     let from = org.manager_of(agent).unwrap_or(org.main_id()).to_owned();
     let sent = messages
-        .send_structured(SendMessageOptions {
-            from,
-            to: agent.to_owned(),
-            content: task_brief(&next),
-            state: AgentMessageState::Pending,
-            kind: Some("request".to_owned()),
-            expected_proof: next.expected_proof.clone(),
-            mission_id: message.mission_id.clone(),
-            root_chat_conversation_id: message.root_chat_conversation_id.clone(),
-            root_run_id: message.root_run_id.clone(),
-            hop_count: Some(0),
-            ..Default::default()
-        })
+        .send_board_task(
+            &next.id,
+            SendMessageOptions {
+                from,
+                to: agent.to_owned(),
+                content: task_brief(&next),
+                state: AgentMessageState::Pending,
+                kind: Some("request".to_owned()),
+                expected_proof: next.expected_proof.clone(),
+                mission_id: message.mission_id.clone(),
+                root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+                root_run_id: message.root_run_id.clone(),
+                hop_count: Some(0),
+                ..Default::default()
+            },
+        )
         .await?;
-    let next = tasks.mark_dispatched(&next.id, agent, &sent.id).await?;
+    let next = tasks
+        .get(&next.id)
+        .await?
+        .ok_or_else(|| rushdino_common::AppError::NotFound("dispatched task was removed".into()))?;
     hierarchy.bump_autopull_streak(agent).await?;
     if let Err(error) = flag_overlaps(pool, messages, &next).await {
         tracing::warn!(%agent, task = %next.id, %error, "overlap check failed after auto-pull");

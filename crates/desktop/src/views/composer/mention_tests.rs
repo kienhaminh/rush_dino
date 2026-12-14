@@ -93,3 +93,30 @@ fn a_tag_travels_as_a_space_file_link() {
         "[hero.png](rushdino://space/s1/assets%2Fhero.png)"
     );
 }
+
+#[test]
+fn a_group_mention_finds_members_by_name_or_slug_without_changing_direct_chat() {
+    let bots: Vec<crate::models::AgentSummary> = serde_json::from_value(serde_json::json!([
+        {"id":"a","slug":"designer","name":"Mina"},
+        {"id":"b","slug":"design-review","name":"Sam"}
+    ]))
+    .unwrap();
+    let members = vec!["a".to_owned()];
+    let files = mention_items(&data(), "de");
+    let result = with_members(files.clone(), &members, &bots, "de");
+    assert_eq!(result.items[0].token_label(), "designer");
+    assert_eq!(item_place(&result.items[0]), "@designer");
+    assert_eq!(result.items[1..], files.items);
+    assert_eq!(with_members(files.clone(), &[], &bots, "de"), files);
+    assert_eq!(
+        with_members(Default::default(), &members, &bots, "MINA")
+            .items
+            .len(),
+        1
+    );
+    assert!(
+        with_members(Default::default(), &members, &bots, "Sam")
+            .items
+            .is_empty()
+    );
+}

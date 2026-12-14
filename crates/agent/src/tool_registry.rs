@@ -401,6 +401,13 @@ impl SessionToolContext {
         self.tools.iter()
     }
 
+    pub(crate) fn has_workspace_tool(&self, name: &str) -> bool {
+        self.workspace_catalog
+            && self.visible_tools().any(|tool| {
+                tool.name() == name && matches!(tool.metadata().source, ToolSource::BuiltIn)
+            })
+    }
+
     fn tool_sources(&self) -> HashMap<String, (String, String)> {
         let external = self
             .external

@@ -60,6 +60,41 @@ impl AgentMessageStore {
         Ok(message)
     }
 
+    /// Publish a board delivery only once the card, assignee and receipt agree. The
+    /// dispatcher can claim a pending message as soon as its transaction commits.
+    pub async fn send_board_task(
+        &self,
+        task: &str,
+        mut options: SendMessageOptions,
+    ) -> Result<AgentMessage> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // A group assignment is never a direct message, including on auto-pull
+        // after a card from another chat. Bind its queue before inserting the receipt.
+        let group: Option<String> = sqlx::query_scalar(
+            "SELECT origin_group_id FROM bot_tasks WHERE id=? AND origin_group_id IS NOT NULL",
+        )
+        .bind(task)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(group) = group {
+            options.root_chat_conversation_id =
+                Some(crate::groups::wakes::conversation_id(&group, &options.to));
+        }
+        let message = insert_structured(&mut tx, options).await?;
+        crate::bot_tasks::BotTaskStore::mark_dispatched_in(
+            &mut tx,
+            task,
+            &message.to_agent,
+            &message.id,
+        )
+        .await?;
+        tx.commit().await?;
+        if message.state == AgentMessageState::Pending {
+            self.notify_pending();
+        }
+        Ok(message)
+    }
+
     /// Look up an operator assignment receipt, rejecting reuse for different work.
     pub async fn operator_assignment_receipt(
         &self,

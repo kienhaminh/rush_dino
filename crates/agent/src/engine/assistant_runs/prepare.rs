@@ -33,6 +33,7 @@ pub(super) fn resolve_turn(
             AdmissionOrigin::Untrusted
             | AdmissionOrigin::Routine(_)
             | AdmissionOrigin::TelegramCardSelection
+            | AdmissionOrigin::GroupTask(_)
             | AdmissionOrigin::ChannelMessage(_),
             _,
         ) => Turn::Agent,
@@ -107,6 +108,9 @@ impl AgentEngine {
             Some(kind) => self.background_tooling(kind),
             None => self.session_ctx.workspace(),
         });
+        let desktop_turn = turn == Turn::Main
+            && speaks_for_user
+            && matches!(source.as_deref(), Some("desktop" | "session"));
         let system_message = TurnContext {
             bot: &main,
             tools: &session_ctx,
@@ -119,22 +123,29 @@ impl AgentEngine {
                     .then_some(request_id.as_str()),
                 audience: if outside {
                     Audience::Outside
+                } else if desktop_turn {
+                    Audience::DesktopMain
                 } else if turn == Turn::Main {
                     Audience::Personal
                 } else {
                     Audience::Team
                 },
             },
-            source: if outside { None } else { source.as_deref() },
+            source: if outside {
+                None
+            } else if source.as_deref() == Some("agent")
+                && crate::groups::wakes::group_of_conversation(conversation_id).is_some()
+            {
+                Some("group")
+            } else {
+                source.as_deref()
+            },
             selected: selected_skills,
             project: project_folder.as_deref(),
         }
         .prepare(&self.pool, self.pinned_instructions(), &mut prior_history)
         .await?;
         use crate::bot_identity::TurnService;
-        let desktop_turn = turn == Turn::Main
-            && speaks_for_user
-            && matches!(source.as_deref(), Some("desktop" | "session"));
         if origin == AdmissionOrigin::DirectOperator
             && turn == Turn::Main
             && speaks_for_user

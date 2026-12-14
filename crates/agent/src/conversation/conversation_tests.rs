@@ -110,6 +110,7 @@ async fn reset_preserves_conversation_record() {
         .save_message(
             &conversation.id,
             &Message {
+                tool_image: None,
                 id: Uuid::new_v4().to_string(),
                 role: Role::User,
                 content: "hello".to_owned(),

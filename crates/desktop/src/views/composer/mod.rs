@@ -221,6 +221,7 @@ pub struct Composer {
     /// The line above the box while the team works ("Designer is editing App.canvas").
     working_label: Option<String>,
     mention: Option<Mention>,
+    group_members: Vec<String>,
     /// The host clears the box itself once the server took the message (`finish_send_for`), so a
     /// failed send keeps the text; while a send is out, another one waits.
     hold_until_sent: bool,
@@ -231,6 +232,7 @@ pub struct Composer {
     draft_state: Arc<Mutex<DraftState>>,
     restoring_draft: bool,
     draft_error: Option<String>,
+    legacy_note_draft: bool,
     draft_load_failed: bool,
     drag_over: bool,
     /// How many files the drag over the box carries.
@@ -295,6 +297,7 @@ impl Composer {
             working: false,
             working_label: None,
             mention: None,
+            group_members: Vec::new(),
             hold_until_sent: false,
             in_flight: None,
             retry_draft: None,
@@ -302,6 +305,7 @@ impl Composer {
             draft_state: Arc::new(Mutex::new(DraftState::default())),
             restoring_draft: false,
             draft_error: None,
+            legacy_note_draft: false,
             draft_load_failed: false,
             drag_over: false,
             drag_count: 0,
@@ -314,6 +318,16 @@ impl Composer {
             dictation_task: None,
             dictation_started: None,
             _subscriptions: vec![input_sub],
+        }
+    }
+
+    pub(crate) const GROUP_PLACEHOLDER: &'static str = "Message the group, @ to mention…";
+
+    pub(crate) fn set_group_members(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.group_members != ids {
+            self.group_members = ids;
+            self.mention = None;
+            cx.notify();
         }
     }
 
@@ -386,6 +400,7 @@ impl Composer {
             self.draft_error = Some(error);
         }
         let (draft, ordered) = draft.unwrap_or_else(|| (Self::empty_draft(), None));
+        self.legacy_note_draft = draft.group_note;
         let mut content = InputContent::new(draft.text.clone());
         for token in &draft.tokens {
             match content.clone().with_token(
@@ -418,6 +433,7 @@ impl Composer {
             attachments: Vec::new(),
             tokens: Vec::new(),
             request_id: uuid::Uuid::new_v4().to_string(),
+            group_note: false,
         }
     }
 
@@ -453,6 +469,7 @@ impl Composer {
                 })
                 .collect(),
             request_id: old.request_id.clone(),
+            group_note: self.legacy_note_draft,
         };
         if draft_payload_text(&draft)
             .zip(draft_payload_text(&old))
@@ -550,6 +567,7 @@ impl Composer {
 
     /// Clears the box after a send the server accepted.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.legacy_note_draft = false;
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachments.clear();
@@ -704,7 +722,13 @@ impl Composer {
         self.has_text = !text.trim().is_empty();
         self.persist_draft(cx);
         self.mention = mention_query(&text, cursor).map(|(at, query)| {
-            let list = mention_items(&self.app_state.read(cx).spaces, query);
+            let state = self.app_state.read(cx);
+            let list = mention::with_members(
+                mention_items(&state.spaces, query),
+                &self.group_members,
+                &state.agents,
+                query,
+            );
             let highlighted = self
                 .mention
                 .as_ref()
@@ -748,6 +772,16 @@ impl Composer {
             return;
         };
         let cursor = self.input.read(cx).cursor();
+        if let MentionItem::Bot { slug, .. } = &item {
+            self.input.update(cx, |input, cx| {
+                input.set_selected_range(at..cursor, cx);
+                input.replace(format!("@{slug} "), window, cx);
+            });
+            self.mention = None;
+            self.persist_draft(cx);
+            cx.notify();
+            return;
+        }
         if item.walks_in() {
             if let Some(query) = walk_query(&item) {
                 self.input.update(cx, |input, cx| {
@@ -1141,12 +1175,33 @@ impl Composer {
                     .pb_1()
                     .text_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
-                    .child("Files · recent first")
+                    .child(
+                        if matches!(mention.list.items.first(), Some(MentionItem::Bot { .. })) {
+                            "Group members"
+                        } else {
+                            "Files · recent first"
+                        },
+                    )
                     .into_any_element(),
             );
         }
         let mut shown_spaces_label = false;
         for (ix, item) in mention.list.items.iter().enumerate() {
+            if ix > 0
+                && matches!(mention.list.items[ix - 1], MentionItem::Bot { .. })
+                && matches!(item, MentionItem::File { .. } | MentionItem::Folder { .. })
+            {
+                rows.push(
+                    div()
+                        .px_3()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child("Files · recent first")
+                        .into_any_element(),
+                );
+            }
             if matches!(item, MentionItem::Space(_))
                 && mention.list.folder.is_none()
                 && !shown_spaces_label
@@ -1165,6 +1220,7 @@ impl Composer {
             }
             let selected = ix == mention.highlighted;
             let (icon, name) = match item {
+                MentionItem::Bot { name, .. } => (KitIcon::Users, name.clone()),
                 MentionItem::WholeFolder { path, .. } => (
                     KitIcon::Folder,
                     format!(
@@ -1174,6 +1230,15 @@ impl Composer {
                 ),
                 MentionItem::Space(space) => (KitIcon::Folder, space.name.clone()),
                 other => (kind_icon(other.kind()), other.token_label()),
+            };
+            let leading = if let MentionItem::Bot { id, .. } = item {
+                let agent = self.app_state.read(cx).agents.iter().find(|a| &a.id == id);
+                crate::views::chat::avatar::render_bot_avatar(agent, id, 20., cx)
+            } else {
+                Icon::new(icon)
+                    .size(px(14.0))
+                    .text_color(rush.icon)
+                    .into_any_element()
             };
             let item_for_click = item.clone();
             rows.push(
@@ -1191,7 +1256,7 @@ impl Composer {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick(item_for_click.clone(), window, cx)
                     }))
-                    .child(Icon::new(icon).size(px(14.0)).text_color(rush.icon))
+                    .child(leading)
                     .child(
                         div()
                             .flex_1()
@@ -1217,7 +1282,11 @@ impl Composer {
                     .py_2()
                     .text_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
-                    .child("No files match")
+                    .child(if self.group_members.is_empty() {
+                        "No files match"
+                    } else {
+                        "No members or files match"
+                    })
                     .into_any_element(),
             );
         }
@@ -1496,6 +1565,10 @@ impl Render for Composer {
         v_flex()
             .w_full()
             .gap_1p5()
+            .when(self.legacy_note_draft, |this| {
+                this.child(div().px_1().text_size(TYPE_MICRO).text_color(rush.text_muted)
+                    .child("This draft was saved as a note. Sending it may now notify group members."))
+            })
             .when_some(self.draft_error.clone(), |this, message| {
                 this.child(
                     h_flex()
