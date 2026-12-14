@@ -121,8 +121,8 @@ fn kind_by_extension(path: &str) -> FileKind {
         "md" | "markdown" | "mdx" => FileKind::Doc,
         "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "swift" | "kt"
         | "java" | "c" | "h" | "cc" | "cpp" | "hpp" | "rb" | "sql" | "css" | "scss" | "html"
-        | "xml" | "json" | "yaml" | "yml" | "toml" | "ini" | "sh" | "bash" | "zsh" | "lua"
-        | "php" | "cs" | "dart" | "vue" | "svelte" | "tex" | "bib" | "diff" | "patch" => {
+        | "htm" | "xml" | "json" | "yaml" | "yml" | "toml" | "ini" | "sh" | "bash" | "zsh"
+        | "lua" | "php" | "cs" | "dart" | "vue" | "svelte" | "tex" | "bib" | "diff" | "patch" => {
             FileKind::Code
         }
         "txt" | "csv" | "tsv" | "log" | "rst" | "org" => FileKind::Text,

@@ -65,8 +65,8 @@ impl FileKind {
             "mov" | "mp4" | "m4v" | "webm" => Self::Footage,
             "md" | "markdown" | "mdx" => Self::Doc,
             "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "swift" | "go" | "c" | "h" | "cpp"
-            | "java" | "kt" | "rb" | "sh" | "css" | "html" | "json" | "toml" | "yaml" | "yml"
-            | "sql" => Self::Code,
+            | "java" | "kt" | "rb" | "sh" | "css" | "html" | "htm" | "json" | "toml" | "yaml"
+            | "yml" | "sql" => Self::Code,
             "txt" | "csv" | "log" | "bib" => Self::Text,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => Self::Image,
             "wav" | "mp3" | "m4a" | "flac" | "aiff" => Self::Audio,
