@@ -372,27 +372,10 @@ mod tests {
     }
     async fn setup() -> (tempfile::TempDir, SqlitePool) {
         let dir = tempfile::tempdir().unwrap();
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql("CREATE TABLE spaces(id TEXT PRIMARY KEY,path TEXT NOT NULL); CREATE TABLE space_files(space_id TEXT,path TEXT, UNIQUE(space_id,path)); CREATE TABLE space_edits(space_id TEXT,path TEXT, UNIQUE(space_id,path)); CREATE TABLE space_results(space_id TEXT,path TEXT);").execute(&pool).await.unwrap();
-        sqlx::raw_sql(include_str!(
-            "../../../common/migrations/20261212120000_hybrid_spaces.sql"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::raw_sql(include_str!(
-            "../../../common/migrations/20261213210000_space_local_jobs.sql"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::raw_sql(include_str!(
-            "../../../common/migrations/20261213210100_space_local_content.sql"
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO spaces VALUES ('s', ?)")
+        let pool = rushdino_common::db::open_and_migrate(&dir.path().join("data.db"))
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('s','Test',?)")
             .bind(dir.path().to_str().unwrap())
             .execute(&pool)
             .await
@@ -412,12 +395,17 @@ mod tests {
         )
         .await
         .unwrap();
-        for table in ["space_files", "space_results", "space_edits"] {
-            sqlx::query(&format!("INSERT INTO {table} VALUES ('s','@local/a.md')"))
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
+        sqlx::raw_sql(
+            "INSERT INTO space_files(id,space_id,path,conversation_id,mission_id)
+                VALUES ('file','s','@local/a.md','desktop','mission');
+             INSERT INTO space_results(id,space_id,path,title)
+                VALUES ('result','s','@local/a.md','Report');
+             INSERT INTO space_edits(space_id,path,editor,edited_at)
+                VALUES ('s','@local/a.md','operator','2026-01-01');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         apply(&pool, "s", request("check", &token, vec![]))
             .await
             .unwrap();

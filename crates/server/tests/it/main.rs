@@ -35,7 +35,6 @@ mod dreaming_measurement;
 mod dreaming_research;
 mod dreaming_runs;
 mod dreaming_skill_proposals;
-mod dreaming_upgrade;
 mod event_triggers;
 mod fresh_home;
 mod host_metrics;
@@ -111,6 +110,5 @@ mod anthropic_history;
 
 mod dreaming_evaluators;
 mod dreaming_model_routes;
-mod dreaming_team_upgrade;
 mod heartbeat;
 mod routine_chat_delivery;

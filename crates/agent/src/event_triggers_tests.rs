@@ -367,47 +367,6 @@ async fn scheduled_occurrence_is_single_and_manual_runs_are_distinct() {
 }
 
 #[tokio::test]
-async fn receipt_migration_preserves_legacy_duplicate_history() {
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-    sqlx::query("CREATE TABLE event_triggers (id TEXT PRIMARY KEY)")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO event_triggers VALUES ('t')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("CREATE TABLE event_trigger_deliveries (id TEXT PRIMARY KEY, trigger_id TEXT, dedupe_key TEXT, status TEXT)")
-        .execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO event_trigger_deliveries VALUES ('a','t','key','dispatched'),('b','t','key','dispatched'),('c','t','key','deduped')")
-        .execute(&pool).await.unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../common/migrations/20261211120100_wake_receipts.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    let history: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_trigger_deliveries")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let receipts: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM event_trigger_receipts WHERE trigger_id='t' AND dedupe_key='key'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(history, 3);
-    assert_eq!(receipts, 1);
-    assert!(
-        sqlx::query("INSERT INTO event_trigger_receipts VALUES ('t','key','another')")
-            .execute(&pool)
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
 async fn restart_delivers_persisted_peer_result_once() {
     let (_dir, pool, agents, messages, _) = setup_store().await;
     let reviewer = agents.resolve("reviewer").unwrap();

@@ -785,13 +785,13 @@ class Inspect(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.home = Path(cls.tmp.name)
         db = sqlite3.connect(cls.home / "data.db")
+        db.execute("PRAGMA foreign_keys = ON")
         for migration in sorted(MIGRATIONS.glob("*.sql")):
             db.executescript(migration.read_text())
         db.executescript(
             """
-            INSERT OR IGNORE INTO conversations (id, title, source, created_at, updated_at) VALUES
-              ('it''s', 'Quoted', 'test', '2026-01-01', '2026-01-01'),
-              ('desktop', 'Desktop', 'test', '2026-01-01', '2026-01-01');
+            INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES
+              ('it''s', 'Quoted', 'test', '2026-01-01', '2026-01-01');
             INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES
               ('m1', 'it''s', 'user', 'a quoted conversation', '2026-01-01'),
               ('m2', 'desktop', 'user', 'hello from desktop', '2026-01-02');

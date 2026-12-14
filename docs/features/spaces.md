@@ -156,8 +156,7 @@ CLI: `rushdino space list | create <name> | add <path> [--name] | rename <id> <n
 
 | Path | Holds |
 | --- | --- |
-| `crates/common/migrations/20261206150000_folder_spaces.sql` | `spaces`, `space_files`, `space_results`, `space_edits`, `space_legacy_imports`; Memory scope by Space; the package ledger and bot Space columns dropped |
-| `crates/common/migrations/20261208090000_managed_spaces.sql` | Storage ownership for named and linked Spaces |
+| `crates/common/migrations/20261216000000_initial.sql` | Named and linked Spaces, storage ownership, files, Results, edits and Space-scoped Memory |
 | `crates/server/src/spaces/mod.rs` | The Spaces module and active runs by conversation |
 | `crates/server/src/spaces/store.rs` | `SpaceStore`: Spaces, file operations, each file's team chat, Results, presence, the turn header |
 | `crates/server/src/spaces/files.rs` | The tree, reads and writes, and path checks inside the Space folder |

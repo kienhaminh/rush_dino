@@ -246,7 +246,6 @@ async fn run_server_with_state(
     apply_staged_state(&home, &config_path).await?;
     let config = Arc::new(AppConfig::load_from_path(&config_path)?);
     let pool = Arc::new(db::open_and_migrate(&config.db_path).await?);
-    rushdino_common::bot_files::migrate(&home, &pool).await?;
     let mut credentials = CredentialsConfig::load()?;
     if api_secret.is_some() {
         credentials.api_secret = api_secret;

@@ -1080,7 +1080,7 @@ async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
 }
 
 #[tokio::test]
-async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legacy_bots() {
+async fn runtime_view_reports_full_deduped_tools() {
     let home = std::env::temp_dir().join(format!("rushdino-team-runtime-{}", uuid::Uuid::new_v4()));
     let (app, _state) = create_test_app_with_state(&home).await;
 
@@ -1185,58 +1185,6 @@ async fn runtime_view_reports_full_deduped_tools_and_migration_unrestricts_legac
     enabled_peer_tools.sort();
     enabled_main_tools.sort();
     assert_eq!(enabled_peer_tools, enabled_main_tools);
-
-    // Verify migration clears legacy default `bash, read` and starter-bot lists while preserving
-    // custom tool restrictions and `__no_tools__`.
-    // The historical migration ran before IDs became UUIDs. Exercise it against its original
-    // schema and legacy IDs, independently from the live migrated database.
-    let pool = Arc::new(sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap());
-    sqlx::query("CREATE TABLE bots (id TEXT PRIMARY KEY, tools TEXT, updated_at TEXT)")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    let now = "2026-12-01T00:00:00.000Z";
-    for (id, tools) in [
-        ("legacy-default", "bash, read"),
-        ("build-lead", "read, glob, grep, bash"),
-        ("custom-only", "read, glob"),
-        ("mute-bot", "__no_tools__"),
-    ] {
-        sqlx::query("INSERT INTO bots (id, tools, updated_at) VALUES (?, ?, ?)")
-            .bind(id)
-            .bind(tools)
-            .bind(now)
-            .execute(pool.as_ref())
-            .await
-            .unwrap();
-    }
-    let migration_sql = include_str!(
-        "../../../common/migrations_legacy_2026_11/20261201120000_unrestrict_default_bot_tools.sql"
-    );
-    sqlx::query(migration_sql)
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    let load_tools = |id: &'static str| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, Option<String>>("SELECT tools FROM bots WHERE id = ?")
-                .bind(id)
-                .fetch_one(pool.as_ref())
-                .await
-                .unwrap()
-        }
-    };
-    assert_eq!(load_tools("legacy-default").await, None);
-    assert_eq!(load_tools("build-lead").await, None);
-    assert_eq!(
-        load_tools("custom-only").await.as_deref(),
-        Some("read, glob")
-    );
-    assert_eq!(
-        load_tools("mute-bot").await.as_deref(),
-        Some("__no_tools__")
-    );
 
     let _ = std::fs::remove_dir_all(home);
 }

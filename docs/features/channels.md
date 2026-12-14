@@ -134,9 +134,7 @@ The operator reviews a channel without reading its transcript. Messages are stil
 
 | Path | Holds |
 | --- | --- |
-| `crates/common/migrations/20261205090000_initial.sql` | `channels`, `channel_seats`, `channel_participants`, `channel_messages`, outbox retry scheduling, the chat's headline, and a board task's origin channel |
-| `crates/common/migrations/20261214100000_channel_memory.sql` | `channel_memory_items`; the lead's former summary becomes the first `about` item |
-| `crates/common/migrations/20261210120000_remove_channel_tools.sql` | Retires the former per-channel tool setting for existing installs |
+| `crates/common/migrations/20261216000000_initial.sql` | Channels, seats, participants, messages, channel memory, outbox retries and task origins |
 | `crates/server/src/telegram/` | Telegram account polling, pairing, and the Telegram adapter |
 | `crates/server/src/channels/`, `crates/server/src/channels/platform.rs` | The gateway: platform-decoupled `ChannelPlatform` adapter trait, channel records, routing, the channel card, the outbox, review (started work, people), the chat's memory and what bots may do and change (posting and attachments, history, reactions, roles) |
 | `crates/server/src/routes/channels.rs` | Operator-only channel routes |

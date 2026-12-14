@@ -159,18 +159,6 @@ pub fn needs_passphrase(bundle_path: &Path) -> Result<bool> {
     Ok(matches!(header.kdf, bundle::Kdf::Pbkdf2Sha256 { .. }))
 }
 
-/// Refuses a bundle from a newer schema than this build knows.
-fn check_schema(version: i64) -> Result<()> {
-    let latest = rushdino_common::db::latest_schema_version();
-    if version > latest {
-        return Err(AppError::Validation(format!(
-            "this bundle comes from a newer RushDino (database schema {version}); this server \
-             knows schema {latest}. Update this server, then import again."
-        )));
-    }
-    Ok(())
-}
-
 /// Where an import goes: the runtime home and the database the server runs on.
 #[derive(Debug, Clone, Copy)]
 pub struct ImportTarget<'a> {
@@ -265,7 +253,6 @@ async fn stage_into(
 
     let database = incoming.join(DATABASE_PATH);
     rushdino_common::db::migrate_copy(&database).await?;
-    migrate_staged_bot_files(incoming, &database).await?;
     let target_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let mut conn = open_copy(&database).await?;
     if merging && target.database.is_file() {
@@ -412,7 +399,7 @@ fn unpack(bundle_path: &Path, key: BundleKey, dest: &Path) -> Result<(Manifest, 
             header.format
         )));
     }
-    check_schema(header.manifest.schema_version)?;
+    rushdino_common::db::validate_schema_version(header.manifest.schema_version)?;
     let secret = bundle::derive(&header.kdf, &key).map_err(invalid)?;
     let mut entries =
         EntryReader::new(OpeningReader::new(file, &header, raw, &secret).map_err(invalid)?);
@@ -615,12 +602,8 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
     let ready = staging.join(READY);
     let (source, kind, manifest, mut notes) = if ready.join(PENDING).is_file() {
         let pending: Pending = read_json(&ready.join(PENDING))?;
-        if pending.staged_schema > rushdino_common::db::latest_schema_version() {
-            let error = format!(
-                "the import was prepared by a newer RushDino (schema {}); update this server, \
-                 then import again",
-                pending.staged_schema
-            );
+        if let Err(error) = rushdino_common::db::validate_schema_version(pending.staged_schema) {
+            let error = error.to_string();
             remove_if_present(&ready)?;
             write_last(
                 home,
@@ -862,30 +845,6 @@ async fn replace_state(
         journal.move_path(&staged_record, &record)?;
     }
     Ok(emptied)
-}
-
-/// Database upgrades record pending legacy bot file rekeys. Apply them inside
-/// the isolated staged home before either a restore or merge can move its files.
-pub(super) async fn migrate_staged_bot_files(source: &Path, database: &Path) -> Result<()> {
-    let home = source.join(HOME_PREFIX);
-    std::fs::create_dir_all(&home)?;
-    let credentials = source.join(CREDENTIALS_PATH);
-    let staged_credentials = home.join("credentials.toml");
-    let has_credentials = credentials.is_file();
-    if has_credentials {
-        std::fs::rename(&credentials, &staged_credentials)?;
-    }
-    let result = async {
-        let pool = rushdino_common::db::init_pool(database).await?;
-        let result = rushdino_common::bot_files::migrate(&home, &pool).await;
-        pool.close().await;
-        result
-    }
-    .await;
-    if has_credentials {
-        std::fs::rename(&staged_credentials, &credentials)?;
-    }
-    result
 }
 
 /// Moves the live database at `db_path` into `backup` and `incoming` into its place.
