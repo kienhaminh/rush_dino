@@ -214,9 +214,43 @@ pub struct CliProviderStatus {
     /// The vendor's page on installing and signing in to it.
     #[serde(default)]
     pub install_guide: Option<String>,
+    /// The server can run its sign-in and hand back the page to open.
+    #[serde(default)]
+    pub sign_in_from_app: bool,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
     pub models: Vec<CliModelEntry>,
     pub observed_at: String,
+}
+
+/// A CLI's own sign-in the server runs (`POST /api/providers/clis/:cli/sign-in`, then `GET
+/// /api/providers/clis/setup/:id` until it ends), for CLIs that print the page to open instead
+/// of needing a browser where they run: Codex shows a code to type there, Claude Code's page
+/// shows a code to paste back.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliSignInSession {
+    pub id: String,
+    pub cli: String,
+    /// `running`, `waiting`, `done`, `failed` or `cancelled`.
+    pub state: String,
+    /// The sign-in page to open.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The one-time code to type on that page.
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The page shows a code to paste back.
+    #[serde(default)]
+    pub asks_for_code: bool,
+    /// What it is doing now, or why it failed.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+impl CliSignInSession {
+    pub fn finished(&self) -> bool {
+        matches!(self.state.as_str(), "done" | "failed" | "cancelled")
+    }
 }

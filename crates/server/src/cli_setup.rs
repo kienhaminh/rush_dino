@@ -107,6 +107,11 @@ pub fn recipe(id: &str) -> Result<&'static CliRecipe> {
         .ok_or_else(|| AppError::NotFound(format!("No coding agent CLI named {id}")))
 }
 
+/// Whether the server can run the CLI `id`'s sign-in and hand back the page to open.
+pub fn signs_in_from_app(id: &str) -> bool {
+    recipe(id).is_ok_and(|recipe| recipe.sign_in.is_some())
+}
+
 /// The vendor's page on installing and signing in to the CLI `id`.
 pub fn install_guide(id: &str) -> Option<&'static str> {
     recipe(id).ok().map(|recipe| recipe.guide)

@@ -33,6 +33,8 @@ pub struct SettingsFixture {
     pub cli_install: Option<(&'static str, &'static str, &'static str)>,
     /// A CLI row's dialog open: the CLI's id, and Install (true) or Sign in (false).
     pub cli_dialog: Option<(&'static str, bool)>,
+    /// A CLI's sign-in under way in its dialog: what the server says about it.
+    pub cli_sign_in: Option<crate::models::CliSignInSession>,
     /// Seeded `/api/credentials` body (secrets masked) for `capture_ui`.
     pub credentials: Option<Value>,
     /// Seeded `/api/providers` profiles, which hold the model keys.

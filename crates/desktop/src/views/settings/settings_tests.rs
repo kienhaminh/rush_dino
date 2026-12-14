@@ -292,6 +292,7 @@ fn cli(id: &str, auth_state: &str, plan: Option<&str>) -> CliProviderStatus {
         login_command: format!("{id} login"),
         install_command: None,
         install_guide: None,
+        sign_in_from_app: false,
         note: None,
         models: vec![CliModelEntry {
             id: "m1".to_owned(),
@@ -867,4 +868,109 @@ fn the_install_dialog_names_the_site_its_script_comes_from() {
         Some("antigravity.google")
     );
     assert_eq!(script_host("codex login"), None);
+}
+
+fn sign_in(state: &str, message: Option<&str>) -> crate::models::CliSignInSession {
+    crate::models::CliSignInSession {
+        id: "s1".to_owned(),
+        cli: "claude".to_owned(),
+        state: state.to_owned(),
+        url: None,
+        code: None,
+        asks_for_code: false,
+        message: message.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_cli_sign_in_opens_only_https_pages_and_says_why_it_ended() {
+    use super::cli_install::{openable_page, page_host, sign_in_failure};
+    assert!(openable_page("https://auth.openai.com/codex/device"));
+    assert!(!openable_page("http://auth.openai.com/codex/device"));
+    assert!(!openable_page("file:///etc/passwd"));
+    assert!(!openable_page("javascript:alert(1)"));
+    assert_eq!(
+        page_host("https://claude.ai/oauth/authorize?code=true").as_deref(),
+        Some("claude.ai")
+    );
+
+    assert_eq!(sign_in_failure(&sign_in("waiting", None)), None);
+    assert_eq!(sign_in_failure(&sign_in("done", None)), None);
+    assert_eq!(
+        sign_in_failure(&sign_in("failed", None)).as_deref(),
+        Some("Sign-in did not finish.")
+    );
+    assert!(sign_in_failure(&sign_in("failed", Some("The code was not accepted"))).is_some());
+    assert_eq!(
+        sign_in_failure(&sign_in("cancelled", None)).as_deref(),
+        Some("Sign-in was stopped.")
+    );
+    assert!(!sign_in("waiting", None).finished());
+    assert!(sign_in("failed", None).finished());
+}
+
+#[test]
+fn a_cli_sign_in_reads_the_servers_setup_view() {
+    let session: crate::models::CliSignInSession = serde_json::from_value(json!({
+        "id": "abc",
+        "cli": "claude",
+        "kind": "sign_in",
+        "state": "waiting",
+        "url": "https://claude.ai/oauth/authorize?code=true",
+        "code": null,
+        "asksForCode": true,
+        "message": null,
+    }))
+    .expect("the server's SetupView");
+    assert_eq!(session.state, "waiting");
+    assert!(session.asks_for_code);
+    assert_eq!(session.code, None);
+    assert!(!session.finished());
+
+    let cli: crate::models::CliProviderStatus = serde_json::from_value(json!({
+        "id": "codex", "name": "OpenAI Codex", "binary": "codex", "installed": true,
+        "authState": "needs_login", "loginCommand": "codex login", "signInFromApp": true,
+        "observedAt": "2026-12-14T00:00:00Z",
+    }))
+    .expect("a CLI status");
+    assert!(cli.sign_in_from_app);
+}
+
+#[test]
+fn the_sign_in_button_follows_the_run() {
+    use super::cli_install::SignInStep;
+    assert_eq!(SignInStep::of(None, false), SignInStep::Start);
+    assert_eq!(SignInStep::Start.label(), "Sign in");
+    assert!(SignInStep::Start.enabled());
+
+    // Starting, then Codex waiting on its page: nothing to press.
+    assert_eq!(
+        SignInStep::of_run(true, None, true, false),
+        SignInStep::Waiting
+    );
+    let mut codex = sign_in("waiting", None);
+    codex.cli = "codex".to_owned();
+    codex.code = Some("WXYZ-1234".to_owned());
+    let step = SignInStep::of_run(true, Some(&codex), false, false);
+    assert_eq!(
+        (step, step.label(), step.enabled()),
+        (SignInStep::Waiting, "Signing in…", false)
+    );
+
+    // Claude Code waiting for the page's code: Finish sign-in once one is typed and not sent.
+    let mut claude = sign_in("waiting", None);
+    claude.asks_for_code = true;
+    let empty = SignInStep::of_run(true, Some(&claude), false, false);
+    assert_eq!(empty.label(), "Finish sign-in");
+    assert!(!empty.enabled());
+    assert!(SignInStep::of_run(true, Some(&claude), false, true).enabled());
+    assert!(!SignInStep::of_run(true, Some(&claude), true, true).enabled());
+
+    // Ended without a sign-in, or could not start: Try again.
+    let failed = SignInStep::of_run(false, Some(&sign_in("failed", None)), false, false);
+    assert_eq!((failed.label(), failed.enabled()), ("Try again", true));
+    assert_eq!(
+        SignInStep::of_run(false, None, false, false),
+        SignInStep::Retry
+    );
 }

@@ -140,12 +140,16 @@ pub struct SettingsView {
     // Providers -> Auto-detected CLIs (`None` until the first load)
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
+    /// A look for CLIs was asked for while one was under way: look again once it ends.
+    pub(crate) cli_providers_again: bool,
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
     /// The CLI install running on the server, or the last one that failed.
     pub(crate) cli_install: Option<cli_install::CliInstall>,
     /// The install or sign-in dialog a CLI row opened, and whether its command was copied.
     pub(crate) cli_dialog: Option<cli_install::CliDialog>,
     pub(crate) cli_command_copied: bool,
+    /// A CLI's own sign-in started from its dialog, while the dialog shows it.
+    pub(crate) cli_sign_in: Option<cli_install::CliSignIn>,
 
     // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
@@ -263,10 +267,12 @@ impl SettingsView {
             move_data: None,
             cli_providers: None,
             cli_providers_loading: false,
+            cli_providers_again: false,
             cli_providers_feedback: None,
             cli_install: None,
             cli_dialog: None,
             cli_command_copied: false,
+            cli_sign_in: None,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
             dialog_open: false,
@@ -347,6 +353,16 @@ impl SettingsView {
                         state: state.to_owned(),
                         message: Some(message.to_owned()),
                     });
+            view.cli_sign_in = fixture.cli_sign_in.map(|session| cli_install::CliSignIn {
+                token: 0,
+                cli: session.cli.clone(),
+                session: Some(session),
+                code_input: cx.new(|cx| {
+                    InputState::new(window, cx).placeholder("Paste the code from the sign-in page")
+                }),
+                busy: false,
+                error: None,
+            });
             if let Some(credentials) = fixture.credentials {
                 view.credentials = Some(credentials);
             }
@@ -475,9 +491,11 @@ impl SettingsView {
         self.devices = Default::default();
         self.cli_providers = None;
         self.cli_providers_loading = false;
+        self.cli_providers_again = false;
         self.cli_providers_feedback = None;
         self.cli_install = None;
         self.cli_dialog = None;
+        self.cli_sign_in = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;
@@ -553,10 +571,12 @@ impl SettingsView {
             return;
         };
         if self.cli_providers_loading {
+            self.cli_providers_again = true;
             return;
         }
         let conn_gen = self.last_connection_generation;
         self.cli_providers_loading = true;
+        self.cli_providers_again = false;
         self.cli_providers_feedback = None;
         cx.notify();
 
@@ -579,6 +599,9 @@ impl SettingsView {
                     Err(err) => view.cli_providers = Some(Err(err.message)),
                 }
                 view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
+                if std::mem::take(&mut view.cli_providers_again) {
+                    view.refresh_cli_providers_and_usage(cx);
+                }
             },
         );
     }
