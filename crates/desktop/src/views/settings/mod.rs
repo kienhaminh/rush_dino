@@ -1,4 +1,5 @@
 mod app;
+mod cli_install;
 mod components;
 mod connectors;
 mod devices;
@@ -39,6 +40,7 @@ use serde_json::{Value, json};
 use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
+use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO};
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -139,6 +141,11 @@ pub struct SettingsView {
     pub(crate) cli_providers: Option<Result<Vec<CliProviderStatus>, String>>,
     pub(crate) cli_providers_loading: bool,
     pub(crate) cli_providers_feedback: Option<(String, bool)>,
+    /// The CLI install running on the server, or the last one that failed.
+    pub(crate) cli_install: Option<cli_install::CliInstall>,
+    /// The install or sign-in dialog a CLI row opened, and whether its command was copied.
+    pub(crate) cli_dialog: Option<cli_install::CliDialog>,
+    pub(crate) cli_command_copied: bool,
 
     // Providers -> API keys (a key's form opens as `connectors.panel`)
     pub(crate) credential_inputs: HashMap<String, Entity<InputState>>,
@@ -257,6 +264,9 @@ impl SettingsView {
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_feedback: None,
+            cli_install: None,
+            cli_dialog: None,
+            cli_command_copied: false,
             credential_inputs,
             pending_clear_credential_inputs: Vec::new(),
             dialog_open: false,
@@ -321,6 +331,22 @@ impl SettingsView {
             if let Some(clis) = fixture.cli_providers {
                 view.cli_providers = Some(clis);
             }
+            view.cli_dialog = fixture.cli_dialog.map(|(id, install)| {
+                if install {
+                    cli_install::CliDialog::Install(id.to_owned())
+                } else {
+                    cli_install::CliDialog::SignIn(id.to_owned())
+                }
+            });
+            view.cli_install =
+                fixture
+                    .cli_install
+                    .map(|(cli, state, message)| cli_install::CliInstall {
+                        id: "fixture".to_owned(),
+                        cli: cli.to_owned(),
+                        state: state.to_owned(),
+                        message: Some(message.to_owned()),
+                    });
             if let Some(credentials) = fixture.credentials {
                 view.credentials = Some(credentials);
             }
@@ -450,6 +476,8 @@ impl SettingsView {
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_feedback = None;
+        self.cli_install = None;
+        self.cli_dialog = None;
         self.saving_credentials = false;
         self.credentials_feedback = None;
         self.oauth_session = None;
@@ -510,15 +538,14 @@ impl SettingsView {
         }
     }
 
+    /// Looks for the coding agent CLIs where the server runs (this computer or the server's
+    /// machine) and reads usage again; a remote server's health too.
     fn refresh_models(&mut self, cx: &mut Context<Self>) {
         if self.app_state.read(cx).server_is_remote() {
-            self.app_state.update(cx, |state, cx| {
-                state.refresh_health(cx);
-                state.refresh_usage(cx);
-            });
-        } else {
-            self.refresh_cli_providers_and_usage(cx);
+            self.app_state
+                .update(cx, |state, cx| state.refresh_health(cx));
         }
+        self.refresh_cli_providers_and_usage(cx);
     }
 
     pub(crate) fn refresh_cli_providers_and_usage(&mut self, cx: &mut Context<Self>) {
@@ -542,7 +569,10 @@ impl SettingsView {
                 }
                 view.cli_providers_loading = false;
                 match res {
-                    Ok(clis) => view.cli_providers = Some(Ok(clis)),
+                    Ok(clis) => {
+                        view.cli_providers = Some(Ok(clis));
+                        view.settle_cli_install();
+                    }
                     Err(err) if matches!(view.cli_providers, Some(Ok(_))) => {
                         view.cli_providers_feedback = Some((err.message, true));
                     }
@@ -915,13 +945,13 @@ impl SettingsView {
             .items_center()
             .rounded(RADIUS_SM)
             .cursor_pointer()
-            .text_size(TYPE_BODY)
+            .type_size(TYPE_BODY)
             .text_color(rush.text_muted)
             .hover(move |s| s.bg(rush.fill))
             .on_click(move |_, _, cx| {
                 app_state.update(cx, |s, cx| s.leave_settings(cx));
             })
-            .child(Icon::new(IconName::ChevronLeft).size(px(16.0)))
+            .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
             .child("Back to app");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
             let selected = kind == active;
@@ -934,7 +964,7 @@ impl SettingsView {
                 .items_center()
                 .rounded(RADIUS_SM)
                 .cursor_pointer()
-                .text_size(TYPE_BODY)
+                .type_size(TYPE_BODY)
                 .text_color(if selected { rush.text } else { rush.text_muted })
                 .when(selected, |row| {
                     row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
@@ -957,11 +987,10 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(9.0))
+                            .rounded(crate::theme::RADIUS_PILL)
                             .bg(rush.accent)
                             .text_color(rush.on_accent)
-                            .text_size(TYPE_MICRO)
-                            .line_height(px(18.0))
+                            .type_size(TYPE_MICRO)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(count.to_string()),
                     )
@@ -981,7 +1010,7 @@ impl SettingsView {
                     .px_2()
                     .pt_3()
                     .pb_1()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child("Settings"),
             )
@@ -1046,7 +1075,7 @@ impl Render for SettingsView {
                         this.child(
                             div()
                                 .pt_4()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child("Syncing settings with server…"),
                         )

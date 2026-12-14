@@ -1,5 +1,6 @@
 //! Read-only delivered project and Knowledge revisions.
 use crate::models::spaces::{KnowledgePage, ResultFile};
+use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_BODY, TYPE_SECONDARY};
 use gpui::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -31,7 +32,7 @@ impl Render for RevisionView {
                 let revision = page.revision.clone();
                 let release = page.release.clone();
                 div()
-                    .text_size(TYPE_BODY)
+                    .type_size(TYPE_BODY)
                     .child(
                         TextView::markdown(
                             "knowledge-revision-body",
@@ -97,7 +98,7 @@ impl Render for RevisionView {
                     .px_5()
                     .pt_5()
                     .pb_3()
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .child(format!("{} · Saved revision", self.title)),
             )
             .child(

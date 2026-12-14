@@ -64,6 +64,7 @@ use self::model::{
     Cadence, Field, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone,
     format_stamp, schedule_label, status_label,
 };
+use crate::theme::TypeScale as _;
 
 /// How often the list refreshes while the dialog is open (web `refetchInterval`).
 const LIST_REFRESH: Duration = Duration::from_secs(5);
@@ -434,11 +435,7 @@ impl RoutinesDialog {
 }
 
 fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -> gpui::Div {
-    div()
-        .text_size(size)
-        .line_height(px(if size == TYPE_MICRO { 16.0 } else { 18.0 }))
-        .text_color(color)
-        .child(value.into())
+    div().type_size(size).text_color(color).child(value.into())
 }
 
 /// What a routine row says under its name: the schedule, then when it runs next. A routine
@@ -684,7 +681,7 @@ impl RoutinesDialog {
                     .when(failed, |this| {
                         this.child(
                             Icon::new(IconName::CircleX)
-                                .size(px(12.0))
+                                .size(crate::theme::ICON_SM)
                                 .flex_shrink_0()
                                 .text_color(rush.danger),
                         )
@@ -891,8 +888,8 @@ impl RoutinesDialog {
                     this.open_form(Form::New, window, cx);
                 }
             }))
-            .text_size(TYPE_SECONDARY)
-            .child(Icon::new(KitIcon::Plus).size(px(14.0)))
+            .type_size(TYPE_SECONDARY)
+            .child(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
             .child("New routine")
             .into_any_element()
     }
@@ -905,7 +902,7 @@ impl Render for RoutinesDialog {
         let mut body = v_flex()
             .w_full()
             .gap_3()
-            .text_size(TYPE_SECONDARY)
+            .type_size(TYPE_SECONDARY)
             .when_some(self.action_error.clone(), |this, err| {
                 this.child(error_line(&err, &rush))
             });

@@ -32,6 +32,7 @@ use crate::models::spaces::{
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     action_icon, field_control, primary_button, secondary_button,
@@ -500,11 +501,15 @@ impl SpacesView {
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .child(Icon::new(icon).size(px(15.0)).text_color(rush.icon))
+                    .child(
+                        Icon::new(icon)
+                            .size(crate::theme::ICON_MD)
+                            .text_color(rush.icon),
+                    )
                     .child(div().flex_1().child(label))
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(shortcut),
                     )
@@ -513,7 +518,7 @@ impl SpacesView {
         // One "+ New" button, as on the overview: everything that adds to this folder, creating
         // or importing, is in its menu.
         primary_button("spaces-new")
-            .icon(Icon::new(KitIcon::Plus).size(px(14.0)))
+            .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
             .label("New")
             .dropdown_menu(move |menu, _, _| {
                 let on = |f: fn(&mut SpacesView, &mut Window, &mut Context<SpacesView>)| {
@@ -719,7 +724,7 @@ impl SpacesView {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(TYPE_BODY)
+                                        .type_size(TYPE_BODY)
                                         .text_color(rush.text)
                                         .child(entry.name().to_owned()),
                                 )
@@ -728,7 +733,7 @@ impl SpacesView {
                                         div()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(TYPE_MICRO)
+                                            .type_size(TYPE_MICRO)
                                             .text_color(rush.text_subtle)
                                             .child(display_local_path(folder)),
                                     )
@@ -737,7 +742,7 @@ impl SpacesView {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(when),
                         )
@@ -918,7 +923,7 @@ fn note(text: &str, color: gpui::Hsla) -> AnyElement {
     div()
         .px_0p5()
         .py_2()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .text_color(color)
         .child(text.to_owned())
         .into_any_element()
@@ -932,11 +937,11 @@ fn file_icon(icon: KitIcon, folder: bool, rush: RushTheme) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::new(icon).size(px(15.0)).text_color(if folder {
-            rush.accent_text
-        } else {
-            rush.icon
-        }))
+        .child(
+            Icon::new(icon)
+                .size(crate::theme::ICON_MD)
+                .text_color(if folder { rush.accent_text } else { rush.icon }),
+        )
         .into_any_element()
 }
 
@@ -1040,7 +1045,7 @@ impl Render for SpacesView {
                                 .cleanable(true)
                                 .prefix(
                                     Icon::new(IconName::Search)
-                                        .size(px(14.0))
+                                        .size(crate::theme::ICON_MD)
                                         .text_color(rush.icon),
                                 ),
                         ),
@@ -1055,7 +1060,7 @@ impl Render for SpacesView {
                             .cleanable(true)
                             .prefix(
                                 Icon::new(IconName::Search)
-                                    .size(px(14.0))
+                                    .size(crate::theme::ICON_MD)
                                     .text_color(rush.icon),
                             ),
                     ),
@@ -1076,7 +1081,7 @@ impl Render for SpacesView {
                     self.home_menu(
                         primary_button("overview-new")
                             .ml_1()
-                            .icon(Icon::new(KitIcon::Plus).size(px(14.0)))
+                            .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
                             .label("New"),
                         cx,
                     ),

@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, Window,
-    div, px,
+    div,
 };
 use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
@@ -18,6 +18,7 @@ use crate::theme::{
 
 use super::parts;
 use super::{BrainContext, BrainView, Selected};
+use crate::theme::TypeScale as _;
 
 pub(super) fn render(
     view: &mut BrainView,
@@ -253,8 +254,7 @@ fn render_proposal_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(proposal.diff.trim().to_owned())
                     .into_any_element(),
@@ -265,8 +265,7 @@ fn render_proposal_inspector(
     if let Some(UndoState::Failed(err)) = action_state {
         body.push(
             div()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.danger)
                 .child(err.clone())
                 .into_any_element(),
@@ -384,8 +383,7 @@ fn render_inspector(
                     .rounded(RADIUS_MD)
                     .bg(rush.sunken)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(18.0))
+                    .prose_size(TYPE_MICRO)
                     .text_color(rush.text)
                     .child(skill.instructions.trim().to_owned())
                     .into_any_element(),

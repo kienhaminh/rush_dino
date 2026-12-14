@@ -10,7 +10,10 @@ use gpui_component::{
     Icon, IconName, Sizable as _, button::Button, h_flex, spinner::Spinner, v_flex,
 };
 
-use super::{RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, secondary_button};
+use super::{
+    RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
+    secondary_button,
+};
 
 /// The label of every control that asks again after a failure.
 pub const TRY_AGAIN: &str = "Try again";
@@ -49,6 +52,40 @@ impl DotTone {
     }
 }
 
+/// What a tag says beside a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagTone {
+    /// A plain fact: Shared, Main, a linked computer's name (`fill`, `textMuted`).
+    Neutral,
+    /// Needs a look (`attention_surface`, `attention`).
+    Attention,
+    /// Good news: Free (`success_surface`, `success`).
+    Success,
+}
+
+/// A short label beside a name: 18px tall, `sm` corners, 12px text on a tinted face.
+pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
+    let (face, ink) = match tone {
+        TagTone::Neutral => (rush.fill, rush.text_muted),
+        TagTone::Attention => (rush.attention_surface, rush.attention),
+        TagTone::Success => (rush.success_surface, rush.success),
+    };
+    div()
+        .flex_shrink_0()
+        .h(TAG_HEIGHT)
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(RADIUS_SM)
+        .bg(face)
+        .text_color(ink)
+        .type_size(TYPE_MICRO)
+        .child(label.into())
+}
+
+/// A tag's height: a 16px line with a pixel above and below.
+pub const TAG_HEIGHT: gpui::Pixels = px(18.0);
+
 /// A state as a 6px dot: filled, or a `textSubtle` ring while idle.
 pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
     let dot = div().size(px(6.0)).flex_shrink_0().rounded(RADIUS_PILL);
@@ -63,8 +100,7 @@ pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {
 /// A quiet line in place of a list or under it: what is empty, or a hint. 12/16 `textMuted`.
 pub fn note(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
     div()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_muted)
         .child(text.into())
 }
@@ -74,8 +110,7 @@ pub fn loading_line(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
     h_flex()
         .gap_2()
         .items_center()
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
         .child(Spinner::new().small().color(rush.text_muted))
         .child(label.into())
@@ -91,7 +126,7 @@ pub fn error_line(message: &str, rush: &RushTheme) -> Div {
         .child(
             div().h(px(16.0)).flex().items_center().child(
                 Icon::new(IconName::CircleX)
-                    .size(px(14.0))
+                    .size(crate::theme::ICON_MD)
                     .text_color(rush.danger),
             ),
         )
@@ -99,8 +134,7 @@ pub fn error_line(message: &str, rush: &RushTheme) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.danger)
                 .child(message.to_owned()),
         )
@@ -139,8 +173,7 @@ pub fn notice(
         .child(
             div()
                 .text_center()
-                .text_size(TYPE_HEADLINE)
-                .line_height(px(22.0))
+                .type_size(TYPE_HEADLINE)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
                 .child(title.into()),
@@ -150,8 +183,7 @@ pub fn notice(
                 div()
                     .max_w(NOTICE_TEXT_MAX_WIDTH)
                     .text_center()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(18.0))
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
                     .child(detail),
             )

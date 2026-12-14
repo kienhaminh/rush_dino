@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::TypeScale as _;
 
 impl AppState {
     pub(super) fn load_releases(&mut self, id: String, cx: &mut Context<Self>) {
@@ -123,7 +124,7 @@ impl SpacesView {
                         .id(SharedString::from(format!("{}-{path}", release.id)))
                         .cursor_pointer()
                         .underline()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .child(path.clone())
                         .on_click(move |_, _, cx| {
                             app.update(cx, |state, cx| {

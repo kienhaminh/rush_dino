@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    Styled as _, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     Disableable as _,
@@ -15,6 +15,7 @@ use gpui_component::{
 use serde_json::Value;
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control,
     ghost_button, segmented_control,
@@ -60,8 +61,7 @@ pub fn render_form_card(
                 .gap_1()
                 .child(
                     div()
-                        .text_size(TYPE_HEADLINE)
-                        .line_height(px(22.0))
+                        .type_size(TYPE_HEADLINE)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rush.text)
                         .child(req.payload.spec.title.clone()),
@@ -69,8 +69,7 @@ pub fn render_form_card(
                 .when_some(req.payload.spec.description.as_ref(), |this, desc| {
                     this.child(
                         div()
-                            .text_size(TYPE_SECONDARY)
-                            .line_height(px(18.0))
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
                             .child(desc.clone()),
                     )
@@ -282,8 +281,7 @@ fn render_form_field(
             |this| {
                 this.child(
                     div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_muted)
                         .child(label_text),
                 )
@@ -293,8 +291,7 @@ fn render_form_field(
         .when_some(field.description.as_ref(), |this, desc| {
             this.child(
                 div()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(desc.clone()),
             )

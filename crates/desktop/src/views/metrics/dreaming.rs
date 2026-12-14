@@ -1,5 +1,6 @@
 //! Dreaming usage and measured outcomes.
 use super::*;
+use crate::theme::TypeScale as _;
 use crate::views::chat::dev::{model::local_time, open_trace};
 use serde::Deserialize;
 
@@ -379,14 +380,14 @@ impl MetricsPanel {
                             } else {
                                 KitIcon::ChevronRight
                             })
-                            .size(px(14.))
+                            .size(crate::theme::ICON_MD)
                             .text_color(rush.icon),
                         )
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_size(TYPE_BODY).text_color(rush.text).child(
+                                .child(div().type_size(TYPE_BODY).text_color(rush.text).child(
                                     format!("{} · {}", proposal.subject, label(&proposal.status)),
                                 ))
                                 .child(muted(
@@ -477,7 +478,7 @@ impl MetricsPanel {
                         if let Some(content) = content.as_ref().filter(|s| !s.is_empty()) {
                             details = details.child(
                                 div()
-                                    .text_size(TYPE_BODY)
+                                    .type_size(TYPE_BODY)
                                     .text_color(rush.text)
                                     .child(format!("{title}\n{content}")),
                             );
@@ -554,14 +555,14 @@ impl MetricsPanel {
                             } else {
                                 KitIcon::ChevronRight
                             })
-                            .size(px(14.))
+                            .size(crate::theme::ICON_MD)
                             .text_color(rush.icon),
                         )
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_size(TYPE_BODY).text_color(rush.text).child(
+                                .child(div().type_size(TYPE_BODY).text_color(rush.text).child(
                                     format!(
                                         "P{} · {} · {}",
                                         issue.priority,
@@ -588,7 +589,7 @@ impl MetricsPanel {
                 if let Some(finding) = &issue.finding {
                     details = details.child(
                         div()
-                            .text_size(TYPE_BODY)
+                            .type_size(TYPE_BODY)
                             .text_color(rush.text)
                             .child(finding.clone()),
                     );
@@ -699,7 +700,7 @@ impl MetricsPanel {
                         } else {
                             KitIcon::ChevronRight
                         })
-                        .size(px(14.))
+                        .size(crate::theme::ICON_MD)
                         .text_color(rush.icon),
                     )
                     .child(muted(
@@ -747,7 +748,7 @@ impl MetricsPanel {
                             .pb_2()
                             .child(
                                 div()
-                                    .text_size(TYPE_BODY)
+                                    .type_size(TYPE_BODY)
                                     .text_color(rush.text)
                                     .child(format!("{name} · {}", stage.model)),
                             )

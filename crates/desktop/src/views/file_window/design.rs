@@ -7,6 +7,7 @@ use crate::models::canvas::{
     CanvasFrame, FrameContent, FrameImage, FrameKind, find_layer, frame_key, parse_frame,
 };
 use crate::models::spaces::{NewFileKind, file_name};
+use crate::theme::TypeScale as _;
 use crate::theme::{RushTheme, TYPE_MICRO, ghost_button};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div,
@@ -536,7 +537,7 @@ impl FileWindow {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
                         .child(message.clone()),
                 )

@@ -7,6 +7,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, secondary_button,
 };
@@ -147,12 +148,12 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             Spinner::new().small().color(tone).into_any_element()
         } else if is_note {
             Icon::new(IconName::Info)
-                .small()
+                .size(crate::theme::ICON_MD)
                 .text_color(tone)
                 .into_any_element()
         } else {
             Icon::new(IconName::TriangleAlert)
-                .small()
+                .size(crate::theme::ICON_MD)
                 .text_color(tone)
                 .into_any_element()
         })
@@ -161,8 +162,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .type_size(TYPE_SECONDARY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
                 .child(label),
@@ -190,8 +190,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                     .pl(px(22.0))
                     // A note reads in full; an error keeps one line and shows the rest on hover.
                     .when(!is_note, |this| this.truncate())
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child(detail)
                     .when_some(raw.filter(|_| !is_note), |this, raw| {

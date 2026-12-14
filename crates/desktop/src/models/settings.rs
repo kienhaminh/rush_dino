@@ -207,6 +207,13 @@ pub struct CliProviderStatus {
     #[serde(default)]
     pub plan: Option<String>,
     pub login_command: String,
+    /// The vendor's official install command, the script the server's Install runs; none
+    /// where the server cannot install (Windows).
+    #[serde(default)]
+    pub install_command: Option<String>,
+    /// The vendor's page on installing and signing in to it.
+    #[serde(default)]
+    pub install_guide: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]

@@ -15,9 +15,8 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::{FileWindow, piece_id, spawn_api};
 use crate::models::song::{Song, Track, part_label, pitch_to_midi};
-use crate::theme::{
-    RADIUS_SM, RADIUS_XS, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, ghost_button,
-};
+use crate::theme::TypeScale as _;
+use crate::theme::{RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, ghost_button};
 use transport::Transport;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -510,7 +509,7 @@ impl FileWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(
                     self.song
@@ -532,7 +531,7 @@ impl FileWindow {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.danger)
                                 .child(err.clone()),
                         )

@@ -1,6 +1,7 @@
 use super::*;
 use crate::models::spaces::{SpaceTree, TreeEntry, ago};
 use crate::theme::TYPE_HEADLINE;
+use crate::theme::TypeScale as _;
 use gpui_component::tooltip::Tooltip;
 
 const RECENT_LIMIT: usize = 6;
@@ -228,7 +229,7 @@ impl SpacesView {
             })
             .child(
                 Icon::new(KitIcon::Folder)
-                    .size(px(18.0))
+                    .size(crate::theme::ICON_LG)
                     .text_color(rush.icon),
             )
             .child(
@@ -240,12 +241,12 @@ impl SpacesView {
                         div()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_size(TYPE_HEADLINE)
+                            .type_size(TYPE_HEADLINE)
                             .child(space.name.clone()),
                     )
                     .child(
                         div()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(status),
                     ),
@@ -356,7 +357,7 @@ impl SpacesView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_BODY)
+                            .type_size(TYPE_BODY)
                             .text_color(rush.text)
                             .child(file.name().to_owned()),
                     )
@@ -364,7 +365,7 @@ impl SpacesView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .child(location),
                     ),
@@ -374,7 +375,7 @@ impl SpacesView {
                     .w(px(120.0))
                     .flex_shrink_0()
                     .truncate()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(editor),
             )
@@ -384,7 +385,7 @@ impl SpacesView {
                     .flex_shrink_0()
                     .flex()
                     .justify_end()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(modified),
             )

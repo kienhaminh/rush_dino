@@ -58,6 +58,7 @@ use self::model::{
     TelegramConnection, bot_link, pair_command, pair_label, paired_chat, submit_label,
     validate_token,
 };
+use crate::theme::TypeScale as _;
 
 /// How often the dialog re-reads the status while it waits for the pairing message.
 const PAIRING_POLL: Duration = Duration::from_millis(2500);
@@ -699,8 +700,7 @@ impl Render for TelegramDialog {
         let body = v_flex()
             .w_full()
             .gap_2()
-            .text_size(TYPE_SECONDARY)
-            .line_height(px(18.0))
+            .type_size(TYPE_SECONDARY)
             .text_color(rush.text);
         let (Some(panel), Some(status)) = (self.active_panel(), self.status.as_ref()) else {
             return match self.load_error.as_deref() {

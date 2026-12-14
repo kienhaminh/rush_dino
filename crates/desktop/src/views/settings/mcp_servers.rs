@@ -23,6 +23,7 @@ use super::connectors::{
     Connector, ConnectorState, Panel, ServerAuth, initial, is_ready_made, loaded_list,
     matches_search, shows_search, text_mark,
 };
+use crate::theme::TypeScale as _;
 
 /// A server's letter mark in its row.
 const ROW_MARK: f32 = 24.0;
@@ -88,7 +89,7 @@ pub fn render_mcp_servers_section(
                     .cleanable(true)
                     .prefix(
                         Icon::new(KitIcon::Search)
-                            .size(px(14.0))
+                            .size(crate::theme::ICON_MD)
                             .text_color(rush.icon),
                     ),
             )
@@ -99,7 +100,7 @@ pub fn render_mcp_servers_section(
         .child(page_title_row("MCP servers", search, rush))
         .child(
             div()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child("Servers you add by their address. Their tools are available to every bot."),
         );

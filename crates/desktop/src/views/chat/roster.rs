@@ -21,9 +21,10 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::models::{AgentSummary, ConversationSummary};
 use crate::shell::quota::{ExhaustedQuota, bot_exhausted_quota, exhausted_quotas};
 use crate::state::NavSection;
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_XS, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
-    field_control, icon_button, section_label,
+    ActiveRushTheme as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control, icon_button,
+    section_label,
 };
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::presence::{
@@ -35,14 +36,12 @@ use crate::views::chat::view::ChatView;
 const ROW_AVATAR_SIZE: f32 = 34.0;
 /// A bot row: the avatar with 6px above and below.
 const BOT_ROW_HEIGHT: f32 = ROW_AVATAR_SIZE + 12.0;
-/// Corner radius of a bot row.
-const BOT_ROW_RADIUS: f32 = 8.0;
 /// The exhausted-provider clock on a bot's avatar: its own diameter, and the ring in the
 /// sidebar's colour that separates it from the portrait. The presence badges (question,
 /// alert) sit at the avatar's top-right, so the clock never meets them.
 const CLOCK_BADGE_SIZE: f32 = 13.0;
 const CLOCK_BADGE_RING: f32 = 2.0;
-const CLOCK_GLYPH_SIZE: f32 = 9.0;
+const CLOCK_GLYPH_SIZE: gpui::Pixels = px(9.0);
 /// Extra left inset per team level.
 const TEAM_INDENT: f32 = 18.0;
 
@@ -86,7 +85,7 @@ fn quota_clock_badge(
                 .bg(rush.danger_surface)
                 .child(
                     Icon::new(KitIcon::Clock)
-                        .size(px(CLOCK_GLYPH_SIZE))
+                        .size(CLOCK_GLYPH_SIZE)
                         .text_color(rush.danger),
                 ),
         )
@@ -249,7 +248,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                     RosterRow::Message(label) => div()
                         .px_2()
                         .py_3()
-                        .text_size(TYPE_SECONDARY)
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text_subtle)
                         .child(*label)
                         .into_any_element(),
@@ -298,8 +297,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         let name_label = div()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_BODY)
-                            .line_height(px(20.0))
+                            .type_size(TYPE_BODY)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child(name);
@@ -314,7 +312,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .when(indent > 0, |this| {
                                 this.pl(px(6.0 + TEAM_INDENT * indent as f32))
                             })
-                            .rounded(px(BOT_ROW_RADIUS))
+                            .rounded(crate::theme::RADIUS_MD)
                             .cursor_pointer()
                             .bg(if selected {
                                 rush.selection
@@ -367,24 +365,17 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                                 name_label.into_any_element()
                                             })
                                             .when(is_main, |this| {
-                                                this.child(
-                                                    div()
-                                                        .flex_shrink_0()
-                                                        .px(px(5.0))
-                                                        .rounded(RADIUS_XS)
-                                                        .bg(rush.item)
-                                                        .text_size(TYPE_EYEBROW)
-                                                        .line_height(px(16.0))
-                                                        .text_color(rush.text_muted)
-                                                        .child("Main"),
-                                                )
+                                                this.child(crate::theme::tag(
+                                                    "Main",
+                                                    crate::theme::TagTone::Neutral,
+                                                    &rush,
+                                                ))
                                             }),
                                     )
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(TYPE_MICRO)
-                                            .line_height(px(16.0))
+                                            .type_size(TYPE_MICRO)
                                             .text_color(if presence.needs_you() {
                                                 rush.attention
                                             } else {
@@ -407,7 +398,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .gap_2()
                             .px_2()
                             .py_2()
-                            .rounded(px(BOT_ROW_RADIUS))
+                            .rounded(crate::theme::RADIUS_MD)
                             .cursor_pointer()
                             .bg(if selected {
                                 rush.selection
@@ -422,14 +413,14 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(TYPE_SECONDARY)
+                                    .type_size(TYPE_SECONDARY)
                                     .text_color(rush.text)
                                     .child(title),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(TYPE_MICRO)
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .child(conversation_source_label(&conv.source)),
                             )
@@ -465,7 +456,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.show_new_bot_editor(window, cx);
                         }))
-                        .child(Icon::new(IconName::Plus).size(px(14.0))),
+                        .child(Icon::new(IconName::Plus).size(crate::theme::ICON_MD)),
                 ),
         )
         .when(view.search_open(), |this| {
@@ -475,7 +466,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         .cleanable(true)
                         .prefix(
                             Icon::new(IconName::Search)
-                                .size(px(14.0))
+                                .size(crate::theme::ICON_MD)
                                 .text_color(rush.icon),
                         ),
                 ),

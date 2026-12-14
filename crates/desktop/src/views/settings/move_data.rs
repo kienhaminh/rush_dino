@@ -32,6 +32,7 @@ use crate::theme::{
 
 use super::SettingsView;
 use super::components::{DotTone, status_dot};
+use crate::theme::TypeScale as _;
 
 /// How often the dialog redraws while bytes move.
 const PROGRESS_REDRAW: Duration = Duration::from_millis(120);
@@ -617,8 +618,7 @@ pub(super) fn move_dialog_content(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child("Keep RushDino open until the move finishes."),
                 )
@@ -671,7 +671,7 @@ fn note_line(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
                 } else {
                     IconName::CircleCheck
                 })
-                .small()
+                .size(crate::theme::ICON_MD)
                 .text_color(fg),
             ),
         )
@@ -679,8 +679,7 @@ fn note_line(message: &str, is_error: bool, rush: &RushTheme) -> AnyElement {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .type_size(TYPE_SECONDARY)
                 .text_color(fg)
                 .child(message.to_owned()),
         )
@@ -708,15 +707,13 @@ fn dialog_row(
                 .gap_0p5()
                 .child(
                     div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(label.into()),
                 )
                 .children(details.into_iter().map(|(text, warn)| {
                     div()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(if warn {
                             rush.attention
                         } else {
@@ -929,8 +926,7 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
         .child(
             div()
                 .px(px(2.0))
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child("CLI sign-ins stay on each computer."),
         )
@@ -1092,8 +1088,7 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(TYPE_SECONDARY)
-                    .line_height(px(18.0))
+                    .type_size(TYPE_SECONDARY)
                     .text_color(if tone == DotTone::Idle {
                         rush.text_muted
                     } else {
@@ -1105,7 +1100,7 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(detail),
                 )
@@ -1219,8 +1214,7 @@ fn render_report(
                 .gap_1()
                 .children(lines.summary.into_iter().chain([work]).map(|line| {
                     div()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(line)
                 })),
@@ -1248,8 +1242,7 @@ fn render_report(
                         .gap_1()
                         .children(lines.details.into_iter().map(|line| {
                             div()
-                                .text_size(TYPE_MICRO)
-                                .line_height(px(16.0))
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(line)
                         })),
@@ -1306,8 +1299,7 @@ fn render_failure(data: &MoveData, failure: &MoveFailure, rush: &RushTheme) -> A
             this.child(
                 div()
                     .pl(px(22.0))
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child(line),
             )
@@ -1315,8 +1307,7 @@ fn render_failure(data: &MoveData, failure: &MoveFailure, rush: &RushTheme) -> A
         .child(
             div()
                 .pl(px(22.0))
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_muted)
                 .child(format!("{target} keeps its own data.")),
         )

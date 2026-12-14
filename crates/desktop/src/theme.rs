@@ -49,20 +49,35 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii (`DESIGN.md` §5.1).
-pub const RADIUS_XS: Pixels = px(4.0);
-pub const RADIUS_CONTROL_SM: Pixels = px(5.0);
-pub const RADIUS_SM: Pixels = px(6.0);
-pub const RADIUS_TRACK: Pixels = px(7.0);
+/// Corner radii: four for components (`DESIGN_RULES.md`), then two that are not component
+/// corners. A container that wraps a rounded child with a gap uses the child's corner plus the
+/// gap (the segmented track), so nested corners stay concentric.
+/// Small controls: `sm` buttons and fields, tags, chips, swatches, check marks.
+pub const RADIUS_SM: Pixels = px(5.0);
+/// Fields, rows, menus items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
+/// Lists, panels, popovers and dialogs.
 pub const RADIUS_LG: Pixels = px(14.0);
+pub const RADIUS_PILL: Pixels = px(999.0);
 /// Left corners of the `canvas` work area where it meets `chrome` (the app sidebar).
 pub const RADIUS_WORK: Pixels = px(12.0);
-pub const RADIUS_PILL: Pixels = px(999.0);
+/// The ends of thin data marks (chart bars, legend keys, meter fills, playheads), never a
+/// component.
+pub const RADIUS_MARK: Pixels = px(2.0);
+
+/// Icon sizes: beside a secondary line, in buttons and rows, in navigation.
+pub const ICON_SM: Pixels = px(12.0);
+pub const ICON_MD: Pixels = px(14.0);
+pub const ICON_LG: Pixels = px(16.0);
+/// A glyph standing in for a logo or picture inside a tile (a provider without a logo, a video
+/// without a frame). Sized with the pictures it replaces, like avatars, not with icons.
+pub const ICON_TILE: Pixels = px(20.0);
 
 /// Control heights `sm / default` (`CONTROL_HEIGHT_SM` / `CONTROL_HEIGHT`).
 pub const CONTROL_HEIGHT_SM: Pixels = px(24.0);
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
+/// The gap between a segmented track and the chips inside it.
+const SEGMENT_INSET: Pixels = px(2.0);
 const FIELD_INSET: Pixels = px(8.0);
 
 /// Ease-out transition ladder: hover, press, switch, tick · panels · sheets.
@@ -86,6 +101,40 @@ pub const TYPE_BODY: Pixels = px(14.0);
 pub const TYPE_SECONDARY: Pixels = px(13.0);
 pub const TYPE_MICRO: Pixels = px(12.0);
 pub const TYPE_EYEBROW: Pixels = px(11.0);
+
+/// The line a UI text size sits on (labels, titles, rows, tags, one-line notes).
+pub fn line_height(size: Pixels) -> Pixels {
+    match f32::from(size).round() as u32 {
+        0..=11 => px(14.0),
+        12 => px(16.0),
+        13 => px(18.0),
+        14 | 15 => px(20.0),
+        20 => px(26.0),
+        24 => px(30.0),
+        other => px((other as f32 * 1.3).round()),
+    }
+}
+
+/// The line of text read as paragraphs (messages, descriptions, quotes, code): one and a half
+/// times the size, so long text breathes like the chat transcript.
+pub fn prose_line_height(size: Pixels) -> Pixels {
+    px((f32::from(size) * 1.5).round())
+}
+
+/// Sets a text size together with its line, so no view picks line heights by hand.
+pub trait TypeScale: Styled + Sized {
+    /// UI text: one of the `TYPE_*` sizes on [`line_height`].
+    fn type_size(self, size: Pixels) -> Self {
+        self.text_size(size).line_height(line_height(size))
+    }
+
+    /// Paragraph text: one of the `TYPE_*` sizes on [`prose_line_height`].
+    fn prose_size(self, size: Pixels) -> Self {
+        self.text_size(size).line_height(prose_line_height(size))
+    }
+}
+
+impl<T: Styled> TypeScale for T {}
 
 /// Readable column width for chat transcript and composer (`docs/design.md` §5.1).
 pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
@@ -993,24 +1042,21 @@ pub fn page_content_padding(window: &Window) -> Pixels {
 /// Titles sharing a compact toolbar with window controls.
 pub fn toolbar_title<T: Styled>(element: T) -> T {
     element
-        .text_size(TYPE_HEADLINE)
-        .line_height(px(20.0))
+        .type_size(TYPE_HEADLINE)
         .font_weight(gpui::FontWeight::MEDIUM)
 }
 
 /// Standalone page titles above a reading or settings column.
 pub fn page_title<T: Styled>(element: T) -> T {
     element
-        .text_size(TYPE_TITLE)
-        .line_height(px(26.0))
+        .type_size(TYPE_TITLE)
         .font_weight(gpui::FontWeight::MEDIUM)
 }
 
 /// Headings introducing a group of related items.
 pub fn section_heading<T: Styled>(element: T) -> T {
     element
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
+        .type_size(TYPE_SECONDARY)
         .font_weight(gpui::FontWeight::MEDIUM)
 }
 
@@ -1061,7 +1107,7 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         .rounded(RADIUS_SM)
         .prefix(
             Icon::new(IconName::Search)
-                .size(px(14.0))
+                .size(crate::theme::ICON_MD)
                 .text_color(rush.icon),
         )
 }
@@ -1073,7 +1119,7 @@ pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
         .xsmall()
         .h(CONTROL_HEIGHT_SM)
         .px(FIELD_INSET)
-        .rounded(RADIUS_CONTROL_SM)
+        .rounded(RADIUS_SM)
         .text_size(TYPE_MICRO)
 }
 
@@ -1096,7 +1142,7 @@ pub fn select_button(
             .child(div().min_w_0().truncate().child(label.into()))
             .child(
                 Icon::new(IconName::ChevronDown)
-                    .size(px(12.0))
+                    .size(crate::theme::ICON_SM)
                     .text_color(rush.icon),
             ),
     )
@@ -1223,7 +1269,7 @@ fn sm_button(button: Button) -> Button {
         .xsmall()
         .h(CONTROL_HEIGHT_SM)
         .px_2p5()
-        .rounded(RADIUS_CONTROL_SM)
+        .rounded(RADIUS_SM)
 }
 
 /// Indigo Primary button (`sm`). At most one per view.
@@ -1253,7 +1299,12 @@ pub fn destructive_button(id: impl Into<ElementId>) -> Button {
 /// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
 /// since it has no label, `.tooltip(..)`.
 pub fn icon_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).ghost().small().rounded(RADIUS_CONTROL_SM)
+    Button::new(id).ghost().small().rounded(RADIUS_SM)
+}
+
+/// The 20px icon button of a dense row: a tree's disclosure chevron, a message's trace link.
+pub fn icon_button_xs(id: impl Into<ElementId>) -> Button {
+    Button::new(id).ghost().xsmall().rounded(RADIUS_SM)
 }
 
 /// A compact action with the same description on hover and for screen readers.
@@ -1449,9 +1500,9 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let mut track = h_flex()
             .id((self.id_prefix.clone(), usize::MAX))
             .items_center()
-            .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(RADIUS_TRACK)
+            .p(SEGMENT_INSET)
+            .gap(SEGMENT_INSET)
+            .rounded(RADIUS_SM + SEGMENT_INSET)
             .bg(rush.tonal)
             .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
@@ -1479,10 +1530,10 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                     .id((self.id_prefix.clone(), idx))
                     .items_center()
                     .justify_center()
-                    .h(px(24.0))
+                    .h(CONTROL_HEIGHT_SM)
                     .px_2p5()
                     .when(fill, |this| this.flex_1())
-                    .rounded(RADIUS_CONTROL_SM)
+                    .rounded(RADIUS_SM)
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .text_size(TYPE_MICRO)

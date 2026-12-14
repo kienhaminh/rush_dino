@@ -5,12 +5,13 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, relative,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{AgentSummary, ROOM_AUTHOR, TeamRoom, TeamRoomPost, TeamRoomTask};
+use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::helpers::TranscriptTurn;
@@ -93,7 +94,7 @@ pub(crate) fn render_team_room_card(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(TYPE_BODY)
+                .type_size(TYPE_BODY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
                 .child(room.title.clone()),
@@ -155,7 +156,7 @@ pub(crate) fn render_team_room_card(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .child(members)
                 .child(div().text_color(status_color).child(room.status_label()))
                 .when(blocked > 0, |row| {
@@ -209,7 +210,7 @@ fn render_task_line(
         .w_full()
         .items_center()
         .gap_2()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .child(render_bot_avatar(
             agents.iter().find(|a| a.id == assignee),
             &assignee,
@@ -227,7 +228,7 @@ fn render_task_line(
         .child(
             div()
                 .flex_none()
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(status_color)
                 .child(status),
         )
@@ -253,7 +254,7 @@ fn render_post(
             h_flex()
                 .items_center()
                 .gap_1()
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .when(!by_room, |row| {
                     row.child(render_bot_avatar(
@@ -272,8 +273,7 @@ fn render_post(
         .child(
             div()
                 .w_full()
-                .text_size(TYPE_SECONDARY)
-                .line_height(relative(1.45))
+                .prose_size(TYPE_SECONDARY)
                 .text_color(if by_room {
                     rush.text_subtle
                 } else {

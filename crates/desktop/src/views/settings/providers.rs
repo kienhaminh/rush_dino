@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    Anchor, AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement,
-    ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Icon,
@@ -26,6 +26,7 @@ use crate::models::{CliProviderStatus, SubscriptionMetrics};
 use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
 
 use super::SettingsView;
+use super::cli_install::CliDialog;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_title_row, settings_group, settings_row,
     settings_row_with_leading, status_line,
@@ -34,6 +35,7 @@ use super::connectors::{Panel, ROW_LOGO, RowView, section};
 use super::usage::{
     awaiting_usage, headline_window, plan_label, quota_meter, render_quota_details,
 };
+use crate::theme::TypeScale as _;
 
 pub fn credential_is_set(credentials: Option<&Value>, field: &str) -> bool {
     credentials
@@ -191,9 +193,9 @@ pub(crate) struct Accounts<'a> {
 }
 
 /// Every model row: the subscriptions in the order the server reports them, each named for its
-/// provider's account (ChatGPT, Claude) unless two share a provider; then each installed coding
-/// CLI with its own usage reading, and readings whose CLI was not listed (the server's own);
-/// then the saved model keys. CLIs that are not installed are offered under Add instead.
+/// provider's account (ChatGPT, Claude) unless two share a provider; then every coding agent CLI
+/// RushDino supports, installed or not, in the server's order, each with its own usage reading,
+/// and readings whose CLI was not listed (the server's own); then the saved model keys.
 pub(crate) fn accounts<'a>(
     subs: &'a [SubscriptionMetrics],
     clis: &'a [CliProviderStatus],
@@ -225,7 +227,6 @@ pub(crate) fn accounts<'a>(
 
     let mut cli_rows: Vec<Account<'a>> = clis
         .iter()
-        .filter(|cli| cli.auth_state != "not_installed")
         .map(|cli| {
             let own = format!("cli:{}", cli.id);
             Account {
@@ -271,22 +272,38 @@ pub(crate) fn accounts<'a>(
     }
 }
 
-/// A row's state line. A CLI's state is its own sign-in; a subscription's is RushDino's. Ready
-/// comes with the plan and anything odd about its usage; the CLI's version is a detail for
-/// `developer_mode`.
+/// A row's state line. A CLI's state is whether it is installed, then its own sign-in; a
+/// subscription's is RushDino's. Ready comes with the plan and anything odd about its usage; the
+/// CLI's version is a detail for `developer_mode`. `remote`: the CLIs are on the server's
+/// machine, not this computer.
 pub(crate) fn account_status(
     account: &Account,
     developer_mode: bool,
+    remote: bool,
 ) -> (DotTone, &'static str, Option<String>) {
     if account.key_field.is_some() {
         return (DotTone::Ok, "Ready", Some("API key".to_owned()));
     }
+    let terminal = if remote {
+        "in a terminal on the server"
+    } else {
+        "in your terminal"
+    };
     match account.cli {
+        // Install (with its official script) and a command to copy carry the how-to; without
+        // them the server cannot install it (Windows), so say where to do it.
+        Some(cli) if cli.auth_state == "not_installed" => {
+            let how = cli
+                .install_command
+                .is_none()
+                .then(|| format!("Install `{}` {terminal}", cli.binary));
+            return (DotTone::Idle, "Not installed", how);
+        }
         Some(cli) if cli.auth_state == "needs_login" => {
             return (
                 DotTone::Attention,
                 "Sign in required",
-                Some(format!("Run `{}` in your terminal", cli.login_command)),
+                Some(format!("Run `{}` {terminal}", cli.login_command)),
             );
         }
         Some(cli) if cli.auth_state != "ready" => {
@@ -352,14 +369,11 @@ pub fn render_providers_section(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let server_ready = view.app_state.read(cx).server_status.is_ready();
-    let remote = view.app_state.read(cx).server_is_remote();
-    // Remote servers need no CLI probe; local mode refreshes CLIs and usage together.
+    // Looks for the CLIs where the server runs and reads usage again.
     let refresh_btn = action_icon(
         "settings-models-refresh",
         KitIcon::RotateCw,
-        if remote {
-            "Refresh usage"
-        } else if view.cli_providers_loading {
+        if view.cli_providers_loading {
             "Checking accounts…"
         } else {
             "Check accounts and usage again"
@@ -389,7 +403,7 @@ pub fn render_providers_section(
         ))
         .child(
             div()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child("Models your bots think with and services they use with a key."),
         )
@@ -427,7 +441,7 @@ fn render_accounts(
     let remote = state.server_is_remote();
     let developer_mode = state.developer_mode;
     let clis: Vec<CliProviderStatus> = match &view.cli_providers {
-        Some(Ok(clis)) if !remote => clis.clone(),
+        Some(Ok(clis)) => clis.clone(),
         _ => Vec::new(),
     };
     let saved_keys: Vec<&'static str> = MODEL_KEYS
@@ -444,7 +458,15 @@ fn render_accounts(
             .iter()
             .map(|account| {
                 next_idx += 1;
-                account_row(view, next_idx - 1, account, developer_mode, rush, cx)
+                account_row(
+                    view,
+                    next_idx - 1,
+                    account,
+                    developer_mode,
+                    remote,
+                    rush,
+                    cx,
+                )
             })
             .collect()
     };
@@ -466,22 +488,20 @@ fn render_accounts(
 
     let mut cli_rows: Vec<AnyElement> = Vec::new();
     match &view.cli_providers {
-        None if !remote && list.clis.is_empty() => cli_rows.push(
-            settings_row(
-                "Looking for CLIs…",
-                None,
-                None,
-                std::iter::empty::<AnyElement>(),
-                rush,
-            )
-            .into_any_element(),
-        ),
-        Some(Err(err)) if !remote => cli_rows.push(
+        None if list.clis.is_empty() => cli_rows.push(
             div()
                 .py_3()
-                .child(inline_feedback(
+                .child(crate::theme::loading_line("Looking for CLIs…", rush))
+                .into_any_element(),
+        ),
+        Some(Err(err)) => cli_rows.push(
+            div()
+                .py_3()
+                .child(crate::theme::section_error(
                     &crate::theme::plain_reason(err),
-                    true,
+                    crate::theme::retry_button("providers-clis-retry").on_click(
+                        cx.listener(|this, _, _, cx| this.refresh_cli_providers_and_usage(cx)),
+                    ),
                     rush,
                 ))
                 .into_any_element(),
@@ -526,10 +546,20 @@ fn account_row(
     idx: usize,
     account: &Account,
     developer_mode: bool,
+    remote: bool,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (tone, label, detail) = account_status(account, developer_mode);
+    let not_installed = account.cli.filter(|cli| cli.auth_state == "not_installed");
+    // A CLI's own install, while it runs or after it failed, speaks for its row.
+    let install = not_installed.and_then(|cli| {
+        view.cli_install
+            .as_ref()
+            .filter(|install| install.cli == cli.id)
+    });
+    let (tone, label, detail) = install
+        .and_then(super::cli_install::install_status)
+        .unwrap_or_else(|| account_status(account, developer_mode, remote));
     let expandable = account.sub.is_some_and(has_usage_details);
     let expanded = expandable && view.expanded_accounts.contains(&account.key);
     let busy = !view.app_state.read(cx).server_status.is_ready()
@@ -569,22 +599,58 @@ fn account_row(
                 .into_any_element(),
         );
     }
-    // A CLI on this computer signs in from a terminal: copy its command.
+    // A CLI not installed yet: Install… asks first (what runs, from where, where), then runs
+    // the official script where the server runs; a failed install tries again at once. Without
+    // a script to run (a Windows server), the vendor's guide. One install at a time.
+    if let Some(cli) = not_installed {
+        let installing = install.is_some_and(|install| install.busy());
+        let other_installing = view
+            .cli_install
+            .as_ref()
+            .is_some_and(|other| other.busy() && other.cli != cli.id);
+        let failed = install.is_some_and(|install| install.state == "failed");
+        let id = cli.id.clone();
+        if cli.install_command.is_some() {
+            trailing.push(
+                secondary_button(("account-install", idx))
+                    .label(if failed { "Try again" } else { "Install…" })
+                    .loading(installing)
+                    .disabled(busy || installing || other_installing)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if failed {
+                            this.start_cli_install(id.clone(), cx);
+                        } else {
+                            this.open_cli_dialog(CliDialog::Install(id.clone()), cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        } else if let Some(url) = cli.install_guide.clone() {
+            trailing.push(
+                action_icon(
+                    ("account-install-guide", idx),
+                    KitIcon::ExternalLink,
+                    format!("How to install {}", cli.name),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.app_state.update(cx, |s, _| s.open_external_url(&url));
+                }))
+                .into_any_element(),
+            );
+        }
+    }
+    // A CLI keeps its own sign-in: Sign in… shows the command to run in a terminal and checks
+    // again after.
     if let Some(cli) = account.cli.filter(|cli| cli.auth_state == "needs_login") {
-        let cmd = cli.login_command.clone();
+        let id = cli.id.clone();
         trailing.push(
-            action_icon(
-                ("account-copy-login", idx),
-                KitIcon::Copy,
-                format!("Copy the {} sign-in command", cli.name),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
-                this.cli_providers_feedback = Some((format!("Copied `{cmd}`."), false));
-                this.hide_note_later(|v| Some(&mut v.cli_providers_feedback), cx);
-                cx.notify();
-            }))
-            .into_any_element(),
+            secondary_button(("account-cli-sign-in", idx))
+                .label("Sign in…")
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_cli_dialog(CliDialog::SignIn(id.clone()), cx)
+                }))
+                .into_any_element(),
         );
     }
     if expandable {
@@ -594,7 +660,7 @@ fn account_row(
             } else {
                 KitIcon::ChevronDown
             })
-            .size(px(14.0))
+            .size(crate::theme::ICON_MD)
             .text_color(rush.icon)
             .into_any_element(),
         );
@@ -783,28 +849,19 @@ pub(crate) fn missing_subscriptions(
 }
 
 /// Add: what can still think for the bots. ChatGPT and Claude sign in from here when the server
-/// has no subscription of theirs; a coding CLI not on this computer yet says so; OpenRouter and
-/// Vercel take a key.
+/// has no subscription of theirs; OpenRouter and Vercel take a key. Coding CLIs not installed yet
+/// stay in CLIs, with Install.
 fn render_add(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> Option<AnyElement> {
     let state = view.app_state.read(cx);
-    let remote = state.server_is_remote();
     let server_ready = state.server_status.is_ready();
     let busy = !server_ready
         || view.subscription_sign_in_busy
         || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy);
     let missing_plans = missing_subscriptions(&state.subscriptions);
-    let missing_clis: Vec<CliProviderStatus> = match &view.cli_providers {
-        Some(Ok(clis)) if !remote => clis
-            .iter()
-            .filter(|cli| cli.auth_state == "not_installed")
-            .cloned()
-            .collect(),
-        _ => Vec::new(),
-    };
 
     let mut rows: Vec<AnyElement> = Vec::new();
     for (idx, (kind, name)) in missing_plans.into_iter().enumerate() {
@@ -822,20 +879,6 @@ fn render_add(
                 tone: None,
                 detail: format!("Use your {name} plan."),
                 actions: vec![sign_in.into_any_element()],
-                selected: false,
-            }
-            .render(None, rush, cx),
-        );
-    }
-    for (idx, cli) in missing_clis.iter().enumerate() {
-        rows.push(
-            RowView {
-                id: ("add-cli", idx).into(),
-                logo: logo_or_blank(&cli.id, cx),
-                title: cli.name.clone(),
-                tone: None,
-                detail: format!("Install {} on this computer to use it.", cli.binary),
-                actions: Vec::new(),
                 selected: false,
             }
             .render(None, rush, cx),

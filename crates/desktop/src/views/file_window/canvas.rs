@@ -19,9 +19,10 @@ use crate::models::canvas::{
     CanvasFrame, FrameContent, FrameDrawing, FrameImage, FrameKind, Layer, LayerKind,
     MAX_FRAME_BYTES, ZOOM_LEVELS, find_layer, frame_key, key_path, parse_frame,
 };
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_SM, RADIUS_XS, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, secondary_button,
+    RADIUS_SM, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    secondary_button,
 };
 use gpui::Window;
 
@@ -621,7 +622,7 @@ impl FileWindow {
                 .px_2()
                 .flex()
                 .items_center()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_subtle)
                 .child(text)
         };
@@ -743,7 +744,7 @@ impl FileWindow {
                 .items_center()
                 .justify_center()
                 .p_6()
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child(v_flex().items_center().gap_3().child(text).when(
                     canvas.detail.is_some() && canvas.error.is_none(),
@@ -806,7 +807,7 @@ impl FileWindow {
                         .absolute()
                         .left(px(left))
                         .top(px(top - LABEL_SPACE))
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .whitespace_nowrap()
                         .cursor_pointer()
                         .text_color(if is_selected {
@@ -839,7 +840,7 @@ impl FileWindow {
                         .justify_center()
                         .p_3()
                         .text_center()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(note)
                         .into_any_element(),
@@ -1201,7 +1202,7 @@ impl FileWindow {
                     )
                     .child(
                         div()
-                            .text_size(TYPE_EYEBROW)
+                            .type_size(TYPE_EYEBROW)
                             .text_color(rush.text_muted)
                             .child(format!("{}%", (zoom * 100.0).round())),
                     )
@@ -1252,17 +1253,21 @@ fn row(
             .h(px(30.0))
             .pl_2()
             .gap(px(10.0))
-            .text_size(TYPE_BODY)
+            .type_size(TYPE_BODY)
             .text_color(rush.text)
             .when(active, |this| this.bg(rush.selection))
             .when(!active, |this| this.hover(|s| s.bg(rush.fill)))
-            .child(Icon::new(icon).size(px(14.0)).text_color(rush.text_muted))
+            .child(
+                Icon::new(icon)
+                    .size(crate::theme::ICON_MD)
+                    .text_color(rush.text_muted),
+            )
             .child(div().flex_1().min_w_0().truncate().child(label)),
         RowKind::Layer(depth) => base
             .h(px(28.0))
             .pl(px(8.0 + depth as f32 * 16.0))
             .gap_2()
-            .text_size(TYPE_SECONDARY)
+            .type_size(TYPE_SECONDARY)
             .when(active, |this| {
                 this.bg(rush.accent_surface).text_color(rush.accent_text)
             })
@@ -1270,11 +1275,11 @@ fn row(
                 this.text_color(rush.text_muted)
                     .hover(|s| s.bg(rush.fill).text_color(rush.text))
             })
-            .child(Icon::new(icon).size(px(13.0)).text_color(if active {
-                rush.accent_text
-            } else {
-                rush.icon
-            }))
+            .child(
+                Icon::new(icon)
+                    .size(crate::theme::ICON_MD)
+                    .text_color(if active { rush.accent_text } else { rush.icon }),
+            )
             .child(div().flex_1().min_w_0().truncate().child(label)),
     }
 }
@@ -1327,9 +1332,9 @@ fn selection(
                 div()
                     .h(px(18.0))
                     .px_1p5()
-                    .rounded(RADIUS_XS)
+                    .rounded(RADIUS_SM)
                     .bg(rush.accent)
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rush.on_accent)
                     .whitespace_nowrap()

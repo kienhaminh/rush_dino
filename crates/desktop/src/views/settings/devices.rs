@@ -31,6 +31,7 @@ use super::components::{
     DotTone, ROW_MIN_HEIGHT, inline_feedback, settings_add_row, settings_group, settings_row,
     settings_row_with_leading, status_line,
 };
+use crate::theme::TypeScale as _;
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
 
@@ -420,7 +421,7 @@ fn computer_mark(rush: &RushTheme) -> AnyElement {
         .justify_center()
         .child(
             Icon::new(KitIcon::Laptop)
-                .size(px(16.0))
+                .size(crate::theme::ICON_LG)
                 .text_color(rush.icon),
         )
         .into_any_element()
@@ -698,7 +699,7 @@ fn render_add_computer(
             div()
                 .w_full()
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(TYPE_MICRO)
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text)
                 .child(code.code.clone()),
         )
@@ -710,7 +711,7 @@ fn render_add_computer(
                 .gap_3()
                 .child(
                     div()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(format!(
                             "Paste it in RushDino Desktop on the other computer. Works once, {left} min left."

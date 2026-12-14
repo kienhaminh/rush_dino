@@ -25,8 +25,9 @@ use crate::models::{
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
+use crate::theme::TypeScale as _;
 use crate::theme::{
-    self, ActiveRushTheme as _, DotTone, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_XS, RushTheme,
+    self, ActiveRushTheme as _, DotTone, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
     TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
@@ -157,14 +158,14 @@ impl BoardView {
             ),
             BoardScope::Bots(ids) => (
                 Icon::new(KitIcon::Columns3)
-                    .size(px(16.0))
+                    .size(crate::theme::ICON_LG)
                     .text_color(rush.icon)
                     .into_any_element(),
                 format!("{} bots", ids.len()),
             ),
             BoardScope::All => (
                 Icon::new(KitIcon::Columns3)
-                    .size(px(16.0))
+                    .size(crate::theme::ICON_LG)
                     .text_color(rush.icon)
                     .into_any_element(),
                 "All tasks".to_owned(),
@@ -188,7 +189,7 @@ impl BoardView {
                     .child(div().max_w(px(220.0)).truncate().child(label))
                     .child(
                         Icon::new(IconName::ChevronDown)
-                            .size(px(12.0))
+                            .size(crate::theme::ICON_SM)
                             .text_color(rush.icon),
                     ),
             )
@@ -260,8 +261,7 @@ impl BoardView {
                             div()
                                 .px_1()
                                 .py_2()
-                                .text_size(TYPE_SECONDARY)
-                                .line_height(px(18.0))
+                                .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text_subtle)
                                 .child(board_empty_column_text(column, &self.filter))
                                 .into_any_element(),
@@ -300,8 +300,7 @@ impl BoardView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(TYPE_MICRO)
-                                        .line_height(px(16.0))
+                                        .type_size(TYPE_MICRO)
                                         .text_color(rush.text_subtle)
                                         .child(count.to_string()),
                                 ),
@@ -386,8 +385,7 @@ impl BoardView {
             }))
             .child(
                 div()
-                    .text_size(TYPE_BODY)
-                    .line_height(px(21.0))
+                    .prose_size(TYPE_BODY)
                     .text_color(rush.text)
                     .child(task.title.clone()),
             )
@@ -397,8 +395,7 @@ impl BoardView {
                     .min_w_0()
                     .gap_2()
                     .items_center()
-                    .text_size(TYPE_MICRO)
-                    .line_height(px(16.0))
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(div().flex_1().min_w_0().child(agent_label(
                         board_assignee(task),
@@ -431,7 +428,7 @@ impl BoardView {
             .gap_1p5()
             .items_center()
             .rounded(RADIUS_PILL)
-            .text_size(TYPE_MICRO)
+            .type_size(TYPE_MICRO)
             .font_weight(FontWeight::MEDIUM)
             .map(|this| match tone {
                 BoardDotTone::Done => this.bg(rush.success_surface).text_color(rush.success),
@@ -448,7 +445,7 @@ impl BoardView {
                 .id(id)
                 .min_w_0()
                 .truncate()
-                .rounded(RADIUS_XS)
+                .rounded(RADIUS_SM)
                 .tab_index(0)
                 .focus_visible(move |s| s.shadow(focus_halo(rush)))
                 .cursor_pointer()
@@ -532,7 +529,7 @@ impl BoardView {
                     .items_center()
                     .border_b_1()
                     .border_color(rush.hair)
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_subtle)
                     .child("Board")
                     .child("/")
@@ -548,7 +545,7 @@ impl BoardView {
                         icon_button("board-drawer-close")
                             .tooltip("Close")
                             .on_click(cx.listener(|this, _, _, cx| this.close_drawer(cx)))
-                            .child(Icon::new(IconName::Close).size(px(14.0))),
+                            .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD)),
                     ),
             )
             .child(
@@ -567,8 +564,7 @@ impl BoardView {
                             .child(h_flex().child(status_chip))
                             .child(
                                 div()
-                                    .text_size(TYPE_TITLE)
-                                    .line_height(px(26.0))
+                                    .type_size(TYPE_TITLE)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rush.text)
                                     .child(task.title.clone()),
@@ -580,16 +576,14 @@ impl BoardView {
                                         .gap_1p5()
                                         .child(
                                             div()
-                                                .text_size(TYPE_MICRO)
-                                                .line_height(px(16.0))
+                                                .type_size(TYPE_MICRO)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rush.text_subtle)
                                                 .child("Description"),
                                         )
                                         .child(
                                             div()
-                                                .text_size(TYPE_BODY)
-                                                .line_height(px(21.0))
+                                                .prose_size(TYPE_BODY)
                                                 .text_color(rush.text)
                                                 .child(task.description.clone()),
                                         ),
@@ -780,7 +774,7 @@ fn priority_bars(priority: BoardPriority, color: Hsla) -> AnyElement {
                     div()
                         .w(px(3.0))
                         .h(px(height))
-                        .rounded(px(1.0))
+                        .rounded(crate::theme::RADIUS_MARK)
                         .bg(if step <= level {
                             color
                         } else {
@@ -797,7 +791,7 @@ fn drawer_field(label: &'static str, value: AnyElement, rush: RushTheme) -> AnyE
         .w_full()
         .min_h(px(30.0))
         .items_center()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .child(
             div()
                 .flex_shrink_0()

@@ -8,6 +8,7 @@ use crate::models::song::{
     audio::{Playback, render_wav},
     clock,
 };
+use crate::theme::TypeScale as _;
 use gpui_component::Disableable as _;
 
 #[derive(Default)]
@@ -71,7 +72,7 @@ impl FileWindow {
                             .ml_1()
                             .mr_3()
                             .font_family(crate::fonts::MONO_FONT_FAMILY)
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text)
                             .child(if state.preparing {
                                 "Rendering…".into()
@@ -86,7 +87,7 @@ impl FileWindow {
                     )
                     .child(
                         div()
-                            .text_size(TYPE_SECONDARY)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(format!("{} BPM", song.tempo.round())),
                     )
@@ -98,7 +99,7 @@ impl FileWindow {
                     .child(
                         div()
                             .ml_2()
-                            .text_size(TYPE_MICRO)
+                            .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(format!("{}   {}", song.meter, song.key)),
                     )
@@ -132,7 +133,7 @@ impl FileWindow {
                     div()
                         .px_3()
                         .py_1()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.danger)
                         .child(error),
                 )

@@ -72,6 +72,7 @@ use self::model::{
     list_sections, notes_body, notes_count_shown, people_rows, selected_channel, state_body,
     state_needs_confirmation, work_rows,
 };
+use crate::theme::TypeScale as _;
 
 /// The list refreshes every 5 s and the chosen chat's review every 4 s, as the page always has.
 const LIST_REFRESH: Duration = Duration::from_secs(5);
@@ -639,11 +640,7 @@ fn tone_color(tone: Tone, rush: &RushTheme) -> Hsla {
 }
 
 fn line(value: impl Into<SharedString>, size: gpui::Pixels, color: Hsla) -> gpui::Div {
-    div()
-        .text_size(size)
-        .line_height(px(if size == TYPE_MICRO { 16.0 } else { 18.0 }))
-        .text_color(color)
-        .child(value.into())
+    div().type_size(size).text_color(color).child(value.into())
 }
 
 fn dot(color: Hsla) -> gpui::Div {
@@ -713,7 +710,7 @@ fn initial_avatar(initial: String, size: f32, rush: &RushTheme) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(if size < 24.0 { px(10.0) } else { TYPE_MICRO })
+        .type_size(if size < 24.0 { px(10.0) } else { TYPE_MICRO })
         .font_weight(FontWeight::MEDIUM)
         .text_color(rush.text_muted)
         .child(initial)
@@ -756,16 +753,14 @@ fn panel_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(18.0))
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text)
                 .child(StyledText::new(text).with_highlights(highlights)),
         )
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(TYPE_MICRO)
-                .line_height(px(16.0))
+                .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(role),
         )
@@ -797,7 +792,7 @@ fn list_label(label: &'static str, rush: &RushTheme) -> AnyElement {
         .pt_2()
         .pl(px(9.0))
         .items_center()
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_subtle)
         .child(label)
         .into_any_element()
@@ -909,10 +904,12 @@ impl ChannelsView {
             .justify_center()
             .text_color(rush.icon)
             .map(|this| match channel.kind_mark() {
-                KindMark::Group => this.child(Icon::new(KitIcon::Users).size(px(15.0))),
-                KindMark::Topic => this.child(Icon::new(KitIcon::Hash).size(px(15.0))),
+                KindMark::Group => {
+                    this.child(Icon::new(KitIcon::Users).size(crate::theme::ICON_MD))
+                }
+                KindMark::Topic => this.child(Icon::new(KitIcon::Hash).size(crate::theme::ICON_MD)),
                 KindMark::Initial(letter) => this
-                    .text_size(TYPE_SECONDARY)
+                    .type_size(TYPE_SECONDARY)
                     .font_weight(FontWeight::MEDIUM)
                     .child(letter),
             })
@@ -981,8 +978,7 @@ impl ChannelsView {
                                     .min_w_0()
                                     .flex_1()
                                     .truncate()
-                                    .text_size(TYPE_SECONDARY)
-                                    .line_height(px(18.0))
+                                    .type_size(TYPE_SECONDARY)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rush.text)
                                     .child(channel.display_title()),
@@ -995,8 +991,7 @@ impl ChannelsView {
                         column.child(
                             div()
                                 .truncate()
-                                .text_size(TYPE_MICRO)
-                                .line_height(px(16.0))
+                                .type_size(TYPE_MICRO)
                                 .text_color(if meta.waiting {
                                     rush.attention
                                 } else {
@@ -1027,7 +1022,7 @@ impl ChannelsView {
                     .child(channel.state.label())
                     .child(
                         Icon::new(IconName::ChevronDown)
-                            .size(px(12.0))
+                            .size(crate::theme::ICON_SM)
                             .text_color(rush.icon),
                     ),
             )
@@ -1240,8 +1235,7 @@ impl ChannelsView {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(TYPE_SECONDARY)
-                                .line_height(px(18.0))
+                                .type_size(TYPE_SECONDARY)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rush.text)
                                 .child(group.sender.to_owned()),
@@ -1256,8 +1250,7 @@ impl ChannelsView {
                 .children(group.texts.into_iter().map(|text| {
                     div()
                         .w_full()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(20.0))
+                        .prose_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(text.to_owned())
                 }))
@@ -1530,8 +1523,7 @@ fn bot_avatar(bot_id: &str, agents: &[AgentSummary], cx: &App) -> AnyElement {
 fn time_label(time: &str, rush: &RushTheme) -> AnyElement {
     div()
         .flex_shrink_0()
-        .text_size(TYPE_MICRO)
-        .line_height(px(20.0))
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_subtle)
         .child(time.to_owned())
         .into_any_element()
@@ -1577,8 +1569,7 @@ where
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(TYPE_SECONDARY)
-                .line_height(px(20.0))
+                .prose_size(TYPE_SECONDARY)
                 .text_color(rush.text)
                 // Written by the bots from outside text: plain, never markup.
                 .child(item.text.trim().to_owned()),
@@ -1609,8 +1600,7 @@ fn work_row(
         .flex_shrink_0()
         .gap_1p5()
         .items_center()
-        .text_size(TYPE_MICRO)
-        .line_height(px(16.0))
+        .type_size(TYPE_MICRO)
         .map(|this| match tone {
             ChipTone::NeedsYou => this
                 .font_weight(FontWeight::MEDIUM)
@@ -1636,7 +1626,11 @@ fn work_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(icon).size(px(16.0)).text_color(rush.icon)),
+                .child(
+                    Icon::new(icon)
+                        .size(crate::theme::ICON_LG)
+                        .text_color(rush.icon),
+                ),
         )
         .child(
             v_flex()
@@ -1645,8 +1639,7 @@ fn work_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(item.title.clone()),
                 )
@@ -1660,7 +1653,7 @@ fn work_row(
                 .on_click(cx.listener(move |this, _, _, cx| this.open_work(&link, cx)))
                 .child(
                     Icon::new(IconName::ChevronRight)
-                        .size(px(14.0))
+                        .size(crate::theme::ICON_MD)
                         .text_color(rush.icon),
                 )
         })

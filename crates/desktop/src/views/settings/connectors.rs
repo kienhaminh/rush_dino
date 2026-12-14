@@ -35,6 +35,7 @@ use crate::theme::{
 
 use super::components::{DotTone, inline_feedback, page_header};
 use super::{SettingsView, count_noun};
+use crate::theme::TypeScale as _;
 
 /// Adding a custom server stops here while a field is empty; the empty fields show it.
 pub(super) const NAME_AND_ADDRESS_MISSING: &str = "Enter a name and an address.";
@@ -994,7 +995,7 @@ pub fn render_connectors_section(
                     .cleanable(true)
                     .prefix(
                         Icon::new(KitIcon::Search)
-                            .size(px(14.0))
+                            .size(crate::theme::ICON_MD)
                             .text_color(rush.icon),
                     ),
             ),
@@ -1002,7 +1003,7 @@ pub fn render_connectors_section(
     }
     let header = v_flex().gap_1().child(title_line).child(
         div()
-            .text_size(TYPE_SECONDARY)
+            .type_size(TYPE_SECONDARY)
             .text_color(rush.text_muted)
             .child("Connect your apps. Their tools are available to every bot."),
     );
@@ -1034,7 +1035,10 @@ pub(super) fn loaded_list<'a>(
     cx: &mut Context<SettingsView>,
 ) -> Result<&'a [Connector], AnyElement> {
     match view.connectors.list.as_ref() {
-        None => Err(note(loading, rush)),
+        None => Err(div()
+            .py_3()
+            .child(theme::loading_line(loading.to_owned(), rush))
+            .into_any_element()),
         Some(Err(err)) => Err(div()
             .py_3()
             .child(theme::section_error(
@@ -1291,7 +1295,7 @@ pub(super) fn text_mark(text: String, size: f32, scale: f32, rush: &RushTheme) -
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px((size * scale).round()))
+        .type_size(px((size * scale).round()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rush.text)
         .child(text)
@@ -1360,8 +1364,7 @@ impl RowView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(TYPE_BODY)
-                            .line_height(px(20.0))
+                            .type_size(TYPE_BODY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
                             .child(self.title),
@@ -1378,8 +1381,7 @@ impl RowView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(TYPE_MICRO)
-                                    .line_height(px(16.0))
+                                    .type_size(TYPE_MICRO)
                                     .text_color(rush.text_muted)
                                     .child(self.detail),
                             ),

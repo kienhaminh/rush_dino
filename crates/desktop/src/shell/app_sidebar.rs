@@ -21,6 +21,7 @@ use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, win
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
 use crate::state::{AppState, NavSection, ServerStatus};
+use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, TYPE_BODY, icon_button, status_dot};
 use crate::views::chat::roster;
 use crate::views::{ChatView, SettingsView};
@@ -185,7 +186,7 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .items_center()
                 .rounded(RADIUS_SM)
                 .cursor_pointer()
-                .text_size(TYPE_BODY)
+                .type_size(TYPE_BODY)
                 .text_color(if selected { rush.text } else { rush.text_muted })
                 .when(selected, |row| {
                     row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
@@ -197,7 +198,7 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .child(if selected {
                     Icon::empty().path(item.filled).size(px(16.0))
                 } else {
-                    Icon::new(item.icon).size(px(16.0))
+                    Icon::new(item.icon).size(crate::theme::ICON_LG)
                 })
                 .child(div().flex_1().min_w_0().truncate().child(section.label()))
                 .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
@@ -256,7 +257,7 @@ fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.navigate(NavSection::Settings, cx));
                 })
-                .child(Icon::new(KitIcon::Settings).size(px(16.0))),
+                .child(Icon::new(KitIcon::Settings).size(crate::theme::ICON_LG)),
         )
         .child(
             div()

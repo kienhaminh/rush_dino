@@ -4,7 +4,8 @@ use crate::models::spaces::{
     FolderContents, TreeEntry, ago, entry_detail, file_name, folder_contents, human_size,
     parent_path,
 };
-use crate::theme::{LIST_ROW_HEIGHT, RADIUS_CONTROL_SM, ghost_button, grouped_list};
+use crate::theme::TypeScale as _;
+use crate::theme::{LIST_ROW_HEIGHT, ghost_button, grouped_list};
 use gpui::Div;
 
 pub(super) const FOLDER_PAGE: usize = 12;
@@ -79,7 +80,7 @@ impl SpacesView {
             }
             trail = trail.child(
                 Icon::new(IconName::ChevronRight)
-                    .size(px(12.0))
+                    .size(crate::theme::ICON_SM)
                     .flex_shrink_0()
                     .text_color(rush.text_subtle),
             );
@@ -437,7 +438,7 @@ impl SpacesView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(TYPE_BODY)
+                            .type_size(TYPE_BODY)
                             .text_color(rush.text)
                             .child(name),
                     )
@@ -445,7 +446,7 @@ impl SpacesView {
                         row.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(TYPE_MICRO)
+                                .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(place),
                         )
@@ -461,7 +462,7 @@ impl SpacesView {
                         .w(px(WHO_WIDTH))
                         .flex_shrink_0()
                         .min_w_0()
-                        .text_size(TYPE_MICRO)
+                        .type_size(TYPE_MICRO)
                         .child(who),
                 )
             })
@@ -499,7 +500,7 @@ impl SpacesView {
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(TYPE_MICRO)
+                    .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
                     .child(if draft.rename_from.is_some() {
                         "Rename"
@@ -874,27 +875,12 @@ impl SpaceLayout {
 /// A short label beside a file name: shared with the team, a linked computer, or a page that
 /// needs a look (`needs_look`, in the attention color).
 fn tag(label: impl Into<SharedString>, needs_look: bool, rush: RushTheme) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .h(px(18.0))
-        .px(px(6.0))
-        .flex()
-        .items_center()
-        .rounded(RADIUS_CONTROL_SM)
-        .bg(if needs_look {
-            rush.attention_surface
-        } else {
-            rush.fill
-        })
-        .text_color(if needs_look {
-            rush.attention
-        } else {
-            rush.text_muted
-        })
-        .text_size(TYPE_MICRO)
-        .line_height(px(14.0))
-        .child(label.into())
-        .into_any_element()
+    let tone = if needs_look {
+        crate::theme::TagTone::Attention
+    } else {
+        crate::theme::TagTone::Neutral
+    };
+    crate::theme::tag(label, tone, &rush).into_any_element()
 }
 
 /// A right-aligned trailing column of a file row.
@@ -904,7 +890,7 @@ fn column(text: String, width: f32, rush: RushTheme) -> AnyElement {
         .flex_shrink_0()
         .flex()
         .justify_end()
-        .text_size(TYPE_MICRO)
+        .type_size(TYPE_MICRO)
         .text_color(rush.text_subtle)
         .child(div().truncate().child(text))
         .into_any_element()
@@ -925,7 +911,7 @@ fn more_row(
         .items_center()
         .cursor_pointer()
         .hover(|s| s.bg(rush.item_raised))
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
         .child(label)
         .on_click(on_click)

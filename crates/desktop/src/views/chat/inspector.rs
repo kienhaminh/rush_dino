@@ -12,6 +12,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::models::{
     AgentSummary, ConversationRun, WorkMark, task_status_label, telegram_summary, work_items,
 };
+use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE,
     TYPE_MICRO, TYPE_SECONDARY, ghost_button, icon_button, section_label,
@@ -172,7 +173,7 @@ pub fn render_inspector(
                             .when(agent.is_none(), |column| {
                                 column.child(
                                     div()
-                                        .text_size(TYPE_HEADLINE)
+                                        .type_size(TYPE_HEADLINE)
                                         .text_color(rush.text)
                                         .child(bot_name.clone()),
                                 )
@@ -209,13 +210,13 @@ pub fn render_inspector(
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(TYPE_SECONDARY)
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
                                         .child(summary),
                                 )
                                 .child(
                                     Icon::new(KitIcon::Pencil)
-                                        .size(px(16.0))
+                                        .size(crate::theme::ICON_LG)
                                         .text_color(rush.icon),
                                 ),
                             rush,
@@ -230,7 +231,7 @@ pub fn render_inspector(
                                     h_flex()
                                         .h(px(INSPECTOR_ROW_HEIGHT))
                                         .px(px(INSPECTOR_ROW_PAD_X))
-                                        .text_size(TYPE_SECONDARY)
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
                                         .child(text)
                                         .into_any_element()
@@ -244,7 +245,7 @@ pub fn render_inspector(
                                         .items_center()
                                         .rounded_b(RADIUS_LG)
                                         .cursor_pointer()
-                                        .text_size(TYPE_SECONDARY)
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
                                         .hover(|s| s.bg(rush.fill))
                                         .active(|s| s.bg(rush.selection))
@@ -303,14 +304,14 @@ pub fn render_inspector(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(TYPE_SECONDARY)
+                                        .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text)
                                         .truncate()
                                         .child(telegram_line),
                                 )
                                 .child(
                                     Icon::new(KitIcon::ChevronRight)
-                                        .size(px(16.0))
+                                        .size(crate::theme::ICON_LG)
                                         .flex_shrink_0()
                                         .text_color(rush.icon),
                                 )
@@ -380,8 +381,7 @@ fn suggested_section(
         .px_1()
         .rounded(RADIUS_MD)
         .cursor_pointer()
-        .text_size(TYPE_SECONDARY)
-        .line_height(px(18.0))
+        .type_size(TYPE_SECONDARY)
         .text_color(rush.text_subtle)
         .hover(|s| s.text_color(rush.text))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested(cx)))
@@ -398,7 +398,7 @@ fn suggested_section(
             .items_center()
             .rounded(RADIUS_LG)
             .cursor_pointer()
-            .text_size(TYPE_SECONDARY)
+            .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
             .hover(|s| s.bg(rush.fill))
             .active(|s| s.bg(rush.selection))
@@ -412,11 +412,15 @@ fn suggested_section(
                     cx,
                 );
             }))
-            .child(Icon::new(icon).size(px(16.0)).text_color(rush.icon))
+            .child(
+                Icon::new(icon)
+                    .size(crate::theme::ICON_LG)
+                    .text_color(rush.icon),
+            )
             .child(div().flex_1().min_w_0().truncate().child(label))
             .child(
                 Icon::new(KitIcon::ChevronRight)
-                    .size(px(16.0))
+                    .size(crate::theme::ICON_LG)
                     .text_color(rush.icon),
             )
             .into_any_element()
@@ -460,7 +464,7 @@ fn setup_rows(
             h_flex()
                 .h(px(INSPECTOR_ROW_HEIGHT))
                 .px(px(INSPECTOR_ROW_PAD_X))
-                .text_size(TYPE_SECONDARY)
+                .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
                 .child("Loading bot setup…")
                 .into_any_element(),
@@ -541,7 +545,7 @@ fn setup_select(
             .child(div().min_w_0().truncate().child(value))
             .child(
                 Icon::new(IconName::ChevronDown)
-                    .size(px(12.0))
+                    .size(crate::theme::ICON_SM)
                     .text_color(rush.icon),
             ),
     )
@@ -557,7 +561,7 @@ fn setup_row(label: &'static str, value: impl IntoElement, rush: RushTheme) -> D
         .gap_2()
         .items_center()
         .justify_between()
-        .text_size(TYPE_SECONDARY)
+        .type_size(TYPE_SECONDARY)
         .child(div().flex_shrink_0().text_color(rush.text).child(label))
         // No `truncate` here: the selects truncate their own label, and a popover body
         // rendered from inside would inherit the ellipsis.
@@ -602,23 +606,21 @@ fn work_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(TYPE_SECONDARY)
-                        .line_height(px(18.0))
+                        .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
                         .child(title),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(TYPE_MICRO)
-                        .line_height(px(16.0))
+                        .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(meta),
                 ),
         )
         .child(
             Icon::new(KitIcon::ChevronRight)
-                .size(px(16.0))
+                .size(crate::theme::ICON_LG)
                 .text_color(rush.icon),
         )
 }
