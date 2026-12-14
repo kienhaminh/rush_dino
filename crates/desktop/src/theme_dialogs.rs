@@ -4,7 +4,7 @@
 //! action.
 
 use gpui::{
-    App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
+    AnyElement, App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
@@ -80,6 +80,42 @@ pub fn form_field(
         .gap_1p5()
         .child(form_label(label, rush))
         .child(control)
+}
+
+/// A grid of picks in a form (a bot's shape, its skin colour): `columns` equal cells to a row,
+/// 4px apart, spanning the field's full width so its edges line up with the fields above and
+/// the footer below. Each cell fills its slot (`.w_full()`); a short last row keeps the columns.
+pub fn choice_grid(columns: usize, cells: impl IntoIterator<Item = AnyElement>) -> Div {
+    let mut cells = cells.into_iter().map(Some).collect::<Vec<_>>();
+    let mut grid = v_flex().w_full().gap_1();
+    for row in choice_grid_rows(cells.len(), columns) {
+        grid = grid.child(
+            h_flex()
+                .w_full()
+                .gap_1()
+                .children(row.into_iter().map(|slot| {
+                    let cell = div().flex_1().min_w_0();
+                    match slot.and_then(|index| cells[index].take()) {
+                        Some(element) => cell.child(element),
+                        None => cell,
+                    }
+                })),
+        );
+    }
+    grid
+}
+
+/// Which cell sits in each slot of a [`choice_grid`]: rows of `columns` slots, the last one
+/// padded with empty slots so every column keeps its width.
+pub(crate) fn choice_grid_rows(count: usize, columns: usize) -> Vec<Vec<Option<usize>>> {
+    let columns = columns.max(1);
+    (0..count.div_ceil(columns))
+        .map(|row| {
+            (0..columns)
+                .map(|column| Some(row * columns + column).filter(|&index| index < count))
+                .collect()
+        })
+        .collect()
 }
 
 /// A form field's label alone (13/18 medium, `text`), for a field that keeps an action on the

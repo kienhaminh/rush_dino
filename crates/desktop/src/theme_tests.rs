@@ -204,6 +204,26 @@ fn icons_come_in_three_sizes_with_a_tile_glyph_apart() {
 }
 
 #[test]
+fn a_choice_grid_keeps_its_columns_on_a_short_last_row() {
+    use super::choice_grid_rows;
+    let full = choice_grid_rows(16, 4);
+    assert_eq!(full.len(), 4);
+    assert!(
+        full.iter()
+            .all(|row| row.len() == 4 && row.iter().all(Option::is_some))
+    );
+    assert_eq!(
+        choice_grid_rows(10, 4),
+        vec![
+            vec![Some(0), Some(1), Some(2), Some(3)],
+            vec![Some(4), Some(5), Some(6), Some(7)],
+            vec![Some(8), Some(9), None, None],
+        ]
+    );
+    assert!(choice_grid_rows(0, 8).is_empty());
+}
+
+#[test]
 fn a_tag_holds_its_line_with_a_pixel_to_spare() {
     assert_eq!(TAG_HEIGHT - line_height(TYPE_MICRO), px(2.0));
 }

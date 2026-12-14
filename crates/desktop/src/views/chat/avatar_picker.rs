@@ -22,7 +22,7 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, RADIUS_MD, RADIUS_PILL, TYPE_MICRO, TYPE_SECONDARY,
-    floating_surface, ghost_button,
+    choice_grid, floating_surface, ghost_button,
 };
 
 fn save_avatar(state: &Entity<AppState>, bot_id: &str, avatar: ResolvedBotAvatar, cx: &mut App) {
@@ -114,55 +114,53 @@ pub(super) fn avatar_picker(
             .as_ref()
             .filter(|(id, _)| id == &bot_id)
             .map(|(_, text)| text.clone());
-        let mut shapes = v_flex().gap_1();
-        for (row_index, row) in BotAvatarShape::ALL.chunks(4).enumerate() {
-            let mut line = h_flex().gap_1();
-            for (column, &shape) in row.iter().enumerate() {
-                let mut preview = current;
-                preview.shape = shape;
-                let state = state.clone();
-                let id = bot_id.clone();
-                let selected = current.shape == shape;
-                line = line.child(
-                    ghost_button(("avatar-shape", row_index * 4 + column))
-                        .w(px(72.0))
+        let shapes = choice_grid(
+            4,
+            BotAvatarShape::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, &shape)| {
+                    let mut preview = current;
+                    preview.shape = shape;
+                    let state = state.clone();
+                    let id = bot_id.clone();
+                    ghost_button(("avatar-shape", index))
+                        .w_full()
                         .h(px(56.0))
                         .px_0()
                         .rounded(RADIUS_MD)
-                        .when(selected, |b| b.border_1().border_color(rush.accent))
+                        .when(current.shape == shape, |b| {
+                            b.border_1().border_color(rush.accent)
+                        })
                         .disabled(saving)
                         .tooltip(shape.name())
                         .on_click(move |_, _, cx| save_avatar(&state, &id, preview, cx))
-                        .child(render_avatar_preview(preview, 50.0, cx)),
-                );
-            }
-            shapes = shapes.child(line);
-        }
-        let mut colors = v_flex().gap_1();
-        for (row_index, row) in BOT_AVATAR_COLORS.chunks(8).enumerate() {
-            let mut line = h_flex().gap_1();
-            for (column, color) in row.iter().enumerate() {
+                        .child(render_avatar_preview(preview, 50.0, cx))
+                        .into_any_element()
+                }),
+        );
+        let colors = choice_grid(
+            8,
+            BOT_AVATAR_COLORS.iter().enumerate().map(|(index, color)| {
                 let mut preview = current;
                 preview.color = color;
                 let state = state.clone();
                 let id = bot_id.clone();
-                line = line.child(
-                    ghost_button(("avatar-color", row_index * 8 + column))
-                        .w(px(34.0))
-                        .h(px(36.0))
-                        .px_0()
-                        .rounded(RADIUS_MD)
-                        .when(current.color.id == color.id, |b| {
-                            b.border_1().border_color(rush.accent)
-                        })
-                        .disabled(saving)
-                        .tooltip(color.id)
-                        .on_click(move |_, _, cx| save_avatar(&state, &id, preview, cx))
-                        .child(render_avatar_preview(preview, 30.0, cx)),
-                );
-            }
-            colors = colors.child(line);
-        }
+                ghost_button(("avatar-color", index))
+                    .w_full()
+                    .h(px(36.0))
+                    .px_0()
+                    .rounded(RADIUS_MD)
+                    .when(current.color.id == color.id, |b| {
+                        b.border_1().border_color(rush.accent)
+                    })
+                    .disabled(saving)
+                    .tooltip(color.id)
+                    .on_click(move |_, _, cx| save_avatar(&state, &id, preview, cx))
+                    .child(render_avatar_preview(preview, 30.0, cx))
+                    .into_any_element()
+            }),
+        );
         let mut reset = resolve_bot_avatar(&bot_id, None);
         reset.expression = current.expression;
         let reset_state = state.clone();

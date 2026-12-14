@@ -1,12 +1,13 @@
 use gpui::{
-    App, Context, Entity, ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _, px,
+    App, Context, Entity, IntoElement as _, ParentElement as _, Styled as _, Window,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, WindowExt as _, h_flex, input::Input, v_flex};
+use gpui_component::{Disableable as _, WindowExt as _, input::Input, v_flex};
 
 use crate::theme::{
-    ActiveRushTheme as _, BOT_AVATAR_COLORS, DialogWidth, RADIUS_MD, RushTheme, dialog_footer,
-    dialog_frame, dialog_title, error_line, field_control, field_invalid, form_field, ghost_button,
-    note, primary_button,
+    ActiveRushTheme as _, BOT_AVATAR_COLORS, DialogWidth, RADIUS_MD, RushTheme, choice_grid,
+    dialog_footer, dialog_frame, dialog_title, error_line, field_control, field_invalid,
+    form_field, ghost_button, note, primary_button,
 };
 use crate::views::chat::view::ChatView;
 
@@ -129,7 +130,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
     });
 }
 
-/// The eight shapes, four to a row, each drawn in the colour chosen so far.
+/// The shapes, four to a row across the dialog, each drawn in the colour chosen so far.
 fn shape_picker(view: &Entity<ChatView>, rush: &RushTheme, cx: &App) -> gpui::Div {
     let Some(editor) = view.read(cx).bot_editor() else {
         return v_flex();
@@ -137,37 +138,34 @@ fn shape_picker(view: &Entity<ChatView>, rush: &RushTheme, cx: &App) -> gpui::Di
     let current = editor
         .avatar
         .unwrap_or_else(|| super::avatar::resolve_bot_avatar("new-bot", None));
-    let mut rows = v_flex().gap_1();
-    for (row_index, row) in super::avatar::BotAvatarShape::ALL.chunks(4).enumerate() {
-        let mut line = h_flex().gap_1();
-        for (column, &shape) in row.iter().enumerate() {
+    let cells = super::avatar::BotAvatarShape::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, &shape)| {
             let mut preview = current;
             preview.shape = shape;
             let pick = view.clone();
-            line = line.child(
-                ghost_button(("new-bot-shape", row_index * 4 + column))
-                    .w(px(72.0))
-                    .h(px(52.0))
-                    .px_0()
-                    .rounded(RADIUS_MD)
-                    .when(
-                        editor.avatar.is_some_and(|avatar| avatar.shape == shape),
-                        |button| button.border_1().border_color(rush.accent),
-                    )
-                    .disabled(editor.saving)
-                    .tooltip(shape.name())
-                    .on_click(move |_, _, cx| {
-                        pick.update(cx, |this, cx| this.choose_bot_avatar_shape(shape, cx))
-                    })
-                    .child(super::avatar::render_avatar_preview(preview, 46.0, cx)),
-            );
-        }
-        rows = rows.child(line);
-    }
-    rows
+            ghost_button(("new-bot-shape", index))
+                .w_full()
+                .h(px(52.0))
+                .px_0()
+                .rounded(RADIUS_MD)
+                .when(
+                    editor.avatar.is_some_and(|avatar| avatar.shape == shape),
+                    |button| button.border_1().border_color(rush.accent),
+                )
+                .disabled(editor.saving)
+                .tooltip(shape.name())
+                .on_click(move |_, _, cx| {
+                    pick.update(cx, |this, cx| this.choose_bot_avatar_shape(shape, cx))
+                })
+                .child(super::avatar::render_avatar_preview(preview, 46.0, cx))
+                .into_any_element()
+        });
+    choice_grid(4, cells)
 }
 
-/// The skin colours, eight to a row, each on the shape chosen so far.
+/// The skin colours, eight to a row across the dialog, each on the shape chosen so far.
 fn color_picker(view: &Entity<ChatView>, rush: &RushTheme, cx: &App) -> gpui::Div {
     let Some(editor) = view.read(cx).bot_editor() else {
         return v_flex();
@@ -175,34 +173,28 @@ fn color_picker(view: &Entity<ChatView>, rush: &RushTheme, cx: &App) -> gpui::Di
     let current = editor
         .avatar
         .unwrap_or_else(|| super::avatar::resolve_bot_avatar("new-bot", None));
-    let mut rows = v_flex().gap_1();
-    for (row_index, row) in BOT_AVATAR_COLORS.chunks(8).enumerate() {
-        let mut line = h_flex().gap_1();
-        for (column, color) in row.iter().enumerate() {
-            let mut preview = current;
-            preview.color = color;
-            let pick = view.clone();
-            line = line.child(
-                ghost_button(("new-bot-color", row_index * 8 + column))
-                    .w(px(34.0))
-                    .h(px(36.0))
-                    .px_0()
-                    .rounded(RADIUS_MD)
-                    .when(
-                        editor
-                            .avatar
-                            .is_some_and(|avatar| avatar.color.id == color.id),
-                        |button| button.border_1().border_color(rush.accent),
-                    )
-                    .disabled(editor.saving)
-                    .tooltip(color.id)
-                    .on_click(move |_, _, cx| {
-                        pick.update(cx, |this, cx| this.choose_bot_avatar_color(color, cx))
-                    })
-                    .child(super::avatar::render_avatar_preview(preview, 30.0, cx)),
-            );
-        }
-        rows = rows.child(line);
-    }
-    rows
+    let cells = BOT_AVATAR_COLORS.iter().enumerate().map(|(index, color)| {
+        let mut preview = current;
+        preview.color = color;
+        let pick = view.clone();
+        ghost_button(("new-bot-color", index))
+            .w_full()
+            .h(px(36.0))
+            .px_0()
+            .rounded(RADIUS_MD)
+            .when(
+                editor
+                    .avatar
+                    .is_some_and(|avatar| avatar.color.id == color.id),
+                |button| button.border_1().border_color(rush.accent),
+            )
+            .disabled(editor.saving)
+            .tooltip(color.id)
+            .on_click(move |_, _, cx| {
+                pick.update(cx, |this, cx| this.choose_bot_avatar_color(color, cx))
+            })
+            .child(super::avatar::render_avatar_preview(preview, 30.0, cx))
+            .into_any_element()
+    });
+    choice_grid(8, cells)
 }
