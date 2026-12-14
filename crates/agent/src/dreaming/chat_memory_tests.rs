@@ -9,19 +9,19 @@ async fn fixture() -> (tempfile::TempDir, SqlitePool) {
         .await
         .unwrap();
     for sql in [
-        "INSERT INTO bots (id) VALUES ('sales')",
+        "INSERT INTO bots (id, slug) VALUES ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'sales')",
         "INSERT INTO channels (id,platform,external_chat_id,kind,state,conversation_id) VALUES \
          ('vip','telegram','-1','group','active','cv'),('small','telegram','-2','group','active','cs')",
-        "INSERT INTO channel_seats (channel_id,bot_id,role) VALUES ('vip','sales','lead')",
+        "INSERT INTO channel_seats (channel_id,bot_id,role) VALUES ('vip','dddddddd-dddd-4ddd-8ddd-dddddddddddd','lead')",
         "INSERT INTO channel_messages (id,channel_id,direction,text,state) VALUES \
          ('op1','vip','in','reply in English','routed'),('op2','vip','in','and keep it short','routed')",
         "INSERT INTO channel_memory_items (id,channel_id,kind,text,source_message_id,written_by,created_at,updated_at) VALUES \
-         ('a1','vip','about','Anna wants four chairs',NULL,'sales','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'), \
-         ('a2','vip','about','Anna needs 4 chairs by Friday',NULL,'sales','2026-12-01T11:00:00Z','2026-12-01T11:00:00Z'), \
-         ('d1','vip','decided','Chairs ship Thursday',NULL,'sales','2026-12-01T12:00:00Z','2026-12-01T12:00:00Z'), \
-         ('i1','vip','instruction','Reply in English','op1','sales','2026-12-01T09:00:00Z','2026-12-01T09:00:00Z'), \
-         ('i2','vip','instruction','Keep answers short','op2','sales','2026-12-01T09:30:00Z','2026-12-01T09:30:00Z'), \
-         ('o1','vip','open','When do the chairs ship?',NULL,'sales','2026-12-01T10:30:00Z','2026-12-01T10:30:00Z'), \
+         ('a1','vip','about','Anna wants four chairs',NULL,'dddddddd-dddd-4ddd-8ddd-dddddddddddd','2026-12-01T10:00:00Z','2026-12-01T10:00:00Z'), \
+         ('a2','vip','about','Anna needs 4 chairs by Friday',NULL,'dddddddd-dddd-4ddd-8ddd-dddddddddddd','2026-12-01T11:00:00Z','2026-12-01T11:00:00Z'), \
+         ('d1','vip','decided','Chairs ship Thursday',NULL,'dddddddd-dddd-4ddd-8ddd-dddddddddddd','2026-12-01T12:00:00Z','2026-12-01T12:00:00Z'), \
+         ('i1','vip','instruction','Reply in English','op1','dddddddd-dddd-4ddd-8ddd-dddddddddddd','2026-12-01T09:00:00Z','2026-12-01T09:00:00Z'), \
+         ('i2','vip','instruction','Keep answers short','op2','dddddddd-dddd-4ddd-8ddd-dddddddddddd','2026-12-01T09:30:00Z','2026-12-01T09:30:00Z'), \
+         ('o1','vip','open','When do the chairs ship?',NULL,'dddddddd-dddd-4ddd-8ddd-dddddddddddd','2026-12-01T10:30:00Z','2026-12-01T10:30:00Z'), \
          ('s1','small','about','Two items only',NULL,NULL,'2026-12-01T10:00:00Z','2026-12-01T10:00:00Z')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
@@ -48,7 +48,10 @@ async fn a_tidy_merges_rewrites_and_retires_and_keeps_instructions_sourced() {
     // The two-item chat is too small to need tidying.
     assert_eq!(
         pending(&pool, 10).await.unwrap(),
-        [("vip".to_owned(), Some("sales".to_owned()))]
+        [(
+            "vip".to_owned(),
+            Some("dddddddd-dddd-4ddd-8ddd-dddddddddddd".to_owned())
+        )]
     );
     let items = items_of(&pool, "vip").await.unwrap();
     let input: serde_json::Value = serde_json::from_str(&prompt_input(&items)).unwrap();

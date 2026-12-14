@@ -146,7 +146,12 @@ esac
 
 async fn peer_say(env: &DreamEnv, home: &std::path::Path, bot: &str, message: &str) {
     let pool = open_db(home).await;
-    let conversation = format!("desktop-peer:{bot}");
+    let bot_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug=?1")
+        .bind(bot)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let conversation = format!("desktop-peer:{bot_id}");
     let before: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(rowid),0) FROM messages WHERE conversation_id=?1 AND role='assistant'",
     )
@@ -156,7 +161,7 @@ async fn peer_say(env: &DreamEnv, home: &std::path::Path, bot: &str, message: &s
     .unwrap();
     env.api()
         .post(
-            &format!("/api/agents/{bot}/assign"),
+            &format!("/api/agents/{bot_id}/assign"),
             json!({"message":message}),
         )
         .await;
@@ -274,7 +279,7 @@ async fn one_dream_routes_each_bots_exchanges_to_its_own_model() {
     .await;
     assert!(models.iter().any(|model| model == MAIN_MODEL));
     let bots: Vec<String> = sqlx::query_scalar(
-        "SELECT bot_id FROM bot_personal_lessons WHERE lesson=?1 ORDER BY bot_id",
+        "SELECT b.slug FROM bot_personal_lessons l JOIN bots b ON b.id=l.bot_id WHERE l.lesson=?1 ORDER BY b.slug",
     )
     .bind("Check assumptions before choosing an approach.")
     .fetch_all(&pool)
@@ -358,10 +363,11 @@ async fn unavailable_peer_does_not_block_another_peers_experience() {
         "healthy editor did not finish: {requests:#?}"
     );
     let pool = open_db(home.path()).await;
-    let bots: Vec<String> =
-        sqlx::query_scalar("SELECT bot_id FROM bot_personal_lessons ORDER BY bot_id")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let bots: Vec<String> = sqlx::query_scalar(
+        "SELECT b.slug FROM bot_personal_lessons l JOIN bots b ON b.id=l.bot_id ORDER BY b.slug",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     assert_eq!(bots, ["editor"]);
 }

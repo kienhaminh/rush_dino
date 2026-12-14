@@ -198,7 +198,7 @@ mod tests {
                 Arc,
             },
         };
-        struct Telegram(AtomicUsize);
+        struct Telegram(AtomicUsize, String);
         #[async_trait::async_trait]
         impl ChannelPlatform for Telegram {
             fn id(&self) -> &'static str {
@@ -232,7 +232,10 @@ mod tests {
                 _: Option<&str>,
                 text: &str,
             ) -> std::result::Result<String, DeliveryError> {
-                assert_eq!((bot, account, chat, text), ("main", 123, "42", "hello"));
+                assert_eq!(
+                    (bot, account, chat, text),
+                    (self.1.as_str(), 123, "42", "hello")
+                );
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Ok("10".into())
             }
@@ -251,9 +254,10 @@ mod tests {
             }
         }
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
-        sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id,state) VALUES('main',1,42,'connected')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,created_at,updated_at) VALUES('id','main','123',42,'request','hello',0,'past','now','now')").execute(&pool).await.unwrap();
-        let adapter = Arc::new(Telegram(AtomicUsize::new(0)));
+        sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id,state) VALUES((SELECT id FROM bots WHERE is_main=1),1,42,'connected')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,created_at,updated_at) VALUES('id',(SELECT id FROM bots WHERE is_main=1),'123',42,'request','hello',0,'past','now','now')").execute(&pool).await.unwrap();
+        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+        let adapter = Arc::new(Telegram(AtomicUsize::new(0), main_id));
         let mut registry = ChannelPlatformRegistry::new();
         registry.register(adapter.clone());
         send_due(&pool, &registry).await.unwrap();
@@ -271,7 +275,7 @@ mod tests {
     #[tokio::test]
     async fn due_messages_fail_closed_without_pairing_and_interrupted_sends_are_not_replayed() {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
-        sqlx::query("INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,state,created_at,updated_at) VALUES ('due','main','123',42,'request','hello',0,'2000-01-01T00:00:00Z','pending','now','now'),('future','main','123',42,'request','later',9223372036854775807,'future','pending','now','now'),('interrupted','main','123',42,'request','unknown',0,'past','sending','now','now')")
+        sqlx::query("INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,state,created_at,updated_at) VALUES ('due',(SELECT id FROM bots WHERE is_main=1),'123',42,'request','hello',0,'2000-01-01T00:00:00Z','pending','now','now'),('future',(SELECT id FROM bots WHERE is_main=1),'123',42,'request','later',9223372036854775807,'future','pending','now','now'),('interrupted',(SELECT id FROM bots WHERE is_main=1),'123',42,'request','unknown',0,'past','sending','now','now')")
             .execute(&pool).await.unwrap();
         recover_interrupted(&pool).await.unwrap();
         send_due(&pool, &ChannelPlatformRegistry::new())

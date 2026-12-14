@@ -9,6 +9,7 @@ use crate::support::tool_llm::ToolHarness;
 async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    let mut scout_id = String::new();
     for name in ["receipt-scout", "receipt-other"] {
         let (status, result) = h
             .api
@@ -22,6 +23,9 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{result}");
+        if name == "receipt-scout" {
+            scout_id = result["id"].as_str().unwrap().to_owned();
+        }
     }
     let route = "/api/agents/receipt-scout/assign";
     let request = json!({"requestId":"peer-admission-1", "message":"Read attachment rushdino://source/source-1"});
@@ -41,15 +45,21 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
     assert_eq!(first.1, second.1);
     let id = first.1["assignmentId"].as_str().unwrap();
     let db = h.state.pool();
-    let wake_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages WHERE id=? AND to_agent='receipt-scout'",
+    let wake_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id=? AND to_agent=?")
+            .bind(id)
+            .bind(&scout_id)
+            .fetch_one(db.as_ref())
+            .await
+            .unwrap();
+    let transcript_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND role='user' AND content=?",
     )
-    .bind(id)
+    .bind(&scout_id)
+    .bind(request["message"].as_str().unwrap())
     .fetch_one(db.as_ref())
     .await
     .unwrap();
-    let transcript_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id='receipt-scout' AND role='user' AND content=?")
-        .bind(request["message"].as_str().unwrap()).fetch_one(db.as_ref()).await.unwrap();
     assert_eq!((wake_count, transcript_count), (1, 1));
     let (status, _) = h
         .api

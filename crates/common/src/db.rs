@@ -10,10 +10,14 @@ use sqlx::{
 
 use crate::error::Result;
 
+#[path = "db_bot_refs.rs"]
+mod bot_refs;
 #[path = "db_cleanup.rs"]
 mod cleanup;
 #[path = "db_drafts.rs"]
 mod drafts;
+#[path = "db_identity.rs"]
+mod identity;
 
 /// The schema: one baseline and the migrations that follow it.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -74,9 +78,22 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
     Ok(pool)
 }
 
+fn pre_identity_schema() -> sqlx::migrate::Migrator {
+    sqlx::migrate::Migrator {
+        migrations: MIGRATOR
+            .iter()
+            .filter(|m| m.version < identity::VERSION)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    }
+}
+
 pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     upgrade_legacy_history(pool).await?;
     drafts::heal_personal_lessons_draft(pool).await?;
+    identity::upgrade(pool).await?;
     MIGRATOR.run(pool).await?;
     Ok(())
 }

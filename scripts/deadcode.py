@@ -20,6 +20,7 @@ external build inputs. A custom RUST_ANALYZER command bypasses the cache.
 """
 
 import argparse
+import ast
 import collections
 import csv
 import glob
@@ -381,20 +382,52 @@ def orphan_files():
     return sorted(tracked - reached)
 
 
+def imported_scripts(path, data):
+    """Top-level scripts may be imported by module name without the .py suffix."""
+    for node in ast.walk(ast.parse(data, filename=path)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name.removeprefix("scripts.")
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            if node.module == "scripts":
+                yield from (alias.name for alias in node.names)
+            elif node.module:
+                yield node.module.removeprefix("scripts.")
+
+
 def unused_scripts():
-    entries = sorted({"/".join(Path(p).parts[:2]) for p in git_files("scripts")})
-    found = []
-    for entry in entries:
-        needle = Path(entry).name if Path(entry).suffix else entry
-        hits = subprocess.run(
-            ["git", "grep", "-l", "-F", needle, "--", ".", ":!%s" % entry, ":!Cargo.lock", ":!.config/deadcode.toml"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        ).stdout.split()
-        if not hits:
-            found.append(entry)
-    return found
+    files = git_files("scripts")
+    entries = {"/".join(Path(p).parts[:2]) for p in files}
+    if not entries:
+        return []
+    needles = {p: (Path(p).name if Path(p).suffix else p).encode() for p in entries}
+    # A single repository search finds candidates for every script. Check each name
+    # separately because two different scripts can have overlapping filenames.
+    hits = subprocess.run(
+        ["git", "grep", "-lzF", "-f", "-", "--", ".", ":!Cargo.lock", ":!.config/deadcode.toml"],
+        cwd=ROOT, input=b"\n".join(sorted(needles.values())), capture_output=True,
+    )
+    if hits.returncode not in (0, 1):
+        hits.check_returncode()
+    unused = set(entries)
+    for raw_path in hits.stdout.split(b"\0"):
+        if not raw_path:
+            continue
+        path = os.fsdecode(raw_path)
+        data = (ROOT / path).read_bytes()
+        for entry, needle in needles.items():
+            if path != entry and not path.startswith(entry + "/") and needle in data:
+                unused.discard(entry)
+
+    # Only unresolved Python files need a second check for imports by module name.
+    modules = {Path(p).stem: p for p in unused if p.endswith(".py")}
+    if modules:
+        for path in files:
+            if path.endswith(".py"):
+                for name in imported_scripts(path, (ROOT / path).read_bytes()):
+                    if name in modules and modules[name] != path:
+                        unused.discard(modules[name])
+    return sorted(unused)
 
 
 CHECKS = {

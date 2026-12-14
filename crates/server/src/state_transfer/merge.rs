@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 use sqlx::{Row, SqliteConnection};
 
 use super::{
@@ -116,20 +116,6 @@ pub(super) const MATCHES: &[Match] = &[
             ("space_local_catalogs", "space_id"),
             ("space_local_entries", "space_id"),
             ("space_results", "space_id"),
-        ],
-    },
-    Match {
-        // A bot both servers have keeps this server's account; what the bundle ties to the
-        // bundle's account for that bot follows it.
-        name: "account",
-        table: "bots",
-        id: "account_id",
-        pairs: "SELECT s.account_id, MIN(m.account_id) FROM src.bots s \
-                JOIN main.bots m ON m.id = s.id \
-                WHERE m.account_id <> s.account_id GROUP BY s.account_id",
-        refs: &[
-            ("bot_service_identities", "account_id"),
-            ("trace_bot_services", "account_id"),
         ],
     },
     Match {
@@ -289,6 +275,7 @@ pub(super) struct DatabaseMerge {
 /// Merges the database attached as `src` into `main` (a copy of this server's database, which
 /// `conn` opened with foreign keys off).
 pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<DatabaseMerge> {
+    reject_conflicting_bot_identities(conn).await?;
     let main_tables = table_names(conn, "main").await?;
     let src_tables = table_names(conn, "src").await?;
     let mut merged: Vec<&str> = classify::TABLES
@@ -419,6 +406,33 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
 
 /// Evidence and source IDs are capabilities. Never attach incoming references to a
 /// different local object just because a primary key happens to collide.
+/// A UUID is a bot lifetime, not an alias for another server's bot. Merging
+/// distinct Main bots or duplicate slugs would otherwise drop rows or combine
+/// private files and credentials under an unrelated identity.
+pub(super) async fn reject_conflicting_bot_identities(conn: &mut SqliteConnection) -> Result<()> {
+    let distinct_main: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM main.bots m JOIN src.bots s ON m.is_main=1 AND s.is_main=1 WHERE m.id <> s.id)",
+    ).fetch_one(&mut *conn).await?;
+    if distinct_main {
+        return Err(AppError::Conflict("Cannot merge states with different Main bot identities; restore the backup instead or merge states descended from the same home".into()));
+    }
+    let conflict: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM main.bots m JOIN src.bots s ON (m.slug = s.slug COLLATE NOCASE AND m.id <> s.id) OR (m.id = s.id AND m.is_main <> s.is_main))",
+    ).fetch_one(&mut *conn).await?;
+    if conflict {
+        return Err(AppError::Conflict("Cannot merge states with conflicting bot slugs or Main roles; bot identities must remain separate".into()));
+    }
+    let services_conflict: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM main.bot_service_identities m JOIN src.bot_service_identities s ON (m.account_id=s.account_id AND m.service_key=s.service_key AND m.service_identity_id<>s.service_identity_id) OR (m.service_identity_id=s.service_identity_id AND (m.account_id<>s.account_id OR m.service_key<>s.service_key)))",
+    ).fetch_one(&mut *conn).await?;
+    if services_conflict {
+        return Err(AppError::Conflict(
+            "Cannot merge conflicting bot service identities".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn reject_conflicting_hub_evidence(conn: &mut SqliteConnection) -> Result<()> {
     for table in [
         "context_hub_sources",

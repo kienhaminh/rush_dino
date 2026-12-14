@@ -6,7 +6,7 @@ use super::{
     behavior, calibration, idle_gate, impact, routing::DreamRoutes, runs, sim, telemetry, versions,
     Dreamer,
 };
-use crate::agent_manager::MAIN_BOT_ID;
+use crate::agent_manager::MAIN_BOT_SLUG;
 use chrono::{Duration, Utc};
 use rushdino_common::{config::DreamingConfig, digest::sha256_hex, AppError, Result};
 use serde_json::{json, Value};
@@ -199,7 +199,7 @@ impl Reviewer<'_> {
                 )
                 .await;
         }
-        let route = self.routes.get(MAIN_BOT_ID)?;
+        let route = self.routes.get(MAIN_BOT_SLUG)?;
         let route_key = json!([
             route.choice.provider_name,
             route.choice.profile_id,
@@ -284,9 +284,7 @@ impl Reviewer<'_> {
         }
         let cooldown = Duration::minutes(i64::from(self.settings.idle_commit_cooldown_minutes));
         for bot in std::iter::once(self.engine.bots.get_main()).chain(self.engine.bots.list()) {
-            if !idle_gate::bot_ready_for_silent_commit(pool, &bot.name, cooldown, Utc::now())
-                .await?
-            {
+            if !idle_gate::bot_ready_for_silent_commit(pool, &bot.id, cooldown, Utc::now()).await? {
                 return Ok(());
             }
         }

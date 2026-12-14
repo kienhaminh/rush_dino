@@ -9,7 +9,8 @@ description: "What goes into a prompt, when it changes, and how skills are loade
 
 ### Live deterministic system prompt
 
-- Workspace turns offer two computer tools, `bash` and `read`. Their server actions share the existing workspace. Outside chats receive a filtered list based on the current sender and receipt. When an authenticated group request can use the shell, its Git guidance travels with that tool. Channel and other domain tools retain their own visibility rules. Fixed review scopes retain their explicit tool lists.
+- Workspace turns initially offer `bash` and `read` for computer work. Additional file search, editing and process tools load on demand. Outside chats receive a filtered list based on the current sender and receipt. When an authenticated group request can use the shell, its Git guidance travels with that tool. Fixed review scopes retain their explicit tool lists.
+- **Role instructions** come from configured `rules` and applicable operator pins. The initial prompt stays independent of the job. A direct chat can add a private instruction to the bot. The team roster shows configured duties and a short label, with no personal pins. The `manage_bots` schema loads on demand in direct desktop conversations. Peers see only the actions and profile fields they can use. Telegram omits both `manage_bots` and `channel_roles` from discovery. Updating a role leaves the generated name and personality intact unless the operator also requests a profile change.
 
 The initial prompt preview contains the generated name, editable personality and optional temperament. On each turn, Main and peers share one system prompt assembled from the current SQLite bot definition and the context allowed for that turn. Editing a bot or pin affects later turns; on-demand discovery reads current stored material. Admitted runs retain their inputs.
 

@@ -67,7 +67,7 @@ impl Consolidator<'_> {
                 text, candidate.sources.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"), candidate.qualifiers.join(", "));
             let content = self
                 .ask(
-                    crate::agent_manager::MAIN_BOT_ID,
+                    crate::agent_manager::MAIN_BOT_SLUG,
                     "Synthesize only the supported shared working rule.".to_owned(),
                     asked,
                     plan,
@@ -87,7 +87,7 @@ impl Consolidator<'_> {
         // and proposal near-misses can contain another bot's private conversation.
         let (episode, near_miss) = if candidate.target == Some("team") {
             let answer = self.ask(
-                crate::agent_manager::MAIN_BOT_ID,
+                crate::agent_manager::MAIN_BOT_SLUG,
                 "Generate hypothetical requests using only the supplied shared guidance. Do not use any other context. Reply with JSON containing strings positive and negative, where the guidance applies to positive but not negative.".to_owned(),
                 text.clone(),
                 plan,
@@ -136,7 +136,7 @@ impl Consolidator<'_> {
                     let applies = self
                         .predict(others, Some(target), &text, &shown, plan)
                         .await?;
-                    let bot_id = idle_gate::target_bot_id(Some(target));
+                    let bot_id = idle_gate::target_bot_id_for(Some(target), self.routes.main_id());
                     let model = &self
                         .routes
                         .get(bot_id)
@@ -166,7 +166,7 @@ impl Consolidator<'_> {
                     let sources = &candidate.sources;
                     let chance = self
                         .routes
-                        .get(crate::agent_manager::MAIN_BOT_ID)
+                        .get(crate::agent_manager::MAIN_BOT_SLUG)
                         .map_err(|error| Stop::Defer(format!("team route unavailable: {error}")))?
                         .judge
                         .team_lesson_chance(&text, sources)
@@ -222,7 +222,7 @@ impl Consolidator<'_> {
             let mut plan = Plan::default();
             let mut results = Vec::new();
             for (target, others) in &contexts {
-                let bot_id = idle_gate::target_bot_id(Some(target));
+                let bot_id = idle_gate::target_bot_id_for(Some(target), self.routes.main_id());
                 let route = match self.routes.get(bot_id) {
                     Ok(route) => route,
                     Err(_) => {
@@ -442,7 +442,7 @@ impl Consolidator<'_> {
             return Ok(self.base_prompt.to_owned());
         };
         let Some(row) = sqlx::query(
-            "SELECT display_name, system_prompt, rules, temperament FROM bots WHERE id = ?1",
+            "SELECT slug, is_main, display_name, system_prompt, rules, temperament FROM bots WHERE id = ?1",
         )
         .bind(bot_id)
         .fetch_optional(&**self.pool)
@@ -451,7 +451,9 @@ impl Consolidator<'_> {
             return Ok(self.base_prompt.to_owned());
         };
         let bot = crate::AgentTemplate {
-            name: bot_id.to_owned(),
+            id: bot_id.to_owned(),
+            slug: row.try_get("slug")?,
+            is_main: row.try_get("is_main")?,
             display_name: row.try_get("display_name")?,
             system_prompt: row.try_get("system_prompt")?,
             rules: row.try_get("rules")?,
@@ -484,7 +486,12 @@ impl Consolidator<'_> {
              {{\"applies\": true or false, \"action\": \"what you would do\"}}."
         );
         let content = self
-            .ask(idle_gate::target_bot_id(target), base_prompt, asked, plan)
+            .ask(
+                idle_gate::target_bot_id_for(target, self.routes.main_id()),
+                base_prompt,
+                asked,
+                plan,
+            )
             .await?;
         object(&content)
             .and_then(|answer| answer["applies"].as_bool())
@@ -523,9 +530,9 @@ impl Consolidator<'_> {
         let content = self
             .ask(
                 if candidate.target == Some("team") {
-                    crate::agent_manager::MAIN_BOT_ID
+                    crate::agent_manager::MAIN_BOT_SLUG
                 } else {
-                    idle_gate::target_bot_id(candidate.target)
+                    idle_gate::target_bot_id_for(candidate.target, self.routes.main_id())
                 },
                 CLARIFY_INSTRUCTIONS.to_owned(),
                 asked,
@@ -600,16 +607,17 @@ pub(super) async fn regression_targets(
 ) -> Result<Vec<String>> {
     if target != Some("team") {
         return Ok(vec![target
-            .unwrap_or(crate::agent_manager::MAIN_BOT_ID)
+            .unwrap_or(crate::agent_manager::MAIN_BOT_SLUG)
             .to_owned()]);
     }
     let observations = ObservationStore::new(std::sync::Arc::new(pool.clone()))
         .by_ids(evidence)
         .await?;
-    let mut targets = vec![crate::agent_manager::MAIN_BOT_ID.to_owned()];
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
+    let mut targets = vec![crate::agent_manager::MAIN_BOT_SLUG.to_owned()];
     for observation in observations {
         if let TeamSource::Bot(bot) = team_source(pool, &observation).await? {
-            if bot != crate::agent_manager::MAIN_BOT_ID {
+            if bot != main_id {
                 let target = format!("agent:{bot}");
                 if !targets.contains(&target) {
                     targets.push(target);

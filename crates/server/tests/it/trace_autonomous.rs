@@ -190,7 +190,7 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
     let home = tempfile::tempdir().expect("temp home");
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
-    post_json(
+    let scout = post_json(
         &client,
         format!("{base}/api/agents"),
         json!({
@@ -203,6 +203,9 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
     )
     .await;
 
+    let scout_id = scout["id"].as_str().expect("created bot UUID").to_owned();
+    let main = get(&client, format!("{base}/api/agents/main")).await;
+    let main_id = main["id"].as_str().expect("Main UUID");
     turn(&base, "message scout please").await;
 
     let tree = tokio::time::timeout(Duration::from_secs(20), async {
@@ -229,6 +232,7 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
 
     let root = &tree["root"];
     assert_eq!(root["span"]["kind"], "request", "{root}");
+    assert_eq!(root["span"]["agentId"], main_id, "{root}");
     let children = children_of(root);
     assert!(
         children
@@ -240,7 +244,11 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
 
     let scout_tree = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
-            let list = get(&client, format!("{base}/api/traces?agentId=scout&limit=5")).await;
+            let list = get(
+                &client,
+                format!("{base}/api/traces?agentId={scout_id}&limit=5"),
+            )
+            .await;
             if let Some(item) = list["items"].as_array().and_then(|items| items.first()) {
                 if item["status"] != "running" {
                     let trace_id = item["traceId"].as_str().expect("traceId");
@@ -255,13 +263,13 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
 
     let scout_root = &scout_tree["root"];
     assert_eq!(scout_root["span"]["name"], "inbox: scout", "{scout_root}");
-    assert_eq!(scout_root["span"]["agentId"], "scout", "{scout_root}");
+    assert_eq!(scout_root["span"]["agentId"], scout_id, "{scout_root}");
     assert_eq!(scout_root["span"]["status"], "ok", "{scout_root}");
     assert_eq!(scout_root["span"]["inputExcerpt"], "Find three facts");
     let scout_calls = children_of(scout_root);
     assert_eq!(scout_calls.len(), 1, "{scout_root}");
     assert_eq!(scout_calls[0]["span"]["kind"], "llm_call");
-    assert_eq!(scout_calls[0]["span"]["agentId"], "scout");
+    assert_eq!(scout_calls[0]["span"]["agentId"], scout_id);
     assert_eq!(
         scout_calls[0]["span"]["outputExcerpt"],
         "scouted: three facts"

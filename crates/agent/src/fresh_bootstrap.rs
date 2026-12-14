@@ -38,7 +38,7 @@ pub async fn seed_if_fresh(pool: &SqlitePool) -> Result<bool> {
     let has_activity: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM messages LIMIT 1) \
          OR EXISTS(SELECT 1 FROM conversations WHERE id <> ?1 LIMIT 1) \
-         OR EXISTS(SELECT 1 FROM bots WHERE id <> 'main' LIMIT 1)",
+         OR EXISTS(SELECT 1 FROM bots WHERE is_main = 0 LIMIT 1)",
     )
     .bind(DESKTOP_CONVERSATION_ID)
     .fetch_one(&mut *tx)

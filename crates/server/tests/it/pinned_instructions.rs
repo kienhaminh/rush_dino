@@ -23,18 +23,43 @@ use serde_json::{json, Value};
 
 use crate::support::{
     mock_provider::{setup, Mock},
-    server::write_artifact,
+    server::{wait_until, write_artifact},
+    tool_llm::ToolHarness,
 };
 
 const PINS: &str = "/api/pinned-instructions";
 
+async fn editor_system_prompt(h: &ToolHarness, probe: &str) -> String {
+    h.api
+        .post("/api/agents/editor/assign", json!({"message":probe}))
+        .await;
+    wait_until("peer provider request", || async {
+        let requests = h.llm.requests.lock().unwrap();
+        requests.iter().rev().find_map(|request| {
+            let messages = request["messages"].as_array()?;
+            if !messages.last()?["content"].as_str()?.contains(probe) {
+                return None;
+            }
+            Some(
+                messages
+                    .iter()
+                    .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
+                    .map(crate::support::text_of)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        })
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
-    use crate::support::{server::wait_until, tool_llm::ToolHarness};
-
     const PERSONAL: &str = "Từ nay riêng em hãy dùng nhãn Mộc cho báo cáo.";
     const TEAM: &str = "Từ nay cả team hãy dùng nhãn Lam cho báo cáo.";
-    const EDITOR: &str = "Riêng em từ nay hãy giữ nguyên tiêu đề khi biên tập.";
+    const EDITOR: &str =
+        "Từ nay em phụ trách biên tập, dùng bản thảo gốc và hỏi trước khi đổi tiêu đề.";
+    const TASK: &str = "Hôm nay sửa lỗi chính tả ở trang ba.";
     const SPACE: &str = "Riêng em hãy giữ nguyên đơn vị trên biểu đồ từ nay.";
     const PROBE: &str = "Kiểm tra các chỉ dẫn hiện tại.";
     let home = tempfile::tempdir().unwrap();
@@ -47,27 +72,31 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
         let text = last["content"].as_str()?;
         let (_, receipt) = text.split_once(" | request ")?;
         let (receipt, _) = receipt.split_once(']')?;
-        let (content, scope) = if text.contains(PERSONAL) {
-            (PERSONAL, "self")
+        let (content, scope, attribute) = if text.contains(PERSONAL) {
+            (PERSONAL, "self", "report label")
         } else if text.contains(TEAM) {
-            (TEAM, "team")
+            (TEAM, "team", "report label")
         } else if text.contains(EDITOR) {
-            (EDITOR, "self")
+            (EDITOR, "self", "editor duties")
         } else if text.contains(SPACE) {
-            (SPACE, "self")
+            (SPACE, "self", "chart units")
         } else {
             return None;
         };
         Some(json!({"tool":"memory", "args": {
             "action":"remember_instruction", "content":content, "scope":scope,
-            "source_message_id":receipt, "attribute":"report label"
+            "source_message_id":receipt, "attribute":attribute
         }}))
     }));
 
     h.api.turn("desktop", PERSONAL).await;
+    let main_id = h.api.get("/api/agents/main").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let first = h.api.get(PINS).await;
     assert_eq!(first["pins"][0]["text"], PERSONAL, "{first}");
-    assert_eq!(first["pins"][0]["scopeOwner"], "main");
+    assert_eq!(first["pins"][0]["scopeOwner"], main_id);
     let judge_status = wait_until("pin tool metric", || async {
         sqlx::query_scalar::<_, String>(
             "SELECT judge_status FROM tool_invocations WHERE tool_name='memory' LIMIT 1",
@@ -90,37 +119,24 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
         .post(
             "/api/agents",
             json!({
-                "name":"editor", "description":"Checks drafts", "systemPrompt":"Check drafts.",
-                "inboxEnabled":true, "greet":false, "create":true
+                "name":"editor", "displayName":"Mai", "greet":false, "create":true
             }),
         )
         .await;
-    h.api
-        .post("/api/agents/editor/assign", json!({"message":PROBE}))
-        .await;
-    let peer_prompt = wait_until("peer provider request", || async {
-        let requests = h.llm.requests.lock().unwrap();
-        requests.iter().rev().find_map(|request| {
-            let messages = request["messages"].as_array()?;
-            if !messages.last()?["content"].as_str()?.contains(PROBE) {
-                return None;
-            }
-            Some(
-                messages
-                    .iter()
-                    .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
-                    .map(|m| m["content"].to_string())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        })
-    })
-    .await;
+    let editor_id = h.api.get("/api/agents/editor").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let peer_prompt = editor_system_prompt(&h, PROBE).await;
+    assert!(peer_prompt.contains("You are Mai."), "{peer_prompt}");
     assert!(peer_prompt.contains(TEAM), "{peer_prompt}");
     assert!(!peer_prompt.contains(PERSONAL), "{peer_prompt}");
 
     h.api
-        .post("/api/agents/editor/assign", json!({"message":EDITOR}))
+        .post(
+            "/api/agents/editor/assign",
+            json!({"message":format!("{EDITOR} {TASK}")}),
+        )
         .await;
     wait_until("peer's own instruction", || async {
         let rows = h.api.get(PINS).await;
@@ -128,11 +144,15 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
             .as_array()?
             .iter()
             .find(|p| {
-                p["text"] == EDITOR && p["scopeOwner"] == "editor" && p["sourceBotId"] == "editor"
+                p["text"] == EDITOR && p["scopeOwner"] == editor_id && p["sourceBotId"] == editor_id
             })
             .cloned()
     })
     .await;
+
+    let next = editor_system_prompt(&h, "Vai trò của em hiện tại là gì?").await;
+    assert!(next.contains(EDITOR) && next.contains(TEAM), "{next}");
+    assert!(!next.contains(TASK) && !next.contains(PERSONAL), "{next}");
 
     let space = h
         .api
@@ -160,9 +180,17 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["text"] == SPACE && p["scopeOwner"] == "main"),
+            .any(|p| p["text"] == SPACE && p["scopeOwner"] == main_id),
         "{rows}"
     );
+    let (status, body) = h.api.call(Method::DELETE, "/api/agents/editor", None).await;
+    assert!(status.is_success(), "{body}");
+    let pins = h.api.get(PINS).await;
+    let pins = pins["pins"].as_array().unwrap();
+    assert!(!pins.iter().any(|p| p["text"] == EDITOR));
+    assert!(pins.iter().any(|p| p["text"] == TEAM));
+    assert!(pins.iter().any(|p| p["text"] == PERSONAL));
+    assert!(pins.iter().any(|p| p["text"] == SPACE));
     h.stop().await;
 }
 

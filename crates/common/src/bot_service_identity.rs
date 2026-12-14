@@ -23,8 +23,8 @@ pub struct BotAccountServices {
 /// Discover identities for the current account, even when it has yet to use a service.
 pub async fn list_for_bot(pool: &SqlitePool, bot_id: &str) -> Result<BotAccountServices> {
     let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT b.account_id, i.service_key, i.service_identity_id FROM bots b
-         LEFT JOIN bot_service_identities i ON i.account_id=b.account_id
+        "SELECT b.id, i.service_key, i.service_identity_id FROM bots b
+         LEFT JOIN bot_service_identities i ON i.account_id=b.id
          WHERE b.id=? ORDER BY i.service_key",
     )
     .bind(bot_id)
@@ -75,7 +75,7 @@ pub async fn resolve_for_account(
     }
     let row: Option<(String, String, String)> = sqlx::query_as(
         "INSERT INTO bot_service_identities (account_id, service_key) SELECT ?1, ?2 \
-         WHERE EXISTS (SELECT 1 FROM bots WHERE account_id = ?1) OR \
+         WHERE EXISTS (SELECT 1 FROM bots WHERE id = ?1) OR \
          EXISTS (SELECT 1 FROM bot_service_identities WHERE account_id = ?1) \
          ON CONFLICT(account_id, service_key) DO UPDATE SET service_key = excluded.service_key \
          RETURNING account_id, service_key, service_identity_id",
@@ -104,7 +104,7 @@ pub async fn resolve(
     }
     let existing: Option<(String, String)> = sqlx::query_as(
         "SELECT i.account_id, i.service_identity_id FROM bots b JOIN bot_service_identities i \
-         ON i.account_id = b.account_id WHERE b.id = ?1 AND i.service_key = ?2",
+         ON i.account_id = b.id WHERE b.id = ?1 AND i.service_key = ?2",
     )
     .bind(bot_id)
     .bind(service_key)
@@ -119,7 +119,7 @@ pub async fn resolve(
     }
     let row: Option<(String, String, String)> = sqlx::query_as(
         "INSERT INTO bot_service_identities (account_id, service_key) \
-         SELECT account_id, ?2 FROM bots WHERE id = ?1 \
+         SELECT id, ?2 FROM bots WHERE id = ?1 \
          ON CONFLICT(account_id, service_key) DO UPDATE SET service_key = excluded.service_key \
          RETURNING account_id, service_key, service_identity_id",
     )

@@ -9,9 +9,9 @@ async fn task(pool: &SqlitePool, n: i64, after: bool) {
     let feedback = if after { "correction" } else { "follow_up" };
     let version = if after { NEW } else { OLD };
     sqlx::query("INSERT INTO dream_tasks(task_id,agent_id,started_at,ended_at,status,total_tokens,cost_micro_usd,model,cohort,trace_ids,feedback,observation_ids)
-       VALUES(?1,'main',?2,?2,'completed',100,10,'model','editing',json_array(?1),?3,json_array(?4))")
+       VALUES(?1,(SELECT id FROM bots WHERE is_main=1),?2,?2,'completed',100,10,'model','editing',json_array(?1),?3,json_array(?4))")
         .bind(&id).bind(date).bind(feedback).bind(format!("o{n}")).execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO dream_exposures VALUES(?1,'main','skill','edit',?2)")
+    sqlx::query("INSERT INTO dream_exposures VALUES(?1,(SELECT id FROM bots WHERE is_main=1),'skill','edit',?2)")
         .bind(&id)
         .bind(sha256_hex(version.as_bytes()))
         .execute(pool)

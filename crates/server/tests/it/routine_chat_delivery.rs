@@ -8,7 +8,8 @@ use crate::support::{server::wait_until, tool_llm::ToolHarness};
 async fn routines_deliver_only_useful_results_to_the_original_chat() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    h.api.post("/api/agents", json!({"name":"scout", "description":"Scout", "systemPrompt":"Report findings", "inboxEnabled":true, "greet":false, "create":true})).await;
+    let scout = h.api.post("/api/agents", json!({"name":"scout", "description":"Scout", "systemPrompt":"Report findings", "inboxEnabled":true, "greet":false, "create":true})).await;
+    let scout_id = scout["id"].as_str().expect("created bot UUID").to_owned();
     let chat = h
         .api
         .post("/api/conversations", json!({"source":"session"}))
@@ -405,7 +406,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         .post(&format!("/api/agent-loops/{legacy_peer_id}/run"), json!({}))
         .await;
     wait_until("legacy peer operator delivery", || async {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent='scout' AND to_agent='operator' AND content='Result after deletion'").fetch_one(pool.as_ref()).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent=? AND to_agent='operator' AND content='Result after deletion'").bind(&scout_id).fetch_one(pool.as_ref()).await.unwrap();
         (count == 1).then_some(())
     }).await;
     h.stop().await;

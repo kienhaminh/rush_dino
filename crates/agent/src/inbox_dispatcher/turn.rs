@@ -26,6 +26,31 @@ use crate::{
     usage_metrics_store::UsageMetricsStore,
 };
 
+async fn direct_peer_desktop(
+    pool: &sqlx::SqlitePool,
+    agent: &str,
+    message: &AgentMessage,
+    operator_chat: Option<&str>,
+) -> Result<bool> {
+    let home = crate::operator_chat::home_id(agent);
+    if operator_chat != Some(home.as_str())
+        || message.from_agent != crate::team_ops::OPERATOR_ID
+        || message.to_agent != agent
+        || message.kind != "request"
+        || message.reply_to_message_id.is_some()
+        || message.root_chat_conversation_id.is_some()
+        || message.root_run_id.is_some()
+        || message.loop_id.is_some()
+        || message.hop_count != 0
+        || !message.outside_sources.is_empty()
+        || crate::caller::agent_turn(&message.content).is_some()
+    {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND kind='user' AND owner_id='local' AND source='desktop_peer' AND archived_at IS NULL)")
+        .bind(home).fetch_one(pool).await?)
+}
+
 impl InboxDispatcher {
     pub(super) async fn process_message(
         &self,
@@ -33,7 +58,7 @@ impl InboxDispatcher {
         queue_key: &str,
         message: AgentMessage,
     ) -> Result<()> {
-        if agent_name == "main" {
+        if self.turn.agent_manager.is_main(agent_name) {
             return self.process_main_message(message).await;
         }
 
@@ -46,7 +71,7 @@ impl InboxDispatcher {
         let template = self
             .turn
             .agent_manager
-            .get(agent_name)
+            .get_by_id(agent_name)
             .ok_or_else(|| AppError::Agent(format!("unknown agent: {agent_name}")))?;
         let registry = self
             .turn
@@ -112,6 +137,8 @@ impl InboxDispatcher {
                     .root_chat_conversation_id
                     .as_deref()
                     .is_some_and(|id| crate::operator_chat::is_dm(agent_name, id)));
+        let desktop_turn =
+            direct_peer_desktop(&pool, agent_name, &message, operator_chat_id.as_deref()).await?;
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
         let (folder_res, prior_res, other_channel) = tokio::join!(
@@ -349,7 +376,7 @@ impl InboxDispatcher {
                     conversation_id: conversation_id.to_owned(),
                 })
         };
-        let span_name = format!("inbox: {agent_name}");
+        let span_name = format!("inbox: {}", template.slug);
         let metrics_identity = identity.clone().unwrap_or_else(|| ModelIdentity {
             provider: provider_label.clone(),
             model: active_model.to_owned(),
@@ -489,6 +516,7 @@ impl InboxDispatcher {
             source_reads.record_outside(&message.from_agent);
         }
         let mut child_ctx = ToolExecutionContext {
+            desktop_turn,
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
             source_reads: source_reads.clone(),
             tool_call_id: None,
@@ -648,14 +676,14 @@ impl InboxDispatcher {
             return Ok(());
         }
         self.settle_board_task(agent_name, &message).await;
-        let sender_is_enabled_teammate = message.from_agent != crate::agent_manager::MAIN_BOT_ID
+        let sender_is_enabled_teammate = !self.turn.agent_manager.is_main(&message.from_agent)
             && self
                 .turn
                 .agent_manager
-                .get(&message.from_agent)
+                .get_by_id(&message.from_agent)
                 .is_some_and(|agent| agent.inbox_enabled);
         let should_wake_sender = message.reply_to_message_id.is_none()
-            && ((message.from_agent == "main" && self.has_engine())
+            && ((self.turn.agent_manager.is_main(&message.from_agent) && self.has_engine())
                 || (sender_is_enabled_teammate && message.hop_count < MAX_MISSION_HOPS));
         let reply_state = if should_wake_sender {
             AgentMessageState::Pending
@@ -769,7 +797,7 @@ impl InboxDispatcher {
                     .complete_channel_request(
                         &message.id,
                         SendMessageOptions {
-                            from: crate::agent_manager::MAIN_BOT_ID.to_owned(),
+                            from: self.turn.agent_manager.get_main().id,
                             to: message.from_agent.clone(),
                             content: reply.clone(),
                             state: AgentMessageState::Processed,
@@ -825,7 +853,7 @@ impl InboxDispatcher {
             }
             if crate::team_room::is_room_sender(&message.from_agent) {
                 if let Err(error) = crate::team_room::Rooms::new(self.store.clone())
-                    .after_turn(message, crate::agent_manager::MAIN_BOT_ID, &reply)
+                    .after_turn(message, &self.turn.agent_manager.get_main().id, &reply)
                     .await
                 {
                     tracing::warn!(message_id = %message.id, %error, "team room could not take Main's post");
@@ -834,7 +862,7 @@ impl InboxDispatcher {
             if !from_channel {
                 self.store.mark_processed(&message.id).await?;
             }
-            self.settle_board_task(crate::agent_manager::MAIN_BOT_ID, message)
+            self.settle_board_task(&self.turn.agent_manager.get_main().id, message)
                 .await;
         }
         Ok(())
@@ -978,4 +1006,69 @@ async fn stopped_by_abort(pool: &sqlx::SqlitePool, run_id: &str) -> bool {
     .fetch_one(pool)
     .await
     .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod direct_desktop_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_direct_local_peer_home_can_request_desktop_work() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        sqlx::query("INSERT INTO conversations (id, title, kind, owner_id, source, created_at, updated_at) VALUES ('desktop-peer:peer','peer','user','local','desktop_peer','now','now')")
+            .execute(&pool).await.unwrap();
+        let mut message: AgentMessage = serde_json::from_value(serde_json::json!({
+            "id":"m", "from_agent":"operator", "to_agent":"peer", "content":"work",
+            "read":false, "created_at":"now", "state":"pending", "kind":"request",
+            "artifact_refs":[], "hop_count":0, "outside_sources":[]
+        }))
+        .unwrap();
+        let home = Some("desktop-peer:peer");
+        assert!(direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        assert!(
+            !direct_peer_desktop(&pool, "peer", &message, Some("telegram-dm:peer:1:2"))
+                .await
+                .unwrap()
+        );
+        message.outside_sources.push("channel".into());
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.outside_sources.clear();
+        message.loop_id = Some("routine".into());
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.loop_id = None;
+        message.root_run_id = Some("delegated".into());
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.root_run_id = None;
+        message.from_agent = "other".into();
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.from_agent = "operator".into();
+        message.content = crate::caller::turn_input(
+            Some(&crate::caller::Caller {
+                actor: "other".into(),
+                ..Default::default()
+            }),
+            "forwarded work",
+        );
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+        message.content = "work".into();
+        sqlx::query("UPDATE conversations SET owner_id='other' WHERE id='desktop-peer:peer'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!direct_peer_desktop(&pool, "peer", &message, home)
+            .await
+            .unwrap());
+    }
 }

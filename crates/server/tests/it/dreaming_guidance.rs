@@ -462,9 +462,15 @@ async fn collective_guidance_waits_for_two_bots_and_stays_out_of_live_prompts() 
         assert_eq!(dream["status"], "completed", "{dream}");
         let observations = env.observations(&dream).await;
         let expected_conversation = if bot == "main" {
-            "desktop"
+            "desktop".to_owned()
         } else {
-            "inbox-editor"
+            let pool = open_db(home.path()).await;
+            let id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug=?1")
+                .bind(bot)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            format!("inbox-{id}")
         };
         assert!(
             observations
@@ -609,7 +615,13 @@ async fn collective_guidance_waits_for_two_bots_and_stays_out_of_live_prompts() 
                 signal: None,
                 content: "Actually, use Alice's private label.".into(),
                 evidence: Evidence {
-                    agent_id: Some(bot.into()),
+                    agent_id: Some(
+                        sqlx::query_scalar::<_, String>("SELECT id FROM bots WHERE slug=?1")
+                            .bind(bot)
+                            .fetch_one(&open_db(home.path()).await)
+                            .await
+                            .unwrap(),
+                    ),
                     conversation_id: Some(conversation),
                     message_id: Some(reply_id),
                     ..Evidence::default()
@@ -788,7 +800,7 @@ async fn verify_legacy_case_routing(env: &DreamEnv, home: &std::path::Path, reco
         assert!(!request.to_string().contains(PRIVATE_EPISODE), "{request}");
     }
     let results: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT bot_id,model,COUNT(*) FROM dream_regression_cases WHERE record_id=?1 AND bot_id<>'' AND passed=1 GROUP BY bot_id,model ORDER BY bot_id",
+        "SELECT b.slug,c.model,COUNT(*) FROM dream_regression_cases c JOIN bots b ON b.id=c.bot_id WHERE c.record_id=?1 AND c.bot_id<>'' AND c.passed=1 GROUP BY c.bot_id,c.model ORDER BY b.slug",
     )
     .bind(record)
     .fetch_all(&pool)
@@ -817,12 +829,17 @@ async fn source_exchange(
         );
     }
     let pool = open_db(home).await;
-    let conversation = format!("desktop-peer:{bot}");
+    let bot_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug=?1")
+        .bind(bot)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let conversation = format!("desktop-peer:{bot_id}");
     let before: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE conversation_id=?1 AND role='assistant'")
         .bind(&conversation).fetch_one(&pool).await.unwrap();
     env.api()
         .post(
-            &format!("/api/agents/{bot}/assign"),
+            &format!("/api/agents/{bot_id}/assign"),
             json!({"message":request}),
         )
         .await;

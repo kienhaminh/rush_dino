@@ -107,6 +107,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     let pool = state.pool();
 
     // Create 6 teammates so all 6 working moods are observable simultaneously.
+    let mut ids = std::collections::HashMap::new();
     for (name, desc) in [
         ("scout", "Research specialist"),
         ("pocket-rex", "Tactical helper"),
@@ -129,22 +130,31 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{name}: {body}");
+        ids.insert(name, body["id"].as_str().unwrap().to_owned());
     }
+    let forge = &ids["forge"];
+    let scout = &ids["scout"];
+    let scribe = &ids["scribe"];
+    let archivist = &ids["archivist"];
+    let warden = &ids["warden"];
+    let pocket_rex = &ids["pocket-rex"];
 
     // 1. focused: forge has a running run with active_tool = 'write' and 2 pending inbox messages.
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, session_id, conversation_id, title, provider, model, active_tool, created_at, updated_at) \
-         VALUES ('run-forge', 'assistant', 'running', 'inbox-forge@desktop', 'inbox-forge@desktop', 'Writing integration tests', 'openai', 'gpt-6.1-terra', 'write', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
+         VALUES ('run-forge', 'assistant', 'running', ?1, ?1, 'Writing integration tests', 'openai', 'gpt-6.1-terra', 'write', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
     )
+    .bind(format!("inbox-{forge}@desktop"))
     .execute(pool.as_ref())
     .await
     .unwrap();
     for idx in 1..=2 {
         sqlx::query(
             "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, created_at, queue_key) \
-             VALUES (?, 'operator', 'forge', 'pending task', 0, 'pending', '2026-11-25T01:00:00Z', 'forge')",
+             VALUES (?, 'operator', ?2, 'pending task', 0, 'pending', '2026-11-25T01:00:00Z', ?2)",
         )
         .bind(format!("forge-msg-{idx}"))
+        .bind(forge)
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -153,8 +163,9 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     // 2. researching: scout has a running run with active_tool = 'web_search'.
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, session_id, conversation_id, title, provider, model, active_tool, created_at, updated_at) \
-         VALUES ('run-scout', 'assistant', 'running', 'scout', 'scout', 'Searching primary docs', 'openai', 'gpt-6.1-terra', 'web_search', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
+         VALUES ('run-scout', 'assistant', 'running', ?1, ?1, 'Searching primary docs', 'openai', 'gpt-6.1-terra', 'web_search', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
     )
+    .bind(scout)
     .execute(pool.as_ref())
     .await
     .unwrap();
@@ -163,8 +174,10 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     // (a recipient waiting on the operator, like warden below, would not keep scribe busy).
     sqlx::query(
         "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, kind, created_at, queue_key) \
-         VALUES ('collab-msg', 'scribe', 'archivist', 'Review release notes draft', 0, 'pending', 'review_request', '2026-11-25T01:00:00Z', 'archivist')",
+         VALUES ('collab-msg', ?1, ?2, 'Review release notes draft', 0, 'pending', 'review_request', '2026-11-25T01:00:00Z', ?2)",
     )
+    .bind(scribe)
+    .bind(archivist)
     .execute(pool.as_ref())
     .await
     .unwrap();
@@ -172,18 +185,20 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     // 4. waiting_approval: warden has a live pending input request linked to an awaiting_input run.
     sqlx::query(
         "INSERT INTO runtime_runs (id, kind, state, session_id, conversation_id, title, provider, model, created_at, updated_at) \
-         VALUES ('run-warden', 'assistant', 'awaiting_input', 'inbox-warden@desktop', 'inbox-warden@desktop', 'Warden approval check', 'openai', 'gpt-6.1-terra', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
+         VALUES ('run-warden', 'assistant', 'awaiting_input', ?1, ?1, 'Warden approval check', 'openai', 'gpt-6.1-terra', '2026-11-25T01:00:00Z', '2026-11-25T01:00:00Z')",
     )
+    .bind(format!("inbox-{warden}@desktop"))
     .execute(pool.as_ref())
     .await
     .unwrap();
     let warden_gate = state.input_gate.clone();
+    let warden_conversation = format!("inbox-{warden}@desktop");
     let warden_waiter = tokio::spawn(async move {
         let res = warden_gate
             .request_input_as(
                 "req-warden".to_owned(),
-                "inbox-warden@desktop",
-                "inbox-warden@desktop",
+                &warden_conversation,
+                &warden_conversation,
                 Some("run-warden"),
                 rushdino_agent::InputRequestPayload {
                     spec: rushdino_agent::InputRequestSpec {
@@ -232,7 +247,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
 
     // 5. blocked: pocket-rex is auto-paused after failures.
     AutoPause::new(pool.as_ref().clone(), 1)
-        .record_failure(ItemKind::Agent, "pocket-rex", "fail-0")
+        .record_failure(ItemKind::Agent, pocket_rex, "fail-0")
         .await
         .unwrap();
 
@@ -261,7 +276,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     ] {
         let item = list_items
             .iter()
-            .find(|a| a["id"] == agent_id)
+            .find(|a| a["slug"] == agent_id)
             .unwrap_or_else(|| panic!("missing {agent_id} in /api/agents"));
         assert_eq!(
             item["mood"], expected_mood,
@@ -294,7 +309,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (app, state) = create_test_app(&home).await;
     let pool = state.pool();
 
-    let (status, _) = send_json(
+    let (status, scout) = send_json(
         &app,
         Method::POST,
         "/api/agents",
@@ -309,6 +324,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let scout_id = scout["id"].as_str().unwrap();
 
     // Validation rejects missing schedule or conflicting schedules.
     let (bad_status, _) = send_json(
@@ -316,7 +332,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
         Method::POST,
         "/api/agent-loops",
         Some(json!({
-            "agentId": "scout",
+            "agentId": scout_id,
             "name": "Invalid loop",
             "prompt": "Check news"
         })),
@@ -329,7 +345,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
         Method::POST,
         "/api/agent-loops",
         Some(json!({
-            "agentId": "scout",
+            "agentId": scout_id,
             "name": "Invalid loop",
             "prompt": "Check news",
             "intervalSecs": 60,
@@ -345,7 +361,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
         Method::POST,
         "/api/agent-loops",
         Some(json!({
-            "agentId": "scout",
+            "agentId": scout_id,
             "name": "Release tracker",
             "prompt": "Check upstream release notes.",
             "intervalSecs": 120,
@@ -355,7 +371,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     let loop_id = created["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["agentId"], "scout");
+    assert_eq!(created["agentId"], scout_id);
     assert_eq!(created["enabled"], true);
     assert_eq!(created["intervalSecs"], 120);
 
@@ -374,8 +390,9 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     assert_eq!(dispatched, 1);
 
     let messages: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT from_agent, to_agent, content FROM agent_messages WHERE to_agent = 'scout' ORDER BY created_at",
+        "SELECT from_agent, to_agent, content FROM agent_messages WHERE to_agent = ? ORDER BY created_at",
     )
+    .bind(scout_id)
     .fetch_all(pool.as_ref())
     .await
     .unwrap();
@@ -385,7 +402,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
 
     // Pause scout via auto_pause -> due tick skips & manual run returns 423 LOCKED.
     AutoPause::new(pool.as_ref().clone(), 1)
-        .record_failure(ItemKind::Agent, "scout", "fail-0")
+        .record_failure(ItemKind::Agent, scout_id, "fail-0")
         .await
         .unwrap();
     sqlx::query("UPDATE agent_loops SET next_run_at = '2020-01-01T00:00:00Z' WHERE id = ?")
@@ -423,7 +440,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     .await;
     assert_eq!(run_status, StatusCode::OK, "{run_body}");
     assert_eq!(run_body["loop"]["lastStatus"], "dispatched");
-    assert_eq!(run_body["message"]["to_agent"], "scout");
+    assert_eq!(run_body["message"]["to_agent"], scout_id);
 
     // PATCH to switch to cronExpr and disable.
     let (patch_status, patched) = send_json(
@@ -491,28 +508,19 @@ async fn disconnected_provider_allows_read_routes() {
     let app = crate::support::signed::sign_as_operator(app, state.hmac_secret_for_tests().to_vec());
 
     let manager = rushdino_agent::AgentManager::with_pool(pool, home.join("agents"));
-    manager
-        .save_bot(&rushdino_agent::AgentTemplate {
+    let scout = rushdino_agent::persist_teammate_async(
+        &manager,
+        rushdino_agent::PersistTeammateInput {
             name: "scout".to_owned(),
-            display_name: None,
-            description: "Research specialist".to_owned(),
-            system_prompt: "You are Scout.".to_owned(),
-            rules: None,
-            icon: None,
-            tools: Some("read".to_owned()),
-            skills: None,
-            color: None,
-            model: None,
-            model_tier: None,
-            inbox_enabled: true,
-            claim_tags: None,
-            temperament: None,
-            avatar: None,
-            profile_id: None,
-            effort: None,
-        })
-        .await
-        .expect("save offline bot");
+            description: Some("Research specialist".to_owned()),
+            system_prompt: Some("You are Scout.".to_owned()),
+            create: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("save offline bot");
+    uuid::Uuid::parse_str(&scout.id).expect("offline bots have UUIDs");
 
     for uri in [
         "/api/agents",
@@ -544,7 +552,8 @@ async fn disconnected_provider_allows_read_routes() {
         StatusCode::OK,
         "offline POST /api/agents returned {created}"
     );
-    assert_eq!(created["id"], "projects-manager");
+    assert!(uuid::Uuid::parse_str(created["id"].as_str().unwrap()).is_ok());
+    assert_eq!(created["slug"], "projects-manager");
     assert_eq!(created["name"], "Projects Manager");
     assert_eq!(created["rules"], "Always coordinate deliverables cleanly.");
 
@@ -554,7 +563,7 @@ async fn disconnected_provider_allows_read_routes() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|item| item["id"] == "scout"));
+        .any(|item| item["slug"] == "scout"));
 
     // The starter catalog is gone; `catalog` now reads as a bot id that does not exist.
     let (cat_status, _) = send_json(&app, Method::GET, "/api/agents/catalog", None).await;
@@ -579,18 +588,30 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
     ));
     let (app, state) = create_test_app(&home).await;
 
+    let (_, scout) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        Some(json!({"name":"scout", "greet":false})),
+    )
+    .await;
+    let (_, main) = send_json(&app, Method::GET, "/api/agents/main", None).await;
+    let scout_id = scout["id"].as_str().unwrap();
+    let main_id = main["id"].as_str().unwrap();
     // Seed a paused bot, a blocker message, and a daily spend budget alert.
     let auto_pause = state.runtime.safety().auto_pause.clone();
     auto_pause.set_threshold(1);
     auto_pause
-        .record_failure(ItemKind::Agent, "scout", "run-1")
+        .record_failure(ItemKind::Agent, scout_id, "run-1")
         .await
         .unwrap();
 
     sqlx::query(
         "INSERT INTO agent_messages (id, from_agent, to_agent, content, kind, state, created_at) \
-         VALUES ('msg-blk-1', 'scout', 'main', 'Missing API token', 'blocker', 'pending', ?1)",
+         VALUES ('msg-blk-1', ?1, ?2, 'Missing API token', 'blocker', 'pending', ?3)",
     )
+    .bind(scout_id)
+    .bind(main_id)
     .bind(chrono::Utc::now().to_rfc3339())
     .execute(state.pool().as_ref())
     .await
@@ -649,6 +670,16 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     let home = std::env::temp_dir().join(format!("rushdino-board-tasks-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app(&home).await;
 
+    let (_, main) = send_json(&app, Method::GET, "/api/agents/main", None).await;
+    let (_, scout) = send_json(
+        &app,
+        Method::POST,
+        "/api/agents",
+        Some(json!({"name":"scout", "greet":false})),
+    )
+    .await;
+    let main_id = main["id"].as_str().unwrap();
+    let scout_id = scout["id"].as_str().unwrap();
     let (create_status, created) = send_json(
         &app,
         Method::POST,
@@ -665,7 +696,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     assert_eq!(create_status, StatusCode::OK, "{created}");
     let task_id = created["id"].as_str().unwrap().to_owned();
     assert_eq!(created["status"], "backlog");
-    assert_eq!(created["assignedAgent"], "main");
+    assert_eq!(created["assignedAgent"], main_id);
 
     let (list_status, listed) = send_json(&app, Method::GET, "/api/tasks", None).await;
     assert_eq!(list_status, StatusCode::OK, "{listed}");
@@ -730,7 +761,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         .get("team_tasks")
         .expect("team_tasks");
     let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: "scout".to_owned(),
+        actor_id: scout_id.to_owned(),
         conversation_id: Some("inbox-scout@desktop".to_owned()),
         run_id: Some("run-board-1".to_owned()),
         ..Default::default()
@@ -746,9 +777,9 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         .await
         .expect("team_tasks create");
     let bot_created: Value = serde_json::from_str(&bot_created_raw).expect("created json");
-    assert_eq!(bot_created["created_by"], "scout");
+    assert_eq!(bot_created["created_by"], scout_id);
     // A bot's new task lands on its own board; it cannot write onto a board above it.
-    assert_eq!(bot_created["assigned_agent"], "scout");
+    assert_eq!(bot_created["assigned_agent"], scout_id);
     let upward = team_tasks
         .execute_with_context(
             &ctx,

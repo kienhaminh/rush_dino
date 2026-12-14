@@ -81,13 +81,13 @@ pub fn assign_temperament(name: &str, current: Option<&str>, asked: &str) -> Res
     let asked = validate_temperament(asked)?;
     match current {
         Some(existing) if existing != asked => Err(AppError::Conflict(format!(
-            "agent {name:?} already has the temperament {existing:?}, which never changes; to give the work a different personality, ask the operator to delete the bot and create a new one"
+            "agent {name:?} already has the temperament {existing:?}, which never changes. Adjust the bot’s role through its rules or create a different bot"
         ))),
         _ => Ok(asked),
     }
 }
 
-/// Normalize an operator-supplied name into a kebab-case agent id.
+/// Normalize an operator-supplied name into a kebab-case address. Canonical UUIDs pass through unchanged.
 pub fn normalize_agent_name(raw: &str) -> String {
     raw.trim()
         .to_ascii_lowercase()

@@ -66,7 +66,11 @@ impl AgentEngine {
                 ));
             }
         }
-        if !accepts_new_work(&conversation.source, &conversation.id) {
+        if !accepts_new_work(
+            &conversation.source,
+            &conversation.id,
+            &self.agent_manager.get_main().id,
+        ) {
             return Err(AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
             ));
@@ -489,7 +493,11 @@ impl AgentEngine {
                 .get_owned_conversation("local", conversation_id)
                 .await?
         };
-        if !accepts_new_work(&conversation.source, &conversation.id) {
+        if !accepts_new_work(
+            &conversation.source,
+            &conversation.id,
+            &self.agent_manager.get_main().id,
+        ) {
             return Err(rushdino_common::AppError::Validation(
                 "Historical chats are read-only; send work through Main".into(),
             ));

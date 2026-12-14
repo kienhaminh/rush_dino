@@ -2,10 +2,9 @@ use crate::models::{AgentSummary, PersistAgentRequest};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BotFormValues {
-    /// The name people see; the bot's id is derived from it.
+    /// The name people see; a unique mention slug is derived from it.
     pub name: String,
-    pub description: String,
-    pub system_prompt: String,
+    pub avatar: Option<crate::models::agents::BotAvatarSpec>,
 }
 
 /// Validates bot form fields before submitting `POST /api/agents`.
@@ -45,14 +44,14 @@ fn slugify_bot_id(name: &str) -> String {
     out
 }
 
-/// The id for a new bot named `name`: its slug, numbered past ids already taken (`main` always
-/// is). `None` when the name has no ASCII letters or digits; the server then picks an id.
+/// A unique mention slug for a new bot; `main` is reserved. `None` when the name has
+/// no ASCII letters or digits, so the server can pick a slug.
 pub fn new_bot_id(name: &str, existing_agents: &[AgentSummary]) -> Option<String> {
     let slug = slugify_bot_id(name);
     if slug.is_empty() {
         return None;
     }
-    let taken = |id: &str| id == "main" || existing_agents.iter().any(|a| a.id == id);
+    let taken = |id: &str| id == "main" || existing_agents.iter().any(|a| a.mention_slug() == id);
     if !taken(&slug) {
         return Some(slug);
     }
@@ -67,12 +66,11 @@ pub fn build_persist_request(
     existing_agents: &[AgentSummary],
 ) -> PersistAgentRequest {
     let name = values.name.trim();
-    let description = values.description.trim();
     PersistAgentRequest {
         name: new_bot_id(name, existing_agents).unwrap_or_else(|| name.to_owned()),
         display_name: Some(name.to_owned()),
-        description: (!description.is_empty()).then(|| description.to_owned()),
-        system_prompt: values.system_prompt.trim().to_owned(),
+        avatar: values.avatar.clone(),
+        system_prompt: String::new(),
         data_capable: false,
         // A new bot starts on the connected provider's default; the bot panel's model picker
         // changes it.
@@ -91,6 +89,8 @@ mod tests {
     fn sample_agent(id: &str, name: &str) -> AgentSummary {
         AgentSummary {
             id: id.to_owned(),
+            slug: String::new(),
+            is_main: false,
             name: name.to_owned(),
             emoji: String::new(),
             workspace: String::new(),
@@ -165,16 +165,25 @@ mod tests {
         let req = build_persist_request(
             &BotFormValues {
                 name: " QA Reviewer ".into(),
-                description: "Assists".into(),
-                system_prompt: "Be helpful.".into(),
+                avatar: Some(crate::models::agents::BotAvatarSpec {
+                    shape: "circle".into(),
+                    expression: "happy".into(),
+                    color: "blue".into(),
+                }),
             },
             &[],
         );
         assert!(req.create);
         assert_eq!(req.name, "qa-reviewer");
         assert_eq!(req.display_name.as_deref(), Some("QA Reviewer"));
-        assert_eq!(req.description.as_deref(), Some("Assists"));
-        assert_eq!(req.system_prompt, "Be helpful.");
+        assert_eq!(req.avatar.as_ref().unwrap().shape, "circle");
+        assert_eq!(req.avatar.as_ref().unwrap().color, "blue");
+        let body = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            body["avatar"],
+            serde_json::json!({"shape": "circle", "expression": "happy", "color": "blue"})
+        );
+        assert!(req.system_prompt.is_empty());
         assert_eq!(req.model, None);
 
         let unicode = build_persist_request(
@@ -187,5 +196,12 @@ mod tests {
         assert_eq!(unicode.name, "助手");
         assert_eq!(unicode.display_name.as_deref(), Some("助手"));
         assert_eq!(unicode.description, None);
+        assert!(unicode.avatar.is_none());
+        assert!(
+            serde_json::to_value(unicode)
+                .unwrap()
+                .get("avatar")
+                .is_none()
+        );
     }
 }

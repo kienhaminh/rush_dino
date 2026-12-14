@@ -133,7 +133,7 @@ async fn request(
     task: ClientTask,
 ) -> Result<String> {
     if !ctx.desktop_turn
-        || ctx.turn != Turn::Main
+        || !matches!(ctx.turn, Turn::Main | Turn::Agent)
         || ctx.root_chat.is_some()
         || ctx.delegation_depth != 0
         || ctx.channel_receipt_id.is_some()
@@ -150,6 +150,14 @@ async fn request(
         "fields":[{"name":"output","label":"Desktop result","type":"textarea","required":true,"max_length":4096}]
     })).map_err(|e|AppError::Agent(e.to_string()))?)?;
     let mut req = input_request_for(ctx, spec)?;
+    if ctx.turn == Turn::Agent {
+        let home = crate::operator_chat::home_id(&ctx.actor_id);
+        if ctx.operator_chat_id.as_deref() != Some(home.as_str()) {
+            return Err(AppError::Agent(
+                "Client tools require a direct desktop chat".into(),
+            ));
+        }
+    }
     req.computer = Some(task);
     let answer = crate::mission_folders::until_retired(
         ctx.mission_id.as_deref().filter(|_| ctx.workspace_fenced),
@@ -215,6 +223,12 @@ mod tests {
                 delegation_depth: 1,
                 ..desktop()
             },
+            ToolContext {
+                turn: Turn::Agent,
+                actor_id: "peer".into(),
+                operator_chat_id: Some("telegram-dm:peer:1:2".into()),
+                ..desktop()
+            },
         ] {
             assert!(
                 client_command(Some(&broker), &ctx, "capabilities", None, 30)
@@ -249,6 +263,48 @@ mod tests {
             serde_json::to_value(&calls[0]).unwrap()["computer"],
             json!({"kind":"read","path":"notes","offset":2,"limit":10})
         );
+    }
+
+    #[tokio::test]
+    async fn peer_desktop_request_is_addressed_to_its_own_chat() {
+        let capture = Arc::new(Capture::default());
+        let broker: SharedUserInputBroker = capture.clone();
+        let peer = ToolContext {
+            turn: Turn::Agent,
+            actor_id: "peer".into(),
+            operator_chat_id: Some("desktop-peer:peer".into()),
+            ..desktop()
+        };
+        let spec = prepare_spec(
+            serde_json::from_value(json!({
+                "kind":"form", "title":"Question",
+                "fields":[{"name":"answer","label":"Answer","type":"text","required":true}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let question = input_request_for(&peer, spec).unwrap();
+        assert_eq!(question.conversation_id, "desktop-peer:peer");
+        assert_eq!(question.agent_id.as_deref(), Some("peer"));
+        assert_eq!(
+            client_command(Some(&broker), &peer, "capabilities", None, 30)
+                .await
+                .unwrap(),
+            "review"
+        );
+        assert_eq!(
+            client_read(Some(&broker), &peer, "notes".into(), 0, 20)
+                .await
+                .unwrap(),
+            "review"
+        );
+        let calls = capture.0.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        for call in calls.iter() {
+            assert_eq!(call.conversation_id, "desktop-peer:peer");
+            assert_eq!(call.session_id, "desktop-peer:peer");
+            assert_eq!(call.agent_id.as_deref(), Some("peer"));
+        }
     }
 
     #[tokio::test]

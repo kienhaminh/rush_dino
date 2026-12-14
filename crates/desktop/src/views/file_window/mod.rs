@@ -1108,8 +1108,14 @@ impl FileWindow {
             .as_ref()
             .map(|s| s.pending_input_requests.clone())
             .unwrap_or_default();
-        self.client_request_state
-            .retain(self.app_state.read(cx).connection_generation, &requests);
+        self.client_request_state.retain(
+            self.app_state.read(cx).connection_generation,
+            self.thread
+                .state
+                .as_ref()
+                .map(|_| self.thread.conversation_id.as_str()),
+            &requests,
+        );
         let data = FeedData {
             id: "file-team",
             entries,

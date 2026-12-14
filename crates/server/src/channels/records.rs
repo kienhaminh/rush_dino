@@ -94,6 +94,7 @@ pub(super) struct ChannelRow {
 pub(super) struct SeatAccount {
     pub bot_id: String,
     pub bot_name: String,
+    pub slug: String,
     pub role: String,
     pub username: Option<String>,
 }
@@ -249,7 +250,7 @@ pub(super) async fn seats_with_accounts(
     platform_id: &str,
 ) -> Result<Vec<SeatAccount>> {
     let rows = sqlx::query(
-        "SELECT s.bot_id, s.role, b.display_name \
+        "SELECT s.bot_id, s.role, b.display_name, b.slug \
          FROM channel_seats s JOIN bots b ON b.id = s.bot_id \
          WHERE s.channel_id = ?1 \
          ORDER BY CASE s.role WHEN 'lead' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, s.created_at, s.bot_id",
@@ -275,6 +276,7 @@ pub(super) async fn seats_with_accounts(
                     name
                 },
                 bot_id,
+                slug: row.get("slug"),
                 role: row.get("role"),
                 username,
             }

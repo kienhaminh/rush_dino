@@ -332,15 +332,33 @@ impl TelegramManager {
     }
 
     pub async fn cleanup_deleted_bot(&self, state: &AppState, agent_id: &str) -> Result<()> {
+        self.cleanup_bot_parts(state.pool().as_ref(), state.config_store(), agent_id)
+            .await?;
+        let credentials = state.config_store().load_credentials()?;
+        state.runtime.update_redactor(&credentials);
+        Ok(())
+    }
+
+    async fn cleanup_bot_parts(
+        &self,
+        pool: &sqlx::SqlitePool,
+        config: &crate::config_store::ConfigStore,
+        agent_id: &str,
+    ) -> Result<()> {
         if let Some(handle) = self.workers.lock().await.remove(agent_id) {
             handle.abort();
         }
         self.poll_locks.lock().await.remove(agent_id);
-        remove_bot_token(state, agent_id).await?;
+        let guard = config.lock_write().await?;
+        let mut credentials = guard.load_credentials()?;
+        if credentials.telegram_bot_tokens.remove(agent_id).is_some() {
+            guard.save_credentials(&credentials)?;
+        }
+        drop(guard);
         self.remove_cached_token(agent_id);
         sqlx::query("DELETE FROM bot_telegram_connections WHERE agent_id = ?1")
             .bind(agent_id)
-            .execute(state.pool().as_ref())
+            .execute(pool)
             .await?;
         Ok(())
     }
@@ -380,6 +398,14 @@ impl TelegramManager {
 
 #[async_trait]
 impl ChannelPlatform for TelegramManager {
+    async fn cleanup_deleted_bot(
+        &self,
+        pool: &sqlx::SqlitePool,
+        config: &crate::config_store::ConfigStore,
+        agent_id: &str,
+    ) -> Result<()> {
+        self.cleanup_bot_parts(pool, config, agent_id).await
+    }
     async fn update_profile(
         &self,
         bot_id: &str,
@@ -806,17 +832,6 @@ async fn save_bot_token(state: &AppState, agent_id: &str, token: &str) -> Result
     state.runtime.update_redactor(&credentials);
     drop(guard);
     Ok(changed)
-}
-
-async fn remove_bot_token(state: &AppState, agent_id: &str) -> Result<()> {
-    let guard = state.config_store().lock_write().await?;
-    let mut credentials = guard.load_credentials()?;
-    if credentials.telegram_bot_tokens.remove(agent_id).is_some() {
-        guard.save_credentials(&credentials)?;
-        state.runtime.update_redactor(&credentials);
-    }
-    drop(guard);
-    Ok(())
 }
 
 #[cfg(test)]

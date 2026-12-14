@@ -1,4 +1,6 @@
-//! Direct subscription sign-in for the connected remote server.
+//! Direct subscription sign-in: the server signs in to ChatGPT or Claude itself and keeps the
+//! session, wherever it runs. The browser's result comes back by paste, or, on a server on this
+//! computer that catches the redirect itself, on its own.
 use super::{
     SettingsView,
     components::{DotTone, settings_group, settings_row_with_leading, status_line},
@@ -23,7 +25,32 @@ pub(crate) struct SubscriptionSignIn {
     pub(super) busy: bool,
     finished: bool,
     error: Option<String>,
+    /// The server on this computer catches the browser's redirect itself, so the result arrives
+    /// without a paste.
+    catches_redirect: bool,
 }
+#[cfg(feature = "visual-snapshot")]
+impl SubscriptionSignIn {
+    /// A sign-in waiting in the browser, as `capture_ui` shows it.
+    pub(super) fn waiting(
+        label: &'static str,
+        catches_redirect: bool,
+        input: Entity<InputState>,
+    ) -> Self {
+        Self {
+            profile_id: String::new(),
+            session_id: String::new(),
+            auth_url: String::new(),
+            label,
+            input: Some(input),
+            busy: false,
+            finished: false,
+            error: None,
+            catches_redirect,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Profile {
     id: String,
@@ -32,6 +59,36 @@ struct Profile {
 struct Start {
     session_id: String,
     auth_url: String,
+    /// Whether the server listens for the provider's redirect on its own machine.
+    #[serde(default)]
+    callback_listening: bool,
+}
+
+#[derive(Deserialize)]
+struct SignInStatus {
+    /// `waiting`, `connected`, `failed` or `expired`.
+    status: String,
+    message: Option<String>,
+}
+
+/// How often a sign-in the server finishes on its own is checked.
+const SIGN_IN_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a sign-in that ended without one says.
+fn sign_in_end_copy(status: &str, message: Option<&str>) -> Option<String> {
+    match status {
+        "failed" => Some(
+            message
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map_or_else(
+                    || "Sign-in did not finish. Start sign-in again.".to_owned(),
+                    |m| format!("Sign-in did not finish: {m}"),
+                ),
+        ),
+        "expired" => Some("Sign-in timed out. Start sign-in again.".to_owned()),
+        _ => None,
+    }
 }
 
 fn valid_auth_url(kind: &str, raw: &str) -> bool {
@@ -72,6 +129,9 @@ impl SettingsView {
             return;
         };
         let generation = self.last_connection_generation;
+        // A redirect caught on the server's machine reaches the browser only when that is
+        // this computer.
+        let local = !self.app_state.read(cx).server_is_remote();
         self.subscription_sign_in_busy = true;
         self.subscription_sign_in = None;
         self.cli_providers_feedback = None;
@@ -112,6 +172,8 @@ impl SettingsView {
                         }
                         view.app_state
                             .update(cx, |state, _| state.open_external_url(&start.auth_url));
+                        let catches_redirect = local && start.callback_listening;
+                        let session_id = start.session_id.clone();
                         view.subscription_sign_in = Some(SubscriptionSignIn {
                             profile_id: profile.id,
                             session_id: start.session_id,
@@ -121,7 +183,11 @@ impl SettingsView {
                             busy: false,
                             finished: false,
                             error: None,
+                            catches_redirect,
                         });
+                        if catches_redirect {
+                            view.check_sign_in_later(session_id, generation, cx);
+                        }
                     }
                     Err(_) => view.cli_providers_feedback = Some(("Could not start sign-in. Check the server and try again.".to_owned(), true)),
                 }
@@ -178,44 +244,7 @@ impl SettingsView {
                 session.finished = true;
                 session.input = None;
                 match result {
-                    Ok(_) => {
-                        view.app_state.update(cx, |state, cx| {
-                            state.refresh_health(cx);
-                            state.force_refresh_setup_catalog(cx);
-                            state.refresh_usage(cx);
-                        });
-                        view.reload_all(cx);
-                        // A new token has no quota sample until the server's next minute tick.
-
-                        cx.spawn(async move |this, cx| {
-                            for _ in 0..8 {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_secs(10))
-                                    .await;
-                                let pending = this.update(cx, |view, cx| {
-                                    let state = view.app_state.read(cx);
-                                    if state.connection_generation != generation
-                                        || state.active_section
-                                            != crate::state::NavSection::Settings
-                                        || state.active_settings_section
-                                            != crate::state::SettingsSectionKind::Providers
-                                        || !state.subscriptions.iter().any(|sub| {
-                                            sub.profile_id == profile
-                                                && super::usage::awaiting_usage(sub)
-                                        })
-                                    {
-                                        return false;
-                                    }
-                                    view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
-                                    true
-                                });
-                                if !matches!(pending, Ok(true)) {
-                                    break;
-                                }
-                            }
-                        })
-                        .detach();
-                    }
+                    Ok(_) => view.after_subscription_sign_in(profile, generation, cx),
                     Err(_) => {
                         session.error =
                             Some("Sign-in did not finish. Start sign-in again.".to_owned())
@@ -223,6 +252,123 @@ impl SettingsView {
                 }
             },
         );
+    }
+}
+
+impl SettingsView {
+    /// Checks again in a moment how a sign-in the server finishes on its own is going.
+    fn check_sign_in_later(&mut self, session_id: String, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SIGN_IN_CHECK_EVERY).await;
+            let _ = this.update(cx, |view, cx| {
+                view.check_sign_in(session_id, generation, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Asks the server how the sign-in `session_id` ended, while it still shows and no paste
+    /// is finishing it.
+    fn check_sign_in(&mut self, session_id: String, generation: u64, cx: &mut Context<Self>) {
+        if self.app_state.read(cx).connection_generation != generation {
+            return;
+        }
+        let Some(session) = self
+            .subscription_sign_in
+            .as_ref()
+            .filter(|s| s.session_id == session_id && !s.finished)
+        else {
+            return;
+        };
+        if session.busy {
+            // A pasted result is being finished; look again after it.
+            self.check_sign_in_later(session_id, generation, cx);
+            return;
+        }
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        let path = format!(
+            "/api/providers/{}/connect-oauth/status?session_id={session_id}",
+            session.profile_id
+        );
+        self.spawn_api(
+            cx,
+            async move { api.get::<SignInStatus>(&path).await },
+            move |view, result, cx| {
+                if view.app_state.read(cx).connection_generation != generation {
+                    return;
+                }
+                let Some(session) = view
+                    .subscription_sign_in
+                    .as_mut()
+                    .filter(|s| s.session_id == session_id && !s.finished && !s.busy)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(status) if status.status == "connected" => {
+                        session.finished = true;
+                        session.input = None;
+                        let profile = session.profile_id.clone();
+                        view.after_subscription_sign_in(profile, generation, cx);
+                    }
+                    Ok(status) => match sign_in_end_copy(&status.status, status.message.as_deref())
+                    {
+                        Some(error) => {
+                            session.finished = true;
+                            session.input = None;
+                            session.error = Some(error);
+                        }
+                        None => view.check_sign_in_later(session_id, generation, cx),
+                    },
+                    // A blip on the way to the server; the sign-in may still finish.
+                    Err(_) => view.check_sign_in_later(session_id, generation, cx),
+                }
+            },
+        );
+    }
+
+    /// After a sign-in: chat, models and usage are read again. A new token has no quota sample
+    /// until the server's next minute tick, so usage is read again while Providers stays open.
+    fn after_subscription_sign_in(
+        &mut self,
+        profile: String,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.app_state.update(cx, |state, cx| {
+            state.refresh_health(cx);
+            state.force_refresh_setup_catalog(cx);
+            state.refresh_usage(cx);
+        });
+        self.reload_all(cx);
+        cx.spawn(async move |this, cx| {
+            for _ in 0..8 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(10))
+                    .await;
+                let pending = this.update(cx, |view, cx| {
+                    let state = view.app_state.read(cx);
+                    if state.connection_generation != generation
+                        || state.active_section != crate::state::NavSection::Settings
+                        || state.active_settings_section
+                            != crate::state::SettingsSectionKind::Providers
+                        || !state.subscriptions.iter().any(|sub| {
+                            sub.profile_id == profile && super::usage::awaiting_usage(sub)
+                        })
+                    {
+                        return false;
+                    }
+                    view.app_state.update(cx, |s, cx| s.refresh_usage(cx));
+                    true
+                });
+                if !matches!(pending, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 }
 
@@ -249,6 +395,8 @@ pub(crate) fn render_sign_in_session(
                 _ => "Signed in on this server.",
             }
         }
+    } else if session.catches_redirect {
+        "Finish in your browser; RushDino picks up the result. If the last page doesn't load, paste its address here."
     } else if session.label == "ChatGPT" {
         "Finish in your browser, then copy the full address from the redirected page and paste it here."
     } else {
@@ -353,7 +501,25 @@ pub(crate) fn render_sign_in_session(
 
 #[cfg(test)]
 mod tests {
-    use super::valid_auth_url;
+    use super::{sign_in_end_copy, valid_auth_url};
+
+    #[test]
+    fn a_sign_in_that_ended_without_one_says_why() {
+        assert_eq!(sign_in_end_copy("waiting", None), None);
+        assert_eq!(sign_in_end_copy("connected", None), None);
+        assert_eq!(
+            sign_in_end_copy("failed", Some("state mismatch")).as_deref(),
+            Some("Sign-in did not finish: state mismatch")
+        );
+        assert_eq!(
+            sign_in_end_copy("failed", Some(" ")).as_deref(),
+            Some("Sign-in did not finish. Start sign-in again.")
+        );
+        assert_eq!(
+            sign_in_end_copy("expired", None).as_deref(),
+            Some("Sign-in timed out. Start sign-in again.")
+        );
+    }
 
     #[test]
     fn opens_only_the_selected_providers_authorization_endpoint() {

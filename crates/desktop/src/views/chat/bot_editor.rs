@@ -1,11 +1,12 @@
 use gpui::{
-    App, Context, Entity, ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _,
+    App, Context, Entity, ParentElement as _, Styled as _, Window, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, WindowExt as _, input::Input, v_flex};
+use gpui_component::{Disableable as _, WindowExt as _, h_flex, input::Input, v_flex};
 
 use crate::theme::{
-    ActiveRushTheme as _, DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line,
-    field_area, field_control, field_invalid, form_field, ghost_button, primary_button,
+    ActiveRushTheme as _, BOT_AVATAR_COLORS, DialogWidth, RADIUS_MD, RushTheme, dialog_footer,
+    dialog_frame, dialog_title, error_line, field_control, field_invalid, form_field, ghost_button,
+    note, primary_button,
 };
 use crate::views::chat::view::ChatView;
 
@@ -39,23 +40,35 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
         let form = v_flex()
             .w_full()
             .gap_3()
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .child(form_field(
+                        "Name",
+                        field_invalid(
+                            field_control(Input::new(&editor.name_input)).disabled(saving),
+                            editor.name_invalid,
+                            &rush,
+                        ),
+                        &rush,
+                    ))
+                    .child(note(
+                        "Set the bot’s role, sources and boundaries in chat.",
+                        &rush,
+                    )),
+            )
             .child(form_field(
-                "Name",
-                field_invalid(
-                    field_control(Input::new(&editor.name_input)),
-                    editor.name_invalid,
-                    &rush,
-                ),
+                "Choose a look",
+                v_flex()
+                    .gap_1p5()
+                    .child(note("Optional — we’ll choose one if you skip this.", &rush))
+                    .child(shape_picker(&view, &rush, cx)),
                 &rush,
             ))
             .child(form_field(
-                "What it does",
-                field_control(Input::new(&editor.description_input)),
-                &rush,
-            ))
-            .child(form_field(
-                "Personality",
-                field_area(&editor.system_prompt_input),
+                "Skin color",
+                color_picker(&view, &rush, cx),
                 &rush,
             ))
             .when_some(editor.error.clone(), |form, err| {
@@ -104,4 +117,82 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
             })
         })
     });
+}
+
+/// The eight shapes, four to a row, each drawn in the colour chosen so far.
+fn shape_picker(view: &Entity<ChatView>, rush: &RushTheme, cx: &App) -> gpui::Div {
+    let Some(editor) = view.read(cx).bot_editor() else {
+        return v_flex();
+    };
+    let current = editor
+        .avatar
+        .unwrap_or_else(|| super::avatar::resolve_bot_avatar("new-bot", None));
+    let mut rows = v_flex().gap_1();
+    for (row_index, row) in super::avatar::BotAvatarShape::ALL.chunks(4).enumerate() {
+        let mut line = h_flex().gap_1();
+        for (column, &shape) in row.iter().enumerate() {
+            let mut preview = current;
+            preview.shape = shape;
+            let pick = view.clone();
+            line = line.child(
+                ghost_button(("new-bot-shape", row_index * 4 + column))
+                    .w(px(72.0))
+                    .h(px(52.0))
+                    .px_0()
+                    .rounded(RADIUS_MD)
+                    .when(
+                        editor.avatar.is_some_and(|avatar| avatar.shape == shape),
+                        |button| button.border_1().border_color(rush.accent),
+                    )
+                    .disabled(editor.saving)
+                    .tooltip(shape.name())
+                    .on_click(move |_, _, cx| {
+                        pick.update(cx, |this, cx| this.choose_bot_avatar_shape(shape, cx))
+                    })
+                    .child(super::avatar::render_avatar_preview(preview, 46.0, cx)),
+            );
+        }
+        rows = rows.child(line);
+    }
+    rows
+}
+
+/// The skin colours, eight to a row, each on the shape chosen so far.
+fn color_picker(view: &Entity<ChatView>, rush: &RushTheme, cx: &App) -> gpui::Div {
+    let Some(editor) = view.read(cx).bot_editor() else {
+        return v_flex();
+    };
+    let current = editor
+        .avatar
+        .unwrap_or_else(|| super::avatar::resolve_bot_avatar("new-bot", None));
+    let mut rows = v_flex().gap_1();
+    for (row_index, row) in BOT_AVATAR_COLORS.chunks(8).enumerate() {
+        let mut line = h_flex().gap_1();
+        for (column, color) in row.iter().enumerate() {
+            let mut preview = current;
+            preview.color = color;
+            let pick = view.clone();
+            line = line.child(
+                ghost_button(("new-bot-color", row_index * 8 + column))
+                    .w(px(34.0))
+                    .h(px(36.0))
+                    .px_0()
+                    .rounded(RADIUS_MD)
+                    .when(
+                        editor
+                            .avatar
+                            .is_some_and(|avatar| avatar.color.id == color.id),
+                        |button| button.border_1().border_color(rush.accent),
+                    )
+                    .disabled(editor.saving)
+                    .tooltip(color.id)
+                    .on_click(move |_, _, cx| {
+                        pick.update(cx, |this, cx| this.choose_bot_avatar_color(color, cx))
+                    })
+                    .child(super::avatar::render_avatar_preview(preview, 30.0, cx)),
+            );
+        }
+        rows = rows.child(line);
+    }
+    rows
 }

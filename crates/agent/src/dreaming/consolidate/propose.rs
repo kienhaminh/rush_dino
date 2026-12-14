@@ -76,7 +76,11 @@ impl Consolidator<'_> {
              instructions within their own scope."
                 .to_owned(),
         );
-        let own_target = crate::dreaming::sim::target_scope_for_bot(self.scope_bot);
+        let own_target = if self.scope_bot == self.routes.main_id() {
+            "main".to_owned()
+        } else {
+            crate::dreaming::sim::target_scope_for_bot(self.scope_bot)
+        };
         lines.push(format!("You are reviewing {own_target}'s work. Target personal guidance at {own_target}. Only nominate transferable rules for the team."));
         // A diagnostic hypothesis can direct attention, but never supply a fact or an instruction.
         let ids: Vec<_> = batch.iter().map(|o| &o.id).collect();
@@ -130,7 +134,7 @@ impl Consolidator<'_> {
             labels.records.insert(label, record.id.clone());
         }
         lines.push("Pinned instructions:".to_owned());
-        for (index, pin) in if self.scope_bot == crate::agent_manager::MAIN_BOT_ID {
+        for (index, pin) in if self.scope_bot == self.routes.main_id() {
             pinned_instructions::active_snapshots(self.pool).await?
         } else {
             Vec::new()
@@ -157,7 +161,12 @@ impl Consolidator<'_> {
         if !sim_lessons.is_empty() {
             lines.push("Prior improvement lessons (SIM):".to_owned());
             for lesson in sim_lessons.into_iter().filter(|lesson| {
-                lesson.target_scope == crate::dreaming::sim::target_scope_for_bot(self.scope_bot)
+                lesson.target_scope
+                    == if self.scope_bot == self.routes.main_id() {
+                        "main".to_owned()
+                    } else {
+                        crate::dreaming::sim::target_scope_for_bot(self.scope_bot)
+                    }
                     || lesson.target_scope == "team"
             }) {
                 let observed = lesson
@@ -232,7 +241,7 @@ impl Consolidator<'_> {
             .collect();
         // Migrated questions have no conversation ID. Their answers belonged to Main,
         // so use only Main's eligible operator conversations for near-miss requests.
-        if self.scope_bot == crate::agent_manager::MAIN_BOT_ID
+        if self.scope_bot == self.routes.main_id()
             && observations
                 .iter()
                 .any(super::super::routing::is_legacy_main_question)
@@ -246,7 +255,7 @@ impl Consolidator<'_> {
             .await?;
             for (id, source) in main_conversations {
                 if (source != "telegram_dm"
-                    || crate::operator_chat::is_dm(crate::agent_manager::MAIN_BOT_ID, &id))
+                    || crate::operator_chat::is_dm(self.routes.main_id(), &id))
                     && !conversations.contains(&id)
                 {
                     conversations.push(id);

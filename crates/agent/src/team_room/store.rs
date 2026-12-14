@@ -673,7 +673,7 @@ pub(super) async fn main_room_wake_in(
 ) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT w.room_id FROM agent_messages m JOIN team_room_wakes w ON w.message_id = m.id \
-         WHERE m.to_agent = 'main' AND m.state = 'processing' AND m.root_chat_conversation_id = ?1 \
+         WHERE m.to_agent = (SELECT id FROM bots WHERE is_main = 1) AND m.state = 'processing' AND m.root_chat_conversation_id = ?1 \
          LIMIT 1",
     )
     .bind(conversation_id)

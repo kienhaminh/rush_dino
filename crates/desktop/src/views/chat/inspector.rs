@@ -45,7 +45,7 @@ pub fn render_inspector(
     let agent = app_state
         .agents
         .iter()
-        .find(|a| a.id == active_bot_id)
+        .find(|a| a.matches_id(&active_bot_id))
         .cloned();
 
     let bot_name = agent.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| {
@@ -152,24 +152,30 @@ pub fn render_inspector(
                                 INSPECTOR_AVATAR_SIZE,
                                 cx,
                             ))
-                            .child({
-                                let label = div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(TYPE_HEADLINE)
-                                    .line_height(px(22.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(bot_name.clone());
-                                if active_bot_id == "main" {
-                                    super::main_name::editable_name(
-                                        "info-rename-main",
-                                        label,
-                                        view.app_state().clone(),
-                                    )
-                                } else {
-                                    label
-                                }
+                            .when_some(agent.as_ref(), |column, agent| {
+                                column
+                                    .child(super::main_name::identity_field(
+                                        view,
+                                        agent,
+                                        super::main_name::IdentityKind::Name,
+                                        rush,
+                                        cx,
+                                    ))
+                                    .child(super::main_name::identity_field(
+                                        view,
+                                        agent,
+                                        super::main_name::IdentityKind::Label,
+                                        rush,
+                                        cx,
+                                    ))
+                            })
+                            .when(agent.is_none(), |column| {
+                                column.child(
+                                    div()
+                                        .text_size(TYPE_HEADLINE)
+                                        .text_color(rush.text)
+                                        .child(bot_name.clone()),
+                                )
                             }),
                     )
                     .when_some(agent.clone(), |this, agent| {

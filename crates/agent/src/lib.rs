@@ -60,6 +60,7 @@ pub mod mission_folders;
 mod model_choice;
 pub mod observations;
 mod operator_chat;
+mod operator_intent;
 pub mod pinned_instructions;
 mod prompt_cache;
 pub mod react_loop;

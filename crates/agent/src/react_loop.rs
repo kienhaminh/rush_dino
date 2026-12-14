@@ -569,7 +569,7 @@ async fn inject_steering(
     archived: &[Message],
     close: bool,
 ) -> Result<bool> {
-    if context.actor_id != "main" || context.delegation_depth != 0 {
+    if !context.is_main() || context.delegation_depth != 0 {
         return Ok(false);
     }
     let (Some(run), Some(pool)) = (context.run_id.as_deref(), context.run_pool.as_ref()) else {

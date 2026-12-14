@@ -45,6 +45,8 @@ pub enum State {
 #[serde(rename_all = "camelCase")]
 pub struct Owner {
     pub actor: String,
+    #[serde(default)]
+    pub actor_is_main: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +64,7 @@ impl Owner {
     pub(super) fn of(caller: &Caller) -> Self {
         Self {
             actor: caller.actor.clone(),
+            actor_is_main: caller.actor_is_main,
             conversation: caller.conversation.clone(),
             root_conversation: caller.root_conversation.clone(),
             run: caller.root_run.clone().or_else(|| caller.run.clone()),

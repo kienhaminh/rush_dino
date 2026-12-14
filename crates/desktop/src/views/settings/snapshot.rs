@@ -35,6 +35,9 @@ pub struct SettingsFixture {
     pub profiles: Option<Vec<ProviderProfileSummary>>,
     /// Providers rows opened to every quota window, by profile id.
     pub expanded_accounts: Vec<String>,
+    /// A ChatGPT or Claude sign-in waiting in the browser, and whether the server catches its
+    /// redirect itself.
+    pub subscription_sign_in: Option<(&'static str, bool)>,
     /// Seeded `/api/version/status` snapshot for `capture_ui`.
     pub update_status: Option<UpdateStatusSnapshot>,
     /// Keep the page scrolled to its end, to capture what lies below the fold.

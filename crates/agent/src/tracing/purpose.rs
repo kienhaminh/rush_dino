@@ -10,6 +10,7 @@ pub enum Purpose {
     Delegation,
     Inbox,
     Heartbeat,
+    BotAdmin,
     Dreaming,
 }
 
@@ -23,6 +24,7 @@ impl Purpose {
             Self::Delegation => "delegation",
             Self::Inbox => "inbox",
             Self::Heartbeat => "heartbeat",
+            Self::BotAdmin => "bot_admin",
             Self::Dreaming => "dreaming",
         }
     }
@@ -31,7 +33,7 @@ impl Purpose {
     pub fn shares_prefix(self) -> bool {
         !matches!(
             self,
-            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::Heartbeat
+            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::Heartbeat | Self::BotAdmin
         )
     }
 }

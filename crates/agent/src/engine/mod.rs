@@ -327,10 +327,6 @@ impl AgentEngine {
             .unwrap_or_else(|| self.config.thinking_level.clone())
     }
 
-    pub fn home_dir(&self) -> &std::path::Path {
-        &self.home_dir
-    }
-
     pub fn skill_manager(&self) -> &crate::skill_manager::SkillManager {
         &self.skill_manager
     }

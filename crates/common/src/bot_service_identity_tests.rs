@@ -9,17 +9,24 @@ async fn identities_are_stable_across_concurrency_and_distinct_across_lifetimes(
         .unwrap();
     db::run_migrations(&pool).await.unwrap();
 
+    let old = "11111111-1111-4111-8111-111111111111";
+    let new = "22222222-2222-4222-8222-222222222222";
+    sqlx::query("INSERT INTO bots (id, slug) VALUES (?1, 'scout')")
+        .bind(old)
+        .execute(&pool)
+        .await
+        .unwrap();
     let (a, b, c) = tokio::join!(
-        resolve(&pool, "main", "desktop"),
-        resolve(&pool, "main", "desktop"),
-        resolve(&pool, "main", "desktop"),
+        resolve(&pool, old, "desktop"),
+        resolve(&pool, old, "desktop"),
+        resolve(&pool, old, "desktop"),
     );
     let first = a.unwrap();
     assert_eq!(first, b.unwrap());
     assert_eq!(first, c.unwrap());
     assert_ne!(
         first.service_identity_id,
-        resolve(&pool, "main", "telegram")
+        resolve(&pool, old, "telegram")
             .await
             .unwrap()
             .service_identity_id
@@ -32,19 +39,21 @@ async fn identities_are_stable_across_concurrency_and_distinct_across_lifetimes(
     invalid.service_key = "telegram".into();
     assert!(record_trace(&pool, "trace-1", &invalid).await.is_err());
 
-    sqlx::query("DELETE FROM bots WHERE id = 'main'")
+    sqlx::query("DELETE FROM bots WHERE id = ?1")
+        .bind(old)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO bots (id) VALUES ('main')")
+    sqlx::query("INSERT INTO bots (id, slug) VALUES (?1, 'scout')")
+        .bind(new)
         .execute(&pool)
         .await
         .unwrap();
-    let fresh = list_for_bot(&pool, "main").await.unwrap();
+    let fresh = list_for_bot(&pool, new).await.unwrap();
     assert_ne!(first.account_id, fresh.account_id);
     assert!(fresh.items.is_empty());
     assert!(list_for_bot(&pool, "missing").await.is_err());
-    let second = resolve(&pool, "main", "desktop").await.unwrap();
+    let second = resolve(&pool, new, "desktop").await.unwrap();
     assert_ne!(first.account_id, second.account_id);
     assert_ne!(first.service_identity_id, second.service_identity_id);
     assert_eq!(

@@ -5,7 +5,7 @@ use serde_json::Value;
 pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a str {
     agents
         .iter()
-        .find(|agent| agent.id == id)
+        .find(|agent| agent.matches_id(id))
         .map(|agent| agent.name.trim())
         .filter(|name| !name.is_empty())
         .unwrap_or(if id == "main" { "Dino" } else { id })
@@ -44,6 +44,10 @@ pub struct AgentListResponse {
 #[serde(rename_all = "camelCase")]
 pub struct AgentSummary {
     pub id: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub is_main: bool,
     pub name: String,
     #[serde(default)]
     pub emoji: String,
@@ -69,7 +73,7 @@ pub struct AgentSummary {
     pub avatar: Option<Value>,
     #[serde(default)]
     pub team_role: Option<String>,
-    /// The bot this one reports to (`main` for the top level).
+    /// Stable ID of the bot this one reports to (legacy servers may use `main`).
     #[serde(default)]
     pub reports_to: Option<String>,
     /// Whether this bot's auto-pull of its next board task is paused.
@@ -106,6 +110,33 @@ pub struct AgentSummary {
     pub last_outcome_at: Option<String>,
 }
 
+impl AgentSummary {
+    /// Main retains its symbolic Home route for older servers and conversations.
+    pub fn is_main(&self) -> bool {
+        self.is_main || self.id == "main"
+    }
+
+    pub fn matches_id(&self, id: &str) -> bool {
+        self.id == id || (id == "main" && self.is_main())
+    }
+
+    pub fn mention_slug(&self) -> &str {
+        if self.slug.is_empty() {
+            &self.id
+        } else {
+            &self.slug
+        }
+    }
+}
+
+/// A bot portrait submitted when a bot is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BotAvatarSpec {
+    pub shape: String,
+    pub expression: String,
+    pub color: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistAgentRequest {
@@ -123,6 +154,8 @@ pub struct PersistAgentRequest {
     pub skills: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<BotAvatarSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox_enabled: Option<bool>,
     pub data_capable: bool,
@@ -153,20 +186,15 @@ fn manager_in<'a>(agents: &'a [AgentSummary], agent: &'a AgentSummary) -> &'a st
 /// Every bot below `id` in the reporting lines (not `id` itself). Main has everyone below it.
 pub fn bots_below(agents: &[AgentSummary], id: &str) -> std::collections::HashSet<String> {
     let mut below = std::collections::HashSet::new();
-    if id == "main" {
-        below.extend(
-            agents
-                .iter()
-                .filter(|a| a.id != "main")
-                .map(|a| a.id.clone()),
-        );
+    if id == "main" || agents.iter().any(|a| a.id == id && a.is_main()) {
+        below.extend(agents.iter().filter(|a| !a.is_main()).map(|a| a.id.clone()));
         return below;
     }
     let mut stack = vec![id.to_owned()];
     while let Some(cur) = stack.pop() {
         for a in agents
             .iter()
-            .filter(|a| a.id != "main" && manager_in(agents, a) == cur)
+            .filter(|a| !a.is_main() && manager_in(agents, a) == cur)
         {
             if a.id != id && below.insert(a.id.clone()) {
                 stack.push(a.id.clone());

@@ -42,7 +42,7 @@ pub(crate) fn bot_identity(id: &str, display: Option<&str>, text: &str) -> Strin
 
 /// Initial prompt. The harness supplies instructions when a turn starts.
 pub fn bot_prompt(bot: &crate::AgentTemplate) -> String {
-    let mut text = bot_identity(&bot.name, bot.display_name.as_deref(), &bot.system_prompt);
+    let mut text = bot_identity(&bot.slug, bot.display_name.as_deref(), &bot.system_prompt);
     if let Some(trait_name) = bot
         .temperament
         .as_deref()

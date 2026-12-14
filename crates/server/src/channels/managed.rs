@@ -50,7 +50,7 @@ pub struct ManagedPerson {
     pub role: String,
 }
 
-/// Only Main in an operator conversation reads or changes channel roles; never a channel turn.
+/// Only Main in a direct desktop conversation reads or changes channel roles.
 pub(crate) fn ensure_roles_caller(ctx: &ToolExecutionContext) -> Result<()> {
     ensure_main_operator_turn_to(ctx, ROLES_ACTION)
 }
@@ -221,7 +221,7 @@ pub(crate) async fn set_seat_for_main(
     role: &str,
 ) -> Result<ManagedChannel> {
     ensure_roles_caller(ctx)?;
-    let bot_id = rushdino_agent::team_ops::normalize_agent_name(bot_id);
+    let bot_id = rushdino_common::bot_identity::resolve(pool, bot_id).await?;
     change_seat_role(pool, channel_id, &bot_id, role.trim()).await?;
     let row = sqlx::query("SELECT id, platform, kind, title, state FROM channels WHERE id = ?1")
         .bind(channel_id)

@@ -220,7 +220,7 @@ impl Gatherer<'_> {
             return Ok((Vec::new(), 0, false));
         };
         let owner = super::idle_gate::inbox_bot_id(&turn.reply.conversation_id)
-            .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+            .unwrap_or(self.routes.main_id());
         let route = match self.routes.get(owner) {
             Ok(route) => route,
             Err(error) => {

@@ -92,9 +92,15 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
         })
     };
     let deadline = Instant::now() + Duration::from_secs(60);
+    let main_id = rushdino_common::bot_identity::main_id(&h.state.pool())
+        .await
+        .unwrap();
+    let pixel_id = rushdino_common::bot_identity::resolve(&h.state.pool(), "pixel")
+        .await
+        .unwrap();
     let cursors = loop {
         let list = h.api.get(&cursors_route).await;
-        if edited(&list, "main") && edited(&list, "pixel") {
+        if edited(&list, &main_id) && edited(&list, &pixel_id) {
             break list;
         }
         assert!(
@@ -104,11 +110,11 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     let list = cursors.as_array().unwrap();
-    let main = list.iter().find(|c| c["botId"] == "main").unwrap();
+    let main = list.iter().find(|c| c["botId"] == main_id).unwrap();
     assert_eq!(main["at"]["path"], frame, "{cursors}");
     assert_eq!(main["doing"]["action"], "message", "{cursors}");
     assert_eq!(main["doing"]["to"], "pixel", "{cursors}");
-    let pixel = list.iter().find(|c| c["botId"] == "pixel").unwrap();
+    let pixel = list.iter().find(|c| c["botId"] == pixel_id).unwrap();
     assert_eq!(pixel["at"]["path"], peer_frame, "{cursors}");
     assert_eq!(pixel["at"]["tool"], "space", "{cursors}");
     assert!(

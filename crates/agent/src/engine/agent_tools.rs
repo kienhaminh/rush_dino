@@ -19,7 +19,8 @@ impl AgentEngine {
             )));
         }
         let caller = Caller {
-            actor: "main".to_owned(),
+            actor: self.agent_manager.get_main().id,
+            actor_is_main: true,
             conversation: Some(DESKTOP_CONVERSATION_ID.to_owned()),
             turn: crate::caller::Turn::Main,
             ..Caller::default()

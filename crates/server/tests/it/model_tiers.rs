@@ -203,7 +203,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|i| i["id"] == id)
+            .find(|i| i["slug"] == id)
             .cloned()
             .unwrap_or_else(|| panic!("{id} listed"))
     };
@@ -291,8 +291,16 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         .expect("Main reaches provider");
     let marker = "origin profile assignment";
     let engine = state.engine().expect("engine");
+    let main_id = api.get("/api/agents/main").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let worker_id = api.get("/api/agents/profile-worker").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: "main".into(),
+        actor_id: main_id,
         conversation_id: Some("desktop".into()),
         run_id: Some(run_id),
         ..Default::default()
@@ -300,7 +308,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     let assigned = engine
         .assign_work_to_agent(
             rushdino_agent::AssignWorkInput {
-                agent_id: "profile-worker".into(),
+                agent_id: worker_id.clone(),
                 message: marker.into(),
             },
             Some(&ctx),
@@ -332,7 +340,8 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         "assignment used default profile"
     );
     let trace = support::eventually(|| async {
-        sqlx::query_as::<_, (Option<String>, Option<String>)>("SELECT provider, model FROM trace_spans WHERE name='inbox: profile-worker' AND input_excerpt=? AND status='ok'")
+        sqlx::query_as::<_, (Option<String>, Option<String>)>("SELECT provider, model FROM trace_spans WHERE name='inbox: profile-worker' AND agent_id=? AND input_excerpt=? AND status='ok'")
+            .bind(&worker_id)
             .bind(marker).fetch_optional(state.pool().as_ref()).await.unwrap()
     }, Option::is_some).await.expect("completed assignment trace");
     assert_eq!(trace.1.as_deref(), Some("gpt-6.2-astra"));

@@ -235,7 +235,7 @@ impl Consolidator<'_> {
         known.retain(|r| {
             !restricted.contains(&r.id)
                 && (r.target.as_deref() == Some("team")
-                    || if owner == crate::agent_manager::MAIN_BOT_ID {
+                    || if owner == self.routes.main_id() {
                         !r.memory_scope.starts_with("bot:")
                             && !r.target.as_deref().is_some_and(|t| t.starts_with("agent:"))
                     } else {
@@ -257,7 +257,7 @@ impl Consolidator<'_> {
                 continue;
             }
             if record.target.as_deref() != Some("team") {
-                if owner != crate::agent_manager::MAIN_BOT_ID
+                if owner != self.routes.main_id()
                     && record.memory_scope.starts_with("project:")
                     && record.evidence.is_empty()
                 {
@@ -461,7 +461,7 @@ impl Consolidator<'_> {
                 ));
             }
             let personal_owner = match target {
-                Some("main") => Some(crate::agent_manager::MAIN_BOT_ID),
+                Some("main") => Some(self.routes.main_id()),
                 _ => checks::guidance_agent_id(target),
             };
             if personal_owner.is_some_and(|owner| owner != self.scope_bot) {
@@ -476,7 +476,7 @@ impl Consolidator<'_> {
                 "only Guidance can be nominated for the team".into(),
             ));
         }
-        if self.scope_bot != crate::agent_manager::MAIN_BOT_ID
+        if self.scope_bot != self.routes.main_id()
             && proposed.op != "add"
             && proposed
                 .record
@@ -531,9 +531,9 @@ impl Consolidator<'_> {
             }
             let ids: Vec<String> = evidence.iter().map(|o| o.id.clone()).collect();
             super::team_nominations::record(self.pool, self.scope_bot, &ids, text).await?;
-            if self.scope_bot != crate::agent_manager::MAIN_BOT_ID {
+            if self.scope_bot != self.routes.main_id() {
                 return self
-                    .for_owner(crate::agent_manager::MAIN_BOT_ID)
+                    .for_owner(self.routes.main_id())
                     .map_err(|error| Stop::Defer(error.to_string()))?
                     .add(proposed, labels, known, plan)
                     .await;
@@ -828,7 +828,7 @@ impl Consolidator<'_> {
             let bot_id = change_bots
                 .get(&change.id)
                 .cloned()
-                .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned());
+                .unwrap_or_else(|| self.routes.main_id().to_owned());
             let ready = bot_ready.get(&bot_id).copied().unwrap_or(true);
             let sim_status = if !ready {
                 idle_gate::stage_change(&mut tx, &change.id).await?;
@@ -926,17 +926,30 @@ impl Consolidator<'_> {
 
     async fn change_target_bot(&self, change: &DreamChange, plan: &Plan) -> Result<String> {
         let Some(record_id) = change.record_id.as_deref() else {
-            return Ok(crate::agent_manager::MAIN_BOT_ID.to_owned());
+            return Ok(self.routes.main_id().to_owned());
         };
         if let Some(record) = plan.records.iter().find(|record| record.id == record_id) {
-            return Ok(idle_gate::target_bot_id(record.target.as_deref()).to_owned());
+            let target = idle_gate::target_bot_id(record.target.as_deref());
+            return Ok(if target == "main" {
+                self.routes.main_id()
+            } else {
+                target
+            }
+            .to_owned());
         }
         let target: Option<Option<String>> =
             sqlx::query_scalar("SELECT target FROM derived_records WHERE id = ?1")
                 .bind(record_id)
                 .fetch_optional(&**self.pool)
                 .await?;
-        Ok(idle_gate::target_bot_id(target.flatten().as_deref()).to_owned())
+        let target = target.flatten();
+        let bot = idle_gate::target_bot_id(target.as_deref());
+        Ok(if bot == "main" {
+            self.routes.main_id()
+        } else {
+            bot
+        }
+        .to_owned())
     }
 
     async fn record_sim_meta(
@@ -954,7 +967,7 @@ impl Consolidator<'_> {
                 record
                     .target
                     .clone()
-                    .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_ID.to_owned()),
+                    .unwrap_or_else(|| crate::agent_manager::MAIN_BOT_SLUG.to_owned()),
                 record.text.clone(),
             )));
         }
@@ -964,7 +977,7 @@ impl Consolidator<'_> {
              FROM derived_records WHERE id = ?1",
         )
         .bind(record_id)
-        .bind(crate::agent_manager::MAIN_BOT_ID)
+        .bind(crate::agent_manager::MAIN_BOT_SLUG)
         .fetch_optional(&**self.pool)
         .await?;
         Ok(row.map(|row| {

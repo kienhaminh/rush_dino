@@ -68,12 +68,13 @@ fn external_trigger_framing_adds_untrusted_boundary() {
 #[tokio::test]
 async fn trigger_filters_dedupes_cooldowns_and_checks_budget_before_waking_bot() {
     let (_dir, pool, agents, messages, safety) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
     let store = EventTriggerStore::new(pool.clone());
     let trigger = store
         .create(
             CreateEventTriggerInput {
                 name: "PR Hook".into(),
-                target_bot_id: "reviewer".into(),
+                target_bot_id: reviewer.clone(),
                 source: "github".into(),
                 event_filter: Some("pull_request.*".into()),
                 prompt_template: "Handle {{event}}: {{payload}}".into(),
@@ -125,7 +126,7 @@ async fn trigger_filters_dedupes_cooldowns_and_checks_budget_before_waking_bot()
         .unwrap();
     assert_eq!(ok.delivery.status, "dispatched");
     let msg = ok.message.expect("dispatched message");
-    assert_eq!(msg.to_agent, "reviewer");
+    assert_eq!(msg.to_agent, reviewer);
     assert_eq!(msg.from_agent, trigger_sender(&trigger.id));
     assert!(msg.content.contains("pull_request.opened"));
 
@@ -203,12 +204,13 @@ async fn trigger_filters_dedupes_cooldowns_and_checks_budget_before_waking_bot()
 #[tokio::test]
 async fn disabled_trigger_rejects_fire() {
     let (_dir, pool, agents, messages, safety) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
     let store = EventTriggerStore::new(pool);
     let trigger = store
         .create(
             CreateEventTriggerInput {
                 name: "Disabled Hook".into(),
-                target_bot_id: "reviewer".into(),
+                target_bot_id: reviewer.clone(),
                 source: "ci".into(),
                 event_filter: None,
                 prompt_template: "Inspect {{event}}".into(),
@@ -241,12 +243,13 @@ async fn disabled_trigger_rejects_fire() {
 #[tokio::test]
 async fn concurrent_event_retries_and_cooldown_admit_one_wake() {
     let (_dir, pool, agents, messages, safety) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
     let store = EventTriggerStore::new(pool.clone());
     let trigger = store
         .create(
             CreateEventTriggerInput {
                 name: "Race".into(),
-                target_bot_id: "reviewer".into(),
+                target_bot_id: reviewer.clone(),
                 source: "test".into(),
                 event_filter: None,
                 prompt_template: "{{event}}".into(),
@@ -291,7 +294,7 @@ async fn concurrent_event_retries_and_cooldown_admit_one_wake() {
     );
     assert_eq!(a.unwrap().delivery.status, "cooldown");
     assert_eq!(b.unwrap().delivery.status, "cooldown");
-    assert_eq!(messages.inbox("reviewer", false).await.unwrap().len(), 1);
+    assert_eq!(messages.inbox(&reviewer, false).await.unwrap().len(), 1);
     sqlx::query("UPDATE event_triggers SET last_fired_at=NULL WHERE id=?1")
         .bind(&trigger.id)
         .execute(pool.as_ref())
@@ -318,7 +321,7 @@ async fn concurrent_event_retries_and_cooldown_admit_one_wake() {
     let statuses = [a.unwrap().delivery.status, b.unwrap().delivery.status];
     assert!(statuses.contains(&"dispatched".to_owned()));
     assert!(statuses.contains(&"cooldown".to_owned()));
-    assert_eq!(messages.inbox("reviewer", false).await.unwrap().len(), 2);
+    assert_eq!(messages.inbox(&reviewer, false).await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -326,6 +329,7 @@ async fn scheduled_occurrence_is_single_and_manual_runs_are_distinct() {
     use crate::agent_loops::{AgentLoopStore, CreateAgentLoopInput};
     use crate::safety::AutoPause;
     let (_dir, pool, agents, messages, _) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
     let loops = AgentLoopStore::new(pool.clone());
     let pause = AutoPause::new(pool.as_ref().clone(), 1);
     let now = Utc::now();
@@ -333,7 +337,7 @@ async fn scheduled_occurrence_is_single_and_manual_runs_are_distinct() {
         .create(
             &agents,
             CreateAgentLoopInput {
-                agent_id: "reviewer".into(),
+                agent_id: reviewer.clone(),
                 name: "check".into(),
                 prompt: "check".into(),
                 interval_secs: Some(60),
@@ -358,7 +362,7 @@ async fn scheduled_occurrence_is_single_and_manual_runs_are_distinct() {
         loops.run_now(&routine.id, &agents, &messages, &pause, None, due),
     );
     assert_ne!(a.unwrap().1.id, b.unwrap().1.id);
-    assert_eq!(messages.inbox("reviewer", false).await.unwrap().len(), 3);
+    assert_eq!(messages.inbox(&reviewer, false).await.unwrap().len(), 3);
     assert_eq!(loops.list_runs(&routine.id, 10).await.unwrap().len(), 3);
 }
 
@@ -405,11 +409,15 @@ async fn receipt_migration_preserves_legacy_duplicate_history() {
 
 #[tokio::test]
 async fn restart_delivers_persisted_peer_result_once() {
-    let (_dir, pool, _agents, messages, _) = setup_store().await;
+    let (_dir, pool, agents, messages, _) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
+    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let request = messages
         .send_structured(SendMessageOptions {
-            from: "main".into(),
-            to: "reviewer".into(),
+            from: main.clone(),
+            to: reviewer.clone(),
             content: "review".into(),
             state: AgentMessageState::Processing,
             ..Default::default()
@@ -449,11 +457,15 @@ async fn restart_delivers_persisted_peer_result_once() {
 
 #[tokio::test]
 async fn restart_records_one_blocker_for_interrupted_peer_work() {
-    let (_dir, _pool, _agents, messages, _) = setup_store().await;
+    let (_dir, pool, agents, messages, _) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
+    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let request = messages
         .send_structured(SendMessageOptions {
-            from: "main".into(),
-            to: "reviewer".into(),
+            from: main.clone(),
+            to: reviewer.clone(),
             content: "work with unknown outcome".into(),
             state: AgentMessageState::Processing,
             mission_id: Some("mission".into()),
@@ -479,7 +491,7 @@ async fn restart_records_one_blocker_for_interrupted_peer_work() {
         messages.get(&request.id).await.unwrap().unwrap().state,
         AgentMessageState::Failed
     );
-    let blockers = messages.inbox("main", false).await.unwrap();
+    let blockers = messages.inbox(&main, false).await.unwrap();
     assert_eq!(blockers.len(), 1);
     assert_eq!(blockers[0].kind, "blocker");
 }
@@ -487,12 +499,13 @@ async fn restart_records_one_blocker_for_interrupted_peer_work() {
 #[tokio::test]
 async fn event_receipt_failure_rolls_back_inbox_and_cooldown() {
     let (_dir, pool, agents, messages, safety) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
     let store = EventTriggerStore::new(pool.clone());
     let trigger = store
         .create(
             CreateEventTriggerInput {
                 name: "Atomic".into(),
-                target_bot_id: "reviewer".into(),
+                target_bot_id: reviewer.clone(),
                 source: "test".into(),
                 event_filter: None,
                 prompt_template: "event".into(),
@@ -516,7 +529,7 @@ async fn event_receipt_failure_rolls_back_inbox_and_cooldown() {
         .fire(&trigger.id, input(), &agents, &messages, &safety, now)
         .await
         .is_err());
-    assert!(messages.inbox("reviewer", false).await.unwrap().is_empty());
+    assert!(messages.inbox(&reviewer, false).await.unwrap().is_empty());
     assert!(store
         .get(&trigger.id)
         .await
@@ -540,11 +553,15 @@ async fn event_receipt_failure_rolls_back_inbox_and_cooldown() {
 
 #[tokio::test]
 async fn aborted_queue_failure_and_blocker_commit_together() {
-    let (_dir, pool, _agents, messages, _) = setup_store().await;
+    let (_dir, pool, agents, messages, _) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
+    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let request = messages
         .send_structured(SendMessageOptions {
-            from: "main".into(),
-            to: "reviewer".into(),
+            from: main.clone(),
+            to: reviewer.clone(),
             content: "interrupted".into(),
             state: AgentMessageState::Processing,
             ..Default::default()
@@ -553,7 +570,7 @@ async fn aborted_queue_failure_and_blocker_commit_together() {
         .unwrap();
     let other = messages
         .send_structured(SendMessageOptions {
-            from: "main".into(),
+            from: main.clone(),
             to: "other".into(),
             content: "still running".into(),
             state: AgentMessageState::Processing,
@@ -561,7 +578,7 @@ async fn aborted_queue_failure_and_blocker_commit_together() {
         })
         .await
         .unwrap();
-    let queues = std::collections::HashSet::from(["reviewer".to_owned()]);
+    let queues = std::collections::HashSet::from([reviewer.clone()]);
     sqlx::query("CREATE TRIGGER fail_blocker BEFORE INSERT ON agent_messages WHEN NEW.kind='blocker' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         .execute(pool.as_ref()).await.unwrap();
     assert!(messages
@@ -597,7 +614,7 @@ async fn aborted_queue_failure_and_blocker_commit_together() {
         messages.get(&other.id).await.unwrap().unwrap().state,
         AgentMessageState::Processing
     );
-    assert_eq!(messages.inbox("main", false).await.unwrap().len(), 1);
+    assert_eq!(messages.inbox(&main, false).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -606,6 +623,10 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
     use crate::bot_tasks::{BotTaskStatus, BotTaskStore, CreateBotTaskInput};
     use crate::safety::AutoPause;
     let (_dir, pool, agents, messages, _) = setup_store().await;
+    let reviewer = agents.resolve("reviewer").unwrap();
+    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
+        .await
+        .unwrap();
     let loops = AgentLoopStore::new(pool.clone());
     let pause = AutoPause::new(pool.as_ref().clone(), 1);
     let now = Utc::now();
@@ -613,7 +634,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .create(
             &agents,
             CreateAgentLoopInput {
-                agent_id: "reviewer".into(),
+                agent_id: reviewer.clone(),
                 name: "private".into(),
                 prompt: "secret routine prompt".into(),
                 interval_secs: Some(60),
@@ -635,8 +656,8 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .bind(&wake.id).execute(pool.as_ref()).await.unwrap();
     let peer = messages
         .send_structured(SendMessageOptions {
-            from: "main".into(),
-            to: "reviewer".into(),
+            from: main.clone(),
+            to: reviewer.clone(),
             content: "peer work".into(),
             state: AgentMessageState::Processing,
             ..Default::default()
@@ -645,7 +666,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .unwrap();
     let handoff = messages
         .send_structured(SendMessageOptions {
-            from: "reviewer".into(),
+            from: reviewer.clone(),
             to: "other".into(),
             content: "secret routine handoff".into(),
             state: AgentMessageState::Processing,
@@ -656,8 +677,8 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .unwrap();
     let old = messages
         .send_structured(SendMessageOptions {
-            from: "main".into(),
-            to: "reviewer".into(),
+            from: main.clone(),
+            to: reviewer.clone(),
             content: "old".into(),
             state: AgentMessageState::Failed,
             ..Default::default()
@@ -673,7 +694,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .await
         .unwrap();
     board
-        .mark_dispatched(&task.id, "reviewer", &wake.id)
+        .mark_dispatched(&task.id, &reviewer, &wake.id)
         .await
         .unwrap();
     let old_task = board
@@ -684,7 +705,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .await
         .unwrap();
     board
-        .mark_dispatched(&old_task.id, "reviewer", &old.id)
+        .mark_dispatched(&old_task.id, &reviewer, &old.id)
         .await
         .unwrap();
     sqlx::query("CREATE TRIGGER fail_board_recovery BEFORE UPDATE ON bot_tasks WHEN NEW.status='blocked' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
@@ -705,7 +726,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         board.get(&task.id).await.unwrap().unwrap().status,
         BotTaskStatus::InProgress
     );
-    assert!(messages.inbox("main", false).await.unwrap().is_empty());
+    assert!(messages.inbox(&main, false).await.unwrap().is_empty());
     sqlx::query("DROP TRIGGER fail_board_recovery")
         .execute(pool.as_ref())
         .await
@@ -737,7 +758,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         messages.get(&peer.id).await.unwrap().unwrap().state,
         AgentMessageState::Failed
     );
-    let blockers = messages.inbox("main", false).await.unwrap();
+    let blockers = messages.inbox(&main, false).await.unwrap();
     assert_eq!(blockers.len(), 1);
     assert!(blockers[0].content.contains("peer work"));
     assert!(!blockers[0].content.contains("secret routine prompt"));

@@ -28,9 +28,12 @@ pub struct OperatorMessage {
 #[derive(Clone, Default)]
 pub struct ToolExecutionContext {
     pub background_process_allowed: bool,
-    /// Set only at admission of an interactive desktop or session turn.
+    /// Set only at admission of an interactive desktop or session turn, including a peer's
+    /// direct operator desktop chat. It does not grant Main authority.
     pub desktop_turn: bool,
     pub actor_id: String,
+    /// Server-derived primary role, independent of display name and slug.
+    pub actor_is_main: bool,
     /// Trusted messages admitted to this run; never inherited by delegated turns.
     pub operator_messages: Arc<RwLock<Vec<OperatorMessage>>>,
     /// The last operator pin mutation in this turn. Shared with calls via the CLI bridge.
@@ -125,6 +128,10 @@ impl std::fmt::Debug for ToolExecutionContext {
 }
 
 impl ToolExecutionContext {
+    pub fn is_main(&self) -> bool {
+        self.actor_is_main
+    }
+
     /// Returns the non-empty actor id from context, defaulting to `"main"`.
     pub fn actor_or_main(&self) -> &str {
         let trimmed = self.actor_id.trim();

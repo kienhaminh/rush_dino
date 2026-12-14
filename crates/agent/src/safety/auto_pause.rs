@@ -175,7 +175,11 @@ impl AutoPause {
         Self::clear(&self.pool, kind, id).await
     }
 
-    pub async fn clear(pool: &SqlitePool, kind: ItemKind, id: &str) -> Result<()> {
+    pub async fn clear<'a>(
+        pool: impl sqlx::Executor<'a, Database = sqlx::Sqlite>,
+        kind: ItemKind,
+        id: &str,
+    ) -> Result<()> {
         sqlx::query("DELETE FROM auto_pause WHERE item_kind = ? AND item_id = ?")
             .bind(kind.as_str())
             .bind(id)

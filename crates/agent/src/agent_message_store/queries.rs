@@ -5,7 +5,7 @@ use rushdino_common::Result;
 use super::{
     AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions, SELECT_COLUMNS,
 };
-use crate::{agent_manager::MAIN_BOT_ID, team_inbox::MAX_MISSION_HOPS};
+use crate::team_inbox::MAX_MISSION_HOPS;
 
 impl AgentMessageStore {
     pub async fn get(&self, message_id: &str) -> Result<Option<AgentMessage>> {
@@ -187,7 +187,7 @@ impl AgentMessageStore {
             "SELECT EXISTS( \
                  SELECT 1 FROM agent_messages \
                  WHERE mission_id = ?1 \
-                   AND to_agent != 'main' \
+                   AND to_agent != (SELECT id FROM bots WHERE is_main=1) \
                    AND state IN ('pending', 'processing') \
              )",
         )
@@ -310,6 +310,7 @@ impl AgentMessageStore {
         reason: &str,
         queues: Option<&std::collections::HashSet<String>>,
     ) -> Result<Vec<AgentMessage>> {
+        let main_id = rushdino_common::bot_identity::main_id(&self.pool).await?;
         // A completed runtime result is durable even if the server stopped before inbox delivery.
         let completed = sqlx::query(
             "SELECT m.id, m.queue_key, r.output_text FROM agent_messages m JOIN peer_inbox_runs p ON p.message_id=m.id \
@@ -330,7 +331,7 @@ impl AgentMessageStore {
                 .fetch_one(self.pool.as_ref())
                 .await?;
                 let pending = message.reply_to_message_id.is_none()
-                    && (message.from_agent == MAIN_BOT_ID
+                    && (message.from_agent == main_id
                         || (enabled_teammate
                             && message.hop_count < crate::team_inbox::MAX_MISSION_HOPS));
                 self.complete_request(
@@ -425,7 +426,7 @@ impl AgentMessageStore {
         }
         let mut by_mission: Vec<(Option<String>, Vec<&AgentMessage>)> = Vec::new();
         for message in &interrupted {
-            if message.to_agent == MAIN_BOT_ID
+            if message.to_agent == main_id
                 || (message.loop_id.is_some() && message.root_chat_conversation_id.is_some())
             {
                 continue;
@@ -465,10 +466,10 @@ impl AgentMessageStore {
                 .map(|m| (m.to_agent.as_str(), m.content.as_str()))
                 .collect();
             let body =
-                crate::run_recovery::build_teammate_interrupted_message(&tasks, to == MAIN_BOT_ID);
+                crate::run_recovery::build_teammate_interrupted_message(&tasks, to == main_id);
             super::insert_structured(
                 &mut tx,
-                blocker_options(&to, &anchor.to_agent, anchor, body),
+                blocker_options(&to, &anchor.to_agent, anchor, body, to == main_id),
             )
             .await?;
             queued = true;
@@ -499,7 +500,10 @@ impl AgentMessageStore {
         agent_id: &str,
         message: &AgentMessage,
     ) -> Result<Option<String>> {
-        if agent_id == MAIN_BOT_ID
+        let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main=1")
+            .fetch_one(&mut *conn)
+            .await?;
+        if agent_id == main_id
             || crate::team_room::is_room_sender(&message.from_agent)
             || message.hop_count >= MAX_MISSION_HOPS
         {
@@ -510,16 +514,16 @@ impl AgentMessageStore {
         let sender_waits = message.reply_to_message_id.is_none()
             && !matches!(message.kind.as_str(), "deliverable" | "blocker");
         if sender_waits
-            && sender != MAIN_BOT_ID
+            && sender != main_id
             && sender != agent_id
             && takes_inbox_now(conn, sender).await?
         {
             return Ok(Some(sender.to_owned()));
         }
-        if sender != MAIN_BOT_ID && message.root_chat_conversation_id.is_none() {
+        if sender != main_id && message.root_chat_conversation_id.is_none() {
             return Ok(None);
         }
-        Ok(Some(MAIN_BOT_ID.to_owned()))
+        Ok(Some(main_id))
     }
 
     /// Queues a `blocker` from teammate `agent_id` to `to` about `message`, from
@@ -531,7 +535,8 @@ impl AgentMessageStore {
         message: &AgentMessage,
         body: String,
     ) -> Result<()> {
-        self.send_structured(blocker_options(to, agent_id, message, body))
+        let main_id = rushdino_common::bot_identity::main_id(&self.pool).await?;
+        self.send_structured(blocker_options(to, agent_id, message, body, to == main_id))
             .await?;
         Ok(())
     }
@@ -640,8 +645,8 @@ fn blocker_options(
     agent_id: &str,
     message: &AgentMessage,
     body: String,
+    to_main: bool,
 ) -> SendMessageOptions {
-    let to_main = to == MAIN_BOT_ID;
     let root_chat_conversation_id = if to_main {
         message
             .root_chat_conversation_id

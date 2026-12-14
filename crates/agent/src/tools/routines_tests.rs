@@ -26,7 +26,9 @@ async fn setup_routines_tool() -> (
     for (id, name) in [("builder", "Builder"), ("scout", "Scout")] {
         agent_manager
             .save_bot(&AgentTemplate {
-                name: id.to_owned(),
+                id: id.to_owned(),
+                slug: id.to_owned(),
+                is_main: false,
                 display_name: Some(name.to_owned()),
                 description: format!("{name} bot"),
                 system_prompt: format!("Work as {name}."),
@@ -53,9 +55,10 @@ async fn setup_routines_tool() -> (
 
 #[tokio::test]
 async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
-    let (_dir, _pool, _manager, tool) = setup_routines_tool().await;
+    let (_dir, _pool, manager, tool) = setup_routines_tool().await;
     let main_ctx = ToolExecutionContext {
-        actor_id: "main".to_owned(),
+        actor_id: manager.resolve("main").unwrap(),
+        actor_is_main: true,
         turn: Turn::Main,
         ..Default::default()
     };
@@ -78,7 +81,7 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
     )
     .unwrap();
     let id = created["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["agent_id"], "builder");
+    assert_eq!(created["agent_id"], manager.resolve("builder").unwrap());
     assert_eq!(created["enabled"], true);
 
     let listed: Value = serde_json::from_str(
@@ -130,14 +133,14 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
 
 #[tokio::test]
 async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate() {
-    let (_dir, _pool, _manager, tool) = setup_routines_tool().await;
+    let (_dir, _pool, manager, tool) = setup_routines_tool().await;
 
     // Peer bot creates its own routine.
     let builder_loop: Value = serde_json::from_str(
         &tool
             .execute_with_context(
                 &ToolExecutionContext {
-                    actor_id: "builder".to_owned(),
+                    actor_id: manager.resolve("builder").unwrap(),
                     ..Default::default()
                 },
                 json!({
@@ -151,14 +154,17 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(builder_loop["agent_id"], "builder");
+    assert_eq!(
+        builder_loop["agent_id"],
+        manager.resolve("builder").unwrap()
+    );
     let builder_loop_id = builder_loop["id"].as_str().unwrap().to_owned();
 
     // Peer bot cannot create a routine for another bot.
     let cross_create_err = tool
         .execute_with_context(
             &ToolExecutionContext {
-                actor_id: "scout".to_owned(),
+                actor_id: manager.resolve("scout").unwrap(),
                 ..Default::default()
             },
             json!({
@@ -184,7 +190,7 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
         &tool
             .execute_with_context(
                 &ToolExecutionContext {
-                    actor_id: "scout".to_owned(),
+                    actor_id: manager.resolve("scout").unwrap(),
                     ..Default::default()
                 },
                 json!({ "action": "list", "agent_id": "builder" }),
@@ -200,7 +206,7 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
         let err = tool
             .execute_with_context(
                 &ToolExecutionContext {
-                    actor_id: "scout".to_owned(),
+                    actor_id: manager.resolve("scout").unwrap(),
                     ..Default::default()
                 },
                 json!({
@@ -227,7 +233,8 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
     let bg_err = tool
         .execute_with_context(
             &ToolExecutionContext {
-                actor_id: "main".to_owned(),
+                actor_id: manager.resolve("main").unwrap(),
+                actor_is_main: true,
                 turn: Turn::Background,
                 ..Default::default()
             },
@@ -249,13 +256,14 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
 
 #[tokio::test]
 async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_scoped() {
-    let (_dir, pool, _manager, tool) = setup_routines_tool().await;
+    let (_dir, pool, manager, tool) = setup_routines_tool().await;
     crate::conversation::ConversationManager::new(pool)
         .create_user_conversation_with_id("conv-desktop", "Test chat", "local", "session")
         .await
         .unwrap();
     let main_operator_ctx = ToolExecutionContext {
-        actor_id: "main".to_owned(),
+        actor_id: manager.resolve("main").unwrap(),
+        actor_is_main: true,
         turn: Turn::Main,
         conversation_id: Some("conv-desktop".to_owned()),
         ..Default::default()
@@ -302,7 +310,8 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
     // and cannot inspect peer bots' routines.
     for turn in [Turn::Agent, Turn::Main] {
         let channel_ctx = ToolExecutionContext {
-            actor_id: "main".to_owned(),
+            actor_id: manager.resolve("main").unwrap(),
+            actor_is_main: true,
             turn,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
@@ -367,12 +376,16 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
         )
         .unwrap();
         assert_eq!(listed["items"].as_array().unwrap().len(), 1);
-        assert_eq!(listed["items"][0]["agent_id"], "main");
+        assert_eq!(
+            listed["items"][0]["agent_id"],
+            manager.resolve("main").unwrap()
+        );
     }
 
     // Main in an inbox turn (Turn::Agent) without Turn::Main cannot manage peer routines.
     let main_inbox_ctx = ToolExecutionContext {
-        actor_id: "main".to_owned(),
+        actor_id: manager.resolve("main").unwrap(),
+        actor_is_main: true,
         turn: Turn::Agent,
         conversation_id: Some("inbox-main@conv-1".to_owned()),
         ..Default::default()
@@ -397,7 +410,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
 
     // Peer bot in an external channel turn cannot mutate its own routine either.
     let peer_channel_ctx = ToolExecutionContext {
-        actor_id: "builder".to_owned(),
+        actor_id: manager.resolve("builder").unwrap(),
         turn: Turn::Agent,
         conversation_id: Some("inbox-builder@channel-tg-1".to_owned()),
         ..Default::default()

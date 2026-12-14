@@ -22,9 +22,9 @@ async fn setup() -> (tempfile::TempDir, Arc<SqlitePool>) {
             .unwrap(),
     );
     for statement in [
-        "INSERT INTO bots (id, display_name) VALUES ('sales','Sales'), ('other','Other')",
+        "INSERT INTO bots (id, slug, display_name) VALUES ('00000000-0000-4000-8000-000000000011','sales','Sales'), ('00000000-0000-4000-8000-000000000019','other','Other')",
         "INSERT INTO channels (id,platform,external_chat_id,external_thread_id,kind,state,conversation_id) VALUES ('group','telegram','-100','','group','active','channel-group'), ('topic','telegram','-100','3','topic','active','channel-topic'), ('dm','telegram','5','','dm','active','channel-dm'), ('paused','telegram','-101','','group','paused','channel-paused')",
-        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','sales','lead'), ('topic','sales','member'), ('dm','sales','lead'), ('paused','sales','lead')",
+        "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','00000000-0000-4000-8000-000000000011','lead'), ('topic','00000000-0000-4000-8000-000000000011','member'), ('dm','00000000-0000-4000-8000-000000000011','lead'), ('paused','00000000-0000-4000-8000-000000000011','lead')",
     ] { sqlx::query(statement).execute(pool.as_ref()).await.unwrap(); }
     for id in 1..=12 {
         sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,sender_name,text,state) VALUES (?1,'group','in',?2,'42','Alice',?3,'routed')")
@@ -33,8 +33,8 @@ async fn setup() -> (tempfile::TempDir, Arc<SqlitePool>) {
     for statement in [
         "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,sender_name,text,state) VALUES ('other-topic','topic','in','13','42','Alice','private topic','routed')",
         "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,sender_name,text,state) VALUES ('held','group','in','14','42','Alice','held secret','held')",
-        "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,bot_id,text,state) VALUES ('pending','group','out','15','sales','pending secret','pending')",
-        "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,bot_id,text,state) VALUES ('failed','group','out','16','sales','failed secret','failed')",
+        "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,bot_id,text,state) VALUES ('pending','group','out','15','00000000-0000-4000-8000-000000000011','pending secret','pending')",
+        "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,bot_id,text,state) VALUES ('failed','group','out','16','00000000-0000-4000-8000-000000000011','failed secret','failed')",
         "INSERT INTO channel_participants(platform,platform_user_id,role) VALUES ('telegram','99','blocked')",
         "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,sender_name,text,state) VALUES ('blocked','group','in','17','99','Blocked','blocked secret','routed')",
     ] { sqlx::query(statement).execute(pool.as_ref()).await.unwrap(); }
@@ -49,7 +49,7 @@ async fn call(tool: &ChannelHistoryTool, ctx: &ToolContext, args: Value) -> Valu
 async fn history_pages_only_published_current_channel_and_reads_exact_or_literal_search() {
     let (_dir, pool) = setup().await;
     let tool = ChannelHistoryTool::new(pool);
-    let ctx = context("group", "sales");
+    let ctx = context("group", "00000000-0000-4000-8000-000000000011");
     let first = call(&tool, &ctx, json!({})).await;
     assert_eq!(first["untrusted"], true);
     assert_eq!(first["has_more"], true);
@@ -93,14 +93,14 @@ async fn history_pages_only_published_current_channel_and_reads_exact_or_literal
 async fn history_requires_current_active_group_seat_and_channel_turn() {
     let (_dir, pool) = setup().await;
     let tool = ChannelHistoryTool::new(pool);
-    let mut background = context("group", "sales");
+    let mut background = context("group", "00000000-0000-4000-8000-000000000011");
     background.turn = Turn::Background;
     for ctx in [
         context("group", "other"),
-        context("dm", "sales"),
-        context("paused", "sales"),
+        context("dm", "00000000-0000-4000-8000-000000000011"),
+        context("paused", "00000000-0000-4000-8000-000000000011"),
         ToolContext {
-            actor_id: "sales".into(),
+            actor_id: "00000000-0000-4000-8000-000000000011".into(),
             ..Default::default()
         },
         background,
@@ -114,7 +114,12 @@ async fn history_requires_current_active_group_seat_and_channel_turn() {
         ));
     }
     assert_eq!(
-        call(&tool, &context("topic", "sales"), json!({})).await["messages"][0]["text"],
+        call(
+            &tool,
+            &context("topic", "00000000-0000-4000-8000-000000000011"),
+            json!({})
+        )
+        .await["messages"][0]["text"],
         "private topic"
     );
 }
@@ -124,7 +129,7 @@ async fn only_group_and_topic_turns_are_offered_the_history() {
     let (_dir, pool) = setup().await;
     let tool = ChannelHistoryTool::new(pool.clone());
     for (channel, group) in [("group", true), ("topic", true), ("dm", false)] {
-        let mut ctx = context(channel, "sales");
+        let mut ctx = context(channel, "00000000-0000-4000-8000-000000000011");
         ctx.channel_group =
             rushdino_agent::channel_turn::serves_channel_group(pool.as_ref(), &ctx).await;
         assert_eq!(ctx.channel_group, group, "{channel}");

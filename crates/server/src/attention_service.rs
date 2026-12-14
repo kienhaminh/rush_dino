@@ -186,7 +186,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
                 "The Board task is unavailable. Resume the check after restoring access."
             }
             .into(),
-            agent_id: Some("main".into()),
+            agent_id: Some(rushdino_common::bot_identity::main_id(&pool).await?),
             conversation_id: chat,
             loop_id: None,
             request_id: None,

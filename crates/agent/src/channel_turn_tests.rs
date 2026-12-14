@@ -45,19 +45,24 @@ fn channel_workspace_accepts_only_the_speaking_bots_real_workspace() {
     let alice = home.join("agents/alice/workspace");
     std::fs::create_dir_all(&main).unwrap();
     std::fs::create_dir_all(&alice).unwrap();
-    assert_eq!(channel_workspace(&home, "main", None).unwrap(), main);
+    assert_eq!(channel_workspace(&home, "main", None, true).unwrap(), main);
     assert_eq!(
-        channel_workspace(&home, "alice", Some(&alice)).unwrap(),
+        channel_workspace(&home, "alice", Some(&alice), false).unwrap(),
         alice
     );
-    assert!(channel_workspace(&home, "alice", None).is_err());
-    assert!(channel_workspace(&home, "alice", Some(&main)).is_err());
-    assert!(channel_workspace(&home, "../alice", Some(&alice)).is_err());
+    assert!(channel_workspace(&home, "alice", None, false).is_err());
+    assert!(channel_workspace(&home, "alice", Some(&main), false).is_err());
+    assert!(channel_workspace(&home, "main", Some(&main), false).is_err());
+    assert_eq!(
+        channel_workspace(&home, "uuid-main", None, true).unwrap(),
+        main
+    );
+    assert!(channel_workspace(&home, "../alice", Some(&alice), false).is_err());
     #[cfg(unix)]
     {
         let bob = home.join("agents/bob/workspace");
         std::fs::create_dir_all(bob.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&alice, &bob).unwrap();
-        assert!(channel_workspace(&home, "bob", Some(&bob)).is_err());
+        assert!(channel_workspace(&home, "bob", Some(&bob), false).is_err());
     }
 }

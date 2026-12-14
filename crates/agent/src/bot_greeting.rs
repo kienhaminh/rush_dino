@@ -6,7 +6,7 @@
 use rushdino_common::Result;
 
 use crate::{
-    agent_manager::{AgentTemplate, MAIN_BOT_ID},
+    agent_manager::AgentTemplate,
     agent_message_store::{AgentMessageState, AgentMessageStore, SendMessageOptions},
 };
 
@@ -21,24 +21,22 @@ pub fn is_greeting_sender(sender: &str) -> bool {
 
 /// Frames the bot's first turn: greet the operator, start no work.
 pub fn turn_input() -> String {
-    "You were just added to the team, and the operator has not talked to you yet. RushDino woke \
-     you so you can greet them first.\n\n\
-     Introduce yourself to the operator in a few short sentences, in your own words: who you are \
-     and what you can help them with, from your role and rules. Write in the language the \
-     operator uses with the team. Your answer is shown to the operator in your chat with them. \
-     Do not start any work, and do not message other bots."
+    "You were just added to the team. Greet the operator briefly in their language in your own chat. \
+     If you already have a role, introduce what you own without asking them to repeat it. Otherwise, \
+     ask what they want you to take on first. Invite them to share any sources or decisions that \
+     need approval as they come up. Do not invent responsibilities, start work or contact other bots."
         .to_owned()
 }
 
 /// Queues the greeting wake for a bot that was just created. Returns whether one was queued.
 pub async fn queue(store: &AgentMessageStore, bot: &AgentTemplate) -> Result<bool> {
-    if bot.name == MAIN_BOT_ID || !bot.inbox_enabled {
+    if bot.is_main || !bot.inbox_enabled {
         return Ok(false);
     }
     store
         .send_structured(SendMessageOptions {
             from: GREETING_SENDER.to_owned(),
-            to: bot.name.clone(),
+            to: bot.id.clone(),
             content: "Greet the operator.".to_owned(),
             state: AgentMessageState::Pending,
             kind: Some(GREETING_KIND.to_owned()),
@@ -46,13 +44,13 @@ pub async fn queue(store: &AgentMessageStore, bot: &AgentTemplate) -> Result<boo
             ..Default::default()
         })
         .await?;
-    tracing::info!(bot = %bot.name, "queued a greeting from a new bot");
+    tracing::info!(bot = %bot.id, "queued a greeting from a new bot");
     Ok(true)
 }
 
 /// Queues the greeting and logs a failure instead of failing the creation that called it.
 pub async fn queue_or_warn(store: &AgentMessageStore, bot: &AgentTemplate) {
     if let Err(error) = queue(store, bot).await {
-        tracing::warn!(bot = %bot.name, %error, "could not queue a new bot's greeting");
+        tracing::warn!(bot = %bot.id, %error, "could not queue a new bot's greeting");
     }
 }

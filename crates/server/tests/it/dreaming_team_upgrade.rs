@@ -64,6 +64,7 @@ async fn old_approved_team_draft_retries_outage_but_not_negative_review() {
         env.say("Prepare a report", "Done.").await;
         let first = env.dream().await;
         let pool = open_db(home.path()).await;
+        let main = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
         let observation = ObservationStore::new(Arc::new(pool.clone()))
             .append(NewObservation {
                 source_id: "old-observation".into(),
@@ -73,7 +74,7 @@ async fn old_approved_team_draft_retries_outage_but_not_negative_review() {
                 content: "Include units when reporting measurements.".into(),
                 evidence: Evidence {
                     conversation_id: Some("desktop".into()),
-                    agent_id: Some("main".into()),
+                    agent_id: Some(main.clone()),
                     ..Default::default()
                 },
             })
@@ -88,7 +89,7 @@ async fn old_approved_team_draft_retries_outage_but_not_negative_review() {
                 content: "An unreviewed correction.".into(),
                 evidence: Evidence {
                     conversation_id: Some("desktop".into()),
-                    agent_id: Some("main".into()),
+                    agent_id: Some(main.clone()),
                     ..Default::default()
                 },
             })
@@ -100,7 +101,7 @@ async fn old_approved_team_draft_retries_outage_but_not_negative_review() {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO dream_team_nominations(observation_id,owner,wording) VALUES(?1,'main',?2)",
+            "INSERT INTO dream_team_nominations(observation_id,owner,wording) VALUES(?1,(SELECT id FROM bots WHERE is_main=1),?2)",
         )
         .bind(&observation.id)
         .bind(RULE)

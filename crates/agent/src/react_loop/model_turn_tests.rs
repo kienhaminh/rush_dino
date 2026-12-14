@@ -72,6 +72,7 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
             let cancellation_token = runtime.cancellation_token(&run.id).await;
             let context = ToolExecutionContext {
                 actor_id: "main".into(),
+                actor_is_main: true,
                 session_id: None,
                 conversation_id: Some("desktop".into()),
                 run_id: Some(run.id.clone()),

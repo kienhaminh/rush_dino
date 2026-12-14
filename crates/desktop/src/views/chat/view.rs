@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{
     h_flex,
-    input::{InputEvent, InputState, TextareaState},
+    input::{InputEvent, InputState},
     text::TextViewStyle,
     v_flex,
 };
@@ -30,8 +30,8 @@ use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
 pub(crate) struct BotEditorState {
     pub name_input: Entity<InputState>,
-    pub description_input: Entity<InputState>,
-    pub system_prompt_input: Entity<TextareaState>,
+    pub avatar: Option<super::avatar::ResolvedBotAvatar>,
+    identity: Rc<()>,
     pub error: Option<String>,
     /// The error is about the name (empty or taken), so the Name field shows it.
     pub name_invalid: bool,
@@ -74,6 +74,7 @@ pub struct ChatView {
     bot_editor: Option<BotEditorState>,
     /// Whether the New bot dialog is open, so a render opens or closes it once.
     pub(crate) bot_editor_dialog_open: bool,
+    pub(crate) identity_edit: Option<super::main_name::IdentityEdit>,
 
     visible_turn_limit: usize,
     creating_chat: bool,
@@ -178,6 +179,7 @@ impl ChatView {
             suggested_hidden: false,
             bot_editor: None,
             bot_editor_dialog_open: false,
+            identity_edit: None,
             visible_turn_limit: INITIAL_VISIBLE_TURNS,
             creating_chat: false,
             follow_tail: true,
@@ -336,14 +338,6 @@ impl ChatView {
 
     pub(crate) fn open_new_bot_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. QA Reviewer"));
-        let description_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("e.g. Reviews pull requests before merge")
-        });
-        let system_prompt_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("e.g. Curious, direct and friendly")
-                .auto_grow(3, 8)
-        });
         let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.save_bot_editor(cx);
@@ -352,14 +346,44 @@ impl ChatView {
         name_input.update(cx, |i, cx| i.focus(window, cx));
         self.bot_editor = Some(BotEditorState {
             name_input,
-            description_input,
-            system_prompt_input,
+            avatar: None,
+            identity: Rc::new(()),
             error: None,
             name_invalid: false,
             saving: false,
             _submit_on_enter: submit_on_enter,
         });
         cx.notify();
+    }
+
+    pub(crate) fn choose_bot_avatar_shape(
+        &mut self,
+        shape: super::avatar::BotAvatarShape,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = &mut self.bot_editor {
+            let mut avatar = editor
+                .avatar
+                .unwrap_or_else(|| super::avatar::resolve_bot_avatar("new-bot", None));
+            avatar.shape = shape;
+            editor.avatar = Some(avatar);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn choose_bot_avatar_color(
+        &mut self,
+        color: &'static crate::theme::BotAvatarColorSpec,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = &mut self.bot_editor {
+            let mut avatar = editor
+                .avatar
+                .unwrap_or_else(|| super::avatar::resolve_bot_avatar("new-bot", None));
+            avatar.color = color;
+            editor.avatar = Some(avatar);
+            cx.notify();
+        }
     }
 
     pub(crate) fn close_bot_editor(&mut self, cx: &mut Context<Self>) {
@@ -376,8 +400,13 @@ impl ChatView {
         }
         let values = BotFormValues {
             name: editor.name_input.read(cx).value().to_string(),
-            description: editor.description_input.read(cx).value().to_string(),
-            system_prompt: editor.system_prompt_input.read(cx).value().to_string(),
+            avatar: editor
+                .avatar
+                .map(|avatar| crate::models::agents::BotAvatarSpec {
+                    shape: avatar.shape.as_str().to_owned(),
+                    expression: avatar.expression.as_str().to_owned(),
+                    color: avatar.color.id.to_owned(),
+                }),
         };
         let state = self.app_state.read(cx);
         if let Err(err) = validate_bot_form(&values, &state.agents) {
@@ -392,6 +421,8 @@ impl ChatView {
             return;
         };
         let payload = build_persist_request(&values, &state.agents);
+        let generation = state.connection_generation;
+        let identity = Rc::clone(&editor.identity);
         if let Some(ed) = &mut self.bot_editor {
             ed.saving = true;
             ed.error = None;
@@ -405,25 +436,53 @@ impl ChatView {
                 cx,
                 async move { api.persist_agent(&payload).await },
                 move |state, result, cx| {
-                    let mut saved_id = None;
+                    if state.connection_generation != generation {
+                        let _ = view.update(cx, |this, cx| {
+                            if let Some(editor) = &mut this.bot_editor
+                                && Rc::ptr_eq(&editor.identity, &identity)
+                            {
+                                editor.saving = false;
+                                editor.error = Some("The active server changed. Try again.".into());
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    }
+                    let mut selected_id = None;
+                    let mut saved_bot = None;
                     let _ = view.update(cx, |this, view_cx| {
+                        let same_editor = this
+                            .bot_editor
+                            .as_ref()
+                            .is_some_and(|editor| Rc::ptr_eq(&editor.identity, &identity));
                         match result {
                             Ok(saved) => {
-                                saved_id = Some(saved.id);
-                                this.bot_editor = None;
+                                if same_editor {
+                                    selected_id = Some(saved.id.clone());
+                                    this.bot_editor = None;
+                                }
+                                saved_bot = Some(saved);
                             }
-                            Err(err) => {
+                            Err(err) if same_editor => {
                                 if let Some(ed) = &mut this.bot_editor {
                                     ed.saving = false;
                                     ed.error = Some(err.message);
                                 }
                             }
+                            Err(_) => {}
                         }
                         view_cx.notify();
                     });
-                    if let Some(id) = saved_id {
-                        state.select_bot(Some(id), cx);
+                    if let Some(saved) = saved_bot {
+                        if !state.agents.iter().any(|agent| agent.id == saved.id) {
+                            state.agents.push(saved);
+                            state.agents_version = state.agents_version.wrapping_add(1);
+                        }
                         state.refresh_agents(cx);
+                    }
+                    if let Some(id) = selected_id {
+                        state.navigate(NavSection::Chat, cx);
+                        state.select_bot(Some(id), cx);
                     }
                 },
             );
@@ -645,25 +704,14 @@ impl ChatView {
         }
         let state = state_entity.read(cx);
 
-        let pending_ids: HashSet<&str> = state
-            .conversation_state
-            .as_ref()
-            .map(|s| {
-                s.pending_input_requests
-                    .iter()
-                    .map(|r| r.request_id.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let requests = state.selected_input_requests();
+        let pending_ids: HashSet<&str> = requests.iter().map(|r| r.request_id.as_str()).collect();
         self.request_drafts
             .retain(|id, _| pending_ids.contains(id.as_str()));
         self.client_request_state.retain(
             state.connection_generation,
-            state
-                .conversation_state
-                .as_ref()
-                .map(|s| s.pending_input_requests.as_slice())
-                .unwrap_or_default(),
+            state.selected_input_scope().as_deref(),
+            requests,
         );
 
         let msg_count = state.messages.len();
@@ -692,7 +740,7 @@ impl Render for ChatView {
             let bot_name = state
                 .agents
                 .iter()
-                .find(|a| a.id == bot_id)
+                .find(|a| a.matches_id(bot_id))
                 .map(|a| a.name.trim())
                 .filter(|n| !n.is_empty())
                 .unwrap_or(if bot_id == "main" { "Dino" } else { bot_id });
@@ -820,11 +868,13 @@ impl super::client_request::ClientRequestHost for ChatView {
     fn client_request_state_mut(&mut self) -> &mut super::client_request::ClientRequestState {
         &mut self.client_request_state
     }
+    fn client_request_sent(&mut self, cx: &mut Context<Self>) {
+        self.app_state.read(cx).refresh_selected_input_requests();
+    }
     fn client_request_present(&self, request: &InputRequest, cx: &gpui::App) -> bool {
         self.app_state
             .read(cx)
-            .conversation_state
-            .as_ref()
-            .is_some_and(|s| s.pending_input_requests.contains(request))
+            .selected_input_requests()
+            .contains(request)
     }
 }

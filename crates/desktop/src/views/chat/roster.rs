@@ -152,15 +152,15 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
     let matches_query = |a: &AgentSummary| {
         query_lower.is_empty()
             || a.name.to_ascii_lowercase().contains(&query_lower)
-            || a.id.to_ascii_lowercase().contains(&query_lower)
+            || a.slug.to_ascii_lowercase().contains(&query_lower)
             || a.description.to_ascii_lowercase().contains(&query_lower)
     };
 
-    let main_agent = app_state.agents.iter().find(|a| a.id == "main");
+    let main_agent = app_state.agents.iter().find(|a| a.is_main());
     let mut peers: Vec<&AgentSummary> = app_state
         .agents
         .iter()
-        .filter(|a| a.id != "main")
+        .filter(|a| !a.is_main())
         .filter(|a| matches_query(a))
         .collect();
     // With no search, bots show in team order: each manager followed by the bots that report
@@ -264,7 +264,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         presence,
                     } => {
                         let is_main = id == "main";
-                        let agent = agents.iter().find(|agent| agent.id == *id);
+                        let agent = agents.iter().find(|agent| agent.matches_id(id));
                         if agent.is_none() && !is_main {
                             return div().into_any_element();
                         }

@@ -124,6 +124,23 @@ class WorkspaceScan(unittest.TestCase):
         (target / "server.d").write_text("server: crates/server/src/lib.rs crates/video/src/lib.rs\n")
         self.assertEqual(deadcode.orphan_files(), ["crates/desktop/tests/support/obsolete.rs"])
 
+    def test_script_references_include_imports_but_not_self_or_comments(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (self.root / "README.md").write_text("Run scripts/check.py and scripts/tools")
+        (scripts / "check.py").write_text(
+            "from report import render\nimport helper as h\nfrom scripts import build\n"
+            "# import obsolete\n"
+        )
+        for name in ("report", "helper", "build", "obsolete"):
+            (scripts / f"{name}.py").write_text(f"# {name}.py\n")
+        (scripts / "tools").mkdir()
+        (scripts / "tools/run.sh").write_text("echo scripts/tools")
+        (scripts / "unused").mkdir()
+        (scripts / "unused/run.sh").write_text("echo scripts/unused")
+        subprocess.run(["git", "add", "README.md", "scripts"], cwd=self.root, check=True)
+        self.assertEqual(deadcode.unused_scripts(), ["scripts/obsolete.py", "scripts/unused"])
+
     def test_new_module_counts_as_a_caller_before_git_add(self):
         self.server.write_text("mod handler;\npub fn dispatched() {}\npub fn abandoned() {}\n")
         self.server.with_name("handler.rs").write_text("pub fn receive() { super::dispatched(); }\n")

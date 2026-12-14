@@ -9,9 +9,9 @@ async fn fixture() -> (tempfile::TempDir, SqlitePool) {
     for sql in [
         "INSERT INTO channels (id,platform,external_chat_id,kind,state,conversation_id,headline) VALUES ('dm','telegram','3','dm','active','cd','Anna books a table'),('other','telegram','-1','group','active','co','')",
         "INSERT INTO channel_memory_items (id,channel_id,kind,text,written_by,created_at,updated_at) VALUES \
-         ('l1','dm','lesson','Anna prefers short answers','main','2026-01-01T00:00:01Z','2026-01-01T00:00:01Z'), \
-         ('a1','dm','about','Anna wants a table for four on Friday','main','2026-01-01T00:00:02Z','2026-01-01T00:00:02Z'), \
-         ('i1','dm','instruction','Confirm bookings only after the deposit','main','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'), \
+         ('l1','dm','lesson','Anna prefers short answers',(SELECT id FROM bots WHERE is_main=1),'2026-01-01T00:00:01Z','2026-01-01T00:00:01Z'), \
+         ('a1','dm','about','Anna wants a table for four on Friday',(SELECT id FROM bots WHERE is_main=1),'2026-01-01T00:00:02Z','2026-01-01T00:00:02Z'), \
+         ('i1','dm','instruction','Confirm bookings only after the deposit',(SELECT id FROM bots WHERE is_main=1),'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'), \
          ('x1','other','about','another chat''s secret',NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();

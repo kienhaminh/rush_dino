@@ -1,16 +1,17 @@
-use rushdino_common::{error::RefusalKind, AppError, Result};
+use rushdino_common::{AppError, Result};
 use uuid::Uuid;
 
 use crate::{
     agent_manager::{
-        default_avatar_for_roster, validate_avatar, AgentManager, AgentTemplate, MAIN_BOT_ID,
+        default_avatar_for_roster, validate_avatar, AgentManager, AgentTemplate, MAIN_BOT_SLUG,
     },
-    caller::Caller,
     runtime_context::ToolExecutionContext,
     skill_manager::SkillManager,
 };
 
 use super::{
+    bot_access::{authorize_existing, authorize_peer_creation, require_other_peer, Change},
+    ensure_main_operator_turn, is_peer_operator_turn,
     validation::{
         assign_temperament, default_temperament, normalize_agent_name, validate_capabilities,
         validate_effort, validate_model_tier,
@@ -26,38 +27,20 @@ pub struct BotCapabilityContext<'a> {
     pub provider: Option<&'a rushdino_providers::Provider>,
 }
 
-/// Ensures the caller is Main (`Turn::Main` at delegation depth 0) outside any external channel.
-pub fn ensure_main_operator_turn(ctx: &ToolExecutionContext) -> Result<()> {
-    ensure_main_operator_turn_to(ctx, "create or update bots")
-}
-
-/// [`ensure_main_operator_turn`] for another operator-only action, named in the refusal.
-pub fn ensure_main_operator_turn_to(ctx: &ToolExecutionContext, action: &str) -> Result<()> {
-    let is_main = Caller::from_context(ctx)
-        .as_ref()
-        .is_some_and(Caller::is_main);
-    if !is_main || crate::channel_turn::channel_of_context(ctx).is_some() {
-        return Err(AppError::Refused {
-            kind: RefusalKind::Forbidden,
-            code: "main_operator_turn_required",
-            message: format!("only Main in an operator conversation may {action}"),
-        });
-    }
-    Ok(())
-}
-
-/// Creates a new peer bot for Main in an operator conversation, validating requested
-/// capabilities.
+/// Create a new teammate without replacing an existing bot.
 pub async fn create_agent_for_caller(
     ctx: &ToolExecutionContext,
     manager: &AgentManager,
     caps: BotCapabilityContext<'_>,
     mut input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
-    ensure_main_operator_turn(ctx)?;
+    let peer = is_peer_operator_turn(ctx);
+    if !peer {
+        ensure_main_operator_turn(ctx)?;
+    }
     input.create = true;
     let slug = normalize_agent_name(input.name.trim());
-    if slug == MAIN_BOT_ID {
+    if slug == MAIN_BOT_SLUG {
         return Err(AppError::Conflict(
             "a bot with id \"main\" already exists".to_owned(),
         ));
@@ -65,31 +48,57 @@ pub async fn create_agent_for_caller(
     if let Some(skills) = caps.skill_manager {
         validate_capabilities(skills, input.skills.as_deref())?;
     }
+    if peer {
+        authorize_peer_creation(ctx, &input).await?;
+    }
     persist_teammate_async(manager, input).await
 }
 
-/// Updates an existing bot for Main in an operator conversation, preserving omitted fields.
+/// A peer may update another peer after an isolated check of the requested fields.
 pub async fn update_agent_for_caller(
     ctx: &ToolExecutionContext,
     manager: &AgentManager,
     caps: BotCapabilityContext<'_>,
     mut input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
-    ensure_main_operator_turn(ctx)?;
+    let peer = is_peer_operator_turn(ctx);
     let id = normalize_agent_name(&input.name);
+    if peer {
+        require_other_peer(ctx, &id)?;
+    } else {
+        ensure_main_operator_turn(ctx)?;
+    }
     if id.is_empty() {
         return Err(AppError::Validation("agent_id is required".to_owned()));
     }
     let existing = manager
         .get(&id)
         .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
-    input.name = id;
+    if peer && (existing.is_main || existing.id == ctx.actor_id) {
+        return Err(AppError::forbidden(
+            "protected_bot",
+            "Main and the acting bot are protected",
+        ));
+    }
+    if peer && id != input.name {
+        return Err(AppError::Validation(
+            "Use the exact bot ID from team_tasks list_agents.".into(),
+        ));
+    }
+    input.name = existing.id.clone();
     input.create = false;
     if let Some(skills) = caps.skill_manager {
         let skills_list = input.skills.as_deref().or(existing.skills.as_deref());
         validate_capabilities(skills, skills_list)?;
     }
-    persist_teammate_async(manager, input).await
+    if peer {
+        let roster = authorize_existing(ctx, manager, Change::Update(&input)).await?;
+        let template = build_teammate_template(manager, input)?;
+        manager.save_reviewed_update(&template, &roster).await?;
+        Ok(template)
+    } else {
+        persist_teammate_async(manager, input).await
+    }
 }
 
 /// Create a brand-new teammate on disk, refusing duplicates with `409 Conflict`.
@@ -130,19 +139,25 @@ fn build_teammate_template(
         return Err(AppError::Validation("bot name is required".to_owned()));
     }
     let slug = normalize_agent_name(raw_name);
-    let name = if slug.is_empty() {
+    let selector = if slug.is_empty() {
         let suffix = Uuid::new_v4().simple().to_string();
         format!("bot-{}", &suffix[..8])
     } else {
         slug
     };
 
-    let is_main = name == crate::agent_manager::MAIN_BOT_ID;
-    let existing = if is_main {
-        Some(manager.get_main())
-    } else {
-        manager.get(&name)
-    };
+    let existing = manager.get(&selector);
+    if existing.is_none() && Uuid::try_parse(&selector).is_ok() {
+        return Err(AppError::NotFound(format!("unknown bot UUID: {selector}")));
+    }
+    if selector == "desktop" {
+        return Err(AppError::Validation("reserved bot slug".into()));
+    }
+    let is_main = existing.as_ref().is_some_and(|bot| bot.is_main);
+    let id = existing
+        .as_ref()
+        .map_or_else(|| Uuid::new_v4().to_string(), |bot| bot.id.clone());
+    let slug = existing.as_ref().map_or(selector, |bot| bot.slug.clone());
     let description = match input.description.as_deref() {
         Some(raw) => raw.trim().to_owned(),
         None => existing
@@ -152,7 +167,7 @@ fn build_teammate_template(
     };
     if input.create && (is_main || existing.is_some()) {
         return Err(AppError::Conflict(format!(
-            "a bot with id {name:?} already exists"
+            "a bot with id {id:?} already exists"
         )));
     }
 
@@ -163,7 +178,7 @@ fn build_teammate_template(
         }
         None => match &existing {
             Some(prev) => {
-                if raw_name != prev.name {
+                if raw_name != prev.id && raw_name != prev.slug {
                     Some(raw_name.to_owned())
                 } else {
                     prev.display_name.clone()
@@ -174,7 +189,7 @@ fn build_teammate_template(
     };
     let system_prompt = match input.system_prompt.as_deref() {
         Some(text) => {
-            crate::system_prompt::personality_body(&name, display_name.as_deref(), text).to_owned()
+            crate::system_prompt::personality_body(&slug, display_name.as_deref(), text).to_owned()
         }
         None => existing
             .as_ref()
@@ -234,15 +249,15 @@ fn build_teammate_template(
         .and_then(|teammate| teammate.temperament.as_deref());
     let temperament = if is_main {
         match input.temperament.as_deref() {
-            Some(asked) => Some(assign_temperament(&name, current, asked)?),
+            Some(asked) => Some(assign_temperament(&slug, current, asked)?),
             None => current.map(str::to_owned),
         }
     } else {
         match input.temperament.as_deref() {
-            Some(asked) => Some(assign_temperament(&name, current, asked)?),
+            Some(asked) => Some(assign_temperament(&slug, current, asked)?),
             None => match (&existing, current) {
                 (_, Some(kept)) => Some(kept.to_owned()),
-                (None, None) => Some(default_temperament(&name).to_owned()),
+                (None, None) => Some(default_temperament(&id).to_owned()),
                 (Some(_), None) => None,
             },
         }
@@ -273,15 +288,17 @@ fn build_teammate_template(
             let roster: Vec<_> = others
                 .iter()
                 .chain(std::iter::once(&main))
-                .map(|t| (t.name.as_str(), t.avatar.as_ref()))
+                .map(|t| (t.id.as_str(), t.avatar.as_ref()))
                 .collect();
-            Some(default_avatar_for_roster(&name, &roster))
+            Some(default_avatar_for_roster(&id, &roster))
         }
         None => existing.as_ref().and_then(|t| t.avatar.clone()),
     };
 
     Ok(AgentTemplate {
-        name,
+        id,
+        slug,
+        is_main,
         display_name,
         description,
         system_prompt,
@@ -315,19 +332,13 @@ pub async fn persist_teammate_async(
     input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
     let slug = normalize_agent_name(input.name.trim());
-    let auto_avatar = input.avatar.is_none()
-        && slug != MAIN_BOT_ID
-        && (slug.is_empty() || manager.get(&slug).is_none());
-    let create = input.create;
+    let create = input.create || slug.is_empty() || manager.get(&slug).is_none();
+    let auto_avatar = create && input.avatar.is_none();
     let template = build_teammate_template(manager, input)?;
-    let id = template.name.clone();
-    if auto_avatar {
-        manager
-            .save_bot_with_default_avatar(&template, create)
-            .await?;
-    } else {
-        manager.save_bot(&template).await?;
-    }
+    let id = template.id.clone();
+    manager
+        .save_bot_inner(&template, auto_avatar, create)
+        .await?;
     manager
         .get(&id)
         .ok_or_else(|| AppError::Agent(format!("failed to reload persisted bot {id}")))
@@ -339,7 +350,7 @@ pub fn persist_teammate(
     input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
     let template = build_teammate_template(manager, input)?;
-    let id = template.name.clone();
+    let id = template.id.clone();
     manager.save(&template)?;
     manager
         .get(&id)

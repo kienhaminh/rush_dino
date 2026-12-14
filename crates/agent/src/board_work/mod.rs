@@ -13,7 +13,7 @@ use sqlx::SqlitePool;
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use crate::{
-    agent_manager::{AgentManager, MAIN_BOT_ID},
+    agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
     bot_tasks::{
         BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
@@ -128,19 +128,26 @@ impl BoardWork {
         Ok(BoardTurn {
             work: self,
             ctx,
-            actor: normalize_agent_name(ctx.actor_or_main()),
+            actor: if ctx.is_main() {
+                self.agent_manager.get_main().id
+            } else {
+                self.resolve_bot(ctx.actor_or_main())?
+            },
             org: self.hierarchy.org().await?,
         })
     }
 
-    fn validate_assigned_agent(&self, raw: Option<&str>) -> Result<()> {
-        let Some(agent) = raw.map(normalize_agent_name).filter(|s| !s.is_empty()) else {
-            return Ok(());
-        };
-        if self.agent_manager.get(&agent).is_none() {
-            return Err(AppError::Validation(format!("unknown agent: {agent}")));
-        }
-        Ok(())
+    fn resolve_bot(&self, raw: &str) -> Result<String> {
+        self.agent_manager
+            .get(raw)
+            .map(|bot| bot.id)
+            .ok_or_else(|| AppError::Validation(format!("unknown agent: {raw}")))
+    }
+
+    fn resolve_optional_bot(&self, raw: Option<&str>) -> Result<Option<String>> {
+        raw.filter(|s| !s.trim().is_empty())
+            .map(|s| self.resolve_bot(s))
+            .transpose()
     }
 
     async fn get_task(&self, id: &str) -> Result<BotTask> {
@@ -217,10 +224,11 @@ impl BoardTurn<'_> {
         q: Option<&str>,
     ) -> Result<Vec<BotTask>> {
         let access = self.access();
+        let agent = self.work.resolve_optional_bot(agent)?;
         Ok(self
             .work
             .tasks
-            .list(status, agent, q)
+            .list(status, agent.as_deref(), q)
             .await?
             .into_iter()
             .filter(|t| access.can_see(t))
@@ -235,10 +243,11 @@ impl BoardTurn<'_> {
 
     pub(crate) async fn create(&self, new: NewTask) -> Result<BotTask> {
         let title = required(new.title, "title")?;
-        self.work
-            .validate_assigned_agent(new.assigned_agent.as_deref())?;
+        let assigned = self
+            .work
+            .resolve_optional_bot(new.assigned_agent.as_deref())?;
         let access = self.access();
-        let assigned = access.default_assignee(new.assigned_agent.as_deref());
+        let assigned = access.default_assignee(assigned.as_deref());
         access.check_assign(assigned.as_deref())?;
         let task = self
             .work
@@ -266,14 +275,16 @@ impl BoardTurn<'_> {
     pub(crate) async fn update(
         &self,
         id: Option<String>,
-        change: UpdateBotTaskInput,
+        mut change: UpdateBotTaskInput,
     ) -> Result<BotTask> {
         let id = required(id, "id")?;
         let existing = self.work.get_task(&id).await?;
         let access = self.access();
         access.check_edit(&existing)?;
-        self.work
-            .validate_assigned_agent(change.assigned_agent.as_deref())?;
+        change.assigned_agent = match change.assigned_agent.as_deref() {
+            Some(raw) if raw.trim().is_empty() => Some(String::new()),
+            raw => self.work.resolve_optional_bot(raw)?,
+        };
         if let Some(next) = change.assigned_agent.as_deref() {
             let next = normalize_agent_name(next);
             if existing.assigned_agent.as_deref() != Some(next.as_str()) {
@@ -309,14 +320,14 @@ impl BoardTurn<'_> {
         let task = self.work.get_task(&id).await?;
         let access = self.access();
         access.check_edit(&task)?;
-        let target_agent = agent_id
-            .map(|raw| normalize_agent_name(&raw))
-            .filter(|s| !s.is_empty())
+        let target_agent = self
+            .work
+            .resolve_optional_bot(agent_id.as_deref())?
             .or_else(|| task.assigned_agent.clone())
             .ok_or_else(|| {
                 AppError::Validation("choose an assigned bot before dispatching".into())
             })?;
-        self.work.validate_assigned_agent(Some(&target_agent))?;
+        let target_agent = self.work.resolve_bot(&target_agent)?;
         if task.assigned_agent.as_deref() != Some(target_agent.as_str()) {
             access.check_assign(Some(&target_agent))?;
         }
@@ -444,7 +455,7 @@ impl BoardTurn<'_> {
                     code: "task_held",
                     message: format!(
                         "task {id} is on {holder}'s board; message {holder} or ask {} to reassign it",
-                        self.org.manager_of(holder).unwrap_or(MAIN_BOT_ID)
+                        self.org.manager_of(holder).unwrap_or(self.org.main_id())
                     ),
                 });
             }
@@ -537,8 +548,7 @@ impl BoardTurn<'_> {
     ) -> Result<WorkRequest> {
         let actor = &self.actor;
         let title = required(title, "title")?;
-        let target = normalize_agent_name(&required(agent_id, "agent_id")?);
-        self.work.validate_assigned_agent(Some(&target))?;
+        let target = self.work.resolve_bot(&required(agent_id, "agent_id")?)?;
         if &target == actor || self.org.manages(actor, &target) {
             return Err(AppError::Validation(format!(
                 "{target} is on your own branch: use `create` and `dispatch` instead"
@@ -547,7 +557,7 @@ impl BoardTurn<'_> {
         let manager = self
             .org
             .manager_of(&target)
-            .unwrap_or(MAIN_BOT_ID)
+            .unwrap_or(self.org.main_id())
             .to_owned();
         let mut content = format!(
             "[Work request from {actor} for {target}] {title}\n\n\
@@ -594,15 +604,17 @@ impl BoardTurn<'_> {
                 "split takes 1 to {MAX_SUBTASKS} subtasks"
             )));
         }
+        let mut resolved = Vec::with_capacity(subtasks.len());
         for sub in &subtasks {
-            self.work
-                .validate_assigned_agent(sub.assigned_agent.as_deref())?;
-            let who = access.default_assignee(sub.assigned_agent.as_deref());
+            let who = self
+                .work
+                .resolve_optional_bot(sub.assigned_agent.as_deref())?;
+            let who = access.default_assignee(who.as_deref());
             access.check_assign(who.as_deref())?;
+            resolved.push(who);
         }
         let mut created = Vec::new();
-        for sub in subtasks {
-            let who = access.default_assignee(sub.assigned_agent.as_deref());
+        for (sub, who) in subtasks.into_iter().zip(resolved) {
             let task = self
                 .work
                 .tasks
@@ -650,9 +662,9 @@ impl BoardTurn<'_> {
         agent_id: Option<String>,
         paused: Option<bool>,
     ) -> Result<(String, bool)> {
-        let bot = agent_id
-            .map(|raw| normalize_agent_name(&raw))
-            .filter(|s| !s.is_empty())
+        let bot = self
+            .work
+            .resolve_optional_bot(agent_id.as_deref())?
             .unwrap_or_else(|| self.actor.clone());
         self.access().check_pause_autopull(&bot)?;
         let paused = paused.unwrap_or(true);

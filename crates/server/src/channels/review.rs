@@ -120,12 +120,12 @@ pub(super) async fn require_channel(pool: &SqlitePool, channel_id: &str) -> Resu
 }
 
 /// The bot whose turn a channel conversation belongs to: a teammate's lane, else Main.
-fn bot_of_conversation(conversation: &str) -> String {
+fn bot_of_conversation(conversation: &str, main_id: &str) -> String {
     conversation
         .strip_prefix("inbox-")
         .and_then(|lane| lane.split_once('@'))
         .map(|(bot, _)| bot.to_owned())
-        .unwrap_or_else(|| rushdino_agent::agent_manager::MAIN_BOT_ID.to_owned())
+        .unwrap_or_else(|| main_id.to_owned())
 }
 
 /// Tasks started from a channel and what from it needs the operator, the latter first.
@@ -141,13 +141,14 @@ pub(crate) async fn channel_work(
 ) -> Result<Vec<ChannelWorkItem>> {
     require_channel(pool, channel_id).await?;
     let names = bot_names(pool).await?;
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let mut needs_you: Vec<(DateTime<Utc>, ChannelWorkItem)> = Vec::new();
 
     for question in pending_questions
         .iter()
         .filter(|question| channel_of_conversation(&question.conversation_id) == Some(channel_id))
     {
-        let bot = bot_of_conversation(&question.conversation_id);
+        let bot = bot_of_conversation(&question.conversation_id, &main_id);
         let at = instant(&question.created_at);
         needs_you.push((
             at,

@@ -41,12 +41,15 @@ fn tool_results(h: &ToolHarness, scout: bool) -> Vec<String> {
 }
 
 async fn wait_processed(h: &ToolHarness, agent: &str) {
+    let agent = rushdino_common::bot_identity::resolve(&h.state.pool(), agent)
+        .await
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM agent_messages WHERE to_agent=? AND state='processed'",
         )
-        .bind(agent)
+        .bind(&agent)
         .fetch_one(h.state.pool().as_ref())
         .await
         .unwrap_or(0);
@@ -121,7 +124,12 @@ async fn a_bot_publishes_a_document_to_its_named_space_without_a_folder_picker()
     let results = h.api.get(&format!("{route}/results")).await;
     let result = &results[0];
     assert_eq!(result["title"], "Research findings", "{results}");
-    assert_eq!(result["botId"], "main");
+    assert_eq!(
+        result["botId"],
+        rushdino_common::bot_identity::main_id(&h.state.pool())
+            .await
+            .unwrap()
+    );
     assert_eq!(result["path"], "Reports/findings.md");
     let file = h
         .api

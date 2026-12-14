@@ -256,6 +256,7 @@ pub async fn mine_learning_gaps(pool: &SqlitePool) -> Result<usize> {
         obs_ids: Vec<String>,
     }
 
+    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let mut clusters: BTreeMap<String, Cluster> = BTreeMap::new();
     for row in rows {
         let id: String = row.try_get("id")?;
@@ -268,7 +269,7 @@ pub async fn mine_learning_gaps(pool: &SqlitePool) -> Result<usize> {
             .agent_id
             .as_deref()
             .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != "main")
+            .filter(|id| !id.is_empty() && *id != main_id)
             .map(|id| format!("agent:{id}"))
             .unwrap_or_else(|| "main".to_owned());
 
@@ -577,7 +578,7 @@ impl Researcher<'_> {
                 .strip_prefix("bot:")
                 .or_else(|| item.target_scope.strip_prefix("agent:"))
                 .map(str::trim)
-                .unwrap_or(crate::agent_manager::MAIN_BOT_ID);
+                .unwrap_or(crate::agent_manager::MAIN_BOT_SLUG);
             let route = match self.routes.get(owner) {
                 Ok(route) => route,
                 Err(err) => {
