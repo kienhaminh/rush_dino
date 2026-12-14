@@ -1,9 +1,9 @@
-import { Features } from "@/components/site/features";
-import { Hero } from "@/components/site/hero";
-import { Nav } from "@/components/site/nav";
-import { Safety } from "@/components/site/safety";
+import { Closing, Footer } from "@/components/site/closing";
 import { PageEffects } from "@/components/site/effects";
-import { Closing, Footer, Start } from "@/components/site/start";
+import { Hero } from "@/components/site/hero";
+import { How } from "@/components/site/how";
+import { Nav } from "@/components/site/nav";
+import { Why } from "@/components/site/why";
 
 export default function Home() {
   return (
@@ -14,9 +14,8 @@ export default function Home() {
       <Nav />
       <main>
         <Hero />
-        <Features />
-        <Safety />
-        <Start />
+        <Why />
+        <How />
         <Closing />
       </main>
       <Footer />

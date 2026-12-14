@@ -3,10 +3,12 @@
 
 export type BotId = "dino" | "anky" | "cera" | "para" | "steg";
 export type Presence = "rest" | "thinking" | "reading" | "writing" | "focused" | "done";
-export type Harness = "chatgpt" | "claude" | "codex" | "opencode" | "antigravity";
+/** Where a bot's model comes from: a subscription sign-in (ChatGPT, Claude) or a coding CLI signed in on the server. */
+export type Harness = "chatgpt" | "claudeai" | "claude" | "codex" | "opencode" | "antigravity";
 
 export const HARNESS: Record<Harness, { name: string; logo: string; plan: string; invert?: boolean }> = {
   chatgpt: { name: "ChatGPT", logo: "/logos/openai.svg", plan: "ChatGPT sign-in", invert: true },
+  claudeai: { name: "Claude", logo: "/logos/claude-color.svg", plan: "Claude sign-in" },
   claude: { name: "Claude Code", logo: "/logos/claude-color.svg", plan: "Your Claude plan" },
   codex: { name: "Codex", logo: "/logos/openai.svg", plan: "Your ChatGPT plan", invert: true },
   opencode: { name: "OpenCode", logo: "/logos/opencode.svg", plan: "Any model OpenCode reaches", invert: true },
@@ -14,11 +16,11 @@ export const HARNESS: Record<Harness, { name: string; logo: string; plan: string
 };
 
 export const BOTS: Record<BotId, { name: string; about: string; harness: Harness; color: string }> = {
-  dino: { name: "Dino", about: "Leads the team and hands out the work", harness: "chatgpt", color: "#6584FF" },
-  anky: { name: "Anky", about: "Writes and fixes code", harness: "claude", color: "#FF896E" },
-  cera: { name: "Cera", about: "Reviews pull requests", harness: "codex", color: "#5DC18C" },
-  para: { name: "Para", about: "Researches and writes docs", harness: "antigravity", color: "#AC7BE8" },
-  steg: { name: "Steg", about: "Answers in the team's Telegram", harness: "opencode", color: "#F9BB39" },
+  dino: { name: "Dino", about: "Leads", harness: "chatgpt", color: "#6584FF" },
+  anky: { name: "Anky", about: "Writes", harness: "claudeai", color: "#FF896E" },
+  cera: { name: "Cera", about: "Checks", harness: "codex", color: "#5DC18C" },
+  para: { name: "Para", about: "Researches", harness: "antigravity", color: "#AC7BE8" },
+  steg: { name: "Steg", about: "Telegram", harness: "opencode", color: "#F9BB39" },
 };
 
 export const ROSTER: BotId[] = ["dino", "anky", "cera", "para", "steg"];

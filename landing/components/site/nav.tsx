@@ -3,12 +3,11 @@ import { GitHubMark, REPO_URL } from "./links";
 import { ThemeToggle } from "./theme";
 
 const LINKS = [
-  { href: "#features", label: "Features" },
-  { href: "#safety", label: "Safety" },
-  { href: "#start", label: "Get started" },
+  { href: "#why", label: "Why RushDino" },
+  { href: "#how", label: "How it works" },
 ];
 
-/** The top bar: the name, three anchors, appearance and the source. */
+/** The top bar: the name, the section anchors, appearance and the source. */
 export function Nav() {
   return (
     <header className="sticky top-0 z-40 border-b border-hair bg-[color-mix(in_srgb,var(--canvas)_82%,transparent)] backdrop-blur-xl backdrop-saturate-150">
