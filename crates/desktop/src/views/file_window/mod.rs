@@ -3,12 +3,8 @@
 //! where the user sends a prompt and the bots talk it out.
 
 mod canvas;
+pub mod document;
 mod song;
-mod text;
-pub(crate) use text::{
-    NOTION_PAGE_MAX_WIDTH, frontmatter_meta, markdown_body, markdown_link,
-    render_notion_markdown_body, render_page_header,
-};
 mod video;
 
 use canvas::Panel;
@@ -377,7 +373,7 @@ pub struct FileWindow {
     cursors: CursorBoard,
     song: song::SongState,
     video: video::VideoState,
-    text: text::TextState,
+    document: document::DocumentState,
     focus: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     /// The server connection the window opened on.
@@ -422,8 +418,8 @@ impl FileWindow {
                 ComposerEvent::Stop => this.stop(cx),
             },
         );
-        let text = text::TextState::new(kind, window, cx);
-        let text_sub = text.subscribe(window, cx);
+        let document = document::DocumentState::new(kind, window, cx);
+        let document_sub = document.subscribe(window, cx);
         let handle = window.window_handle();
         let poll = cx.spawn(async move |this, cx| {
             loop {
@@ -471,7 +467,7 @@ impl FileWindow {
             cursors: CursorBoard::default(),
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
-            text,
+            document,
             focus: cx.focus_handle(),
             window_handle: window.window_handle(),
             connection,
@@ -481,7 +477,7 @@ impl FileWindow {
             _cursor_poll: (kind == FileKind::Canvas).then(|| Self::poll_cursors(cx)),
             _subscriptions: vec![composer_sub, release],
         };
-        this._subscriptions.extend(text_sub);
+        this._subscriptions.extend(document_sub);
         this.open(cx);
         this.load_contents(cx);
         this
@@ -507,7 +503,7 @@ impl FileWindow {
                 let view = this.read(cx);
                 !view.close_confirmed
                     && !view.orphaned(cx)
-                    && (view.text.dirty(cx)
+                    && (view.document.dirty(cx)
                         || view.song.dirty()
                         || view.video.dirty
                         || view.canvas_editor.dirty())
@@ -558,15 +554,7 @@ impl FileWindow {
                         match choice {
                             0 => this.update(cx, |this, cx| {
                                 this.close_after_save = true;
-                                if this.kind == FileKind::Song {
-                                    this.save_song(cx);
-                                } else if this.kind == FileKind::Video {
-                                    this.save_video(cx);
-                                } else if this.kind == FileKind::Canvas {
-                                    this.save_canvas(cx);
-                                } else {
-                                    this.save_text(window, cx);
-                                }
+                                this.save_contents(cx);
                             }),
                             1 => {
                                 this.update(cx, |this, _| this.close_confirmed = true);
@@ -624,7 +612,17 @@ impl FileWindow {
             FileKind::Canvas => self.load_canvas(cx),
             FileKind::Song => self.load_song(cx),
             FileKind::Video => self.load_video(cx),
-            FileKind::Doc | FileKind::Text => self.load_text(cx),
+            FileKind::Doc | FileKind::Text => self.load_document(cx),
+            _ => {}
+        }
+    }
+
+    fn save_contents(&mut self, cx: &mut Context<Self>) {
+        match self.kind {
+            FileKind::Song => self.save_song(cx),
+            FileKind::Video => self.save_video(cx),
+            FileKind::Canvas => self.save_canvas(cx),
+            FileKind::Doc | FileKind::Text => self.save_document(cx),
             _ => {}
         }
     }
@@ -1216,7 +1214,7 @@ impl FileWindow {
             FileKind::Canvas => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, width, cx),
             FileKind::Video => self.render_video(rush, width, window, cx),
-            _ => self.render_text(rush, window, cx),
+            _ => self.render_document(rush, window, cx),
         }
     }
 }
@@ -1305,12 +1303,7 @@ impl Render for FileWindow {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
                 if keys.modifiers.platform && keys.key == "s" {
-                    match this.kind {
-                        FileKind::Song => this.save_song(cx),
-                        FileKind::Video => this.save_video(cx),
-                        FileKind::Canvas => this.save_canvas(cx),
-                        _ => this.save_text(window, cx),
-                    }
+                    this.save_contents(cx);
                     cx.stop_propagation();
                 } else if this.kind == FileKind::Doc
                     && ((keys.key.as_str() == "escape" && this.close_doc_overlays(cx))

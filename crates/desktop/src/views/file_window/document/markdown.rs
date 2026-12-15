@@ -1,7 +1,7 @@
 //! Keep the metadata bytes outside the block editor's Markdown serialization.
 use crate::models::spaces::{percent_decode, space_file_link, space_relative_path};
 
-pub(crate) fn parts(source: &str) -> (&str, &str) {
+pub(super) fn parts(source: &str) -> (&str, &str) {
     let mut lines = source.split_inclusive('\n');
     if lines.next().map(|s| {
         s.trim_start_matches('\u{feff}')
@@ -38,7 +38,7 @@ pub(super) fn edited(original: &str, edited: &str) -> String {
 }
 
 /// Relative links are resolved within the Space, with / relative to the bundle root.
-pub(crate) fn link(space: &str, document: &str, href: &str) -> Option<String> {
+pub(super) fn link(space: &str, document: &str, href: &str) -> Option<String> {
     if href.starts_with("rushdino://")
         || href.starts_with("https://")
         || href.starts_with("http://")
@@ -77,26 +77,26 @@ pub(crate) fn link(space: &str, document: &str, href: &str) -> Option<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum FrontmatterValue {
+pub(super) enum FrontmatterValue {
     Text(String),
     Tags(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FrontmatterProp {
+pub(super) struct FrontmatterProp {
     pub key: String,
     pub value: FrontmatterValue,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct FrontmatterMeta {
+pub(super) struct FrontmatterMeta {
     pub title: Option<String>,
     pub properties: Vec<FrontmatterProp>,
 }
 
 /// Read-only YAML frontmatter extraction for Notion-style page headers.
 /// Never modifies the raw frontmatter bytes preserved by `edited()`.
-pub(crate) fn frontmatter_meta(source: &str) -> FrontmatterMeta {
+pub(super) fn frontmatter_meta(source: &str) -> FrontmatterMeta {
     let (header, _) = parts(source);
     if header.is_empty() {
         return FrontmatterMeta::default();
@@ -194,7 +194,7 @@ pub(crate) fn frontmatter_meta(source: &str) -> FrontmatterMeta {
 }
 
 /// Whether the Markdown body already begins with an H1 heading (`# ...` or `===` setext).
-pub(crate) fn body_starts_with_h1(markdown: &str) -> bool {
+pub(super) fn body_starts_with_h1(markdown: &str) -> bool {
     let mut non_empty = markdown
         .lines()
         .map(|l| l.trim_end_matches('\r'))

@@ -1,9 +1,11 @@
 //! Read-only Markdown and Knowledge revisions, styled as Notion-like pages.
 use std::path::PathBuf;
 
-use crate::models::spaces::KnowledgePage;
+use super::{markdown, notion};
+use crate::models::spaces::{KnowledgePage, MessageLink, message_link};
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY, ghost_button};
+use crate::views::links;
 use gpui::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Window, WindowBounds, WindowOptions, div,
@@ -29,103 +31,79 @@ struct RevisionView {
 impl Render for RevisionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let local_path = match &self.contents {
-            Contents::Markdown { local_path, .. } => local_path.clone(),
-            _ => None,
+        let (content, fallback_title, local_path) = match &self.contents {
+            Contents::Knowledge(page) => (page.content.as_str(), Some(page.title.as_str()), None),
+            Contents::Markdown {
+                content,
+                local_path,
+            } => (content.as_str(), None, local_path.clone()),
         };
-        let body = match &self.contents {
+        let meta = markdown::frontmatter_meta(content);
+        let (_, body) = markdown::parts(content);
+        let entity = cx.entity().downgrade();
+        let header = notion::render_page_header(
+            meta.title.as_deref().or(fallback_title),
+            &meta.properties,
+            self.properties_collapsed,
+            Some("revision-props-toggle"),
+            Some(Box::new(move |_, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.properties_collapsed = !this.properties_collapsed;
+                    cx.notify();
+                });
+            })),
+            rush,
+        );
+        // Space links in a saved revision must resolve against the historical release.
+        let content = match &self.contents {
             Contents::Knowledge(page) => {
                 let id = page.space_id.clone();
                 let path = page.path.clone();
                 let revision = page.revision.clone();
                 let release = page.release.clone();
-                let meta = super::file_window::frontmatter_meta(&page.content);
-                let (_, markdown) = super::file_window::markdown_body(&page.content);
-                let entity = cx.entity().downgrade();
-                let header = super::file_window::render_page_header(
-                    meta.title.as_deref().or(Some(page.title.as_str())),
-                    &meta.properties,
-                    self.properties_collapsed,
-                    Some("revision-props-toggle"),
-                    Some(Box::new(move |_, cx| {
-                        let _ = entity.update(cx, |this, cx| {
-                            this.properties_collapsed = !this.properties_collapsed;
-                            cx.notify();
-                        });
-                    })),
+                notion::render_notion_markdown_body(
+                    "knowledge-revision-body",
+                    body.to_owned(),
                     rush,
-                );
-                v_flex()
-                    .w_full()
-                    .max_w(super::file_window::NOTION_PAGE_MAX_WIDTH)
-                    .mx_auto()
-                    .px(px(40.0))
-                    .pt(px(28.0))
-                    .pb(px(96.0))
-                    .children(header)
-                    .child(super::file_window::render_notion_markdown_body(
-                        "knowledge-revision-body",
-                        markdown.to_owned(),
-                        rush,
-                        move |href, _, cx| {
-                            if let Some(url) = super::file_window::markdown_link(&id, &path, href) {
-                                if let crate::models::spaces::MessageLink::SpaceFile {
-                                    space_id,
-                                    path: target,
-                                } = crate::models::spaces::message_link(&url)
-                                {
-                                    super::links::historical_reference(
-                                        space_id,
-                                        path.clone(),
-                                        revision.clone(),
-                                        target,
-                                        release.clone(),
-                                        cx,
-                                    );
-                                } else {
-                                    super::links::open_message_link(&url, cx);
-                                }
-                            }
-                        },
-                    ))
-                    .into_any_element()
+                    move |href, _, cx| {
+                        let Some(url) = markdown::link(&id, &path, href) else {
+                            return;
+                        };
+                        if let MessageLink::SpaceFile {
+                            space_id,
+                            path: target,
+                        } = message_link(&url)
+                        {
+                            links::historical_reference(
+                                space_id,
+                                path.clone(),
+                                revision.clone(),
+                                target,
+                                release.clone(),
+                                cx,
+                            );
+                        } else {
+                            links::open_message_link(&url, cx);
+                        }
+                    },
+                )
             }
-            Contents::Markdown { content, .. } => {
-                let meta = super::file_window::frontmatter_meta(content);
-                let (_, markdown) = super::file_window::markdown_body(content);
-                let entity = cx.entity().downgrade();
-                let header = super::file_window::render_page_header(
-                    meta.title.as_deref(),
-                    &meta.properties,
-                    self.properties_collapsed,
-                    Some("revision-markdown-props-toggle"),
-                    Some(Box::new(move |_, cx| {
-                        let _ = entity.update(cx, |this, cx| {
-                            this.properties_collapsed = !this.properties_collapsed;
-                            cx.notify();
-                        });
-                    })),
-                    rush,
-                );
-                v_flex()
-                    .w_full()
-                    .max_w(super::file_window::NOTION_PAGE_MAX_WIDTH)
-                    .mx_auto()
-                    .px(px(40.0))
-                    .pt(px(28.0))
-                    .pb(px(96.0))
-                    .children(header)
-                    .child(super::file_window::render_notion_markdown_body(
-                        "delivered-markdown-body",
-                        markdown.to_owned(),
-                        rush,
-                        move |href, _, cx| {
-                            super::links::open_message_link(href, cx);
-                        },
-                    ))
-                    .into_any_element()
-            }
+            Contents::Markdown { .. } => notion::render_notion_markdown_body(
+                "delivered-markdown-body",
+                body.to_owned(),
+                rush,
+                |href, _, cx| links::open_message_link(href, cx),
+            ),
         };
+        let body = v_flex()
+            .w_full()
+            .max_w(notion::NOTION_PAGE_MAX_WIDTH)
+            .mx_auto()
+            .px(px(40.0))
+            .pt(px(28.0))
+            .pb(px(96.0))
+            .children(header)
+            .child(content);
         v_flex()
             .size_full()
             .bg(rush.canvas)
@@ -154,7 +132,7 @@ impl Render for RevisionView {
                             ghost_button("revision-reveal")
                                 .label("Show in Finder")
                                 .on_click(move |_, _, _| {
-                                    let _ = super::links::reveal_source(&path);
+                                    let _ = links::reveal_source(&path);
                                 }),
                         )
                     })

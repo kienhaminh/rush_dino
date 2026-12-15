@@ -12,17 +12,17 @@ use gpui_component::{
     v_flex,
 };
 
-use super::document::{FrontmatterProp, FrontmatterValue};
+use super::markdown::{FrontmatterProp, FrontmatterValue};
 use crate::theme::TypeScale as _;
 use crate::theme::{RushTheme, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, tag};
 
 /// Comfortable Notion-like reading and editing column width.
-pub(crate) const NOTION_PAGE_MAX_WIDTH: Pixels = px(720.0);
+pub(super) const NOTION_PAGE_MAX_WIDTH: Pixels = px(720.0);
 
 type ToggleHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
 /// Renders a clean Notion-style page title and frontmatter properties block.
-pub(crate) fn render_page_header(
+pub(super) fn render_page_header(
     title: Option<&str>,
     properties: &[FrontmatterProp],
     collapsed: bool,
@@ -130,7 +130,7 @@ pub(crate) fn render_page_header(
 }
 
 /// Renders a Markdown body with Notion-like prose line height and theme syntax highlighting.
-pub(crate) fn render_notion_markdown_body(
+pub(super) fn render_notion_markdown_body(
     id: &'static str,
     markdown: String,
     rush: RushTheme,

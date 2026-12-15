@@ -173,7 +173,7 @@ impl AppState {
                 match result {
                     Ok(mut page) => {
                         page.release = release;
-                        crate::views::revision_view::open_knowledge(page, cx)
+                        crate::views::file_window::document::revision::open_knowledge(page, cx)
                     }
                     Err(err) => state.spaces.action_error = Some(message(err)),
                 }

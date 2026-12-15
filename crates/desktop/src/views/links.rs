@@ -102,7 +102,12 @@ fn open_context_source(state: &mut AppState, id: String, cx: &mut gpui::Context<
                             .and_then(|n| n.to_str())
                             .unwrap_or("Document.md")
                             .to_owned();
-                        super::revision_view::open_markdown(title, content, Some(path), cx);
+                        super::file_window::document::revision::open_markdown(
+                            title,
+                            content,
+                            Some(path),
+                            cx,
+                        );
                     } else if let Err(err) = reveal_source(&path) {
                         state.last_error = Some(format!("Could not open source: {err}"));
                     }

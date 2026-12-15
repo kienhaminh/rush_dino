@@ -2,13 +2,12 @@
 //! Edits save with ⌘S or Save; a change on disk shows when the user has none open.
 
 mod blocks;
-mod document;
 mod hotkeys;
 #[cfg(target_os = "macos")]
 mod html;
+mod markdown;
 mod notion;
-pub(crate) use document::{frontmatter_meta, link as markdown_link, parts as markdown_body};
-pub(crate) use notion::{NOTION_PAGE_MAX_WIDTH, render_notion_markdown_body, render_page_header};
+pub mod revision;
 mod round_trip;
 mod selection_bar;
 mod slash;
@@ -39,7 +38,7 @@ use crate::theme::{
     TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control, ghost_button, tag,
 };
 
-pub(super) struct TextState {
+pub(super) struct DocumentState {
     pub input: Option<Entity<TextareaState>>,
     rich: Option<Entity<BlockEditorState>>,
     rich_scroll: ScrollHandle,
@@ -74,7 +73,7 @@ pub(super) struct TextState {
     link_selection: Option<(BlockSelection, String)>,
 }
 
-impl TextState {
+impl DocumentState {
     pub fn new(kind: FileKind, window: &mut Window, cx: &mut Context<FileWindow>) -> Self {
         let input = matches!(kind, FileKind::Doc | FileKind::Text)
             .then(|| cx.new(|cx| TextareaState::new(window, cx).placeholder("Empty file")));
@@ -153,7 +152,7 @@ impl TextState {
                 window,
                 |this, editor, event: &BlockEditorEvent, window, cx| match event {
                     BlockEditorEvent::Changed { .. } => {
-                        if this.text.syncing_rich {
+                        if this.document.syncing_rich {
                             return;
                         }
                         let (source, block_count, composing) = {
@@ -164,9 +163,12 @@ impl TextState {
                                 ed.is_composing(),
                             )
                         };
-                        if let Some(active_id) = this.text.active_block_id
-                            && let Some(active_idx) =
-                                this.text.page_blocks.iter().position(|b| b.id == active_id)
+                        if let Some(active_id) = this.document.active_block_id
+                            && let Some(active_idx) = this
+                                .document
+                                .page_blocks
+                                .iter()
+                                .position(|b| b.id == active_id)
                         {
                             if block_count > 1 && !composing {
                                 let parts =
@@ -177,21 +179,21 @@ impl TextState {
                                         let id = if ix == 0 {
                                             active_id
                                         } else {
-                                            this.text.alloc_block_id()
+                                            this.document.alloc_block_id()
                                         };
                                         replacement.push(blocks::PageBlock { id, markdown: md });
                                     }
                                     let next_active = replacement.last().map(|b| b.id);
-                                    this.text
+                                    this.document
                                         .page_blocks
                                         .splice(active_idx..=active_idx, replacement);
-                                    this.text.active_block_id = next_active;
+                                    this.document.active_block_id = next_active;
                                     this.load_active_block_into_rich(false, Some(window), cx);
                                 } else {
-                                    this.text.page_blocks[active_idx].markdown = source;
+                                    this.document.page_blocks[active_idx].markdown = source;
                                 }
                             } else {
-                                this.text.page_blocks[active_idx].markdown = source;
+                                this.document.page_blocks[active_idx].markdown = source;
                             }
                         }
                         this.sync_input_from_blocks(window, cx);
@@ -205,22 +207,22 @@ impl TextState {
                             BlockSelection::Text { anchor, head } if anchor != head
                         );
                         if !has_selection {
-                            this.text.selection_toolbar_pos = None;
-                        } else if this.text.selection_toolbar_pos.is_none()
-                            && let Some(mouse) = this.text.last_mouse_up
+                            this.document.selection_toolbar_pos = None;
+                        } else if this.document.selection_toolbar_pos.is_none()
+                            && let Some(mouse) = this.document.last_mouse_up
                         {
-                            let bounds = this.text.rich_scroll.bounds();
+                            let bounds = this.document.rich_scroll.bounds();
                             if bounds.size.width > px(0.0) {
-                                this.text.selection_toolbar_pos =
+                                this.document.selection_toolbar_pos =
                                     Some(selection_bar::place_selection_toolbar(mouse, bounds));
                             }
                         }
                         cx.notify();
                     }
                     BlockEditorEvent::EditLinkRequested { url } => {
-                        this.text.selection_toolbar_pos = None;
-                        if let Some(input) = &this.text.link_input {
-                            this.text.link_selection = Some((
+                        this.document.selection_toolbar_pos = None;
+                        if let Some(input) = &this.document.link_input {
+                            this.document.link_selection = Some((
                                 editor.read(cx).selection().clone(),
                                 editor.read(cx).source(),
                             ));
@@ -232,7 +234,7 @@ impl TextState {
                         }
                     }
                     BlockEditorEvent::LinkClicked { url } => {
-                        if let Some(href) = document::link(&this.space_id, &this.path, url) {
+                        if let Some(href) = markdown::link(&this.space_id, &this.path, url) {
                             crate::views::links::open_message_link(&href, cx);
                         }
                     }
@@ -246,7 +248,7 @@ impl TextState {
                 window,
                 |this, _, event: &InputEvent, window, cx| {
                     if matches!(event, InputEvent::PressEnter { .. })
-                        && this.text.link_selection.is_some()
+                        && this.document.link_selection.is_some()
                     {
                         this.finish_link(true, window, cx);
                     }
@@ -266,13 +268,13 @@ impl TextState {
 
 impl FileWindow {
     pub(super) fn close_doc_overlays(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.text.shortcuts_open
-            || self.text.block_menu_id.is_some()
-            || self.text.selection_toolbar_pos.is_some()
+        if self.document.shortcuts_open
+            || self.document.block_menu_id.is_some()
+            || self.document.selection_toolbar_pos.is_some()
         {
-            self.text.shortcuts_open = false;
-            self.text.block_menu_id = None;
-            self.text.selection_toolbar_pos = None;
+            self.document.shortcuts_open = false;
+            self.document.block_menu_id = None;
+            self.document.selection_toolbar_pos = None;
             cx.notify();
             return true;
         }
@@ -287,34 +289,39 @@ impl FileWindow {
         let Some(hotkeys::DocWindowHotkey::Shortcuts) = hotkeys::window_hotkey(ks) else {
             return false;
         };
-        if self.text.saved.is_some() {
-            self.text.shortcuts_open = !self.text.shortcuts_open;
-            self.text.block_menu_id = None;
+        if self.document.saved.is_some() {
+            self.document.shortcuts_open = !self.document.shortcuts_open;
+            self.document.block_menu_id = None;
             cx.notify();
         }
         true
     }
 
     fn sync_input_from_blocks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let joined = blocks::join_markdown_blocks(&self.text.page_blocks);
-        let full = if joined == self.text.rich_baseline {
-            self.text.rich_original.clone()
+        let joined = blocks::join_markdown_blocks(&self.document.page_blocks);
+        let full = if joined == self.document.rich_baseline {
+            self.document.rich_original.clone()
         } else {
-            document::edited(&self.text.rich_original, &joined)
+            markdown::edited(&self.document.rich_original, &joined)
         };
-        if let Some(input) = &self.text.input {
+        if let Some(input) = &self.document.input {
             input.update(cx, |input, cx| input.set_value(full, window, cx));
         }
     }
 
     fn commit_active_block(&mut self, cx: &gpui::App) {
-        let Some(active_id) = self.text.active_block_id else {
+        let Some(active_id) = self.document.active_block_id else {
             return;
         };
-        let Some(rich) = &self.text.rich else {
+        let Some(rich) = &self.document.rich else {
             return;
         };
-        if let Some(block) = self.text.page_blocks.iter_mut().find(|b| b.id == active_id) {
+        if let Some(block) = self
+            .document
+            .page_blocks
+            .iter_mut()
+            .find(|b| b.id == active_id)
+        {
             block.markdown = rich.read(cx).source();
         }
     }
@@ -325,20 +332,20 @@ impl FileWindow {
         focus_window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let Some(rich) = self.text.rich.clone() else {
+        let Some(rich) = self.document.rich.clone() else {
             return;
         };
-        let Some(active_id) = self.text.active_block_id else {
+        let Some(active_id) = self.document.active_block_id else {
             return;
         };
         let md = self
-            .text
+            .document
             .page_blocks
             .iter()
             .find(|b| b.id == active_id)
             .map(|b| b.markdown.clone())
             .unwrap_or_default();
-        self.text.syncing_rich = true;
+        self.document.syncing_rich = true;
         rich.update(cx, |rich, cx| {
             let _ = rich.set_source(&md, cx);
             let pos = if at_end {
@@ -351,7 +358,7 @@ impl FileWindow {
                 rich.focus(window, cx);
             }
         });
-        self.text.syncing_rich = false;
+        self.document.syncing_rich = false;
     }
 
     fn activate_block(
@@ -361,17 +368,17 @@ impl FileWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.text.block_menu_id = None;
-        self.text.selection_toolbar_pos = None;
-        if self.text.active_block_id == Some(block_id) {
-            if let Some(rich) = &self.text.rich {
+        self.document.block_menu_id = None;
+        self.document.selection_toolbar_pos = None;
+        if self.document.active_block_id == Some(block_id) {
+            if let Some(rich) = &self.document.rich {
                 rich.update(cx, |rich, cx| rich.focus(window, cx));
             }
             cx.notify();
             return;
         }
         self.commit_active_block(cx);
-        self.text.active_block_id = Some(block_id);
+        self.document.active_block_id = Some(block_id);
         self.load_active_block_into_rich(at_end, Some(window), cx);
         cx.notify();
     }
@@ -383,17 +390,17 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) {
         self.commit_active_block(cx);
-        let id = self.text.alloc_block_id();
-        let insert_at = (index + 1).min(self.text.page_blocks.len());
-        self.text.page_blocks.insert(
+        let id = self.document.alloc_block_id();
+        let insert_at = (index + 1).min(self.document.page_blocks.len());
+        self.document.page_blocks.insert(
             insert_at,
             blocks::PageBlock {
                 id,
                 markdown: String::new(),
             },
         );
-        self.text.active_block_id = Some(id);
-        self.text.block_menu_id = None;
+        self.document.active_block_id = Some(id);
+        self.document.block_menu_id = None;
         self.load_active_block_into_rich(false, Some(window), cx);
         self.sync_input_from_blocks(window, cx);
         cx.notify();
@@ -401,40 +408,47 @@ impl FileWindow {
 
     fn duplicate_page_block(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_active_block(cx);
-        let Some(source_md) = self.text.page_blocks.get(index).map(|b| b.markdown.clone()) else {
+        let Some(source_md) = self
+            .document
+            .page_blocks
+            .get(index)
+            .map(|b| b.markdown.clone())
+        else {
             return;
         };
-        let id = self.text.alloc_block_id();
-        self.text.page_blocks.insert(
+        let id = self.document.alloc_block_id();
+        self.document.page_blocks.insert(
             index + 1,
             blocks::PageBlock {
                 id,
                 markdown: source_md,
             },
         );
-        self.text.active_block_id = Some(id);
-        self.text.block_menu_id = None;
+        self.document.active_block_id = Some(id);
+        self.document.block_menu_id = None;
         self.load_active_block_into_rich(false, Some(window), cx);
         self.sync_input_from_blocks(window, cx);
         cx.notify();
     }
 
     fn delete_page_block(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.text.page_blocks.len() {
+        if index >= self.document.page_blocks.len() {
             return;
         }
-        self.text.page_blocks.remove(index);
-        if self.text.page_blocks.is_empty() {
-            let id = self.text.alloc_block_id();
-            self.text.page_blocks.push(blocks::PageBlock {
+        self.document.page_blocks.remove(index);
+        if self.document.page_blocks.is_empty() {
+            let id = self.document.alloc_block_id();
+            self.document.page_blocks.push(blocks::PageBlock {
                 id,
                 markdown: String::new(),
             });
         }
-        let next_idx = index.saturating_sub(1).min(self.text.page_blocks.len() - 1);
-        self.text.active_block_id = Some(self.text.page_blocks[next_idx].id);
-        self.text.block_menu_id = None;
-        self.text.selection_toolbar_pos = None;
+        let next_idx = index
+            .saturating_sub(1)
+            .min(self.document.page_blocks.len() - 1);
+        self.document.active_block_id = Some(self.document.page_blocks[next_idx].id);
+        self.document.block_menu_id = None;
+        self.document.selection_toolbar_pos = None;
         self.load_active_block_into_rich(true, Some(window), cx);
         self.sync_input_from_blocks(window, cx);
         cx.notify();
@@ -448,12 +462,12 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) {
         self.commit_active_block(cx);
-        if !blocks::reorder_blocks(&mut self.text.page_blocks, from, to) {
+        if !blocks::reorder_blocks(&mut self.document.page_blocks, from, to) {
             return;
         }
-        let moved_id = self.text.page_blocks[to].id;
-        self.text.active_block_id = Some(moved_id);
-        self.text.block_menu_id = None;
+        let moved_id = self.document.page_blocks[to].id;
+        self.document.active_block_id = Some(moved_id);
+        self.document.block_menu_id = None;
         self.load_active_block_into_rich(false, Some(window), cx);
         self.sync_input_from_blocks(window, cx);
         cx.notify();
@@ -466,16 +480,16 @@ impl FileWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(block_id) = self.text.page_blocks.get(index).map(|b| b.id) else {
+        let Some(block_id) = self.document.page_blocks.get(index).map(|b| b.id) else {
             return;
         };
-        if self.text.active_block_id != Some(block_id) {
+        if self.document.active_block_id != Some(block_id) {
             self.commit_active_block(cx);
-            self.text.active_block_id = Some(block_id);
+            self.document.active_block_id = Some(block_id);
             self.load_active_block_into_rich(false, Some(window), cx);
         }
-        self.text.block_menu_id = None;
-        if let Some(rich) = &self.text.rich {
+        self.document.block_menu_id = None;
+        if let Some(rich) = &self.document.rich {
             rich.update(cx, |rich, cx| {
                 let _ = rich.run(cmd, cx);
                 rich.focus(window, cx);
@@ -485,8 +499,8 @@ impl FileWindow {
     }
 
     fn active_block_index(&self) -> Option<usize> {
-        let id = self.text.active_block_id?;
-        self.text.page_blocks.iter().position(|b| b.id == id)
+        let id = self.document.active_block_id?;
+        self.document.page_blocks.iter().position(|b| b.id == id)
     }
 
     fn handle_editor_hotkey(
@@ -509,7 +523,7 @@ impl FileWindow {
             hotkeys::DocHotkey::Editor(EditorCommand::MoveBlocks { down }) => {
                 if let Some(idx) = self.active_block_index() {
                     let target = if down {
-                        (idx + 1).min(self.text.page_blocks.len().saturating_sub(1))
+                        (idx + 1).min(self.document.page_blocks.len().saturating_sub(1))
                     } else {
                         idx.saturating_sub(1)
                     };
@@ -521,7 +535,7 @@ impl FileWindow {
                 false
             }
             hotkeys::DocHotkey::Editor(cmd) => {
-                let Some(rich) = &self.text.rich else {
+                let Some(rich) = &self.document.rich else {
                     return false;
                 };
                 rich.update(cx, |rich, cx| {
@@ -532,7 +546,7 @@ impl FileWindow {
                 true
             }
             hotkeys::DocHotkey::ToggleTaskCheck => {
-                let Some(rich) = &self.text.rich else {
+                let Some(rich) = &self.document.rich else {
                     return false;
                 };
                 rich.update(cx, |rich, cx| {
@@ -571,7 +585,7 @@ impl FileWindow {
         let Some(active_idx) = self.active_block_index() else {
             return false;
         };
-        let Some(rich) = &self.text.rich else {
+        let Some(rich) = &self.document.rich else {
             return false;
         };
         let ed = rich.read(cx);
@@ -587,12 +601,12 @@ impl FileWindow {
                         if anchor == head && head.block == first.block && head.offset == 0
                 );
                 if at_start {
-                    let prev_id = self.text.page_blocks[active_idx - 1].id;
+                    let prev_id = self.document.page_blocks[active_idx - 1].id;
                     self.activate_block(prev_id, true, window, cx);
                     return true;
                 }
             }
-            "down" if active_idx + 1 < self.text.page_blocks.len() => {
+            "down" if active_idx + 1 < self.document.page_blocks.len() => {
                 let last = ed.model().document().last_caret();
                 let at_end = matches!(
                     ed.selection(),
@@ -600,12 +614,12 @@ impl FileWindow {
                         if anchor == head && head.block == last.block && head.offset == last.offset
                 );
                 if at_end {
-                    let next_id = self.text.page_blocks[active_idx + 1].id;
+                    let next_id = self.document.page_blocks[active_idx + 1].id;
                     self.activate_block(next_id, false, window, cx);
                     return true;
                 }
             }
-            "backspace" if self.text.page_blocks.len() > 1 && ed.source().trim().is_empty() => {
+            "backspace" if self.document.page_blocks.len() > 1 && ed.source().trim().is_empty() => {
                 self.delete_page_block(active_idx, window, cx);
                 return true;
             }
@@ -616,17 +630,17 @@ impl FileWindow {
 
     fn sync_slash_state(&mut self, prefix: Option<&str>) {
         let current = prefix.map(str::to_owned);
-        if self.text.slash_dismissed_prefix != current {
-            self.text.slash_dismissed_prefix = None;
+        if self.document.slash_dismissed_prefix != current {
+            self.document.slash_dismissed_prefix = None;
         }
-        self.text.slash_selected = 0;
+        self.document.slash_selected = 0;
     }
 
     fn active_slash(&self, cx: &gpui::App) -> Option<(usize, Vec<&'static slash::SlashItem>)> {
-        let rich = self.text.rich.as_ref()?;
+        let rich = self.document.rich.as_ref()?;
         let prefix = rich.read(cx).caret_prefix()?;
         if self
-            .text
+            .document
             .slash_dismissed_prefix
             .as_deref()
             .is_some_and(|dismissed| dismissed == prefix)
@@ -645,7 +659,7 @@ impl FileWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(rich) = &self.text.rich else {
+        let Some(rich) = &self.document.rich else {
             return;
         };
         let command = item.command();
@@ -656,18 +670,18 @@ impl FileWindow {
             let _ = rich.run(command, cx);
             rich.focus(window, cx);
         });
-        self.text.slash_selected = 0;
-        self.text.slash_dismissed_prefix = None;
+        self.document.slash_selected = 0;
+        self.document.slash_dismissed_prefix = None;
         cx.notify();
     }
 
     fn finish_link(&mut self, apply: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((selection, source)) = self.text.link_selection.take() else {
+        let Some((selection, source)) = self.document.link_selection.take() else {
             return;
         };
-        if let Some(rich) = &self.text.rich {
+        if let Some(rich) = &self.document.rich {
             let url = self
-                .text
+                .document
                 .link_input
                 .as_ref()
                 .map(|input| input.read(cx).value().to_string())
@@ -682,9 +696,9 @@ impl FileWindow {
         cx.notify();
     }
 
-    pub(super) fn load_text(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_document(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api(cx) else { return };
-        if self.text.saving {
+        if self.document.saving {
             return;
         }
         let (id, path) = (self.space_id.clone(), self.path.clone());
@@ -693,7 +707,7 @@ impl FileWindow {
             cx,
             async move { api.space_read_file(&id, &path).await },
             |this, result, cx| {
-                let text = &mut this.text;
+                let text = &mut this.document;
                 match result {
                     Ok(content) => {
                         if content.file.modified_at.is_some()
@@ -727,7 +741,7 @@ impl FileWindow {
                             this.set_input_text(&input, body.clone(), cx);
                         }
                         if !content.file.truncated
-                            && let Some(rich) = this.text.rich.clone()
+                            && let Some(rich) = this.document.rich.clone()
                         {
                             this.set_rich_text(&rich, &body, cx);
                         }
@@ -745,11 +759,11 @@ impl FileWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.text.saved = Some(body.into());
-        if let Some(input) = &self.text.input {
+        self.document.saved = Some(body.into());
+        if let Some(input) = &self.document.input {
             input.update(cx, |input, cx| input.set_value(body.to_owned(), window, cx));
         }
-        if let Some(rich) = self.text.rich.clone() {
+        if let Some(rich) = self.document.rich.clone() {
             self.set_rich_text(&rich, body, cx);
         }
     }
@@ -773,61 +787,62 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) {
         if self.path.to_ascii_lowercase().ends_with(".mdx") {
-            self.text.source_mode = true;
-            self.text.preview = true;
-            self.text.rich_unavailable = true;
-            self.text.format_note = Some(
+            self.document.source_mode = true;
+            self.document.preview = true;
+            self.document.rich_unavailable = true;
+            self.document.format_note = Some(
                 "Showing Notion reading view — MDX files use Markdown source to edit.".to_owned(),
             );
             return;
         }
-        let (_, markdown) = document::parts(body);
-        self.text.syncing_rich = true;
+        let (_, markdown) = markdown::parts(body);
+        self.document.syncing_rich = true;
         let res = rich.update(cx, |rich, cx| rich.set_source(markdown, cx));
-        self.text.syncing_rich = false;
+        self.document.syncing_rich = false;
         match res {
             Err(err) => {
-                self.text.source_mode = true;
-                self.text.preview = true;
-                self.text.rich_unavailable = true;
-                self.text.error = Some(format!("Could not open formatted editor: {err}"));
+                self.document.source_mode = true;
+                self.document.preview = true;
+                self.document.rich_unavailable = true;
+                self.document.error = Some(format!("Could not open formatted editor: {err}"));
             }
             Ok(()) => {
                 let canonical = rich.read(cx).source();
                 if !round_trip::preserves_document(markdown, &canonical) {
-                    self.text.source_mode = true;
-                    self.text.preview = true;
-                    self.text.rich_unavailable = true;
-                    self.text.format_note = Some("Showing Notion reading view — this Markdown uses syntax the block editor cannot preserve. Switch to Edit source to modify it.".to_owned());
+                    self.document.source_mode = true;
+                    self.document.preview = true;
+                    self.document.rich_unavailable = true;
+                    self.document.format_note = Some("Showing Notion reading view — this Markdown uses syntax the block editor cannot preserve. Switch to Edit source to modify it.".to_owned());
                 } else {
                     let parts = blocks::split_markdown_blocks(markdown);
-                    self.text.page_blocks = parts
+                    self.document.page_blocks = parts
                         .into_iter()
                         .map(|md| {
-                            let id = self.text.alloc_block_id();
+                            let id = self.document.alloc_block_id();
                             blocks::PageBlock { id, markdown: md }
                         })
                         .collect();
-                    self.text.rich_original = body.to_owned();
-                    self.text.rich_baseline = blocks::join_markdown_blocks(&self.text.page_blocks);
-                    self.text.active_block_id = self.text.page_blocks.first().map(|b| b.id);
-                    self.text.block_menu_id = None;
-                    self.text.rich_unavailable = false;
-                    self.text.format_note = None;
+                    self.document.rich_original = body.to_owned();
+                    self.document.rich_baseline =
+                        blocks::join_markdown_blocks(&self.document.page_blocks);
+                    self.document.active_block_id = self.document.page_blocks.first().map(|b| b.id);
+                    self.document.block_menu_id = None;
+                    self.document.rich_unavailable = false;
+                    self.document.format_note = None;
                     self.load_active_block_into_rich(false, None, cx);
                 }
             }
         }
     }
 
-    pub(super) fn save_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(input) = self.text.input.clone() else {
+    pub(super) fn save_document(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.document.input.clone() else {
             return;
         };
-        if self.text.saving
-            || !self.text.dirty(cx)
+        if self.document.saving
+            || !self.document.dirty(cx)
             || self
-                .text
+                .document
                 .note
                 .as_deref()
                 .is_some_and(|n| n.contains("Saving is off"))
@@ -836,19 +851,19 @@ impl FileWindow {
         }
         let Some(api) = self.api(cx) else { return };
         let content = input.read(cx).value().to_string();
-        let expected = self.text.modified_at.clone();
+        let expected = self.document.modified_at.clone();
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        self.text.saving = true;
+        self.document.saving = true;
         let saved = content.clone();
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_write_file(&id, &path, content, expected).await },
             move |this, result, cx| {
-                this.text.saving = false;
+                this.document.saving = false;
                 match result {
                     Ok(answer) => {
-                        let text = &mut this.text;
+                        let text = &mut this.document;
                         text.saved = Some(saved);
                         text.modified_at = answer
                             .get("modifiedAt")
@@ -856,7 +871,7 @@ impl FileWindow {
                             .map(str::to_owned);
                         text.stale = false;
                         text.error = None;
-                        if this.close_after_save && !this.text.dirty(cx) {
+                        if this.close_after_save && !this.document.dirty(cx) {
                             this.close_confirmed = true;
                             let _ = this
                                 .window_handle
@@ -867,7 +882,7 @@ impl FileWindow {
                     }
                     Err(err) if err.status_code == Some(409) => {
                         this.close_after_save = false;
-                        let text = &mut this.text;
+                        let text = &mut this.document;
                         text.stale = true;
                         text.error = Some(
                             "Someone changed this file since you opened it. Save again to keep your version."
@@ -876,51 +891,51 @@ impl FileWindow {
                     }
                     Err(err) => {
                         this.close_after_save = false;
-                        this.text.error = Some(err.message);
+                        this.document.error = Some(err.message);
                     }
                 }
             },
         );
     }
 
-    fn discard_text(&mut self, cx: &mut Context<Self>) {
-        self.text.modified_at = None;
-        self.text.saved = None;
-        self.text.stale = false;
-        self.text.error = None;
-        if let Some(input) = self.text.input.clone() {
+    fn discard_document(&mut self, cx: &mut Context<Self>) {
+        self.document.modified_at = None;
+        self.document.saved = None;
+        self.document.stale = false;
+        self.document.error = None;
+        if let Some(input) = self.document.input.clone() {
             self.set_input_text(&input, String::new(), cx);
         }
-        self.load_text(cx);
+        self.load_document(cx);
     }
 
-    pub(super) fn render_text(
+    pub(super) fn render_document(
         &mut self,
         rush: RushTheme,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(input) = self.text.input.clone() else {
+        let Some(input) = self.document.input.clone() else {
             return div().into_any_element();
         };
-        let dirty = self.text.dirty(cx);
+        let dirty = self.document.dirty(cx);
         let is_doc = self.kind == FileKind::Doc;
         let truncated = self
-            .text
+            .document
             .note
             .as_deref()
             .is_some_and(|note| note.contains("Saving is off"));
-        let preview = is_doc && self.text.preview;
-        let rich_mode = is_doc && !self.text.source_mode && !preview && !truncated;
-        let loaded = self.text.saved.is_some();
-        let status = if self.text.saving {
+        let preview = is_doc && self.document.preview;
+        let rich_mode = is_doc && !self.document.source_mode && !preview && !truncated;
+        let loaded = self.document.saved.is_some();
+        let status = if self.document.saving {
             "Saving…".to_owned()
         } else if dirty {
             "Edited · ⌘S to save".to_owned()
         } else if rich_mode && loaded {
             "Type / for commands".to_owned()
         } else {
-            self.text
+            self.document
                 .modified_at
                 .as_deref()
                 .map_or_else(String::new, |at| {
@@ -933,20 +948,21 @@ impl FileWindow {
                 if !is_doc {
                     return None;
                 }
-                let meta = document::frontmatter_meta(raw);
-                let (_, markdown) = document::parts(raw);
+                let meta = markdown::frontmatter_meta(raw);
+                let (_, markdown) = markdown::parts(raw);
                 let title = meta
                     .title
-                    .filter(|_| !document::body_starts_with_h1(markdown));
+                    .filter(|_| !markdown::body_starts_with_h1(markdown));
                 let entity = cx.entity().downgrade();
                 notion::render_page_header(
                     title.as_deref(),
                     &meta.properties,
-                    self.text.properties_collapsed,
+                    self.document.properties_collapsed,
                     Some("file-notion-props-toggle"),
                     Some(Box::new(move |_, cx| {
                         let _ = entity.update(cx, |this, cx| {
-                            this.text.properties_collapsed = !this.text.properties_collapsed;
+                            this.document.properties_collapsed =
+                                !this.document.properties_collapsed;
                             cx.notify();
                         });
                     })),
@@ -964,7 +980,7 @@ impl FileWindow {
                     .px_4()
                     .gap_2()
                     .items_center()
-                    .when(!is_doc || self.text.source_mode, |row| {
+                    .when(!is_doc || self.document.source_mode, |row| {
                         row.border_b_1().border_color(rush.hair)
                     })
                     .child(
@@ -987,12 +1003,12 @@ impl FileWindow {
                                 .py(px(3.0))
                                 .rounded(RADIUS_SM)
                                 .cursor_pointer()
-                                .when(self.text.shortcuts_open, |s| s.bg(rush.fill))
+                                .when(self.document.shortcuts_open, |s| s.bg(rush.fill))
                                 .hover(|s| s.bg(rush.fill))
                                 .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.text.shortcuts_open = !this.text.shortcuts_open;
+                                    this.document.shortcuts_open = !this.document.shortcuts_open;
                                     cx.notify();
                                 }))
                                 .child(shortcuts_label),
@@ -1001,7 +1017,7 @@ impl FileWindow {
                     .map(|bar| {
                         #[cfg(target_os = "macos")]
                         let bar = bar.when(
-                            loaded && self.text.note.is_none() && html::supports(&self.path),
+                            loaded && self.document.note.is_none() && html::supports(&self.path),
                             |bar| {
                                 bar.child(
                                     ghost_button("file-html-preview").label("Preview").on_click(
@@ -1013,7 +1029,7 @@ impl FileWindow {
                         bar
                     })
                     .when(
-                        is_doc && loaded && (self.text.rich_unavailable || truncated),
+                        is_doc && loaded && (self.document.rich_unavailable || truncated),
                         |this| {
                             this.child(
                                 ghost_button("file-text-preview")
@@ -1027,27 +1043,27 @@ impl FileWindow {
                                         "Reading view"
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.text.link_selection = None;
-                                        this.text.preview = !this.text.preview;
+                                        this.document.link_selection = None;
+                                        this.document.preview = !this.document.preview;
                                         cx.notify();
                                     })),
                             )
                         },
                     )
-                    .when(self.text.stale, |this| {
+                    .when(self.document.stale, |this| {
                         this.child(
                             ghost_button("file-text-reload")
                                 .label("Load the new version")
-                                .on_click(cx.listener(|this, _, _, cx| this.discard_text(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| this.discard_document(cx))),
                         )
                     })
                     .when(dirty, |this| {
                         this.child(ghost_button("file-text-save").label("Save").on_click(
-                            cx.listener(|this, _, window, cx| this.save_text(window, cx)),
+                            cx.listener(|this, _, _, cx| this.save_document(cx)),
                         ))
                     }),
             )
-            .when_some(self.text.note.clone(), |this, note| {
+            .when_some(self.document.note.clone(), |this, note| {
                 this.child(
                     div()
                         .px_4()
@@ -1057,7 +1073,7 @@ impl FileWindow {
                         .child(note),
                 )
             })
-            .when_some(self.text.format_note.clone(), |this, note| {
+            .when_some(self.document.format_note.clone(), |this, note| {
                 this.child(
                     div()
                         .px_4()
@@ -1067,7 +1083,7 @@ impl FileWindow {
                         .child(note),
                 )
             })
-            .when_some(self.text.error.clone(), |this, error| {
+            .when_some(self.document.error.clone(), |this, error| {
                 this.child(
                     div()
                         .px_4()
@@ -1078,7 +1094,7 @@ impl FileWindow {
                 )
             })
             .when(
-                !loaded && self.text.note.is_none() && self.text.error.is_none(),
+                !loaded && self.document.note.is_none() && self.document.error.is_none(),
                 |this| {
                     this.child(
                         div()
@@ -1092,7 +1108,7 @@ impl FileWindow {
             .when(preview && loaded, |this| {
                 let space_id = self.space_id.clone();
                 let path = self.path.clone();
-                let markdown = document::parts(raw_text.as_deref().unwrap_or_default())
+                let markdown = markdown::parts(raw_text.as_deref().unwrap_or_default())
                     .1
                     .to_owned();
                 let page_header = build_page_header(&raw_text, cx);
@@ -1117,7 +1133,7 @@ impl FileWindow {
                                     markdown,
                                     rush,
                                     move |href, _, cx| {
-                                        if let Some(url) = document::link(&space_id, &path, href) {
+                                        if let Some(url) = markdown::link(&space_id, &path, href) {
                                             crate::views::links::open_message_link(&url, cx);
                                         }
                                     },
@@ -1126,7 +1142,7 @@ impl FileWindow {
                 )
             })
             .when(rich_mode && loaded, |this| {
-                let Some(rich) = self.text.rich.clone() else {
+                let Some(rich) = self.document.rich.clone() else {
                     return this;
                 };
                 let page_header = build_page_header(&raw_text, cx);
@@ -1141,7 +1157,7 @@ impl FileWindow {
                 });
                 let slash = self.active_slash(cx);
                 let slash_count = slash.as_ref().map_or(0, |(_, items)| items.len());
-                let slash_selected = self.text.slash_selected.min(slash_count.saturating_sub(1));
+                let slash_selected = self.document.slash_selected.min(slash_count.saturating_sub(1));
                 let slash_suffix_and_item = slash
                     .as_ref()
                     .and_then(|(len, items)| items.get(slash_selected).map(|item| (*len, *item)));
@@ -1150,14 +1166,14 @@ impl FileWindow {
                     BlockSelection::Text { anchor, head } if anchor != head
                 );
                 let selection_bar_pos = (has_text_selection
-                    && self.text.link_selection.is_none()
+                    && self.document.link_selection.is_none()
                     && slash.is_none())
-                .then_some(self.text.selection_toolbar_pos)
+                .then_some(self.document.selection_toolbar_pos)
                 .flatten();
-                let active_id = self.text.active_block_id;
-                let menu_id = self.text.block_menu_id;
-                let total_blocks = self.text.page_blocks.len();
-                let blocks_snapshot = self.text.page_blocks.clone();
+                let active_id = self.document.active_block_id;
+                let menu_id = self.document.block_menu_id;
+                let total_blocks = self.document.page_blocks.len();
+                let blocks_snapshot = self.document.page_blocks.clone();
                 let space_id = self.space_id.clone();
                 let path = self.path.clone();
 
@@ -1166,8 +1182,8 @@ impl FileWindow {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .when(self.text.link_selection.is_some(), |this| {
-                            let Some(link_input) = self.text.link_input.clone() else {
+                        .when(self.document.link_selection.is_some(), |this| {
+                            let Some(link_input) = self.document.link_input.clone() else {
                                 return this;
                             };
                             this.child(
@@ -1207,27 +1223,27 @@ impl FileWindow {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
-                                        this.text.selection_toolbar_pos = None;
-                                        this.text.block_menu_id = None;
+                                        this.document.selection_toolbar_pos = None;
+                                        this.document.block_menu_id = None;
                                         cx.notify();
                                     }),
                                 )
                                 .on_mouse_up(
                                     MouseButton::Left,
                                     cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
-                                        this.text.last_mouse_up = Some(event.position);
+                                        this.document.last_mouse_up = Some(event.position);
                                         let has_selection =
-                                            this.text.rich.as_ref().is_some_and(|r| {
+                                            this.document.rich.as_ref().is_some_and(|r| {
                                                 matches!(
                                                     r.read(cx).selection(),
                                                     BlockSelection::Text { anchor, head }
                                                         if anchor != head
                                                 )
                                             });
-                                        if has_selection && this.text.link_selection.is_none() {
-                                            let bounds = this.text.rich_scroll.bounds();
+                                        if has_selection && this.document.link_selection.is_none() {
+                                            let bounds = this.document.rich_scroll.bounds();
                                             if bounds.size.width > px(0.0) {
-                                                this.text.selection_toolbar_pos = Some(
+                                                this.document.selection_toolbar_pos = Some(
                                                     selection_bar::place_selection_toolbar(
                                                         event.position,
                                                         bounds,
@@ -1235,33 +1251,33 @@ impl FileWindow {
                                                 );
                                             }
                                         } else {
-                                            this.text.selection_toolbar_pos = None;
+                                            this.document.selection_toolbar_pos = None;
                                         }
                                         cx.notify();
                                     }),
                                 )
                                 .capture_key_down(cx.listener(
                                     move |this, event: &gpui::KeyDownEvent, window, cx| {
-                                        if this.text.selection_toolbar_pos.is_some()
+                                        if this.document.selection_toolbar_pos.is_some()
                                             && event.keystroke.key.as_str() == "escape"
                                         {
-                                            this.text.selection_toolbar_pos = None;
+                                            this.document.selection_toolbar_pos = None;
                                             cx.notify();
                                             cx.stop_propagation();
                                             return;
                                         }
-                                        if this.text.block_menu_id.is_some()
+                                        if this.document.block_menu_id.is_some()
                                             && event.keystroke.key.as_str() == "escape"
                                         {
-                                            this.text.block_menu_id = None;
+                                            this.document.block_menu_id = None;
                                             cx.notify();
                                             cx.stop_propagation();
                                             return;
                                         }
-                                        if this.text.shortcuts_open
+                                        if this.document.shortcuts_open
                                             && event.keystroke.key.as_str() == "escape"
                                         {
-                                            this.text.shortcuts_open = false;
+                                            this.document.shortcuts_open = false;
                                             cx.notify();
                                             cx.stop_propagation();
                                             return;
@@ -1270,7 +1286,7 @@ impl FileWindow {
                                             let key = event.keystroke.key.as_str();
                                             match key {
                                                 "up" => {
-                                                    this.text.slash_selected =
+                                                    this.document.slash_selected =
                                                         if slash_selected == 0 {
                                                             slash_count - 1
                                                         } else {
@@ -1281,7 +1297,7 @@ impl FileWindow {
                                                     return;
                                                 }
                                                 "down" => {
-                                                    this.text.slash_selected =
+                                                    this.document.slash_selected =
                                                         (slash_selected + 1) % slash_count;
                                                     cx.notify();
                                                     cx.stop_propagation();
@@ -1298,8 +1314,8 @@ impl FileWindow {
                                                     return;
                                                 }
                                                 "escape" => {
-                                                    this.text.slash_dismissed_prefix =
-                                                        this.text.rich.as_ref().and_then(|r| {
+                                                    this.document.slash_dismissed_prefix =
+                                                        this.document.rich.as_ref().and_then(|r| {
                                                             r.read(cx)
                                                                 .caret_prefix()
                                                                 .map(str::to_owned)
@@ -1330,7 +1346,7 @@ impl FileWindow {
                                         .id("file-markdown-scroll")
                                         .size_full()
                                         .overflow_y_scroll()
-                                        .track_scroll(&self.text.rich_scroll)
+                                        .track_scroll(&self.document.rich_scroll)
                                         .child(
                                             v_flex()
                                                 .w_full()
@@ -1475,7 +1491,7 @@ impl FileWindow {
                                                                                       _,
                                                                                       cx| {
                                                                                     cx.stop_propagation();
-                                                                                    this.text.block_menu_id = if menu_open {
+                                                                                    this.document.block_menu_id = if menu_open {
                                                                                         None
                                                                                     } else {
                                                                                         Some(id)
@@ -1527,7 +1543,7 @@ impl FileWindow {
                                                                                             block.markdown,
                                                                                             rush,
                                                                                             move |href, _, cx| {
-                                                                                                if let Some(url) = document::link(&doc_space, &doc_path, href) {
+                                                                                                if let Some(url) = markdown::link(&doc_space, &doc_path, href) {
                                                                                                     crate::views::links::open_message_link(&url, cx);
                                                                                                 }
                                                                                             },
@@ -1891,7 +1907,7 @@ impl FileWindow {
                                                     .when(link_on, |s| s.bg(rush.fill))
                                                     .hover(|s| s.bg(rush.fill))
                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.text.selection_toolbar_pos = None;
+                                                        this.document.selection_toolbar_pos = None;
                                                         link_rich.update(cx, |editor, cx| {
                                                             editor.request_link_edit(cx);
                                                         });
@@ -1936,7 +1952,7 @@ impl FileWindow {
                         )),
                 )
             })
-            .when(is_doc && loaded && self.text.shortcuts_open, |root| {
+            .when(is_doc && loaded && self.document.shortcuts_open, |root| {
                 root.child(
                     v_flex()
                         .id("doc-shortcuts-popover")
@@ -1973,7 +1989,7 @@ impl FileWindow {
                                         .cursor_pointer()
                                         .hover(|s| s.bg(rush.fill))
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.text.shortcuts_open = false;
+                                            this.document.shortcuts_open = false;
                                             cx.notify();
                                         }))
                                         .child(

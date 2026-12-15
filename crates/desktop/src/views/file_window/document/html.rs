@@ -27,7 +27,7 @@ pub(super) fn supports(path: &str) -> bool {
 
 impl FileWindow {
     pub(super) fn preview_html(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = &self.text.input else {
+        let Some(input) = &self.document.input else {
             return;
         };
         let html = input.read(cx).value().to_string();
@@ -44,9 +44,9 @@ impl FileWindow {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(rules) => {
-                        this.text.html_window = Some(Preview::open(mtm, &title, &html, &rules))
+                        this.document.html_window = Some(Preview::open(mtm, &title, &html, &rules))
                     }
-                    Err(error) => this.text.error = Some(error),
+                    Err(error) => this.document.error = Some(error),
                 }
                 cx.notify();
             });

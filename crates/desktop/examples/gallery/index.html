@@ -39,19 +39,27 @@ a:hover img{border-color:var(--accent)}
 <script>
 const files = /* CAPTURES */ [];
 const $ = selector => document.querySelector(selector);
-const families = ['gallery','home','groups','server_connect','avatar','board','work','brain','channels','spaces','routines','telegram','settings_usage','settings_providers','settings_connectors','settings_mcp_servers','settings_move_data','settings_server','settings','file_canvas','file_song','file_video','file_document','file_text','file_revision','updates','quota','rail'];
+const families = ['gallery','home','groups','server_connect','avatar','board','work','brain','channels','spaces','routines','telegram','settings_usage','settings_providers','settings_connectors','settings_mcp_servers','settings_move_data','settings_server','settings','file_canvas','file_song','file_video','file_document','updates','quota','rail'];
 const title = text => text.replaceAll('_',' ').replace(/^./, c=>c.toUpperCase()).replace('Mcp','MCP');
-const label = key => ({gallery:'Components',file_canvas:'Canvas',server_connect:'Connection',settings_usage:'Usage',settings_mcp_servers:'MCP servers',settings_move_data:'Move data',rail:'Credits'})[key] || title(key.replace(/^settings_/,''));
-// Design snapshots use the same Canvas editor as the collaboration scenes.
-const canvasKey = key => key.replace(/^file_design(?=_|$)/, 'file_canvas');
+const label = key => ({gallery:'Components',file_canvas:'Canvas',file_document:'Document',server_connect:'Connection',settings_usage:'Usage',settings_mcp_servers:'MCP servers',settings_move_data:'Move data',rail:'Credits'})[key] || title(key.replace(/^settings_/,''));
+// Older gallery links and snapshot filenames still open their shared editor.
+const editorKey = key => ({
+  file_text:'file_document_plain_text',
+  file_revision:'file_document_revision',
+  file_document:'file_document_markdown'
+})[key] || key.replace(/^file_design(?=_|$)/, 'file_canvas');
+const familyOf = name => families.find(key=>name===key||name.startsWith(key+'_')) || 'other';
 const items = files.filter(f=>f.includes('_light')).map(file=>{
-  const name=canvasKey(file.replace('_light','').replace('.png',''));
-  const family=families.find(key=>name===key||name.startsWith(key+'_')) || 'other';
+  const name=editorKey(file.replace('_light','').replace('.png',''));
+  const family=familyOf(name);
   return {name,family,file};
 });
 const groups = [...families,'other'].filter(key=>items.some(item=>item.family===key));
 const modes = [...document.querySelectorAll('.controls button')];
-const currentGroup = () => canvasKey(location.hash.slice(1));
+const currentGroup = () => {
+  const key=location.hash.slice(1);
+  return key ? familyOf(editorKey(key)) : groups[0];
+};
 let group=groups.includes(currentGroup())?currentGroup():groups[0], mode=0;
 function render(){
   const query=$('#search').value.trim().toLowerCase();

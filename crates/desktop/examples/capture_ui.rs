@@ -1421,16 +1421,20 @@ fn main() {
             }
         }
         for (scene, path, kind) in [
-            ("file_text", "notes.txt", "text"),
-            ("file_document", "Launch.md", "doc"),
-            ("file_revision", "Launch.md", "doc"),
+            ("file_document_markdown", "Launch.md", "doc"),
+            ("file_document_plain_text", "notes.txt", "text"),
+            ("file_document_revision", "Launch.md", "doc"),
             ("file_video_empty", "Launch.video", "video"),
             ("file_video_error", "Launch.video", "video"),
         ] {
-            if std::env::args()
-                .nth(2)
-                .is_some_and(|prefix| !scene.starts_with(&prefix))
-            {
+            if std::env::args().nth(2).is_some_and(|prefix| {
+                let key = match prefix.as_str() {
+                    "file_text" => "file_document_plain_text",
+                    "file_revision" => "file_document_revision",
+                    key => key,
+                };
+                !scene.starts_with(key)
+            }) {
                 continue;
             }
             let body = "# Launch notes\n\nThe team will publish the new workspace on Friday.\n\n## Review checklist\n\n- Review the desktop layout\n- Confirm the publishing date";
@@ -1447,8 +1451,10 @@ fn main() {
             });
             let handle: AnyWindowHandle = cx
                 .open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
-                    if scene == "file_revision" {
-                        return rushdino_desktop::views::revision_view::preview(body, window, app);
+                    if scene == "file_document_revision" {
+                        return rushdino_desktop::views::file_window::document::revision::preview(
+                            body, window, app,
+                        );
                     }
                     let detail = serde_json::from_value(detail).expect("file detail");
                     let view = rushdino_desktop::views::file_window::snapshot::gallery_window(
