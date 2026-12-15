@@ -244,8 +244,14 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .min_w_0()
                             .truncate()
                             .type_size(TYPE_BODY)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rush.text)
+                            .text_color(if selected || presence.needs_you() {
+                                rush.text
+                            } else {
+                                rush.text_muted
+                            })
+                            .when(selected || presence.needs_you(), |label| {
+                                label.font_weight(gpui::FontWeight::MEDIUM)
+                            })
                             .child(name);
                         h_flex()
                             .id(row_group)
@@ -310,7 +316,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             .text_color(if presence.needs_you() {
                                                 rush.attention
                                             } else {
-                                                rush.text_muted
+                                                rush.text_subtle
                                             })
                                             .child(status),
                                     ),
@@ -372,6 +378,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
             h_flex()
                 .w_full()
                 .flex_shrink_0()
+                .mt_1()
                 .h(px(32.0))
                 .pl(px(16.0))
                 .pr_2()

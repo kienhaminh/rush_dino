@@ -7,7 +7,7 @@ use gpui_component::{Disableable as _, WindowExt as _, input::Input, v_flex};
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, DialogWidth, RADIUS_MD, RushTheme, choice_grid,
     dialog_footer, dialog_frame, dialog_title, error_line, field_control, field_invalid,
-    form_field, ghost_button, note, primary_button,
+    form_field, ghost_button, note, primary_action,
 };
 use crate::views::chat::view::ChatView;
 
@@ -54,6 +54,10 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                         ),
                         &rush,
                     ))
+                    .when_some(
+                        editor.error.as_deref().filter(|_| editor.name_invalid),
+                        |form, err| form.child(error_line(err, &rush)),
+                    )
                     .child(note(
                         "Set the bot’s role, sources and boundaries in chat.",
                         &rush,
@@ -72,9 +76,10 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                 color_picker(&view, &rush, cx),
                 &rush,
             ))
-            .when_some(editor.error.clone(), |form, err| {
-                form.child(error_line(&err, &rush))
-            });
+            .when_some(
+                editor.error.as_deref().filter(|_| !editor.name_invalid),
+                |form, err| form.child(error_line(err, &rush)),
+            );
         let (cancel, save, enter, guard, closed) = (
             view.clone(),
             view.clone(),
@@ -99,7 +104,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                         }),
                 )
                 .child(
-                    primary_button("bot-editor-save")
+                    primary_action("bot-editor-save")
                         .loading(saving)
                         .disabled(saving)
                         .label("Create bot")

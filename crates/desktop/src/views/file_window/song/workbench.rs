@@ -718,8 +718,6 @@ impl FileWindow {
                 .h(px(42.0))
                 .items_center()
                 .gap_2()
-                .border_b_1()
-                .border_color(rush.hair)
                 .child(
                     div()
                         .id(piece_id("mixer-track", ix))

@@ -5,7 +5,7 @@ use crate::models::spaces::{
     parent_path,
 };
 use crate::theme::TypeScale as _;
-use crate::theme::{LIST_ROW_HEIGHT, ghost_button, grouped_list};
+use crate::theme::{LIST_ROW_HEIGHT, RADIUS_MD, ghost_button};
 use gpui::Div;
 
 pub(super) const FOLDER_PAGE: usize = 12;
@@ -127,11 +127,12 @@ impl SpacesView {
         let entity = cx.entity().downgrade();
         body.id(SharedString::from(format!("space-entry-{id}/{path}")))
             .tab_index(0)
+            .rounded(RADIUS_MD)
             .border_1()
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(rush.accent))
             .cursor_pointer()
-            .hover(|s| s.bg(rush.item_raised))
+            .hover(|s| s.bg(rush.fill))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if folder {
                     this.browse(&open_path, cx);
@@ -425,7 +426,8 @@ impl SpacesView {
                                 })),
                         )
                         .child(
-                            action_icon("spaces-empty-folder", KitIcon::FolderPlus, "New folder")
+                            secondary_button("spaces-empty-folder")
+                                .label("New folder")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.start_new_folder(window, cx)
                                 })),
@@ -488,7 +490,7 @@ impl SpacesView {
                 rush,
             ));
         }
-        grouped_list(rows, &rush).into_any_element()
+        v_flex().w_full().children(rows).into_any_element()
     }
 
     /// The current folder's files in the main column, and
@@ -541,10 +543,14 @@ impl SpacesView {
 
         let mut tools = h_flex().flex_shrink_0().items_center().gap_1();
         let listing = match tree {
-            Some(Load::Ready(_)) if !mount_available => note(
-                "My Space is unavailable on this computer. Try refreshing.",
-                rush.danger,
-            ),
+            Some(Load::Ready(_)) if !mount_available => self
+                .unavailable(
+                    "Check that your personal folder is accessible on this computer.",
+                    &rush,
+                    cx,
+                )
+                .py_8()
+                .into_any_element(),
             Some(Load::Ready(tree)) => {
                 let mut contents = folder_contents(&tree.entries, &parent, self.filter);
                 if self.filter != FileFilter::All
@@ -583,11 +589,17 @@ impl SpacesView {
                     })
                     .into_any_element()
             }
-            Some(Load::Failed(TreeError::Other(err))) => note(err, rush.danger),
-            Some(Load::Failed(TreeError::FolderMissing)) => note(
-                "Couldn’t open My Space on this computer. Try refreshing.",
-                rush.danger,
-            ),
+            Some(Load::Failed(TreeError::Other(err))) => {
+                self.unavailable(err, &rush, cx).py_8().into_any_element()
+            }
+            Some(Load::Failed(TreeError::FolderMissing)) => self
+                .unavailable(
+                    "Your personal folder couldn't be found on this computer.",
+                    &rush,
+                    cx,
+                )
+                .py_8()
+                .into_any_element(),
             _ => crate::theme::loading_line("Reading the folder…", &rush)
                 .py_2()
                 .into_any_element(),
@@ -650,7 +662,7 @@ impl SpacesView {
 /// its first word lines up with other pages' titles.
 pub(super) const TRAIL_PAD_X: f32 = 6.0;
 /// Side inset of list rows, so icons, names and labels line up down the page.
-const ROW_PAD_X: f32 = 14.0;
+pub(super) const ROW_PAD_X: f32 = 2.0;
 /// Trailing columns of a file row.
 const WHO_WIDTH: f32 = 132.0;
 const SIZE_WIDTH: f32 = 64.0;
@@ -688,12 +700,13 @@ fn more_row(
 ) -> AnyElement {
     h_flex()
         .id(id)
+        .rounded(RADIUS_MD)
         .w_full()
         .h(LIST_ROW_HEIGHT)
         .px(px(ROW_PAD_X))
         .items_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rush.item_raised))
+        .hover(|s| s.bg(rush.fill))
         .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
         .child(label)

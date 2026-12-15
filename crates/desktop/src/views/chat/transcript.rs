@@ -901,11 +901,12 @@ pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyEle
         .into_any_element()
 }
 
+/// Returns the transcript and whether it already contains the provider action.
 pub fn render_transcript_area(
     view: &mut ChatView,
     window: &mut Window,
     cx: &mut Context<ChatView>,
-) -> AnyElement {
+) -> (AnyElement, bool) {
     let rush = *cx.rush_theme();
     let padding = crate::theme::page_content_padding(window);
     let composer_inset = view.composer_height + padding;
@@ -1017,6 +1018,7 @@ pub fn render_transcript_area(
         } else {
             None
         },
+        !is_empty && !view.inspector_open(),
         header_lead,
         rush,
         cx,
@@ -1030,14 +1032,29 @@ pub fn render_transcript_area(
             view.transcript_tail_fp = 0;
             view.transcript_list.reset(0);
         }
-        return v_flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .pb(composer_inset)
-            .child(header)
-            .child(render_empty_state(&active_bot.name, padding, rush))
-            .into_any_element();
+        let needs_provider = view.app_state().read(cx).needs_model_provider();
+        return (
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .pb(if needs_provider {
+                    padding
+                } else {
+                    composer_inset
+                })
+                .child(header)
+                .child(render_empty_state(
+                    view,
+                    &active_bot,
+                    active_agent.as_ref(),
+                    padding,
+                    needs_provider,
+                    cx,
+                ))
+                .into_any_element(),
+            needs_provider,
+        );
     }
 
     for req in &pending_requests {
@@ -1143,7 +1160,7 @@ pub fn render_transcript_area(
     let md_style = view.markdown_style(&rush);
     let view_entity = cx.entity();
 
-    v_flex()
+    let transcript = v_flex()
         .flex_1()
         .min_h_0()
         .w_full()
@@ -1256,7 +1273,8 @@ pub fn render_transcript_area(
                 )
                 .child(header),
         )
-        .into_any_element()
+        .into_any_element();
+    (transcript, false)
 }
 
 /// Height of the fade behind the floating header: the header row plus a short tail.
@@ -1264,9 +1282,8 @@ const HEADER_FADE_HEIGHT: f32 = 72.0;
 /// Room above the bot pill so it does not sit against the window's top edge.
 pub(super) const HEADER_PILL_TOP: f32 = 10.0;
 
-/// Centred bot header (mock `.who`): avatar + name on a 44px frosted `surface` pill that toggles the
-/// "About bot" inspector, so the pill is a real control rather than a decorative chip. While
-/// the inspector is hidden, hovering the pill reveals a › chevron.
+/// The bot name toggles the inspector. Include its avatar only when neither the inspector
+/// nor the empty conversation already shows it.
 #[allow(clippy::too_many_arguments)]
 fn render_transcript_header(
     view: &ChatView,
@@ -1274,6 +1291,7 @@ fn render_transcript_header(
     bot_id: &str,
     bot_name: &str,
     active_run: Option<&ConversationRun>,
+    show_avatar: bool,
     lead: gpui::Pixels,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
@@ -1300,13 +1318,13 @@ fn render_transcript_header(
         .child(
             crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
                 .group("chat-header-bot")
-                .h(px(44.0))
+                .h(px(if show_avatar { 44.0 } else { 32.0 }))
                 .max_w_full()
                 .min_w_0()
                 .items_center()
                 // The avatar artwork already has an inset inside its 36px box.
                 .pl_1p5()
-                .pr_2()
+                .pr(px(if show_avatar { 8.0 } else { 14.0 }))
                 .rounded(RADIUS_PILL)
                 // Frosted pill: a slightly see-through `surface` with a `hair` ring and the
                 // control shadow, so text scrolling under it shows through softly.
@@ -1324,14 +1342,14 @@ fn render_transcript_header(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_inspector(cx);
                 }))
-                .child({
+                .when(show_avatar, |row| {
                     let app = view.app_state().read(cx);
                     let presence = if bot_id == "main" {
                         BotPresence::of_main(app, agent)
                     } else {
                         agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
                     };
-                    static_presence_avatar(agent, bot_id, 36.0, presence, cx)
+                    row.child(static_presence_avatar(agent, bot_id, 36.0, presence, cx))
                 })
                 .child({
                     let label = crate::theme::toolbar_title(div())
@@ -1393,19 +1411,65 @@ fn render_transcript_header(
         .into_any_element()
 }
 
-fn render_empty_state(bot_name: &str, padding: Pixels, rush: RushTheme) -> AnyElement {
-    div()
+fn render_empty_state(
+    view: &ChatView,
+    bot: &BotOption,
+    agent: Option<&AgentSummary>,
+    padding: Pixels,
+    needs_provider: bool,
+    cx: &mut Context<ChatView>,
+) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let (title, hint) = if needs_provider {
+        (
+            "Connect a model to chat",
+            "Sign in with a provider or connect a coding CLI like Claude Code or Codex.",
+        )
+    } else {
+        (
+            "What shall we work on?",
+            "Ask a question, attach a file, or type @ to browse your Spaces.",
+        )
+    };
+    v_flex()
+        .id("chat-empty")
         .flex_1()
         .min_h_0()
         .w_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(padding)
+        .overflow_y_scrollbar()
         .child(
-            crate::theme::page_title(div())
-                .text_color(rush.text)
-                .child(format!("Message {bot_name}")),
+            v_flex()
+                .w_full()
+                .min_h_full()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .px(padding)
+                .gap_4()
+                .child(super::avatar::render_bot_avatar(agent, &bot.id, 104., cx))
+                .child(
+                    v_flex()
+                        .max_w(px(360.))
+                        .w_full()
+                        .gap_2()
+                        .text_center()
+                        .child(
+                            crate::theme::page_title(div())
+                                .text_color(rush.text)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .prose_size(crate::theme::TYPE_BODY)
+                                .text_color(rush.text_muted)
+                                .child(hint),
+                        ),
+                )
+                .when(needs_provider, |column| {
+                    column.child(super::view::connect_provider_button(
+                        view.app_state().clone(),
+                    ))
+                }),
         )
         .into_any_element()
 }

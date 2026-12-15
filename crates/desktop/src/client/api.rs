@@ -695,6 +695,12 @@ impl ApiClient {
         self.get("/api/tasks").await
     }
 
+    pub async fn delete_completed_task(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/api/tasks/{}/completed", Self::path_segment(id));
+        self.send_json::<Value>(Method::DELETE, &path, None).await?;
+        Ok(())
+    }
+
     pub async fn get_attention(&self) -> Result<AttentionResponse, ApiError> {
         self.get("/api/attention").await
     }
@@ -931,6 +937,14 @@ impl ApiClient {
 
     pub async fn post_version_retry(&self) -> Result<UpdateStatusSnapshot, ApiError> {
         self.post_json("/api/version/retry", None).await
+    }
+
+    pub async fn post_version_deploy(&self, deployment_id: &str) -> Result<Value, ApiError> {
+        self.post_json(
+            "/api/version/deploy",
+            Some(&json!({ "deploymentId": deployment_id })),
+        )
+        .await
     }
 
     /// Asks the managed launcher to install the staged update, as `rushdino upgrade` does.

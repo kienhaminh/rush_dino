@@ -1,20 +1,42 @@
-//! Block-level inspection, turn-into options, and duplication helpers for `BlockEditorModel`.
+//! Per-block Markdown splitting, joining, reordering, and drag-handle helpers for Notion-style pages.
 
+use gpui::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
 use gpui_kit_assets::IconName as KitIcon;
 use markdown::{ParseOptions, mdast::Node, to_mdast};
-use markdown_editor::{
-    BlockEditorModel, BlockId, BlockKind, BlockRef, BlockSelection, EditorCommand,
-};
+use markdown_editor::{BlockEditorModel, BlockKind, EditorCommand};
+
+use crate::theme::TypeScale as _;
+use crate::theme::{ActiveRushTheme as _, RADIUS_MD, TYPE_SECONDARY};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PageBlock {
+    pub id: u64,
+    pub markdown: String,
+}
 
 #[derive(Clone)]
-pub(super) struct BlockSummary {
-    pub id: BlockId,
+pub(super) struct DraggedBlock {
     pub index: usize,
-    pub label: &'static str,
-    pub icon: KitIcon,
     pub preview: String,
-    pub first_leaf: Option<BlockId>,
-    pub last_leaf: Option<(BlockId, usize)>,
+}
+
+pub(super) struct DraggedBlockGhost(pub DraggedBlock);
+
+impl Render for DraggedBlockGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rush = *cx.rush_theme();
+        div()
+            .px_2p5()
+            .py_1p5()
+            .rounded(RADIUS_MD)
+            .bg(rush.surface)
+            .border_1()
+            .border_color(rush.accent)
+            .shadow(rush.shadow_float())
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text)
+            .child(format!("⋮⋮ {}", self.0.preview))
+    }
 }
 
 pub(super) struct TurnIntoOption {
@@ -119,113 +141,83 @@ pub(super) fn turn_into_options() -> &'static [TurnIntoOption] {
     TURN_INTO_OPTIONS
 }
 
-/// Summarizes every top-level block in document order and returns the active block index.
-pub(super) fn summarize_blocks(model: &BlockEditorModel) -> (Vec<BlockSummary>, Option<usize>) {
-    let doc = model.document();
-    let root = doc.root();
-    let mut blocks = Vec::new();
-    for (index, child) in root.children().enumerate() {
-        let (label, icon) = block_meta(&child);
-        let mut first_leaf = None;
-        let mut last_leaf = None;
-        let mut first_line = None;
-        collect_leaf_info(&child, &mut first_leaf, &mut last_leaf, &mut first_line);
-        let preview = match first_line {
-            Some(line) => truncate_preview(&line, 44),
-            None => match child.kind() {
-                BlockKind::HorizontalRule => "Divider".to_owned(),
-                BlockKind::Table => "Table".to_owned(),
-                _ => "Empty block".to_owned(),
-            },
-        };
-        blocks.push(BlockSummary {
-            id: child.id(),
-            index,
-            label,
-            icon,
-            preview,
-            first_leaf,
-            last_leaf,
-        });
-    }
-
-    let head_block = match model.selection() {
-        BlockSelection::Text { head, .. } => head.block,
-        BlockSelection::Blocks { head, .. } | BlockSelection::Cells { head, .. } => *head,
+/// Splits Markdown body into top-level block slices, always yielding at least one block.
+pub(super) fn split_markdown_blocks(markdown: &str) -> Vec<String> {
+    let normalized;
+    let src = if markdown.contains("\r\n") {
+        normalized = markdown.replace("\r\n", "\n");
+        normalized.as_str()
+    } else {
+        markdown
     };
-    let active_top = top_level_ancestor(&doc, root.id(), head_block);
-    let active_idx = active_top.and_then(|id| blocks.iter().position(|b| b.id == id));
-    (blocks, active_idx)
-}
-
-fn top_level_ancestor(
-    doc: &markdown_editor::DocumentRef<'_>,
-    root_id: BlockId,
-    mut id: BlockId,
-) -> Option<BlockId> {
-    loop {
-        let block = doc.block(id)?;
-        let parent = block.parent()?;
-        if parent.id() == root_id {
-            return Some(block.id());
-        }
-        id = parent.id();
-    }
-}
-
-fn block_meta(block: &BlockRef<'_>) -> (&'static str, KitIcon) {
-    match block.kind() {
-        BlockKind::Paragraph => ("Text", KitIcon::Type),
-        BlockKind::Heading { level } => match level {
-            1 => ("Heading 1", KitIcon::Hash),
-            2 => ("Heading 2", KitIcon::Hash),
-            3 => ("Heading 3", KitIcon::Hash),
-            4 => ("Heading 4", KitIcon::Hash),
-            5 => ("Heading 5", KitIcon::Hash),
-            _ => ("Heading 6", KitIcon::Hash),
-        },
-        BlockKind::List { ordered: false } => {
-            let is_task = block.children().next().is_some_and(|item| {
-                matches!(item.kind(), BlockKind::ListItem { checked: Some(_) })
-            });
-            if is_task {
-                ("To-do list", KitIcon::CircleCheck)
-            } else {
-                ("Bulleted list", KitIcon::ListFilter)
+    let mut options = ParseOptions::gfm();
+    options.constructs.frontmatter = true;
+    options.constructs.math_flow = true;
+    options.constructs.math_text = true;
+    let Ok(Node::Root(root)) = to_mdast(src, &options) else {
+        return vec![src.to_owned()];
+    };
+    let mut blocks = Vec::new();
+    for child in root.children {
+        if let Some(pos) = child.position() {
+            let start = pos.start.offset;
+            let end = pos.end.offset;
+            if start <= end
+                && end <= src.len()
+                && src.is_char_boundary(start)
+                && src.is_char_boundary(end)
+            {
+                blocks.push(src[start..end].trim_matches('\n').to_owned());
             }
         }
-        BlockKind::List { ordered: true } => ("Numbered list", KitIcon::ListFilter),
-        BlockKind::Blockquote => ("Quote", KitIcon::MessageSquareText),
-        BlockKind::CodeBlock => ("Code block", KitIcon::FileCode),
-        BlockKind::Table => ("Table", KitIcon::Columns3),
-        BlockKind::HorizontalRule => ("Divider", KitIcon::Minus),
-        _ => ("Block", KitIcon::FileText),
     }
+    if blocks.is_empty() {
+        blocks.push(String::new());
+    }
+    blocks
 }
 
-fn collect_leaf_info(
-    block: &BlockRef<'_>,
-    first_leaf: &mut Option<BlockId>,
-    last_leaf: &mut Option<(BlockId, usize)>,
-    first_line: &mut Option<String>,
-) {
-    let mut has_children = false;
-    for child in block.children() {
-        has_children = true;
-        collect_leaf_info(&child, first_leaf, last_leaf, first_line);
+/// Splits the active `BlockEditor` buffer into top-level blocks, preserving any trailing
+/// empty paragraph created when the user presses `Enter`.
+pub(super) fn split_editor_blocks(model: &BlockEditorModel, source: &str) -> Vec<String> {
+    let mut blocks = split_markdown_blocks(source);
+    let model_count = model.document().root().children().count();
+    while blocks.len() < model_count {
+        blocks.push(String::new());
     }
-    if !has_children {
-        if first_leaf.is_none() {
-            *first_leaf = Some(block.id());
-        }
-        let len = block.text().map_or(1, str::len);
-        *last_leaf = Some((block.id(), len));
-        if first_line.is_none()
-            && let Some(text) = block.text()
-            && let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty())
-        {
-            *first_line = Some(line.to_owned());
-        }
+    blocks
+}
+
+pub(super) fn join_markdown_blocks(blocks: &[PageBlock]) -> String {
+    blocks
+        .iter()
+        .map(|b| b.markdown.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+pub(super) fn reorder_blocks(blocks: &mut Vec<PageBlock>, from: usize, to: usize) -> bool {
+    if from == to || from >= blocks.len() || to >= blocks.len() {
+        return false;
+    }
+    let item = blocks.remove(from);
+    blocks.insert(to, item);
+    true
+}
+
+pub(super) fn block_preview(markdown: &str) -> String {
+    let first = markdown
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| {
+            line.trim_start_matches(['#', '-', '*', '>', '`', ' '])
+                .trim()
+        })
+        .filter(|line| !line.is_empty());
+    match first {
+        Some(line) => truncate_preview(line, 40),
+        None => "Empty block".to_owned(),
     }
 }
 
@@ -239,76 +231,72 @@ fn truncate_preview(text: &str, max_chars: usize) -> String {
     }
 }
 
-/// Duplicates the top-level Markdown block at `block_index` right below itself.
-pub(super) fn duplicate_block_markdown(source: &str, block_index: usize) -> Option<String> {
-    let mut options = ParseOptions::gfm();
-    options.constructs.frontmatter = true;
-    options.constructs.math_flow = true;
-    options.constructs.math_text = true;
-    let ast = to_mdast(source, &options).ok()?;
-    let Node::Root(root) = ast else {
-        return None;
-    };
-    let node = root.children.get(block_index)?;
-    let pos = node.position()?;
-    let start = pos.start.offset;
-    let end = pos.end.offset;
-    if start > end
-        || end > source.len()
-        || !source.is_char_boundary(start)
-        || !source.is_char_boundary(end)
-    {
-        return None;
-    }
-    let prefix = source[..end].trim_end_matches('\n');
-    let block_text = source[start..end].trim_matches('\n');
-    let suffix = source[end..].trim_start_matches('\n');
-    if suffix.is_empty() {
-        Some(format!("{prefix}\n\n{block_text}"))
-    } else {
-        Some(format!("{prefix}\n\n{block_text}\n\n{suffix}"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn duplicates_top_level_blocks_cleanly() {
-        let src = "# Tiêu đề\n\nĐoạn văn bản mẫu\n\n- Một\n- Hai\n\n```rs\nlet x = 1;\n```";
+    fn splits_and_joins_top_level_markdown_blocks() {
+        let src = "# Tiêu đề\n\nĐoạn một\n\n- Một\n- Hai\n\n```rs\nlet x = 1;\n```";
+        let parts = split_markdown_blocks(src);
         assert_eq!(
-            duplicate_block_markdown(src, 0).as_deref(),
-            Some(
-                "# Tiêu đề\n\n# Tiêu đề\n\nĐoạn văn bản mẫu\n\n- Một\n- Hai\n\n```rs\nlet x = 1;\n```"
-            )
+            parts,
+            vec![
+                "# Tiêu đề",
+                "Đoạn một",
+                "- Một\n- Hai",
+                "```rs\nlet x = 1;\n```",
+            ]
         );
-        assert_eq!(
-            duplicate_block_markdown(src, 1).as_deref(),
-            Some(
-                "# Tiêu đề\n\nĐoạn văn bản mẫu\n\nĐoạn văn bản mẫu\n\n- Một\n- Hai\n\n```rs\nlet x = 1;\n```"
-            )
-        );
-        assert_eq!(
-            duplicate_block_markdown(src, 2).as_deref(),
-            Some(
-                "# Tiêu đề\n\nĐoạn văn bản mẫu\n\n- Một\n- Hai\n\n- Một\n- Hai\n\n```rs\nlet x = 1;\n```"
-            )
-        );
-        assert_eq!(
-            duplicate_block_markdown(src, 3).as_deref(),
-            Some(
-                "# Tiêu đề\n\nĐoạn văn bản mẫu\n\n- Một\n- Hai\n\n```rs\nlet x = 1;\n```\n\n```rs\nlet x = 1;\n```"
-            )
-        );
-        assert!(duplicate_block_markdown(src, 4).is_none());
+        let page: Vec<PageBlock> = parts
+            .into_iter()
+            .enumerate()
+            .map(|(ix, markdown)| PageBlock {
+                id: ix as u64 + 1,
+                markdown,
+            })
+            .collect();
+        assert_eq!(join_markdown_blocks(&page), src);
+        assert_eq!(split_markdown_blocks(""), vec![String::new()]);
     }
 
     #[test]
-    fn truncates_long_unicode_preview_on_char_boundary() {
-        let long = "Đây là một đoạn văn bản tiếng Việt khá dài để kiểm tra";
-        let truncated = truncate_preview(long, 12);
-        assert_eq!(truncated, "Đây là một đ…");
-        assert_eq!(truncate_preview("Ngắn", 12), "Ngắn");
+    fn reorders_blocks_in_both_directions() {
+        let mut blocks = vec![
+            PageBlock {
+                id: 1,
+                markdown: "A".into(),
+            },
+            PageBlock {
+                id: 2,
+                markdown: "B".into(),
+            },
+            PageBlock {
+                id: 3,
+                markdown: "C".into(),
+            },
+        ];
+        assert!(!reorder_blocks(&mut blocks, 1, 1));
+        assert!(!reorder_blocks(&mut blocks, 0, 9));
+        assert!(reorder_blocks(&mut blocks, 0, 2));
+        assert_eq!(
+            blocks.iter().map(|b| b.id).collect::<Vec<_>>(),
+            vec![2, 3, 1]
+        );
+        assert!(reorder_blocks(&mut blocks, 2, 0));
+        assert_eq!(
+            blocks.iter().map(|b| b.id).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+    }
+
+    #[test]
+    fn truncates_unicode_block_preview() {
+        assert_eq!(block_preview("# Xin chào thế giới"), "Xin chào thế giới");
+        assert_eq!(block_preview("   "), "Empty block");
+        assert_eq!(
+            truncate_preview("Đây là một đoạn văn bản tiếng Việt khá dài", 12),
+            "Đây là một đ…"
+        );
     }
 }

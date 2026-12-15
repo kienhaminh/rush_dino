@@ -8,11 +8,9 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use rushdino_agent::{
-    dreaming::{self, DreamRun},
-    pinned_instructions::{PinnedInstruction, PinnedInstructions},
-};
+use rushdino_agent::pinned_instructions::{PinnedInstruction, PinnedInstructions};
 use rushdino_common::Result;
+use rushdino_dreaming::{self as dreaming, DreamRun};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

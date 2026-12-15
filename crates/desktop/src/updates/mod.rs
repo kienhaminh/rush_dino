@@ -77,6 +77,8 @@ pub struct UpdatesState {
     pub app: AppPhase,
     /// A server request (check, install, retry, mode) is in flight.
     pub server_busy: bool,
+    /// Changes when the operator selects a different server.
+    pub server_scope_revision: u64,
     /// A check the operator asked for is running.
     pub checking: bool,
     /// The last note or error from a server action, for Settings › Server.
@@ -122,6 +124,7 @@ impl Default for UpdatesState {
             desktop_check_error: None,
             app: AppPhase::Idle,
             server_busy: false,
+            server_scope_revision: 0,
             checking: false,
             feedback: None,
             server_fetcher: github_fetcher(),

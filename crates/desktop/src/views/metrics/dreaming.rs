@@ -354,7 +354,7 @@ impl MetricsPanel {
             let id = proposal.id.clone();
             let expanded = self.dream.proposal.as_ref() == Some(&id);
             let mut row =
-                v_flex().border_t_1().border_color(rush.hair).child(
+                v_flex().child(
                     h_flex()
                         .id(SharedString::from(format!("dream-proposal-{i}")))
                         .py_2()
@@ -537,7 +537,7 @@ impl MetricsPanel {
             let id = issue.id.clone();
             let expanded = self.dream.issue.as_ref() == Some(&id);
             let mut row =
-                v_flex().border_t_1().border_color(rush.hair).child(
+                v_flex().child(
                     h_flex()
                         .id(SharedString::from(format!("dream-issue-{i}")))
                         .py_2()
@@ -682,7 +682,7 @@ impl MetricsPanel {
                 .duration_ms
                 .map(|ms| format!(" · {}", duration(Some(ms))))
                 .unwrap_or_default();
-            let mut row = v_flex().border_t_1().border_color(rush.hair).child(
+            let mut row = v_flex().child(
                 h_flex()
                     .id(SharedString::from(format!("dream-run-{i}")))
                     .py_2()

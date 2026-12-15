@@ -17,8 +17,8 @@ use serde_json::Value;
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control,
-    ghost_button, segmented_control,
+    RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control, ghost_button,
+    segmented_control,
 };
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, RequestDraft, request_action_button};
@@ -46,15 +46,12 @@ pub fn render_form_card(
         .filter(|(k, _)| visible_names.contains(k))
         .collect();
 
-    // Ask box (DESIGN.md §4): `item` fill, borderless; no eyebrow (gates and alerts only).
     v_flex()
         .id(SharedString::from(format!("form-card-{}", req.request_id)))
         .w_full()
         .max_w(CALLOUT_MAX_WIDTH)
         .p_4()
         .gap_3()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
         .child(
             v_flex()
                 .w_full()
@@ -224,15 +221,11 @@ fn render_form_field(
                     .into_any_element()
             } else {
                 RadioGroup::vertical(SharedString::from(id))
-                    .gap_2()
+                    .gap_0()
                     .selected_index(selected)
-                    .children(
-                        field
-                            .options
-                            .iter()
-                            .enumerate()
-                            .map(|(index, opt)| Radio::new(index).label(opt.label.clone())),
-                    )
+                    .children(field.options.iter().enumerate().map(|(index, opt)| {
+                        Radio::new(index).w_full().py_1().label(opt.label.clone())
+                    }))
                     .on_change(move |index, _, cx| choose(*index, cx))
                     .into_any_element()
             }
@@ -250,7 +243,6 @@ fn render_form_field(
                 })
                 .unwrap_or_default();
             v_flex()
-                .gap_2()
                 .children(field.options.iter().map(|opt| {
                     let is_sel = current.contains(&opt.value);
                     let req_id = req.request_id.clone();
@@ -260,6 +252,8 @@ fn render_form_field(
                         "form-multi-{}-{}-{}",
                         req.request_id, field.name, opt.value
                     )))
+                    .w_full()
+                    .py_1()
                     .checked(is_sel)
                     .label(opt.label.clone())
                     .on_change(cx.listener(move |this, _, _, cx| {

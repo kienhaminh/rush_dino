@@ -21,16 +21,21 @@ pub struct FileWriteArgs {
     pub path: String,
     /// The whole new content of the file
     pub content: String,
+    /// Optional revision token returned by `read` when overwriting a local client file
+    #[serde(default, alias = "expectedRevision")]
+    pub expected_revision: Option<String>,
 }
 
 pub struct FileWriteTool {
-    /// The workspace root. All writes are restricted to this directory.
+    /// The workspace root. All writes are restricted to this directory unless `allow_absolute_paths` is enabled.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
     /// Set in the app so a write in another bot's work area carries a heads-up.
     pool: Option<Arc<sqlx::SqlitePool>>,
     /// Relative paths of a bot without a workspace of its own start in the `work` folder.
     start_in_work: bool,
+    /// Allow writing absolute / `~/` paths on the host when not workspace-fenced.
+    allow_absolute_paths: bool,
 }
 
 impl FileWriteTool {
@@ -40,6 +45,7 @@ impl FileWriteTool {
             states,
             pool: None,
             start_in_work: false,
+            allow_absolute_paths: false,
         }
     }
 
@@ -47,6 +53,12 @@ impl FileWriteTool {
     /// workspace of its own (`rushdino_common::init::WORK_DIR`).
     pub fn starting_in_work(mut self) -> Self {
         self.start_in_work = true;
+        self
+    }
+
+    /// Allows writing absolute / `~/` paths on the local host when the turn is not fenced.
+    pub fn allowing_absolute_paths(mut self) -> Self {
+        self.allow_absolute_paths = true;
         self
     }
 
@@ -177,9 +189,35 @@ impl TypedTool for FileWriteTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let (base, effective_workspace) = self.base_and_root(ctx);
+        let expanded = expand_user_path(&args.path);
+        let raw_path = Path::new(&expanded);
 
-        let target = resolve_write_target(&effective_workspace, &base, &args.path)?;
-        file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
+        let target = if self.allow_absolute_paths && !ctx.workspace_fenced && raw_path.is_absolute()
+        {
+            let mut normalized = PathBuf::new();
+            for component in raw_path.components() {
+                match component {
+                    Component::Prefix(p) => normalized.push(p.as_os_str()),
+                    Component::RootDir => normalized.push(component.as_os_str()),
+                    Component::CurDir => {}
+                    Component::Normal(s) => normalized.push(s),
+                    Component::ParentDir => {
+                        if !normalized.pop() {
+                            return Err(AppError::Validation(
+                                "invalid path: path traversal attempt detected".to_owned(),
+                            ));
+                        }
+                    }
+                }
+            }
+            let resolved = canonicalize_existing_prefix(&normalized)?;
+            file_edit_ops::check_unrestricted_write_allowed(&resolved, &self.workspace)?;
+            resolved
+        } else {
+            let target = resolve_write_target(&effective_workspace, &base, &args.path)?;
+            file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
+            target
+        };
 
         if let Some(folder) = target.parent() {
             crate::checkpoint::before_tool_change(ctx, folder).await;
@@ -207,6 +245,22 @@ impl TypedTool for FileWriteTool {
         };
         Ok(self.with_area_warning(ctx, &target, out).await)
     }
+}
+
+fn expand_user_path(raw: &str) -> String {
+    if raw == "~" || raw.starts_with("~/") {
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let home_path = PathBuf::from(home);
+            if raw == "~" {
+                return home_path.to_string_lossy().into_owned();
+            }
+            return home_path
+                .join(raw.trim_start_matches("~/"))
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    raw.to_owned()
 }
 
 #[cfg(test)]

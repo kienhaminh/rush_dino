@@ -15,8 +15,8 @@ use gpui_component::{
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY,
-    TYPE_SECONDARY, field_control, ghost_button, primary_button, secondary_button,
+    EmbeddedField, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_SECONDARY, field_control,
+    ghost_button, primary_button, secondary_button,
 };
 use crate::views::chat::form_card::render_form_card;
 use crate::views::chat::helpers::{
@@ -234,7 +234,6 @@ fn render_question_card(
         other_active.then_some(other_trimmed.as_str()),
     );
 
-    // Ask box (DESIGN.md §4): `item` fill, borderless; options are 36px rows that shift fill.
     v_flex()
         .id(SharedString::from(format!(
             "question-card-{}",
@@ -245,9 +244,6 @@ fn render_question_card(
         .px_2()
         .pt_3()
         .pb_2()
-        .gap_0p5()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
         .child(
             v_flex()
                 .w_full()
@@ -357,7 +353,7 @@ fn render_question_card(
         .into_any_element()
 }
 
-/// A 36px ask-box option row: `md` corners, no border; `fill` hover, `selection` when chosen.
+/// Share the choice styling with the free-text option.
 fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> Stateful<Div> {
     h_flex()
         .id(id)
@@ -366,7 +362,6 @@ fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> Stateful<Div
         .px_2()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_MD)
         .cursor_pointer()
         .when(selected, |this| this.bg(rush.selection))
         .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))

@@ -53,6 +53,11 @@ pub enum SkillsAction {
         #[arg(long)]
         json: bool,
     },
+    /// Sync shipped skills from the remote catalog
+    Sync {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(args: SkillsArgs) -> Result<()> {
@@ -130,6 +135,23 @@ pub async fn run(args: SkillsArgs) -> Result<()> {
                 return print_json(&data);
             }
             println!("{} removed skill {}", "✔".green(), name.bold());
+        }
+        SkillsAction::Sync { json } => {
+            let home = rushdino_common::init::canonical_home_dir();
+            let report = rushdino_common::asset_sync::sync_skills_online(&home).await?;
+            if json {
+                return print_json(
+                    &serde_json::to_value(&report).map_err(|e| AppError::Agent(e.to_string()))?,
+                );
+            }
+            println!(
+                "{} synced skills (installed: {}, updated: {}, up-to-date: {}, skipped modified: {})",
+                "✔".green(),
+                report.installed,
+                report.updated,
+                report.up_to_date,
+                report.skipped_modified
+            );
         }
     }
     Ok(())

@@ -699,7 +699,16 @@ pub struct InterruptedInstallInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HostedUpdateInfo {
+    pub deployment_id: String,
+    pub pending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateStatusSnapshot {
+    #[serde(default)]
+    pub hosted_update: Option<HostedUpdateInfo>,
     pub current_version: String,
     pub install_supported: bool,
     pub managed_service: bool,

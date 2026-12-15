@@ -23,8 +23,7 @@ use crate::models::brain::{
     uses_label,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    ghost_button,
+    ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, ghost_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -644,8 +643,7 @@ fn history_row(
         .id(SharedString::from(format!("brain-change-h-{}", change.id)))
         .w_full()
         .px(px(9.0))
-        .py(px(7.0))
-        .rounded(RADIUS_MD);
+        .py(px(7.0));
     let row = match target.filter(|_| exists) {
         Some(id) => parts::activatable(
             row.cursor_pointer().hover(|s| s.bg(rush.fill)),

@@ -106,7 +106,7 @@ impl FileWindow {
                                 .rounded(RADIUS_SM)
                                 .when(enabled, |row| {
                                     row.cursor_pointer()
-                                        .hover(move |s| s.bg(rush.item))
+                                        .hover(move |s| s.bg(rush.fill))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             window.focus(&this.focus, cx);
                                             if movie || sub {
@@ -264,13 +264,13 @@ impl FileWindow {
                             .child(
                                 v_flex()
                                     .id(piece_id("video-cue", index))
-                                    .p_1()
                                     .rounded(RADIUS_SM)
+                                    .p_1()
                                     .min_w_0()
                                     .flex_1()
                                     .when(active, |col| col.bg(rush.accent_surface))
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(rush.item))
+                                    .hover(move |s| s.bg(rush.fill))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.seek_video(at, cx);
                                         this.set_video_text(Some(index), window, cx);
@@ -297,6 +297,7 @@ impl FileWindow {
                             t.start,
                             format!("Title · {}", t.text),
                             Edit::RemoveTitle { index },
+                            rush,
                             cx,
                         )
                     }))
@@ -305,6 +306,7 @@ impl FileWindow {
                             o.start,
                             format!("Layer · {}", file_name(&o.path)),
                             Edit::RemoveOverlay { index },
+                            rush,
                             cx,
                         )
                     }))
@@ -313,7 +315,14 @@ impl FileWindow {
             .into_any_element()
     }
 
-    fn layer_row(&self, at: u64, label: String, op: Edit, cx: &mut Context<Self>) -> AnyElement {
+    fn layer_row(
+        &self,
+        at: u64,
+        label: String,
+        op: Edit,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let key = match op {
             Edit::RemoveTitle { index } => format!("title-{index}"),
             Edit::RemoveOverlay { index } => format!("layer-{index}"),
@@ -324,6 +333,9 @@ impl FileWindow {
             .child(
                 div()
                     .id(piece_id("show", &key))
+                    .rounded(RADIUS_SM)
+                    .p_1()
+                    .hover(move |s| s.bg(rush.fill))
                     .flex_1()
                     .min_w_0()
                     .truncate()

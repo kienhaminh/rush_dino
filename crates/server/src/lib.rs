@@ -16,11 +16,12 @@ mod channels;
 mod cli_providers;
 mod cli_setup;
 pub mod client_gateway;
+mod codex;
 #[cfg(target_os = "macos")]
-mod codex_app_server;
-mod codex_dictation;
-mod codex_images;
-mod codex_oauth;
+pub(crate) use codex::app_server as codex_app_server;
+pub(crate) use codex::dictation as codex_dictation;
+pub(crate) use codex::images as codex_images;
+pub(crate) use rushdino_auth::codex as codex_oauth;
 mod config_service;
 mod config_store;
 mod context_admin;
@@ -29,7 +30,6 @@ mod conversation_updates;
 mod devices;
 mod dream_schedule;
 mod egress;
-mod gateway_catalog;
 mod host_metrics;
 mod idle_compaction;
 mod image_artifacts;
@@ -38,22 +38,23 @@ mod input_guard;
 pub mod input_request_gate;
 #[cfg(not(feature = "test-support"))]
 mod input_request_gate;
-mod knowledge;
-mod knowledge_bundle;
 mod local_cli;
-mod mcp_connectors;
 mod mcp_manager;
+pub(crate) use mcp_manager::connectors as mcp_connectors;
 mod metrics_service;
 mod middleware;
 mod oauth_callback;
-mod opencode_catalog;
-mod openrouter_catalog;
 mod operator;
 pub mod parent_lifeline;
 mod pending_map;
 mod pending_oauth;
 #[cfg(unix)]
 mod process_group;
+mod provider_catalog;
+pub(crate) use provider_catalog::{
+    gateway as gateway_catalog, opencode as opencode_catalog, openrouter as openrouter_catalog,
+    vercel as vercel_catalog,
+};
 mod provider_profiles;
 mod provider_runtime;
 mod remote;
@@ -67,15 +68,17 @@ mod security_watch;
 #[cfg(target_os = "macos")]
 mod sidecar_process;
 mod spaces;
+pub(crate) use spaces::knowledge;
+pub(crate) use spaces::knowledge::bundle as knowledge_bundle;
 mod startup;
 mod state;
 pub mod state_transfer;
 mod system_diagnostics;
-mod telegram;
+mod task_retention;
+pub(crate) use channels::telegram;
 mod trace_retention;
 mod update_maintenance;
 mod uploads;
-mod vercel_catalog;
 mod workers;
 
 use std::sync::Arc;
@@ -90,11 +93,9 @@ pub use state::AppState;
 
 /// Runs Dreaming without exposing a production trigger.
 #[cfg(feature = "test-support")]
-pub async fn run_dream_for_tests(state: &AppState) -> Result<rushdino_agent::dreaming::DreamRun> {
-    state
-        .engine()?
-        .dreamer()
-        .await?
+pub async fn run_dream_for_tests(state: &AppState) -> Result<rushdino_dreaming::DreamRun> {
+    let engine = state.engine()?;
+    rushdino_dreaming::Dreamer::from_engine(&engine)
         .run(state.config().dreaming.clone())
         .await
 }

@@ -29,6 +29,12 @@ parameters:
       type:
         - array
         - 'null'
+    expected_revision:
+      default: null
+      description: Optional revision token returned by read when editing a local client file
+      type:
+        - string
+        - 'null'
     new_text:
       description: 'Single-edit form: replacement text'
       type:
@@ -40,7 +46,7 @@ parameters:
         - string
         - 'null'
     path:
-      description: File to edit, inside the server workspace
+      description: File to edit (workspace-relative, or absolute / ~/ path on local)
       type: string
     replace_all:
       description: 'Single-edit form: replace every match'

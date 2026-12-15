@@ -3,19 +3,15 @@
 //! where the user sends a prompt and the bots talk it out.
 
 mod canvas;
-mod cursors;
-mod design;
-mod design_inspector;
-use design::Panel;
 mod song;
 mod text;
 pub(crate) use text::{
     NOTION_PAGE_MAX_WIDTH, frontmatter_meta, markdown_body, markdown_link,
     render_notion_markdown_body, render_page_header,
 };
-mod vector_paint;
 mod video;
 
+use canvas::Panel;
 use std::future::Future;
 use std::time::Duration;
 
@@ -54,16 +50,6 @@ use crate::views::team_feed::{FeedData, FeedHost, FeedState, TEAM_INSET, render_
 const POLL: Duration = Duration::from_secs(2);
 /// The team column's width.
 const TEAM_WIDTH: f32 = 340.0;
-const CANVAS_INSPECTOR_WIDTH: f32 = 272.0;
-const CANVAS_MIN_BOARD_WIDTH: f32 = 440.0;
-
-fn canvas_panels_fit(width: f32, panel: Panel) -> bool {
-    let right = match panel {
-        Panel::Design => CANVAS_INSPECTOR_WIDTH,
-        Panel::Team => TEAM_WIDTH,
-    };
-    width - canvas::SIDEBAR_WIDTH - right >= CANVAS_MIN_BOARD_WIDTH
-}
 
 /// Fixture seam for `capture_ui`: a canvas window shown without a server.
 #[cfg(feature = "visual-snapshot")]
@@ -103,6 +89,34 @@ pub mod snapshot {
                 window,
                 cx,
             )
+        })
+    }
+
+    pub fn gallery_window(
+        app_state: Entity<AppState>,
+        detail: FileDetail,
+        body: &str,
+        failed: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<FileWindow> {
+        cx.new(|cx| {
+            let mut view = FileWindow::new(
+                app_state,
+                detail.file.space_id.clone(),
+                detail.file.path.clone(),
+                detail.file.kind,
+                window,
+                cx,
+            );
+            if view.kind == FileKind::Video {
+                view.preview_video(failed);
+            } else {
+                view.preview_document(body, window, cx);
+            }
+            view.detail = Some(detail);
+            view.sync_composer(cx);
+            view
         })
     }
 
@@ -146,12 +160,12 @@ pub mod snapshot {
     }
 
     pub fn canvas_panel(view: &Entity<FileWindow>, cx: &App) -> Option<&'static str> {
-        let design = &view.read(cx).design;
-        design
+        let canvas_editor = &view.read(cx).canvas_editor;
+        canvas_editor
             .open
-            .unwrap_or(!design.narrow)
-            .then_some(match design.panel {
-                super::Panel::Design => "Design",
+            .unwrap_or(!canvas_editor.narrow)
+            .then_some(match canvas_editor.panel {
+                super::Panel::Properties => "Properties",
                 super::Panel::Team => "Team",
             })
     }
@@ -187,14 +201,14 @@ pub mod snapshot {
             );
             view.detail = Some(detail);
             view.board.raster_density = f64::from(window.scale_factor());
-            view.design.fixture = true;
+            view.canvas_editor.fixture = true;
             if let Some(detail) = &canvas.detail {
                 for entry in detail.pages.iter().flat_map(|p| &p.frames) {
                     let version = entry
                         .modified_at
                         .clone()
                         .unwrap_or_else(|| "fixture".into());
-                    view.design
+                    view.canvas_editor
                         .versions
                         .insert(crate::models::canvas::frame_key(entry), version);
                 }
@@ -357,8 +371,8 @@ pub struct FileWindow {
     composer: Entity<Composer>,
     canvas: CanvasState,
     board: canvas::BoardState,
-    design: design::DesignState,
-    inspector: design_inspector::Inspector,
+    canvas_editor: canvas::CanvasEditorState,
+    inspector: canvas::Inspector,
     /// The bots' cursors on a canvas.
     cursors: CursorBoard,
     song: song::SongState,
@@ -452,8 +466,8 @@ impl FileWindow {
             composer,
             canvas: CanvasState::default(),
             board: canvas::BoardState::default(),
-            design: design::DesignState::default(),
-            inspector: design_inspector::Inspector::new(kind, window, cx),
+            canvas_editor: canvas::CanvasEditorState::default(),
+            inspector: canvas::Inspector::new(kind, window, cx),
             cursors: CursorBoard::default(),
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
@@ -496,14 +510,14 @@ impl FileWindow {
                     && (view.text.dirty(cx)
                         || view.song.dirty()
                         || view.video.dirty
-                        || view.design.dirty())
+                        || view.canvas_editor.dirty())
             };
             if !unsaved {
                 return true;
             }
             if this.read(cx).song.has_conflict()
                 || this.read(cx).video.conflict
-                || this.read(cx).design.conflict()
+                || this.read(cx).canvas_editor.conflict()
             {
                 let answer = window.prompt(
                     gpui::PromptLevel::Warning,
@@ -719,7 +733,7 @@ impl FileWindow {
             selection: if self.path.starts_with("@local/") {
                 None
             } else if self.kind == FileKind::Canvas {
-                self.design_selection_context()
+                self.canvas_selection_context()
             } else {
                 self.selection_label()
             },
@@ -733,7 +747,7 @@ impl FileWindow {
             self.send(message.into_text(), request_id, cx);
             return;
         }
-        if self.song.dirty() || self.video.dirty || self.design.dirty() {
+        if self.song.dirty() || self.video.dirty || self.canvas_editor.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -771,7 +785,7 @@ impl FileWindow {
     }
 
     fn send(&mut self, message: String, request_id: String, cx: &mut Context<Self>) {
-        if self.song.dirty() || self.video.dirty || self.design.dirty() {
+        if self.song.dirty() || self.video.dirty || self.canvas_editor.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -953,7 +967,7 @@ impl FileWindow {
                 row.children(
                     [
                         (
-                            Panel::Design,
+                            Panel::Properties,
                             KitIcon::SlidersHorizontal,
                             "properties",
                             "canvas-properties",
@@ -966,18 +980,15 @@ impl FileWindow {
                         ),
                     ]
                     .map(|(panel, icon, name, id)| {
-                        let selected = team_open && self.design.panel == panel;
+                        let selected = team_open && self.canvas_editor.panel == panel;
                         let label = format!("{} {name}", if selected { "Hide" } else { "Show" });
                         action_icon(id, icon, label)
                             .toggled(selected)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.design.open = Some(!selected);
-                                this.design.panel = panel;
+                                this.canvas_editor.open = Some(!selected);
+                                this.canvas_editor.panel = panel;
                                 if !selected
-                                    && !canvas_panels_fit(
-                                        f32::from(window.viewport_size().width),
-                                        panel,
-                                    )
+                                    && !panel.fits_with_layers(window.viewport_size().width.into())
                                 {
                                     this.board.layers_open = Some(false);
                                 }
@@ -1242,18 +1253,18 @@ impl Render for FileWindow {
             self.kind,
             FileKind::Song | FileKind::Video | FileKind::Canvas
         ) && window.viewport_size().width < px(1040.0);
-        self.design.narrow = narrow;
+        self.canvas_editor.narrow = narrow;
         let team_open = match self.kind {
             FileKind::Song => self.song.team_open.unwrap_or(!narrow),
             FileKind::Video => self.video.team_open,
-            FileKind::Canvas => self.design.open.unwrap_or(!narrow),
+            FileKind::Canvas => self.canvas_editor.open.unwrap_or(!narrow),
             _ => true,
         };
         let title = self.render_title_bar(rush, team_open, window, cx);
         let window_width: f32 = window.viewport_size().width.into();
         let docked = self.kind == FileKind::Canvas || !narrow;
-        let panel_width = if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
-            CANVAS_INSPECTOR_WIDTH
+        let panel_width = if self.kind == FileKind::Canvas {
+            self.canvas_editor.panel.width()
         } else {
             TEAM_WIDTH
         };
@@ -1265,9 +1276,9 @@ impl Render for FileWindow {
             };
         let editor = self.render_editor(rush, editor_width, window, cx);
         let team = team_open.then(|| {
-            if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
+            if self.kind == FileKind::Canvas && self.canvas_editor.panel == Panel::Properties {
                 div()
-                    .w(px(CANVAS_INSPECTOR_WIDTH))
+                    .w(px(panel_width))
                     .h_full()
                     .flex_shrink_0()
                     .border_l_1()
@@ -1318,7 +1329,7 @@ impl Render for FileWindow {
                 }
             }))
             .child(title)
-            .children(self.design_notice(rush, cx))
+            .children(self.canvas_notice(rush, cx))
             .child(
                 h_flex()
                     .relative()

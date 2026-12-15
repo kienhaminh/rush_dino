@@ -33,8 +33,9 @@ use crate::theme::{
 
 /// Compact width: the 48px rail plus the list column.
 const PICKER_WIDTH: f32 = 340.0;
-/// Keep search and footer steady while the catalog, filter or effort controls change.
-const PICKER_HEIGHT: f32 = 408.0;
+const PICKER_MAX_HEIGHT: f32 = 408.0;
+const MODEL_ROW_HEIGHT: f32 = 36.0;
+const MODEL_ROW_GAP: f32 = 2.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IndexedModel {
@@ -255,12 +256,24 @@ impl Render for ModelPicker {
             self.sync_model_cache(&p.id, raw_models, conn_gen, &query_lower);
         }
 
-        // Left rail (mock `.mp-rail`): one logo tab per provider profile on the `item` shell.
+        // Size from the full catalog so filtering never moves the search field.
+        // Reserve one row for loading, empty and error messages.
+        let rows = profile
+            .as_ref()
+            .map_or(0, |_| self.cached_models.len().max(1));
+        let list_height = rows as f32 * (MODEL_ROW_HEIGHT + MODEL_ROW_GAP);
+        let header_height = if profile.is_some() { 58.0 } else { 0.0 };
+        let footer_height = if effort_row.is_some() { 112.0 } else { 36.0 };
+        let height = (16.0 + header_height + list_height + footer_height).min(PICKER_MAX_HEIGHT);
+
+        // Left rail (mock `.mp-rail`): one logo tab per provider profile.
         let mut rail = v_flex()
             .id("model-picker-rail")
             .overflow_y_scroll()
             .flex_shrink_0()
             .w(px(48.0))
+            .border_r_1()
+            .border_color(rush.hair)
             .py_2()
             .items_center()
             .gap_1();
@@ -313,7 +326,7 @@ impl Render for ModelPicker {
                                             && chosen_model_id.as_deref() == Some(item.id.as_str());
                                         let choice = (profile_id.clone(), item.id.clone());
                                         let tooltip_id = item.id.clone();
-                                        div().w_full().pb(px(2.0)).child(
+                                        div().w_full().pb(px(MODEL_ROW_GAP)).child(
                                             model_row(
                                                 ("model-picker-model", vis_ix),
                                                 item.label.clone(),
@@ -389,16 +402,14 @@ impl Render for ModelPicker {
                 )
         });
 
-        // Two layers (mock `.mp`): the rail sits on the `item` shell, and search, list, effort
-        // and "Manage providers" sit on a `raised` panel inset into it.
         let has_effort = effort_row.is_some();
         let panel = h_flex()
             .w(px(PICKER_WIDTH))
-            .h(px(PICKER_HEIGHT))
+            .h(px(height))
             .flex_shrink_0()
             .items_stretch()
             .rounded(RADIUS_LG)
-            .bg(rush.item)
+            .bg(rush.raised)
             .shadow(rush.shadow_float())
             .overflow_hidden()
             .child(rail)
@@ -407,14 +418,13 @@ impl Render for ModelPicker {
                     .flex_1()
                     .min_w_0()
                     .p_2()
-                    .rounded(crate::theme::RADIUS_MD)
-                    .bg(rush.raised)
                     .justify_end()
                     .children(body)
                     .children(effort_row)
                     .child(
                         h_flex()
                             .id("model-picker-manage")
+                            .flex_shrink_0()
                             .w_full()
                             .h(px(32.0))
                             .px_2()
@@ -486,13 +496,13 @@ fn model_row(
     rush: RushTheme,
 ) -> gpui::Stateful<gpui::Div> {
     h_flex()
+        .rounded(crate::theme::RADIUS_SM)
         .id(id)
         .w_full()
-        .h(px(36.0))
+        .h(px(MODEL_ROW_HEIGHT))
         .px_2()
         .gap_2()
         .items_center()
-        .rounded(crate::theme::RADIUS_SM)
         .cursor_pointer()
         .type_size(TYPE_SECONDARY)
         .font_weight(gpui::FontWeight::MEDIUM)
@@ -550,6 +560,7 @@ fn effort_row(
     Some(
         v_flex()
             .w_full()
+            .flex_shrink_0()
             .gap_1p5()
             .mt_1p5()
             .pt(px(10.0))

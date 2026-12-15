@@ -14,7 +14,7 @@ use crate::models::agent_display_name;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, field_control, ghost_button, icon_button, primary_button,
+    ActiveRushTheme as _, field_control, ghost_button, icon_button, primary_action,
 };
 use crate::theme::{
     DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line, field_invalid,
@@ -121,7 +121,7 @@ fn open(app: Entity<AppState>, window: &mut Window, cx: &mut App) {
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
-                    primary_button("save-name")
+                    primary_action("save-name")
                         .label(if saving { "Saving…" } else { "Save name" })
                         .disabled(saving)
                         .on_click(move |_, window, cx| {

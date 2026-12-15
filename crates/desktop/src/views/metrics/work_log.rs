@@ -213,8 +213,6 @@ impl MetricsPanel {
                     .map_or_else(|| title.clone(), |channel| format!("{channel} · {title}"));
                 let count = task.traces.len();
                 v_flex()
-                    .border_t_1()
-                    .border_color(rush.hair)
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("usage-task-{i}")))

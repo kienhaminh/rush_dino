@@ -1,3 +1,4 @@
+pub mod codex;
 pub mod oauth_pkce;
 mod sign_in;
 

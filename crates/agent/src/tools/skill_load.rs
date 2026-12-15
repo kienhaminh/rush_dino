@@ -48,7 +48,7 @@ impl TypedTool for SkillLoadTool {
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let skill = self.skills.snapshot(&args.name)?;
         if let Some(pool) = &self.pool {
-            crate::dreaming::exposure::record(
+            crate::memory::exposure::record(
                 pool,
                 ctx.actor_or_main(),
                 "skill",

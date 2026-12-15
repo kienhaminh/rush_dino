@@ -34,6 +34,17 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
 
+    // Settings already shows this failure with inline recovery controls.
+    if state.active_section == crate::state::NavSection::Settings
+        && state.active_settings_section == crate::state::SettingsSectionKind::Server
+        && matches!(
+            state.server_status,
+            ServerStatus::Error(_) | ServerStatus::Stopped
+        )
+    {
+        return None;
+    }
+
     enum BannerKind<'a> {
         Starting,
         Error(&'a str),

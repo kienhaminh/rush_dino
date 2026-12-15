@@ -35,13 +35,13 @@ use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, action_icon,
-    destructive_button, field_control, ghost_button, primary_button,
+    destructive_action, field_control, ghost_button, primary_action,
 };
 use crate::theme::{DialogWidth, dialog_frame, dialog_title, field_invalid, form_label};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, InteractiveElement as _,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     Disableable, IconName, WindowExt as _,
@@ -468,7 +468,7 @@ impl TelegramDialog {
             Panel::Overview,
             cx,
         );
-        let primary = primary_button("telegram-next");
+        let primary = primary_action("telegram-next");
         Some(match self.active_panel()? {
             Panel::Token => row
                 .when(!status.token_configured, |row| {
@@ -488,7 +488,7 @@ impl TelegramDialog {
                         .on_click(cx.listener(|view, _, _, cx| view.act(Action::Connect, cx))),
                 ),
             Panel::Disconnect => row.justify_end().child(cancel).child(
-                destructive_button("telegram-disconnect-confirm")
+                destructive_action("telegram-disconnect-confirm")
                     .label(if busy {
                         "Disconnecting…"
                     } else {
@@ -626,14 +626,16 @@ impl TelegramDialog {
                 let detail = |label: &'static str, value: String, action: Option<Button>| {
                     let value = SharedString::from(value);
                     h_flex()
+                        .w_full()
+                        .min_h(crate::theme::LIST_ROW_HEIGHT)
                         .items_center()
                         .gap_2()
                         .child(
                             div()
-                                .w(px(88.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .flex_shrink_0()
                                 .whitespace_nowrap()
-                                .text_color(rush.text_muted)
+                                .text_color(rush.text)
                                 .child(label),
                         )
                         .child(
@@ -641,6 +643,8 @@ impl TelegramDialog {
                                 .id(label)
                                 .min_w_0()
                                 .flex_1()
+                                .text_right()
+                                .text_color(rush.text_muted)
                                 .truncate()
                                 .child(value.clone())
                                 .tooltip(move |window, cx| {
@@ -653,7 +657,7 @@ impl TelegramDialog {
                     .map(|u| format!("@{u}"))
                     .unwrap_or_else(|| self.name.clone());
                 let body =
-                    body.gap_1p5()
+                    body.gap_0()
                         .child(detail("Bot", bot, Some(self.replace_token_button(cx))));
                 if status.can_enable() {
                     return body

@@ -5,13 +5,12 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 use gpui_component::{Disableable, Sizable as _, switch::Switch, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::theme::{AppearancePreference, RushTheme, secondary_button};
+use crate::theme::{AppearancePreference, RushTheme, detail_list, secondary_button};
 use crate::updates::AppPhase;
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, page_header, segmented_control, settings_group,
-    settings_row, status_line,
+    DotTone, GROUP_GAP, inline_feedback, page_header, segmented_control, settings_row, status_line,
 };
 
 pub fn render_app_section(
@@ -82,7 +81,7 @@ pub fn render_app_section(
         .w_full()
         .gap(GROUP_GAP)
         .child(page_header("App", rush))
-        .child(settings_group(None, None, None, rows, rush))
+        .child(detail_list(rows, rush))
         .into_any_element()
 }
 

@@ -23,7 +23,7 @@ use crate::theme::{
     primary_button, secondary_button,
 };
 use crate::updates::decide::{
-    ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
+    Action, ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
 };
 
 const FOOTER_BUTTON: f32 = 28.0;
@@ -244,15 +244,65 @@ pub(crate) fn action_button(
     let action = spec.action.clone();
     let button = if spec.primary {
         primary_button(id)
-    } else if spec.label == "Update" {
+    } else if spec.label == "Update" || spec.action == Action::DeployServer {
         secondary_button(id)
     } else {
         ghost_button(id)
     };
     button
         .label(spec.label.clone())
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
+            if action == Action::DeployServer {
+                confirm_hosted_update(state.clone(), window, cx);
+                return;
+            }
             state.update(cx, |s, cx| s.run_update_action(action.clone(), cx));
         })
         .into_any_element()
+}
+
+/// Confirm the restart against the server and deployment shown when the dialog opened.
+pub(crate) fn confirm_hosted_update(
+    state: Entity<AppState>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    let (identity, revision, deployment) = {
+        let s = state.read(cx);
+        (
+            s.server_identity(),
+            s.updates.server_scope_revision,
+            s.updates
+                .server_status
+                .as_ref()
+                .and_then(|s| s.hosted_update.as_ref())
+                .map(|h| h.deployment_id.clone()),
+        )
+    };
+    crate::theme::confirm_dialog(
+        crate::theme::Confirm {
+            title: "Update server now?".into(),
+            body: "The host will restart this server, even if it is already up to date. Busy servers will decline the request."
+                .into(),
+            action: "Update now".into(),
+            destructive: false,
+        },
+        move |_, cx| {
+            state.update(cx, |s, cx| {
+                if s.server_identity() == identity
+                    && s.updates.server_scope_revision == revision
+                    && s.updates
+                        .server_status
+                        .as_ref()
+                        .and_then(|s| s.hosted_update.as_ref())
+                        .map(|h| &h.deployment_id)
+                        == deployment.as_ref()
+                {
+                    s.deploy_hosted_update(cx);
+                }
+            });
+        },
+        window,
+        cx,
+    );
 }

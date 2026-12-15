@@ -190,6 +190,8 @@ fn has_hand_sized_icon(text: &str) -> bool {
 fn has_resized_button(text: &str) -> bool {
     [
         "primary_button(",
+        "primary_action(",
+        "destructive_action(",
         "secondary_button(",
         "ghost_button(",
         "destructive_button(",
@@ -206,10 +208,12 @@ fn has_resized_button(text: &str) -> bool {
 /// A `.label("Cancel")` whose nearest button constructor before it is not `ghost_button`: Cancel
 /// is always the ghost button (DESIGN_RULES).
 fn has_non_ghost_cancel(text: &str) -> bool {
-    const KINDS: [&str; 5] = [
+    const KINDS: [&str; 7] = [
         "ghost_button(",
         "secondary_button(",
         "primary_button(",
+        "primary_action(",
+        "destructive_action(",
         "destructive_button(",
         "Button::new(",
     ];
@@ -341,7 +345,7 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         if rel.starts_with("crates/desktop/src/views/")
             && !rel.ends_with("_tests.rs")
             && !PRIMARY_BUTTON_MULTI_ALLOWLIST.contains(&rel.as_str())
-            && count_calls(&text, "primary_button") > 1
+            && count_calls(&text, "primary_button") + count_calls(&text, "primary_action") > 1
         {
             errors.push(format!(
                 "{rel}: at most one primary_button() call per view file"

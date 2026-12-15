@@ -39,6 +39,9 @@ parameters:
         - const: complete
           description: Mark your task done, review, or blocked, with a result note.
           type: string
+        - const: confirm
+          description: Direct manager only. Accept a verified Done result for removal after seven days.
+          type: string
         - const: team_now
           description: What every bot is doing now, and requests waiting between bots.
           type: string
@@ -149,6 +152,11 @@ parameters:
         - 'null'
     review_id:
       description: A pending document review requested by you for this card.
+      type:
+        - string
+        - 'null'
+    review_token:
+      description: Receipt from get for this completion (confirm only).
       type:
         - string
         - 'null'

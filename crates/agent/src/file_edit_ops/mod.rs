@@ -19,7 +19,7 @@ use edits::{MAX_DIFF_BYTES, MAX_DIFF_LINES};
 pub use edits::apply_edits;
 #[allow(unused_imports)]
 pub use edits::{prepare_write, unified_diff, Applied, Changed, Edit};
-pub(crate) use guards::protect_runtime_config;
+pub(crate) use guards::{check_unrestricted_write_allowed, protect_runtime_config};
 #[allow(unused_imports)]
 pub use guards::{
     is_credentials_file, is_env_template_suffix, is_protected_runtime_read, is_read_denied,

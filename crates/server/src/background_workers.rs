@@ -12,8 +12,8 @@ impl AppState {
         self.workers_started
             .get_or_try_init(|| async {
                 let pool = self.pool();
-                rushdino_agent::dreaming::runs::mark_boot(chrono::Utc::now());
-                if let Err(error) = rushdino_agent::dreaming::runs::interrupt_stale(&pool).await {
+                rushdino_dreaming::runs::mark_boot(chrono::Utc::now());
+                if let Err(error) = rushdino_dreaming::runs::interrupt_stale(&pool).await {
                     tracing::warn!(%error, "interrupted dreams not marked");
                 }
 
@@ -49,6 +49,25 @@ impl AppState {
                 self.workers
                     .spawn_cancellable(move |cancel| async move { egress.run(cancel).await })
                     .await;
+
+                if !cfg!(test) && std::env::var_os("RUSHDINO_SKIP_ONLINE_SKILL_SYNC").is_none() {
+                    let data_dir = self.config().data_dir.clone();
+                    tokio::spawn(async move {
+                        match rushdino_common::asset_sync::sync_skills_online(&data_dir).await {
+                            Ok(report) if report.installed + report.updated > 0 => {
+                                tracing::info!(
+                                    installed = report.installed,
+                                    updated = report.updated,
+                                    "synced shipped skills from remote catalog"
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, "startup online skill sync skipped");
+                            }
+                        }
+                    });
+                }
 
                 self.workers
                     .spawn_periodic(
@@ -125,6 +144,24 @@ impl AppState {
                                 .await
                             {
                                 tracing::warn!(%error, "subscription quota refresh failed");
+                            }
+                        },
+                    )
+                    .await;
+
+                self.workers
+                    .spawn_periodic(
+                        Arc::downgrade(&self.runtime),
+                        std::time::Duration::from_secs(60 * 60),
+                        false,
+                        |runtime| async move {
+                            if let Err(error) = crate::task_retention::run_once(
+                                runtime.pool().as_ref(),
+                                chrono::Utc::now(),
+                            )
+                            .await
+                            {
+                                tracing::warn!(%error, "board task retention failed");
                             }
                         },
                     )

@@ -8,7 +8,7 @@
 ## Boundaries
 
 - Ask before pushing, opening a pull request or modifying the issue tracker.
-- Files in `crates/common/src/skills/` ship to product bots. They do not instruct contributors.
+- Files in `crates/catalog/skills/` ship to product bots. They do not instruct contributors.
 
 ## Project conventions
 

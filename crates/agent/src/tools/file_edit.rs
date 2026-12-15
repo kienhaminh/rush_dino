@@ -41,16 +41,21 @@ pub struct FileEditArgs {
     /// Single-edit form: replace every match
     #[serde(alias = "replaceAll")]
     pub replace_all: Option<bool>,
+    /// Optional revision token returned by `read` when editing a local client file
+    #[serde(default, alias = "expectedRevision")]
+    pub expected_revision: Option<String>,
 }
 
 pub struct FileEditTool {
-    /// The workspace root. All edits are restricted to this directory.
+    /// The workspace root. All edits are restricted to this directory unless `allow_absolute_paths` is enabled.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
     /// Set in the app so a write in another bot's work area carries a heads-up.
     pool: Option<Arc<sqlx::SqlitePool>>,
     /// Relative paths of a bot without a workspace of its own start in the `work` folder.
     start_in_work: bool,
+    /// Allow editing absolute / `~/` paths on the host when not workspace-fenced.
+    allow_absolute_paths: bool,
 }
 
 impl FileEditTool {
@@ -60,6 +65,7 @@ impl FileEditTool {
             states,
             pool: None,
             start_in_work: false,
+            allow_absolute_paths: false,
         }
     }
 
@@ -67,6 +73,12 @@ impl FileEditTool {
     /// workspace of its own (`rushdino_common::init::WORK_DIR`).
     pub fn starting_in_work(mut self) -> Self {
         self.start_in_work = true;
+        self
+    }
+
+    /// Allows editing absolute / `~/` paths on the local host when the turn is not fenced.
+    pub fn allowing_absolute_paths(mut self) -> Self {
+        self.allow_absolute_paths = true;
         self
     }
 
@@ -157,16 +169,27 @@ impl TypedTool for FileEditTool {
         let edits = resolve_edits(args.edits, args.old_text, args.new_text, args.replace_all)?;
 
         let (base, effective_workspace) = self.base_and_root(ctx);
+        let expanded = expand_user_path(&args.path);
+        let raw_path = std::path::Path::new(&expanded);
 
-        let raw = if std::path::Path::new(&args.path).is_absolute() {
-            PathBuf::from(&args.path)
+        let target = if self.allow_absolute_paths && !ctx.workspace_fenced && raw_path.is_absolute()
+        {
+            let resolved = raw_path
+                .canonicalize()
+                .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
+            file_edit_ops::check_unrestricted_write_allowed(&resolved, &self.workspace)?;
+            resolved
         } else {
-            base.join(&args.path)
+            let raw = if raw_path.is_absolute() {
+                raw_path.to_path_buf()
+            } else {
+                base.join(&args.path)
+            };
+            let target = validate_path(&raw, std::slice::from_ref(&effective_workspace))
+                .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
+            file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
+            target
         };
-
-        let target = validate_path(&raw, std::slice::from_ref(&effective_workspace))
-            .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
-        file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
 
         if let Some(folder) = target.parent() {
             crate::checkpoint::before_tool_change(ctx, folder).await;
@@ -195,6 +218,22 @@ impl TypedTool for FileEditTool {
         );
         Ok(self.with_area_warning(ctx, &target, out).await)
     }
+}
+
+fn expand_user_path(raw: &str) -> String {
+    if raw == "~" || raw.starts_with("~/") {
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let home_path = PathBuf::from(home);
+            if raw == "~" {
+                return home_path.to_string_lossy().into_owned();
+            }
+            return home_path
+                .join(raw.trim_start_matches("~/"))
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    raw.to_owned()
 }
 
 #[cfg(test)]

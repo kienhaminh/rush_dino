@@ -5,6 +5,12 @@ description: "Collaborate with multiple bots in one shared conversation thread."
 
 While [Direct chats](bots.md) are best for one-on-one tasks, **Groups** let multiple teammates see the same thread, quote earlier messages, and coordinate around shared work.
 
+## Create or edit a group
+
+Click **+** beside **Groups** in the sidebar. Enter a name, select the bots, and choose a lead. You’re included automatically. You can also link a Space. Click **Create group** to open the new conversation, or press **Esc** to return to your current screen without saving.
+
+To update a group, click its name above the conversation and choose **Edit group**. Use **Make lead** to change the lead, then click **Save changes**.
+
 ## When to use a group
 
 - Brainstorming or reviewing a deliverable from multiple angles (for example, an engineer bot and a reviewer bot).

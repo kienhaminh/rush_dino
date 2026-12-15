@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use crate::models::spaces::KnowledgePage;
 use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button};
+use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY, ghost_button};
 use gpui::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Window, WindowBounds, WindowOptions, div,
@@ -158,14 +158,11 @@ impl Render for RevisionView {
                                 }),
                         )
                     })
-                    .when(matches!(self.contents, Contents::Knowledge(_)), |row| {
-                        row.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child("Read-only"),
-                        )
-                    }),
+                    .child(crate::theme::tag(
+                        "Read-only",
+                        crate::theme::TagTone::Neutral,
+                        &rush,
+                    )),
             )
             .child(
                 div()
@@ -231,4 +228,18 @@ pub fn open_markdown(
         },
         cx,
     );
+}
+
+#[cfg(feature = "visual-snapshot")]
+pub fn preview(content: &str, window: &mut Window, cx: &mut gpui::App) -> gpui::Entity<Root> {
+    let page = cx.new(|_| RevisionView {
+        title: "Launch notes".into(),
+        subtitle: "Revision 2",
+        contents: Contents::Markdown {
+            content: content.into(),
+            local_path: None,
+        },
+        properties_collapsed: false,
+    });
+    cx.new(|cx| Root::new(page, window, cx))
 }

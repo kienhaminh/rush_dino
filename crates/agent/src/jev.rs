@@ -9,7 +9,7 @@ const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 pub const MODEL: &str = "jev-latest";
 const MAX_QUESTIONS: usize = 32;
 
-pub(crate) fn feedback_questions() -> BTreeMap<String, Value> {
+pub fn feedback_questions() -> BTreeMap<String, Value> {
     BTreeMap::from([(
         "feedback".to_owned(),
         json!({
@@ -23,7 +23,7 @@ pub(crate) fn feedback_questions() -> BTreeMap<String, Value> {
     )])
 }
 
-pub(crate) fn guidance_questions() -> BTreeMap<String, Value> {
+pub fn guidance_questions() -> BTreeMap<String, Value> {
     BTreeMap::from([
         (
             "opportunity".to_owned(),
@@ -50,7 +50,7 @@ pub(crate) fn guidance_questions() -> BTreeMap<String, Value> {
     ])
 }
 
-pub(crate) fn faithfulness_questions() -> BTreeMap<String, Value> {
+pub fn faithfulness_questions() -> BTreeMap<String, Value> {
     BTreeMap::from([(
         "faithful".to_owned(),
         json!({

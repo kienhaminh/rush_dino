@@ -666,6 +666,45 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
 }
 
 #[tokio::test]
+async fn kanban_completed_delete_preserves_reopened_tasks() {
+    let home = std::env::temp_dir().join(format!("rushdino-board-delete-{}", uuid::Uuid::new_v4()));
+    let (app, _state) = create_test_app(&home).await;
+    let (status, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/tasks",
+        Some(json!({"title": "Check release", "status": "done"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let task = format!("/api/tasks/{}", created["id"].as_str().unwrap());
+    let completed = format!("{task}/completed");
+    let (status, reopened) = send_json(
+        &app,
+        Method::PATCH,
+        &task,
+        Some(json!({"status": "review"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    let (status, error) = send_json(&app, Method::DELETE, &completed, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    let (status, current) = send_json(&app, Method::GET, &task, None).await;
+    assert_eq!(status, StatusCode::OK, "{current}");
+    assert_eq!(current["status"], "review");
+
+    let (status, done) =
+        send_json(&app, Method::PATCH, &task, Some(json!({"status": "done"}))).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let (status, deleted) = send_json(&app, Method::DELETE, &completed, None).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["deleted"], true);
+    let (status, error) = send_json(&app, Method::DELETE, &completed, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
 async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     let home = std::env::temp_dir().join(format!("rushdino-board-tasks-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app(&home).await;

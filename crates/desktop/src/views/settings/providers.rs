@@ -5,7 +5,7 @@
 //! row says whether it is ready, its plan, and the quota closest to running out; a row with quota
 //! opens to every window. Services (web search, image generation, memory review) are keys too,
 //! so they live here and not on Connectors, which holds MCP servers. What can still be added
-//! follows in two columns, as on Connectors.
+//! follows in one column, as on Connectors.
 
 use std::collections::HashMap;
 

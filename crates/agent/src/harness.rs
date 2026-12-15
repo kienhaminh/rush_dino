@@ -52,6 +52,17 @@ impl ExecutionRouter {
         let name = invocation.tool_name.as_str();
         let cloud = registry.get_cloud(name);
 
+        // Space missions are pinned to their server folder; never escape to a client device.
+        if invocation.context.workspace_fenced {
+            return cloud
+                .map(|tool| ResolvedRoute {
+                    runtime_id: CLOUD_RUNTIME_ID.to_owned(),
+                    runtime_kind: RuntimeKind::Cloud,
+                    tool,
+                })
+                .ok_or(RouteError::NotFound);
+        }
+
         if let Some(pref) = invocation.context.active_runtime() {
             if let Some(rt) = registry.runtimes().find(&pref) {
                 match rt.kind {
@@ -204,6 +215,9 @@ fn should_route_to_client(
     args: &serde_json::Value,
     ctx: &ToolExecutionContext,
 ) -> bool {
+    if ctx.workspace_fenced {
+        return false;
+    }
     let raw_target = match tool_name {
         "read" | "edit" | "write" | "glob" | "grep" => args.get("path").and_then(|v| v.as_str()),
         "bash" => args.get("cwd").and_then(|v| v.as_str()),
@@ -391,5 +405,34 @@ mod tests {
         );
         let err = ExecutionRouter::resolve(&registry, &capcut).err().unwrap();
         assert!(matches!(err, RouteError::AmbiguousRuntime { .. }));
+
+        // 5. Fenced Space turns stay on Cloud even for ~/ paths or active_runtime
+        let fenced_ctx = ToolContext {
+            workspace_fenced: true,
+            ..Default::default()
+        };
+        fenced_ctx.set_active_runtime(Some("MacBook".into()));
+        let fenced_read = ToolInvocation {
+            call_id: "5".into(),
+            tool_name: "read".into(),
+            arguments: json!({"path": "~/Desktop/video.mp4"}),
+            context: fenced_ctx.clone(),
+        };
+        assert_eq!(
+            ExecutionRouter::resolve(&registry, &fenced_read)
+                .unwrap()
+                .runtime_kind,
+            RuntimeKind::Cloud
+        );
+        let fenced_capcut = ToolInvocation {
+            call_id: "6".into(),
+            tool_name: "capcut_get_timeline".into(),
+            arguments: json!({}),
+            context: fenced_ctx,
+        };
+        assert!(matches!(
+            ExecutionRouter::resolve(&registry, &fenced_capcut),
+            Err(RouteError::NotFound)
+        ));
     }
 }

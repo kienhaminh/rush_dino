@@ -18,6 +18,7 @@
 
 mod auth;
 mod client;
+pub(crate) mod connectors;
 mod elicitation;
 mod legacy_sse;
 pub(crate) mod oauth;

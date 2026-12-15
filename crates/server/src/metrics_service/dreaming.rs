@@ -4,11 +4,11 @@ pub mod proposals;
 use super::{MetricsQuery, Window};
 use crate::state::AppState;
 use chrono::Utc;
-use rushdino_agent::dreaming::{
+use rushdino_common::Result;
+use rushdino_dreaming::{
     impact::{self, Sample},
     telemetry::{self, StageUsage},
 };
-use rushdino_common::Result;
 use serde::Serialize;
 use sqlx::Row;
 

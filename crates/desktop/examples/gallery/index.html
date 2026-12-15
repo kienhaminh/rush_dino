@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RushDino · Component gallery</title>
+<style>
+*{box-sizing:border-box}
+:root{font:14px/1.48 system-ui,sans-serif;color-scheme:light dark;--ink:#20212a;--soft:#636473;--surface:#fff;--bg:#f5f5f8;--edge:#e1e1e9;--active:#ebebfd;--accent:#4941bf}
+@media(prefers-color-scheme:dark){:root{--ink:#ededf1;--soft:#b1b2be;--surface:#202024;--bg:#161619;--edge:#35353c;--active:#313057;--accent:#b1afff}}
+body{margin:0;background:var(--bg);color:var(--ink);display:grid;grid-template-columns:235px minmax(0,1fr)}
+aside{background:var(--surface);border-right:1px solid var(--edge);padding:24px 16px;position:sticky;top:0;height:100vh;overflow:auto}
+strong{font-size:19px;letter-spacing:-.5px}
+input,button,select{font:inherit;color:inherit;border:0;border-radius:8px;padding:8px 12px;background:transparent}
+button,select{cursor:pointer}
+button:hover,input{background:var(--bg)}
+select{background:var(--surface);max-width:min(240px,82vw)}input{width:100%;margin:22px 0 12px}
+nav button{display:flex;justify-content:space-between;width:100%;text-align:left}
+[aria-pressed=true]{background:var(--active);color:var(--accent);font-weight:600}
+main{padding:0 clamp(14px,3vw,50px) 32px}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;position:sticky;top:0;background:var(--bg);padding:24px 0;z-index:1}
+h1{font-size:24px;letter-spacing:-.7px;line-height:1.3;margin:0 0 4px}
+small,span{color:var(--soft);font-size:13px}
+.controls{display:flex;gap:4px;padding:4px;background:var(--surface);border-radius:11px}
+article{scroll-margin-top:160px;margin-bottom:32px}
+h2{font-size:16px;letter-spacing:-.2px;margin:0 0 10px}
+.pair{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:16px}
+a{display:block;text-decoration:none;color:var(--soft);font-size:12px;font-weight:600}
+img{width:100%;display:block;border:1px solid var(--edge);border-radius:12px;margin-top:6px;background:var(--surface);cursor:zoom-in}
+a:hover img{border-color:var(--accent)}
+@media(max-width:1000px){.pair{grid-auto-flow:row}}
+@media(max-width:710px){body{display:block}aside{position:static;height:auto;padding:12px}nav{display:flex;overflow:auto}nav button{white-space:nowrap;gap:8px}input{margin:8px 0}header{padding:12px 0}}
+</style>
+<aside><strong>RushDino</strong><br><small>Component gallery · GPUI</small>
+<input type="search" id="search" placeholder="Search all states" aria-label="Search all states">
+<nav aria-label="Component families"></nav></aside>
+<main><header><div><h1></h1><span id="count"></span></div>
+<select id="jump" aria-label="Jump to state"></select><div class="controls" aria-label="Appearance"><button>Compare</button><button>Light</button><button>Dark</button></div></header>
+<section></section></main>
+<script>
+const files = /* CAPTURES */ [];
+const $ = selector => document.querySelector(selector);
+const families = ['gallery','home','groups','server_connect','avatar','board','work','brain','channels','spaces','routines','telegram','settings_usage','settings_providers','settings_connectors','settings_mcp_servers','settings_move_data','settings_server','settings','file_canvas','file_song','file_video','file_document','file_text','file_revision','updates','quota','rail'];
+const title = text => text.replaceAll('_',' ').replace(/^./, c=>c.toUpperCase()).replace('Mcp','MCP');
+const label = key => ({gallery:'Components',file_canvas:'Canvas',server_connect:'Connection',settings_usage:'Usage',settings_mcp_servers:'MCP servers',settings_move_data:'Move data',rail:'Credits'})[key] || title(key.replace(/^settings_/,''));
+// Design snapshots use the same Canvas editor as the collaboration scenes.
+const canvasKey = key => key.replace(/^file_design(?=_|$)/, 'file_canvas');
+const items = files.filter(f=>f.includes('_light')).map(file=>{
+  const name=canvasKey(file.replace('_light','').replace('.png',''));
+  const family=families.find(key=>name===key||name.startsWith(key+'_')) || 'other';
+  return {name,family,file};
+});
+const groups = [...families,'other'].filter(key=>items.some(item=>item.family===key));
+const modes = [...document.querySelectorAll('.controls button')];
+const currentGroup = () => canvasKey(location.hash.slice(1));
+let group=groups.includes(currentGroup())?currentGroup():groups[0], mode=0;
+function render(){
+  const query=$('#search').value.trim().toLowerCase();
+  const visible=items.filter(({name,family})=>query?query.split(/\s+/).every(word=>(title(name)+' '+label(family)+(family==='file_canvas'?' design':'')).toLowerCase().includes(word)):group===family);
+  $('h1').textContent=query?'Search results':label(group);
+  $('#count').textContent=visible.length+' / '+items.length+' states · Open an image at full size';
+  modes.forEach((button,i)=>button.setAttribute('aria-pressed',i===mode));
+  [...$('nav').children].forEach(button=>button.setAttribute('aria-pressed',!query&&button.dataset.group===group));
+  const jump=$('#jump');
+  jump.replaceChildren(new Option('Jump to state…',''));
+  jump.onchange=()=>{if(jump.value) $('section').children[Number(jump.value)].scrollIntoView({block:'start'})};
+  $('section').replaceChildren(...visible.map(({name,family,file})=>{
+    const article=document.createElement('article'), heading=document.createElement('h2'), pair=document.createElement('div');
+    heading.textContent=(query?label(family)+' / ':'')+title(name.slice(family.length+1)||'Overview');
+    jump.add(new Option(heading.textContent,jump.length-1));
+    pair.className='pair';
+    for(const theme of ['light','dark']){
+      if(mode && modes[mode].textContent.toLowerCase()!==theme) continue;
+      const link=document.createElement('a'), picture=new Image();
+      link.href=file.replace('_light','_'+theme);
+      link.target='_blank';link.rel='noopener';
+      link.textContent=title(theme);
+      picture.alt=heading.textContent+' · '+theme;
+      picture.loading='lazy';picture.src=link.href;
+      link.append(picture);pair.append(link);
+    }
+    article.append(heading,pair);return article;
+  }));
+}
+groups.forEach(key=>{
+  const button=document.createElement('button'), number=document.createElement('span');
+  button.dataset.group=key;button.textContent=label(key);
+  number.textContent=items.filter(item=>item.family===key).length;
+  button.append(number);$('nav').append(button);
+  button.onclick=()=>{location.hash=key;$('#search').value='';group=key;render();scrollTo(0,0)};
+});
+window.onhashchange=()=>{const key=currentGroup();if(groups.includes(key)&&key!==group){group=key;$('#search').value='';render();scrollTo(0,0)}};
+modes.forEach((button,i)=>button.onclick=()=>{mode=i;render()});
+$('#search').oninput=()=>{render();scrollTo(0,0)};
+render();
+</script>
+</html>

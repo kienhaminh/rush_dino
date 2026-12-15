@@ -9,8 +9,14 @@ parameters:
     content:
       description: The whole new content of the file
       type: string
+    expected_revision:
+      default: null
+      description: Optional revision token returned by read when overwriting an existing local client file
+      type:
+        - string
+        - 'null'
     path:
-      description: File to create or overwrite, inside the server workspace
+      description: File to create or overwrite (workspace-relative, or absolute / ~/ path on local)
       type: string
   required:
     - path

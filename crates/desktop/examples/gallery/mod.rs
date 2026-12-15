@@ -1,0 +1,588 @@
+//! Same view in the interactive gallery and the visual snapshot runner.
+use gpui::{
+    AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, div, px,
+};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::{
+    Disableable,
+    checkbox::Checkbox,
+    h_flex,
+    input::{Input, InputState, TextareaState},
+    switch::Switch,
+    v_flex,
+};
+use gpui_kit_assets::IconName;
+use rushdino_desktop::theme::{
+    self as t, ActiveRushTheme as _, AppearancePreference, DotTone, RushTheme, TagTone,
+    TypeScale as _,
+};
+
+pub const PAGES: [&str; 6] = [
+    "Buttons",
+    "Fields",
+    "Selection",
+    "Feedback",
+    "Foundations",
+    "Details",
+];
+
+pub struct Gallery {
+    page: usize,
+    fields: [Entity<InputState>; 4],
+    notes: Entity<TextareaState>,
+    period: usize,
+    region: &'static str,
+    checked: bool,
+    enabled: bool,
+    feedback: String,
+}
+
+fn row(name: &'static str, r: &RushTheme) -> Div {
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap_4()
+        .min_h(px(44.))
+        .child(
+            div()
+                .w(px(136.))
+                .flex_shrink_0()
+                .type_size(t::TYPE_SECONDARY)
+                .text_color(r.text_muted)
+                .child(name),
+        )
+}
+
+impl Gallery {
+    pub fn new(page: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            page,
+            fields: [
+                "Name your workspace",
+                "Search files",
+                "Required",
+                "Read only",
+            ]
+            .map(|p| cx.new(|cx| InputState::new(window, cx).placeholder(p))),
+            notes: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 4)
+                    .placeholder("Add a note…")
+            }),
+            period: 1,
+            region: "This computer",
+            checked: true,
+            enabled: false,
+            feedback: String::new(),
+        }
+    }
+
+    fn buttons(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
+        let mut content = v_flex().gap_3();
+        for (i, name) in [
+            "Primary",
+            "Secondary",
+            "Ghost",
+            "Destructive",
+            "Form action",
+            "Removal",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let make = |state| {
+                let id = ("sample", i * 3 + state);
+                let button = match i {
+                    0 => t::primary_button(id),
+                    1 => t::secondary_button(id),
+                    2 => t::ghost_button(id),
+                    3 => t::destructive_button(id),
+                    4 => t::primary_action(id),
+                    _ => t::destructive_action(id),
+                };
+                button
+                    .label(
+                        [
+                            "Connect",
+                            "Edit",
+                            "Cancel",
+                            "Remove",
+                            "Save changes",
+                            "Disconnect",
+                        ][i],
+                    )
+                    .disabled(state == 1)
+                    .loading(state == 2)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.feedback = format!("{name} pressed");
+                        cx.notify();
+                    }))
+            };
+            content = content
+                .child(row(name, r).children((0..3).map(|s| h_flex().flex_1().child(make(s)))));
+        }
+        content
+            .child(
+                row("Icon buttons", r)
+                    .child(
+                        t::action_icon("copy", IconName::Copy, "Copy").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.feedback = "Copy pressed".into();
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        t::icon_button_xs("small")
+                            .icon(IconName::Copy)
+                            .tooltip("Compact")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.feedback = "Compact button pressed".into();
+                                cx.notify();
+                            })),
+                    )
+                    .child(t::action_icon("off", IconName::Copy, "Unavailable").disabled(true)),
+            )
+            .child(t::note(
+                if self.feedback.is_empty() {
+                    "Try a button or use Tab to inspect focus."
+                } else {
+                    &self.feedback
+                },
+                r,
+            ))
+    }
+
+    fn fields(&self, r: &RushTheme) -> Div {
+        v_flex()
+            .gap_3()
+            .child(
+                row("Default", r).child(
+                    div()
+                        .flex_1()
+                        .child(t::field_control(Input::new(&self.fields[0]))),
+                ),
+            )
+            .child(
+                row("Compact", r).child(
+                    div()
+                        .flex_1()
+                        .child(t::field_control_sm(Input::new(&self.fields[1]))),
+                ),
+            )
+            .child(
+                row("Invalid", r).child(
+                    v_flex()
+                        .flex_1()
+                        .gap_1p5()
+                        .child(t::field_invalid(
+                            t::field_control(Input::new(&self.fields[2])),
+                            true,
+                            r,
+                        ))
+                        .child(t::error_line("Enter a workspace name.", r)),
+                ),
+            )
+            .child(
+                row("Disabled", r).child(div().flex_1().child(t::field_disabled(
+                    t::field_control(Input::new(&self.fields[3])),
+                    true,
+                    r,
+                ))),
+            )
+            .child(row("Multiline", r).child(div().flex_1().child(t::field_area(&self.notes))))
+            .child(
+                row("Command", r).child(div().flex_1().child(t::command_field(
+                    "rushdino start",
+                    t::action_icon("command", IconName::Copy, "Copy command").on_click(
+                        |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                "rushdino start".into(),
+                            ))
+                        },
+                    ),
+                    r,
+                ))),
+            )
+    }
+
+    fn selection(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
+        let model = cx.entity();
+        let owner = cx.entity();
+        let region = self.region;
+        let choices = [(0, "Day"), (1, "Week"), (2, "Month")];
+        v_flex()
+            .gap_3()
+            .child(row("Segmented", r).child(t::segmented_control(
+                "period",
+                &choices,
+                self.period,
+                r,
+                move |p, _, cx| {
+                    model.update(cx, |this, cx| {
+                        this.period = p;
+                        cx.notify();
+                    })
+                },
+            )))
+            .child(
+                row("Disabled", r)
+                    .child(t::segmented("locked", &choices, 0, r, |_, _, _| {}).disabled(true)),
+            )
+            .child(row("Select", r).child(div().w(px(220.)).child(
+                t::select_button("server", region, r).dropdown_menu(move |menu, _, _| {
+                    let mut menu = menu.min_w(px(220.));
+                    for name in ["This computer", "Remote server", "Tailscale"] {
+                        let owner = owner.clone();
+                        menu =
+                            menu.item(PopupMenuItem::new(name).checked(name == region).on_click(
+                                move |_, _, cx| {
+                                    owner.update(cx, |g, cx| {
+                                        g.region = name;
+                                        cx.notify();
+                                    })
+                                },
+                            ));
+                    }
+                    menu
+                }),
+            )))
+            .child(
+                row("Checkbox", r)
+                    .child(
+                        Checkbox::new("checkbox")
+                            .label("Include files")
+                            .checked(self.checked)
+                            .on_click(cx.listener(|this, v: &bool, _, cx| {
+                                this.checked = *v;
+                                cx.notify();
+                            })),
+                    )
+                    .child(Checkbox::new("partial").label("Mixed").indeterminate(true))
+                    .child(Checkbox::new("inactive").label("Disabled").disabled(true)),
+            )
+            .child(
+                row("Switch", r)
+                    .child(
+                        Switch::new("switch")
+                            .label("Notifications")
+                            .checked(self.enabled)
+                            .on_click(cx.listener(|this, v: &bool, _, cx| {
+                                this.enabled = *v;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Switch::new("locked-switch")
+                            .label("Disabled")
+                            .checked(true)
+                            .disabled(true),
+                    ),
+            )
+            .child(t::detail_heading("Servers", r))
+            .child(t::detail_list(
+                ["Personal", "Studio", "Archive"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        t::list_row()
+                            .child(t::status_dot(
+                                [DotTone::Ok, DotTone::Live, DotTone::Idle][i],
+                                r,
+                            ))
+                            .child(div().flex_1().child(name))
+                            .child(t::note(["Connected", "Syncing", "Offline"][i], r))
+                            .into_any_element()
+                    }),
+                r,
+            ))
+    }
+
+    fn feedback(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap_3()
+            .child(
+                row("Tags", r)
+                    .child(t::tag("Shared", TagTone::Neutral, r))
+                    .child(t::tag("Needs review", TagTone::Attention, r))
+                    .child(t::tag("Connected", TagTone::Success, r)),
+            )
+            .child(
+                row("Status", r).children(
+                    [
+                        (DotTone::Ok, "Ready"),
+                        (DotTone::Idle, "Idle"),
+                        (DotTone::Live, "Live"),
+                        (DotTone::Attention, "Review"),
+                        (DotTone::Bad, "Error"),
+                        (DotTone::Stopped, "Stopped"),
+                    ]
+                    .map(|(tone, label)| {
+                        h_flex()
+                            .gap_1p5()
+                            .child(t::status_dot(tone, r))
+                            .child(label)
+                    }),
+                ),
+            )
+            .child(row("Loading", r).child(t::loading_line("Looking for servers…", r)))
+            .child(
+                row("Section error", r).child(div().flex_1().child(t::section_error(
+                    "The server took too long to answer.",
+                    t::retry_button("retry").on_click(cx.listener(|this, _, _, cx| {
+                        this.feedback = "Retry requested".into();
+                        cx.notify();
+                    })),
+                    r,
+                ))),
+            )
+            .child(
+                row("Confirmation", r).child(
+                    t::destructive_button("confirm")
+                        .label("Remove server…")
+                        .on_click(|_, window, cx| {
+                            t::confirm_dialog(
+                                t::Confirm {
+                                    title: "Remove server?".into(),
+                                    body: "This preview won’t change your saved servers.".into(),
+                                    action: "Remove".into(),
+                                    destructive: true,
+                                },
+                                |_, _| {},
+                                window,
+                                cx,
+                            )
+                        }),
+                ),
+            )
+            .child(t::note(self.feedback.clone(), r))
+            .child(div().h(px(130.)).child(t::notice(
+                "No matching tasks",
+                "Try a shorter search or clear the filter.",
+                None,
+                r,
+            )))
+    }
+
+    fn details(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
+        use rushdino_desktop::views::settings::{settings_group, settings_row};
+        let edit = if self.feedback == "editing" {
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(180.))
+                        .child(t::field_control(Input::new(&self.fields[0]))),
+                )
+                .child(t::ghost_button("done").label("Done").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.feedback.clear();
+                        cx.notify();
+                    },
+                )))
+        } else {
+            let name = self.fields[0].read(cx).value();
+            h_flex()
+                .gap_2()
+                .child(
+                    t::note(
+                        if name.trim().is_empty() {
+                            "Studio"
+                        } else {
+                            name.trim()
+                        },
+                        r,
+                    )
+                    .max_w(px(180.))
+                    .truncate(),
+                )
+                .child(
+                    t::action_icon("edit", IconName::Pencil, "Edit name").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.feedback = "editing".into();
+                            cx.notify();
+                        },
+                    )),
+                )
+        };
+        let rows = [
+            settings_row(
+                "Name",
+                None,
+                Some("The name shown in your sidebar.".into()),
+                [edit.into_any_element()],
+                r,
+            )
+            .into_any_element(),
+            settings_row(
+                "Connection",
+                None,
+                Some("Where your workspace runs.".into()),
+                [t::note(self.region, r).into_any_element()],
+                r,
+            )
+            .into_any_element(),
+            settings_row(
+                "Notifications",
+                None,
+                Some("Let me know when a task finishes.".into()),
+                [Switch::new("details-notifications")
+                    .checked(self.enabled)
+                    .on_click(cx.listener(|this, v: &bool, _, cx| {
+                        this.enabled = *v;
+                        cx.notify();
+                    }))
+                    .into_any_element()],
+                r,
+            )
+            .into_any_element(),
+            settings_row(
+                "Version",
+                None,
+                None,
+                [t::note(env!("CARGO_PKG_VERSION"), r).into_any_element()],
+                r,
+            )
+            .into_any_element(),
+        ];
+        settings_group(Some("Workspace"), None, None, rows, r)
+    }
+
+    fn foundations(&self, r: &RushTheme) -> Div {
+        let scale = [
+            ("Heading", t::TYPE_HEADING),
+            ("Title", t::TYPE_TITLE),
+            ("Headline", t::TYPE_HEADLINE),
+            ("Body", t::TYPE_BODY),
+            ("Secondary", t::TYPE_SECONDARY),
+            ("Micro", t::TYPE_MICRO),
+            ("Eyebrow", t::TYPE_EYEBROW),
+        ];
+        v_flex()
+            .gap_1()
+            .children(scale.map(|(name, size)| {
+                row(name, r)
+                    .child(div().type_size(size).child("RushDino  ·  Aa 0123"))
+                    .child(t::note(
+                        format!("{} / {}", f32::from(size), f32::from(t::line_height(size))),
+                        r,
+                    ))
+            }))
+            .child(
+                row("Surfaces", r).children(
+                    [
+                        ("Chrome", r.chrome),
+                        ("Item", r.item),
+                        ("Fill", r.fill),
+                        ("Selected", r.selection),
+                        ("Accent", r.accent_surface),
+                    ]
+                    .map(|(s, c)| div().rounded(t::RADIUS_MD).px_3().py_2().bg(c).child(s)),
+                ),
+            )
+            .child(
+                row("Elevation", r)
+                    .child(t::floating_surface(div().px_4().py_3(), r).child("Floating surface")),
+            )
+    }
+}
+
+impl Render for Gallery {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let r = *cx.rush_theme();
+        let model = cx.entity();
+        let content = match self.page {
+            0 => self.buttons(&r, cx),
+            1 => self.fields(&r),
+            2 => self.selection(&r, cx),
+            3 => self.feedback(&r, cx),
+            4 => self.foundations(&r),
+            _ => self.details(&r, cx),
+        };
+        v_flex()
+            .size_full()
+            .bg(r.canvas)
+            .text_color(r.text)
+            .type_size(t::TYPE_SECONDARY)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .h(px(72.))
+                    .px_8()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(r.hair)
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(t::page_title(div()).child("RushDino"))
+                            .child(t::note("Component gallery", &r)),
+                    )
+                    .child(t::segmented_control(
+                        "appearance",
+                        &[(false, "Light"), (true, "Dark")],
+                        r.is_dark,
+                        &r,
+                        |dark, w, cx| {
+                            t::apply_appearance(
+                                if dark {
+                                    AppearancePreference::Dark
+                                } else {
+                                    AppearancePreference::Light
+                                },
+                                Some(w),
+                                cx,
+                            );
+                            cx.refresh_windows();
+                        },
+                    )),
+            )
+            .child(
+                v_flex()
+                    .id(("gallery-page", self.page))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_8()
+                    .py_6()
+                    .gap_6()
+                    .child(t::segmented_control(
+                        "gallery-tabs",
+                        &PAGES.map(|p| (p, p)),
+                        PAGES[self.page],
+                        &r,
+                        move |tab, _, cx| {
+                            model.update(cx, |this, cx| {
+                                this.page = PAGES.iter().position(|p| *p == tab).unwrap();
+                                this.feedback.clear();
+                                cx.notify();
+                            })
+                        },
+                    ))
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .type_size(t::TYPE_HEADING)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(PAGES[self.page]),
+                            )
+                            .child(t::note(
+                                [
+                                    "Available, disabled and loading, from left to right.",
+                                    "Click or tab into each field to inspect focus.",
+                                    "Try the controls with a mouse or keyboard.",
+                                    "Status, recovery and confirmation patterns.",
+                                    "Be Vietnam Pro · Type size / line height in pixels.",
+                                    "Edit the workspace name or toggle notifications to try the controls.",
+                                ][self.page],
+                                &r,
+                            )),
+                    )
+                    .child(content.flex_shrink_0()),
+            )
+    }
+}

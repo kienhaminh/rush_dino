@@ -23,7 +23,7 @@ Dino and teammates keep their own voices and group related thoughts into short p
 
 ## Bot details
 
-Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name, label or personality there to reveal its edit icon. Only the portrait in this panel animates while the bot works. Chat shows the current step as text.
+Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the instructions. Click the row to read or edit the full text. Only the portrait in this panel animates while the bot works. Chat shows the current step as text.
 
 The sidebar ends with **Setup** when a model provider is connected. With **Developer mode** enabled, open a message's trace directly from the chat.
 
@@ -43,3 +43,9 @@ You can ask Dino to hand work off between bots:
 > Read the notes from this week's interviews. Draft a short brief, link each finding to its source, and ask the reviewer to flag anything the notes don't support. Save the draft for me to read.
 
 For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes.
+
+When a bot marks its assigned task **Done**, its direct manager receives a request to check the result. The manager can inspect the notes and expected proof, ask for corrections or confirm the result. A confirmed task stays visible for at least seven days after confirmation. The server checks at startup and hourly, then permanently removes eligible tasks and their notes.
+
+Reopening a task or changing its assignee, title, description or expected proof clears the confirmation. Unconfirmed tasks, including older Done cards and tasks without a manager, stay on the board. Cleanup also preserves cards linked to document reviews, child tasks, active waits or outstanding assignment messages.
+
+To remove a finished task manually, open its card in **Board → Done**, select the trash icon and confirm **Delete task**. This permanently removes the task from the server for everyone. Closing the details panel keeps the task on the board. If the task has been reopened, the server rejects the deletion.

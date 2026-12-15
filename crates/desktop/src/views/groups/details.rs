@@ -3,7 +3,7 @@ use super::*;
 use crate::shell::{stops_window_drag, window_drag};
 use crate::theme::{
     ICON_LG, ICON_MD, ICON_TILE, RADIUS_PILL, TYPE_HEADLINE, TYPE_MICRO, TypeScale as _,
-    grouped_list, icon_button, toolbar_title,
+    icon_button, toolbar_title,
 };
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 use gpui::{App, relative};
@@ -254,10 +254,14 @@ impl GroupsView {
                     )
                     .child(inspector_section(
                         "Members",
-                        grouped_list(roster, &rush),
+                        v_flex().w_full().children(roster),
                         rush,
                     ))
-                    .child(inspector_section("Work", grouped_list(links, &rush), rush)),
+                    .child(inspector_section(
+                        "Work",
+                        v_flex().w_full().children(links),
+                        rush,
+                    )),
             )
             .child(
                 div().absolute().top(px(18.)).right(px(18.)).child(

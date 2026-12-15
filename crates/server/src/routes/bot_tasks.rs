@@ -193,6 +193,16 @@ pub async fn delete_task(
     Ok(Json(DeleteAck::new(id)))
 }
 
+pub async fn delete_completed_task(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<DeleteAck>> {
+    BotTaskStore::new(state.pool())
+        .delete_completed(&id)
+        .await?;
+    Ok(Json(DeleteAck::new(id)))
+}
+
 pub async fn dispatch_task(
     Path(id): Path<String>,
     State(state): State<AppState>,

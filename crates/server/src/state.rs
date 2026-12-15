@@ -55,7 +55,8 @@ pub struct AppState {
     pub(crate) transfers: Arc<crate::state_transfer::TransferJobs>,
     /// Coding agent CLI installs and sign-ins a desktop started on this machine.
     pub(crate) cli_setup: Arc<crate::cli_setup::CliSetupRegistry>,
-    /// Serializes operator-initiated release checks via `POST /api/version/check`.
+    pub(crate) hosted_update: Option<Arc<crate::update_maintenance::HostedDeployment>>,
+    /// Serialize release checks and hosted deployment requests.
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
     /// The proxy bots' commands connect through; it records where they go.
     pub(crate) egress: Arc<crate::egress::EgressProxy>,
@@ -120,6 +121,7 @@ impl AppState {
             uploads: Arc::default(),
             transfers: Arc::default(),
             cli_setup: Arc::default(),
+            hosted_update: crate::update_maintenance::HostedDeployment::configured().map(Arc::new),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
             egress: cfg.egress,
             remote: cfg.remote,

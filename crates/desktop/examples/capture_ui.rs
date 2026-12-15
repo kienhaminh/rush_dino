@@ -51,8 +51,9 @@ use rushdino_desktop::views::{
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
-#[path = "capture_ui/design.rs"]
-mod design;
+#[path = "capture_ui/canvas/mod.rs"]
+mod canvas;
+mod gallery;
 #[path = "capture_ui/song.rs"]
 mod song;
 
@@ -108,6 +109,7 @@ fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pi
 /// Scenes whose steps must end where they started (a blocked key, or search opened, cleared
 /// and hidden again), so no "no visible effect" warning for them.
 const EXPECTED_NO_EFFECT: &[&str] = &[
+    "server_connect_first_run_escape",
     "telegram_dialog_busy_escape",
     "telegram_dialog_overview_enter",
     "brain_search_hidden",
@@ -234,13 +236,13 @@ fn scenes() -> Vec<Scene> {
         scene("home_form_long_choice", setup_home_form_long_choice, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
-            (w - 40.0, 342.0)
+            (w - 70.0, 510.0)
         }),
         click_scene("home_bot_edit_name", setup_home_bot, |w, _| {
-            (w - 170.0, 232.0)
+            (w - 170.0, 133.0)
         }),
         click_scene("home_bot_edit_label", setup_home_bot, |w, _| {
-            (w - 170.0, 264.0)
+            (w - 170.0, 164.0)
         }),
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
@@ -262,16 +264,23 @@ fn scenes() -> Vec<Scene> {
             true,
         ),
         click_scene("server_connect_tailscale", setup_server_connect, |w, _| {
-            (w / 2.0 + 160.0, 330.0)
+            (w / 2.0 + 160.0, 290.0)
         }),
+        steps_scene(
+            "server_connect_tailscale_manual",
+            setup_server_connect,
+            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            &[|w, _| (w / 2.0 - 190.0, 502.0)],
+            None,
+        ),
         steps_scene(
             "server_connect_tailscale_found",
             |state| {
                 setup_server_connect(state);
                 connect_snapshot::set_mock_discovery(true);
             },
-            Some(|w, _| (w / 2.0 + 160.0, 330.0)),
-            &[|w, _| (w / 2.0 + 195.0, 490.0)],
+            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            &[|w, _| (w / 2.0 + 210.0, 546.0)],
             None,
         ),
         steps_scene(
@@ -280,10 +289,10 @@ fn scenes() -> Vec<Scene> {
                 setup_server_connect(state);
                 connect_snapshot::set_mock_discovery(true);
             },
-            Some(|w, _| (w / 2.0 + 160.0, 330.0)),
+            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
             &[
-                |w, _| (w / 2.0 + 195.0, 490.0),
-                |w, _| (w / 2.0 + 200.0, 541.0),
+                |w, _| (w / 2.0 + 210.0, 546.0),
+                |w, _| (w / 2.0 + 210.0, 493.0),
             ],
             None,
         ),
@@ -296,16 +305,21 @@ fn scenes() -> Vec<Scene> {
                     state.local_discovered = Some("http://127.0.0.1:4100".into());
                 }
             },
-            |w, _| (w / 2.0 - 120.0, 330.0),
+            |w, _| (w / 2.0 - 120.0, 290.0),
         ),
-        scene(
-            "server_connect_first_run",
-            |state| {
-                setup_server_connect(state);
-                state.saved_servers.profiles.clear();
-                state.local_binary_available = false;
-            },
-            true,
+        scene("server_connect_first_run", setup_first_connect, true),
+        steps_scene(
+            "server_connect_first_run_escape",
+            setup_first_connect,
+            None,
+            &[],
+            Some("escape"),
+        ),
+        #[cfg(target_os = "macos")]
+        click_scene(
+            "server_connect_open_settings",
+            setup_first_connect,
+            |w, _| (w / 2.0 + 208.0, 564.0),
         ),
         scene(
             "server_connect_recovery",
@@ -317,13 +331,19 @@ fn scenes() -> Vec<Scene> {
             },
             true,
         ),
-        scene(
-            "server_connect_from_settings",
-            |state| {
-                setup_settings_server(state);
-                state.show_server_connect = true;
-            },
-            false,
+        scene("server_connect_from_settings", setup_switch_server, false),
+        steps_scene(
+            "server_connect_switch_escape",
+            setup_switch_server,
+            None,
+            &[],
+            Some("escape"),
+        ),
+        #[cfg(target_os = "macos")]
+        click_scene(
+            "server_connect_switch_cancel",
+            setup_switch_server,
+            |w, _| (w / 2.0 + 228.0, 564.0),
         ),
         scene(
             "server_connect_waiting",
@@ -352,7 +372,43 @@ fn scenes() -> Vec<Scene> {
         scene("home_dev_trace_error", setup_home_dev_trace_error, false),
         // Sidebar search toggle (magnifier, left of "+").
         click_scene("home_search", setup_home, |_, _| (SIDEBAR_SEARCH, 23.0)),
-        // Sidebar "+" opens the new-bot editor overlay.
+        // A group draft opens over the current conversation. Return validates, Escape cancels.
+        Scene {
+            small: true,
+            ..click_scene("groups_new", setup_home, NEW_GROUP)
+        },
+        steps_scene(
+            "groups_new_invalid",
+            setup_home,
+            Some(NEW_GROUP),
+            &[],
+            Some("enter"),
+        ),
+        steps_scene(
+            "groups_new_escape",
+            setup_home,
+            Some(NEW_GROUP),
+            &[],
+            Some("escape"),
+        ),
+        // Choose the second bot and make it the lead without submitting a request.
+        steps_scene(
+            "groups_new_lead",
+            setup_home,
+            Some(NEW_GROUP),
+            &[
+                |w, h| (w / 2. - 192., h / 2. - 44.),
+                |w, h| (w / 2. + 162., h / 2. - 44.),
+            ],
+            None,
+        ),
+        steps_scene(
+            "groups_cancel_board",
+            setup_board,
+            Some(NEW_GROUP),
+            &[|w, h| (w / 2. + 36., h / 2. + 215.)],
+            None,
+        ),
         // The Bots section's "+" button.
         click_scene("home_bot_editor", setup_home, NEW_BOT),
         // Create bot with no name: the Name field's red edge and the error under the form.
@@ -366,13 +422,17 @@ fn scenes() -> Vec<Scene> {
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work row opens that task's drawer on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 425.0)),
+        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 245.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 670.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 466.0)),
         // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
+        scene("board_done", setup_board_done, true),
+        click_scene("board_delete_confirm", setup_board_done, |w, _| {
+            (w - 56.0, 24.0)
+        }),
         scene("work_wait", setup_board_wait, true),
         scene("work_member", setup_member_queue, true),
         scene("board_empty", setup_board_empty, false),
@@ -948,6 +1008,11 @@ fn scenes() -> Vec<Scene> {
             setup_settings_server_update_ready,
             true,
         ),
+        scene(
+            "settings_server_hosted_update",
+            setup_settings_server_hosted_update,
+            false,
+        ),
         click_scene(
             "settings_server_server_menu",
             setup_settings_server_update_ready,
@@ -1301,6 +1366,7 @@ fn main() {
     let app_state = cx.update(|app| {
         fonts::register_fonts(app).expect("register fonts");
         gpui_component::init(app);
+        markdown_editor::init(app);
         theme::init_theme(app);
         // Paint where the macOS traffic lights sit, so a header under them shows.
         app.set_global(rushdino_desktop::shell::TrafficLightsGuide(
@@ -1321,6 +1387,12 @@ fn main() {
         ("light", AppearancePreference::Light),
         ("dark", AppearancePreference::Dark),
     ] {
+        if std::env::args()
+            .nth(2)
+            .is_none_or(|filter| "gallery".starts_with(&filter))
+        {
+            saved.extend(capture_gallery(&mut cx, pref, mode, &out_dir));
+        }
         for scene in scenes() {
             // Optional second argument: capture only scenes whose name starts with it.
             if let Some(only) = std::env::args().nth(2)
@@ -1348,32 +1420,85 @@ fn main() {
                 saved.push(file);
             }
         }
-        // A canvas file window opens in its own window, not in the shell.
-        let only = std::env::args().nth(2);
-        if only
-            .as_deref()
-            .is_none_or(|only| CANVAS_SCENE.starts_with(only))
-        {
-            let file = format!("{CANVAS_SCENE}_{mode}.png");
-            capture_canvas_cursors(&mut cx, &app_state, pref, &out_dir.join(&file));
+        for (scene, path, kind) in [
+            ("file_text", "notes.txt", "text"),
+            ("file_document", "Launch.md", "doc"),
+            ("file_revision", "Launch.md", "doc"),
+            ("file_video_empty", "Launch.video", "video"),
+            ("file_video_error", "Launch.video", "video"),
+        ] {
+            if std::env::args()
+                .nth(2)
+                .is_some_and(|prefix| !scene.starts_with(&prefix))
+            {
+                continue;
+            }
+            let body = "# Launch notes\n\nThe team will publish the new workspace on Friday.\n\n## Review checklist\n\n- Review the desktop layout\n- Confirm the publishing date";
+            cx.update(|app| {
+                app_state.update(app, |s, cx| {
+                    apply_base_fixture(s);
+                    s.api = None;
+                    s.set_appearance(pref, None, cx);
+                })
+            });
+            let detail = json!({
+                "file": {"id":"preview", "spaceId":"studio", "path":path, "kind":kind, "conversationId":"studio-chat"},
+                "teamMessages":[]
+            });
+            let handle: AnyWindowHandle = cx
+                .open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
+                    if scene == "file_revision" {
+                        return rushdino_desktop::views::revision_view::preview(body, window, app);
+                    }
+                    let detail = serde_json::from_value(detail).expect("file detail");
+                    let view = rushdino_desktop::views::file_window::snapshot::gallery_window(
+                        app_state.clone(),
+                        detail,
+                        body,
+                        scene == "file_video_error",
+                        window,
+                        app,
+                    );
+                    app.new(|cx| Root::new(view, window, cx))
+                })
+                .expect("open file preview")
+                .into();
+            settle(&mut cx);
+            let file = format!("{scene}_{mode}.png");
+            cx.capture_screenshot(handle)
+                .unwrap()
+                .save(out_dir.join(&file))
+                .unwrap();
             saved.push(file);
+            cx.update_window(handle, |_, w, _| w.remove_window())
+                .unwrap();
+            cx.run_until_parked();
         }
+        let only = std::env::args().nth(2);
+        saved.extend(canvas::capture(
+            &mut cx,
+            &app_state,
+            pref,
+            mode,
+            &out_dir,
+            only.as_deref(),
+        ));
         if only
             .as_deref()
             .is_none_or(|only| song::SCENE.starts_with(only))
         {
             saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
-        // The Design scene captures the same native WebKit renderer used by the editor.
-        if cfg!(target_os = "macos")
-            && only
-                .as_deref()
-                .is_none_or(|prefix| design::SCENE.starts_with(prefix))
-        {
-            saved.extend(design::capture(&mut cx, &app_state, pref, mode, &out_dir));
-        }
     }
 
+    // Keep the comparison page portable: each link is relative to this capture directory.
+    if !saved.is_empty() {
+        let index = include_str!("gallery/index.html").replace(
+            "/* CAPTURES */ []",
+            &serde_json::to_string(&saved).expect("serialize gallery filenames"),
+        );
+        std::fs::write(out_dir.join("gallery.html"), index).expect("write gallery index");
+    }
     println!(
         "Saved {} GPUI visual snapshots to {} (font={UI_FONT_FAMILY})",
         saved.len(),
@@ -1402,6 +1527,11 @@ fn capture_scene(
         app_state.update(app, |s, cx| {
             apply_base_fixture(s);
             (scene.setup)(s);
+            // The Groups button is in the sidebar, which starts hidden on narrow windows.
+            if scene.name.starts_with("groups_") && side_width(width) == 0.0 {
+                s.sidebar.set_window_width(px(width));
+                s.sidebar.toggle(None);
+            }
             s.set_appearance(pref, None, cx);
             cx.notify();
         });
@@ -1419,17 +1549,17 @@ fn capture_scene(
     cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
         .expect("settle initial layout");
     settle(cx);
+    if let Some(id) = dev_snapshot::initial_trace() {
+        cx.update_window(window, |_, window, app| {
+            rushdino_desktop::views::chat::dev::open_trace(app_state.clone(), id, window, app);
+        })
+        .expect("open trace browser");
+        settle(cx);
+    }
     if scene.name.starts_with("settings_move_data_notice") {
         cx.advance_clock(std::time::Duration::from_millis(550));
         cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
             .expect("finish notification entrance");
-        if let Some(id) = dev_snapshot::initial_trace() {
-            cx.update_window(window, |_, window, app| {
-                rushdino_desktop::views::chat::dev::open_trace(app_state.clone(), id, window, app);
-            })
-            .expect("open trace browser");
-            settle(cx);
-        }
         settle(cx);
     }
     let mut effective = true;
@@ -1516,302 +1646,6 @@ fn capture_scene(
         .expect("close offscreen window");
     cx.run_until_parked();
     effective
-}
-
-const CANVAS_SCENE: &str = "file_canvas_cursors";
-
-/// A canvas window with bots at work on it: one moving a button (its box outlined), one typing
-/// in a price, Dino talking to a teammate (its tag kept clear of the mover's), one that just
-/// finished, and one running a command, waiting along the top on the bare board.
-fn capture_canvas_cursors(
-    cx: &mut VisualTestAppContext,
-    app_state: &Entity<AppState>,
-    pref: AppearancePreference,
-    path: &Path,
-) {
-    use rushdino_desktop::models::canvas::{
-        CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing, FrameImage,
-        FrameKind, Layer, frame_key, parse_frame,
-    };
-    use rushdino_desktop::models::canvas_cursors::{
-        ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
-    };
-    use rushdino_desktop::models::spaces::{FileDetail, FolderSpace};
-    use rushdino_desktop::views::file_window::snapshot as file_window_snapshot;
-
-    const SPACE: &str = "space-landing";
-    const CANVAS: &str = "Landing.canvas";
-    let hero = draw_frame(&[
-        Shape::Rect("Background", 0, 0, 1280, 800, [247, 245, 240]),
-        Shape::Rect("Nav", 0, 0, 1280, 72, [255, 255, 255]),
-        Shape::Rect("Logo", 48, 22, 120, 28, [31, 36, 48]),
-        Shape::Text("Ship in a day", 96, 300, 520, 64, [31, 36, 48]),
-        Shape::Text(
-            "Your bots design, build and test while you sleep.",
-            96,
-            360,
-            600,
-            24,
-            [107, 113, 128],
-        ),
-        Shape::Rect("Sign up button", 96, 420, 240, 64, [47, 107, 255]),
-        Shape::Rect("Preview", 720, 160, 464, 480, [220, 228, 247]),
-    ]);
-    let pricing = draw_frame(&[
-        Shape::Rect("Background", 0, 0, 1280, 800, [255, 255, 255]),
-        Shape::Text("Pricing", 96, 140, 260, 48, [31, 36, 48]),
-        Shape::Rect("Free plan", 96, 220, 336, 440, [241, 242, 245]),
-        Shape::Rect("Pro plan", 472, 220, 336, 440, [232, 238, 255]),
-        Shape::Text("$29 / month", 504, 320, 220, 40, [31, 36, 48]),
-        Shape::Rect("Team plan", 848, 220, 336, 440, [241, 242, 245]),
-    ]);
-    let frame = |file: &str, name: &str, content: &str| CanvasFrame {
-        path: format!("{CANVAS}/Home/{file}"),
-        page: "Home".to_owned(),
-        name: name.to_owned(),
-        kind: FrameKind::Svg,
-        bytes: content.len() as u64,
-        modified_at: Some("2026-12-07T09:00:00Z".to_owned()),
-    };
-    let frames = [
-        frame("Hero.svg", "Hero", &hero.0),
-        frame("Pricing.svg", "Pricing", &pricing.0),
-    ];
-    let mut canvas = CanvasState {
-        detail: Some(CanvasDetail {
-            path: CANVAS.to_owned(),
-            pages: vec![
-                CanvasPage {
-                    folder: "Home".to_owned(),
-                    name: "Home".to_owned(),
-                    frames: frames.to_vec(),
-                },
-                CanvasPage {
-                    folder: "Checkout".to_owned(),
-                    name: "Checkout".to_owned(),
-                    frames: Vec::new(),
-                },
-            ],
-        }),
-        ..CanvasState::default()
-    };
-    fn layer_id(layers: &[Layer], name: &str) -> Option<String> {
-        layers.iter().find_map(|l| {
-            if l.name == name {
-                Some(l.id.clone())
-            } else {
-                layer_id(&l.children, name)
-            }
-        })
-    }
-    let mut layer_ids = Vec::new();
-    for (frame, (content, png)) in frames.iter().zip([hero, pricing]) {
-        let parsed = parse_frame(&content, FrameKind::Svg);
-        let id = |name: &str| layer_id(&parsed.layers, name);
-        layer_ids.push((id("Sign up button"), id("$29 / month")));
-        let key = frame_key(frame);
-        canvas
-            .frames
-            .insert(key.clone(), FrameContent::Ready { content, parsed });
-        canvas.images.insert(
-            key,
-            FrameImage::Ready(FrameDrawing::Bitmap(Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                png,
-            )))),
-        );
-    }
-    let step = |seq: u64,
-                action: CursorAction,
-                tool: &str,
-                path: Option<&str>,
-                to: Option<&str>,
-                running: bool| CursorStep {
-        seq,
-        action,
-        tool: tool.to_owned(),
-        path: path.map(str::to_owned),
-        to: to.map(str::to_owned),
-        running,
-    };
-    let (hero_path, pricing_path) = (frames[0].path.as_str(), frames[1].path.as_str());
-    let edit_hero = step(14, CursorAction::Edit, "edit", Some(hero_path), None, true);
-    let edit_price = step(
-        13,
-        CursorAction::Edit,
-        "edit",
-        Some(pricing_path),
-        None,
-        true,
-    );
-    let viewed_hero = step(9, CursorAction::View, "read", Some(hero_path), None, false);
-    let viewed_pricing = step(
-        7,
-        CursorAction::View,
-        "read",
-        Some(pricing_path),
-        None,
-        false,
-    );
-    let cursor = |bot: &str, active: bool, doing: &CursorStep, at: &CursorStep| FileCursor {
-        bot_id: bot.to_owned(),
-        active,
-        doing: Some(doing.clone()),
-        at: Some(at.clone()),
-    };
-    let now = std::time::Instant::now();
-    let mut cursors = CursorBoard::default();
-    cursors.apply(
-        vec![
-            cursor("builder", true, &edit_hero, &edit_hero),
-            cursor("architect", true, &edit_price, &edit_price),
-            cursor(
-                "main",
-                true,
-                &step(
-                    15,
-                    CursorAction::Message,
-                    "message_agent",
-                    None,
-                    Some("builder"),
-                    true,
-                ),
-                &viewed_hero,
-            ),
-            cursor("reviewer", false, &viewed_pricing, &viewed_pricing),
-            // Works on nothing in this canvas: waits along the top, on the board itself.
-            FileCursor {
-                bot_id: "build-lead".to_owned(),
-                active: true,
-                doing: Some(step(
-                    16,
-                    CursorAction::Run,
-                    "enqueue_local_render",
-                    None,
-                    None,
-                    true,
-                )),
-                at: None,
-            },
-        ],
-        now,
-    );
-    cursors.note_change(
-        hero_path,
-        FrameChange {
-            layer: layer_ids[0].0.clone(),
-            verb: ChangeVerb::Moving,
-        },
-        now,
-    );
-    cursors.note_change(
-        pricing_path,
-        FrameChange {
-            layer: layer_ids[1].1.clone(),
-            verb: ChangeVerb::Typing,
-        },
-        now,
-    );
-
-    let detail: FileDetail = serde_json::from_value(json!({
-        "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1" },
-        "teamMessages": [
-            { "id": "t1", "from_agent": "main", "to_agent": "architect", "kind": "request", "state": "done",
-              "content": "Anh muốn trang chủ gọn hơn, nút đăng ký nổi bật hơn. Architect xem lại bố cục và giá nhé.", "created_at": "2026-12-07T09:01:00Z" },
-            { "id": "t2", "from_agent": "architect", "to_agent": "main", "kind": "reply", "state": "done",
-              "content": "Nút Sign up nên nằm ngay dưới tiêu đề. Em sửa giá gói Pro thành $29 / month.", "created_at": "2026-12-07T09:02:00Z" },
-            { "id": "t3", "from_agent": "main", "to_agent": "builder", "kind": "request", "state": "open",
-              "content": "Builder chuyển nút Sign up lên dưới tiêu đề Hero, giữ màu xanh.", "created_at": "2026-12-07T09:03:00Z" }
-        ]
-    }))
-    .expect("file detail fixture");
-
-    cx.update(|app| {
-        app_state.update(app, |s, cx| {
-            apply_base_fixture(s);
-            s.spaces.list = vec![FolderSpace {
-                id: SPACE.to_owned(),
-                name: "Landing".to_owned(),
-                path: "/Users/demo/RushDino/Landing".to_owned(),
-                managed: false,
-                created_at: String::new(),
-                updated_at: String::new(),
-            }];
-            s.set_appearance(pref, None, cx);
-            cx.notify();
-        });
-    });
-    let window: AnyWindowHandle = cx
-        .open_offscreen_window(size(px(LARGE.0), px(LARGE.1)), |window, app| {
-            let view = file_window_snapshot::canvas_window(
-                app_state.clone(),
-                (SPACE, CANVAS),
-                detail,
-                canvas,
-                cursors,
-                window,
-                app,
-            );
-            app.new(|cx| Root::new(view, window, cx))
-        })
-        .expect("open offscreen canvas window")
-        .into();
-    settle(cx);
-    let image = cx
-        .capture_screenshot(window)
-        .expect("Metal offscreen capture_screenshot");
-    image.save(path).expect("save screenshot png");
-    println!("captured {}", path.display());
-    cx.update_window(window, |_, window, _| window.remove_window())
-        .expect("close offscreen window");
-    cx.update(|app| app_state.update(app, |s, _| s.spaces.list.clear()));
-    cx.run_until_parked();
-}
-
-/// One shape of a fixture frame: a named box, or a text line (its box sits above its baseline).
-enum Shape {
-    Rect(&'static str, u32, u32, u32, u32, [u8; 3]),
-    Text(&'static str, u32, u32, u32, u32, [u8; 3]),
-}
-
-/// A 1280 × 800 frame's SVG and a PNG of it, text drawn as bars, so the fixture needs no
-/// WebKit drawing.
-fn draw_frame(shapes: &[Shape]) -> (String, Vec<u8>) {
-    let (width, height) = (1280u32, 800u32);
-    let mut svg =
-        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">"#);
-    let mut png = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
-    for shape in shapes {
-        let (x, y, w, h, [r, g, b]) = match *shape {
-            Shape::Rect(name, x, y, w, h, color) => {
-                svg.push_str(&format!(
-                    r#"<rect data-name="{name}" x="{x}" y="{y}" width="{w}" height="{h}" fill="rgb({},{},{})"/>"#,
-                    color[0], color[1], color[2]
-                ));
-                (x, y, w, h, color)
-            }
-            Shape::Text(text, x, baseline, w, h, color) => {
-                svg.push_str(&format!(
-                    r#"<text x="{x}" y="{baseline}" font-size="{h}">{text}</text>"#
-                ));
-                (x, baseline.saturating_sub(h), w, h, color)
-            }
-        };
-        for py in y..(y + h).min(height) {
-            for px in x..(x + w).min(width) {
-                png.put_pixel(px, py, image::Rgba([r, g, b, 255]));
-            }
-        }
-    }
-    svg.push_str("</svg>");
-    let mut bytes = Vec::new();
-    image::DynamicImage::ImageRgba8(png)
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .expect("encode fixture frame");
-    (svg, bytes)
 }
 
 /// Presses each key down then up, as a keyboard does: GPUI clicks a focused control on the
@@ -2535,6 +2369,17 @@ fn setup_server_connect(state: &mut AppState) {
     };
 }
 
+fn setup_first_connect(state: &mut AppState) {
+    setup_server_connect(state);
+    state.saved_servers.profiles.clear();
+    state.local_binary_available = false;
+}
+
+fn setup_switch_server(state: &mut AppState) {
+    setup_settings_server(state);
+    state.show_server_connect = true;
+}
+
 fn setup_server_connect_waiting(state: &mut AppState) {
     setup_server_connect(state);
     connect_snapshot::set_waiting(Some((
@@ -2643,6 +2488,11 @@ fn setup_board_collapsed_task(state: &mut AppState) {
 fn setup_board_task(state: &mut AppState) {
     setup_board(state);
     state.board_task_id = Some("r1".to_owned());
+}
+
+fn setup_board_done(state: &mut AppState) {
+    setup_board(state);
+    state.board_task_id = Some("d1".to_owned());
 }
 
 fn setup_board_wait(state: &mut AppState) {
@@ -3134,10 +2984,11 @@ fn setup_settings_providers(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 691.0);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
+const NEW_GROUP: ClickAt = |_, _| (236., 244.);
 /// The + beside "Bots" in the app sidebar.
-const NEW_BOT: ClickAt = |_, _| (236.0, 228.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 610.0);
+const NEW_BOT: ClickAt = |_, _| (236.0, 280.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 357.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -3169,9 +3020,9 @@ fn setup_telegram_pairing(_: &mut AppState) {
     })));
 }
 
-// Direct actions in the 420 px centered dialog.
-const TELEGRAM_REPLACE: ClickAt = |w, h| (w / 2.0 + 177.0, h / 2.0 - 21.0);
-const TELEGRAM_DISCONNECT: ClickAt = |w, h| (w / 2.0 + 87.0, h / 2.0 + 49.0);
+// Direct actions in the 440 px centered dialog.
+const TELEGRAM_REPLACE: ClickAt = |w, h| (w / 2.0 + 188.0, h / 2.0 - 26.0);
+const TELEGRAM_DISCONNECT: ClickAt = |w, h| (w / 2.0 + 75.0, h / 2.0 + 62.0);
 const TELEGRAM_DISCONNECT_CANCEL: ClickAt = |w, h| (w / 2.0 + 62.0, h / 2.0 + 40.0);
 const TELEGRAM_CANCEL: ClickAt = |w, h| (w / 2.0 + 80.0, h / 2.0 + 59.0);
 
@@ -3706,16 +3557,40 @@ fn setup_settings_server_update_ready(state: &mut AppState) {
     }));
 }
 
+fn setup_settings_server_hosted_update(state: &mut AppState) {
+    setup_settings_server_update_ready(state);
+    if let Some(server) = state.active_server.as_mut() {
+        server.name = "Hosted server".to_owned();
+        server.kind = ServerKind::Remote;
+    }
+    state.api = Some(Arc::new(
+        rushdino_desktop::client::ApiClient::new("http://127.0.0.1:9", &"00".repeat(32))
+            .expect("fixture credential"),
+    ));
+    let mut status = update_status_fixture();
+    status.managed_service = false;
+    status.install_supported = false;
+    status.staged = None;
+    status.hosted_update = Some(rushdino_desktop::models::chat::HostedUpdateInfo {
+        deployment_id: "example-deployment".to_owned(),
+        pending: false,
+    });
+    settings_snapshot::set(Some(SettingsFixture {
+        update_status: Some(status),
+        ..Default::default()
+    }));
+}
+
 fn setup_settings_server_cant_connect(state: &mut AppState) {
     setup_settings_server(state);
     state.server_status = ServerStatus::Error("connection refused".to_owned());
 }
 
-// The server row's ⋯ and the Version row's: 24 px buttons 16 px inside the right edge of the
+// The server row's ⋯ and the Version row's: 24 px buttons aligned to the right edge of the
 // 640 px page column.
-const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 136.0);
+const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 12.0, 141.0);
 const SERVER_VERSION_MORE: ClickAt =
-    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 193.0);
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 12.0, 206.0);
 /// Settings › Providers with Claude's row opened to its session and weekly windows.
 fn setup_settings_providers_expanded(state: &mut AppState) {
     setup_settings_providers(state);
@@ -4374,15 +4249,9 @@ fn setup_settings_connectors_error(state: &mut AppState) {
     }));
 }
 
-// Gmail's ⋯, the first row's: the lists start 12 px left of the 640 px content column and
-// each of the two 328 px columns ends in a 24 px button 13 px from its right edge. Rows start
-// at about y 123 (header 50, subtitle, 24 px gap, section label, 8 px gap).
-const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
-    (
-        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
-        181.0,
-    )
-};
+// Gmail's overflow button sits at the right edge of the full-width content row.
+const CONNECTORS_GMAIL_MORE: ClickAt =
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 13.0, 181.0);
 
 // 7d segment: 169 px left of the 688 px page column's right padding edge.
 const METRICS_RANGE_7D: ClickAt = |w, _| {
@@ -5252,6 +5121,7 @@ fn apply_base_fixture(state: &mut AppState) {
     metrics_snapshot::set(None);
     dev_snapshot::set(None);
     state.show_server_connect = false;
+    state.api = None;
     state.updates = Default::default();
     state.saved_servers = SavedServers::default();
     state.active_server = Some(ActiveServerInfo {
@@ -5629,4 +5499,92 @@ fn fixture_agent(
         last_completed_at: None,
         last_outcome_at: None,
     }
+}
+
+fn capture_gallery(
+    cx: &mut VisualTestAppContext,
+    pref: AppearancePreference,
+    mode: &str,
+    dir: &Path,
+) -> Vec<String> {
+    let mut files = Vec::new();
+    cx.update(|app| theme::apply_appearance(pref, None, app));
+    for (index, title) in gallery::PAGES.iter().enumerate() {
+        let window: AnyWindowHandle = cx
+            .open_offscreen_window(size(px(900.), px(720.)), |window, app| {
+                let page = app.new(|cx| gallery::Gallery::new(index, window, cx));
+                app.new(|cx| Root::new(page, window, cx))
+            })
+            .expect("open gallery")
+            .into();
+        let mut save = |cx: &mut VisualTestAppContext, suffix: &str| {
+            settle(cx);
+            let file = format!("gallery_{}{suffix}_{mode}.png", title.to_lowercase());
+            cx.capture_screenshot(window)
+                .expect("capture gallery")
+                .save(dir.join(&file))
+                .expect("save gallery");
+            files.push(file);
+        };
+        save(cx, "");
+        let click = |cx: &mut VisualTestAppContext, x, y| {
+            cx.simulate_click(window, point(px(x), px(y)), Modifiers::default());
+            settle(cx);
+        };
+        match index {
+            0 => {
+                for (i, variant) in [
+                    "primary",
+                    "secondary",
+                    "ghost",
+                    "destructive",
+                    "action",
+                    "removal",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let pos = point(px(202.), px(244. + 56. * i as f32));
+                    cx.simulate_mouse_move(window, pos, None, Modifiers::default());
+                    save(cx, &format!("_{variant}_hover"));
+                    cx.simulate_mouse_down(
+                        window,
+                        pos,
+                        gpui::MouseButton::Left,
+                        Modifiers::default(),
+                    );
+                    save(cx, &format!("_{variant}_pressed"));
+                    // Release outside to leave the preview unchanged.
+                    cx.simulate_mouse_up(
+                        window,
+                        point(px(2.), px(2.)),
+                        gpui::MouseButton::Left,
+                        Modifiers::default(),
+                    );
+                }
+            }
+            1 => {
+                click(cx, 245., 246.);
+                save(cx, "_focus");
+                cx.simulate_input(window, "Studio");
+                save(cx, "_filled");
+            }
+            2 => {
+                click(cx, 201., 413.);
+                click(cx, 201., 468.);
+                save(cx, "_toggled");
+                click(cx, 225., 356.);
+                save(cx, "_menu");
+            }
+            3 => {
+                click(cx, 221., 468.);
+                save(cx, "_confirm");
+            }
+            _ => {}
+        }
+        cx.update_window(window, |_, w, _| w.remove_window())
+            .expect("close gallery");
+        cx.run_until_parked();
+    }
+    files
 }

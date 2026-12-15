@@ -645,6 +645,8 @@ fn bot_usage(
             h_flex()
                 .items_center()
                 .pb_2()
+                .border_b_1()
+                .border_color(rush.hair)
                 .child(div().flex_1().child(heading("Model usage by bot", rush)))
                 .children(["Tokens", "Tokens / turn", "Est. cost"].map(|s| cell(s.into(), true)))
                 .child(div().w(px(28.)).flex_shrink_0()),
@@ -691,8 +693,6 @@ fn bot_usage(
                         .w_full()
                         .items_center()
                         .py_2()
-                        .border_t_1()
-                        .border_color(rush.hair)
                         .child(
                             h_flex()
                                 .flex_1()
@@ -855,6 +855,7 @@ fn overview(
                                     let card = format!("{} · {}", m.provider, m.model);
                                     h_flex()
                                         .id(SharedString::from(format!("metrics-model-{i}")))
+                                        .pt_1()
                                         .tooltip(move |window, cx| {
                                             Tooltip::new(card.clone()).build(window, cx)
                                         })
@@ -885,6 +886,7 @@ fn overview(
                                         .child(
                                             div()
                                                 .w(px(44.0))
+                                                .text_right()
                                                 .type_size(TYPE_MICRO)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rush.text)
@@ -893,6 +895,7 @@ fn overview(
                                         .child(
                                             div()
                                                 .w(px(48.0))
+                                                .text_right()
                                                 .flex_shrink_0()
                                                 .whitespace_nowrap()
                                                 .child(muted(percent(*share), rush)),
@@ -909,6 +912,7 @@ fn overview(
                                     v_flex().gap_1().child(heading(title, rush)).children(
                                         items.into_iter().map(|item| {
                                             h_flex()
+                                                .pt_1()
                                                 .justify_between()
                                                 .child(muted(label(&item.label), rush))
                                                 .child(

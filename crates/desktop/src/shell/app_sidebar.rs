@@ -21,12 +21,10 @@ use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, win
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
 use crate::state::{AppState, NavSection, ServerStatus};
-use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, TYPE_BODY, icon_button, status_dot};
+use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, icon_button, status_dot};
 use crate::views::chat::roster;
 use crate::views::{ChatView, GroupsView, SettingsView};
 
-const NAV_ROW_HEIGHT: f32 = 30.0;
 const FOOTER_HEIGHT: f32 = 44.0;
 const FOOTER_BUTTON: f32 = 28.0;
 
@@ -101,7 +99,7 @@ pub fn render(
         .flex_shrink_0()
         .child(header(chat_view, window))
         .child(navigation(app_state, cx))
-        .child(div().h(px(8.0)).flex_shrink_0())
+        .child(div().h(px(14.0)).flex_shrink_0())
         .child(groups)
         .child(roster)
         .child(footer(app_state, cx))
@@ -188,28 +186,19 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
             let section = item.section;
             let app_state = app_state.clone();
             let dot = (section == NavSection::Chat).then_some(chat_dot).flatten();
-            h_flex()
-                .id(item.id)
-                .w_full()
-                .h(px(NAV_ROW_HEIGHT))
-                .px_2()
-                .gap_2()
-                .items_center()
-                .rounded(RADIUS_SM)
-                .cursor_pointer()
-                .type_size(TYPE_BODY)
-                .text_color(if selected { rush.text } else { rush.text_muted })
-                .when(selected, |row| {
-                    row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .when(!selected, |row| row.hover(move |s| s.bg(rush.fill)))
+            crate::theme::sidebar_row(item.id, selected, &rush)
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.navigate(section, cx));
                 })
                 .child(if selected {
-                    Icon::empty().path(item.filled).size(px(16.0))
+                    Icon::empty()
+                        .path(item.filled)
+                        .size(crate::theme::ICON_LG)
+                        .text_color(rush.accent)
                 } else {
-                    Icon::new(item.icon).size(crate::theme::ICON_LG)
+                    Icon::new(item.icon)
+                        .size(crate::theme::ICON_LG)
+                        .text_color(rush.icon)
                 })
                 .child(div().flex_1().min_w_0().truncate().child(section.label()))
                 .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))

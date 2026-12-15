@@ -12,7 +12,7 @@ use crate::{
 struct Args {
     path: String,
     content: String,
-    #[serde(default)]
+    #[serde(default, alias = "expectedRevision")]
     expected_revision: Option<String>,
 }
 
@@ -31,7 +31,7 @@ impl LocalTool for WriteTool {
                 "properties": {
                     "path": { "type": "string", "description": "Absolute or ~/ path on the local computer." },
                     "content": { "type": "string", "description": "Full UTF-8 text content to write." },
-                    "expected_revision": { "type": ["string", "null"], "description": "Revision token from local_read when overwriting an existing file." }
+                    "expected_revision": { "type": ["string", "null"], "description": "Revision token from read when overwriting an existing file." }
                 }
             }),
             category: Some("files".into()),

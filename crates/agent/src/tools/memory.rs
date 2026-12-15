@@ -344,7 +344,7 @@ impl TypedTool for MemoryTool {
                     .ok_or_else(|| AppError::Validation("query is required".to_owned()))?;
                 let limit = args.limit.unwrap_or(10).clamp(1, 50) as usize;
                 let lessons =
-                    crate::dreaming::experience::search(&self.pool, &ctx.actor_id, &query, limit)
+                    crate::memory::experience::search(&self.pool, &ctx.actor_id, &query, limit)
                         .await?;
                 Ok(json!({ "lessons": lessons }).to_string())
             }

@@ -13,31 +13,29 @@ use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    self, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    icon_button,
+    self, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, icon_button,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
 use super::{BrainView, INSPECTOR_WIDTH, Selected};
 use crate::theme::TypeScale as _;
 
-/// A row's inner padding, so its text sits 16px in like every grouped list row; rows keep a 1px
-/// clear border for the focus ring, which takes the other pixel.
-const ROW_PAD_X: f32 = 15.0;
+/// Include the focus ring's 1px border in the row inset.
+const ROW_PAD_X: f32 = 9.0;
 const ROW_PAD_Y: f32 = 7.0;
 /// The trail's icon column (mock `.br-ev`).
 const TRAIL_ICON: f32 = 20.0;
 /// Avatars a stack shows before it counts the rest.
 const STACK_MAX: usize = 6;
 
-/// A group or section heading: Secondary weight 500 in `textSubtle`, with an optional count.
+/// A group or inspector heading with an optional count.
 fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme) -> gpui::Div {
-    crate::theme::section_heading(h_flex())
+    h_flex()
         .h(px(20.0))
         .gap_2()
         .items_center()
         .text_color(rush.text_subtle)
-        .child(title.into())
+        .child(theme::detail_heading(title, &rush))
         .when_some(count, |this, count| {
             this.child(
                 div()
@@ -48,24 +46,17 @@ fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme
         })
 }
 
-/// A titled group of list rows: the heading over one grouped list, like every other list in
-/// the app. A row's hover, selection and focus ring round with the list at its ends.
-pub(super) fn group<R: Styled + IntoElement>(
+pub(super) fn group<R: IntoElement>(
     title: impl Into<SharedString>,
     count: Option<usize>,
     rows: Vec<R>,
     rush: RushTheme,
 ) -> AnyElement {
-    let last = rows.len().saturating_sub(1);
-    let rows = rows.into_iter().enumerate().map(|(index, row)| {
-        crate::views::inspector_box::box_row_corners(row, index == 0, index == last)
-            .into_any_element()
-    });
     v_flex()
         .w_full()
         .gap_1p5()
-        .child(div().px(px(2.0)).child(heading(title, count, rush)))
-        .child(theme::grouped_list(rows, &rush))
+        .child(heading(title, count, rush))
+        .child(v_flex().w_full().children(rows))
         .into_any_element()
 }
 
@@ -87,7 +78,16 @@ pub(super) fn list_row(
         .cursor_pointer()
         .map(|this| {
             if selected {
-                this.bg(rush.selection)
+                this.bg(rush.selection).relative().child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_2()
+                        .bottom_2()
+                        .w(px(3.0))
+                        .rounded(RADIUS_SM)
+                        .bg(rush.accent),
+                )
             } else {
                 this.hover(|s| s.bg(rush.fill))
             }
@@ -103,7 +103,8 @@ pub(super) fn list_row(
 pub(super) fn row_title(text: impl Into<SharedString>, rush: RushTheme) -> gpui::Div {
     div()
         .truncate()
-        .type_size(TYPE_SECONDARY)
+        .type_size(TYPE_BODY)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rush.text)
         .child(text.into())
 }
@@ -145,7 +146,7 @@ pub(super) fn mono(text: impl Into<SharedString>) -> gpui::Div {
         .child(text.into())
 }
 
-/// Three stat tiles on `item` (mock `.br-stats`).
+/// A compact strip of three statistics.
 pub(super) fn stats(tiles: [(&'static str, String); 3], rush: RushTheme) -> AnyElement {
     h_flex()
         .w_full()
@@ -157,8 +158,6 @@ pub(super) fn stats(tiles: [(&'static str, String); 3], rush: RushTheme) -> AnyE
                 .gap_1()
                 .px(px(10.0))
                 .py_2()
-                .rounded(RADIUS_MD)
-                .bg(rush.item)
                 .child(
                     // Labels stay on one line so the three tiles keep one height.
                     div()
@@ -234,7 +233,7 @@ pub(super) fn inline_note(
         .into_any_element()
 }
 
-/// The inspector frame: a header row with its quiet title and Close, then a scrolling body.
+/// The inspector frame: a header row with its title and Close, then a scrolling body.
 /// Docked it is a column split off by `hair`; floating it is a `raised` layer with
 /// `shadowFloat`.
 pub(super) fn inspector(
@@ -267,12 +266,11 @@ pub(super) fn inspector(
                 .gap_2()
                 .items_center()
                 .child(
-                    div()
+                    theme::toolbar_title(div())
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .type_size(TYPE_SECONDARY)
-                        .text_color(rush.text_subtle)
+                        .text_color(rush.text)
                         .child(title),
                 )
                 .child(
@@ -511,6 +509,7 @@ pub(super) fn activatable(
     action: impl Fn(&mut BrainView, &mut Window, &mut gpui::Context<BrainView>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     row.tab_index(0)
+        .rounded(theme::RADIUS_MD)
         .border_1()
         .border_color(gpui::transparent_black())
         .focus_visible(move |s| s.border_color(rush.accent))

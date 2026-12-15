@@ -15,11 +15,12 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use rushdino_agent::{dreaming, observations::ObservationStore};
+use rushdino_agent::observations::ObservationStore;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
+use rushdino_dreaming as dreaming;
 use serde_json::{json, Map, Value};
 
 use super::{

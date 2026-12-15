@@ -3,7 +3,7 @@ use gpui::{
     IntoElement, ParentElement, Render, Styled, Subscription, Window, WindowBounds, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{WindowExt as _, h_flex, v_flex};
 
 use crate::app_menu::{
     CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize,
@@ -236,7 +236,8 @@ impl Render for RootShell {
         let chat_view = self.ensure_chat_view(window, cx);
         let groups_view = self.ensure_groups_view(window, cx);
         // Settings lists its own pages in the sidebar, in place of the app's.
-        let settings_view = (active_section == NavSection::Settings && !show_connect)
+        let settings_view = (active_section == NavSection::Settings
+            && !(show_connect && is_unconfigured))
             .then(|| self.ensure_settings_view(window, cx));
         // While it slides, the sidebar keeps its full layout and the edge clips it, so its
         // header row (lights, Hide sidebar) stays put as the page follows the edge.
@@ -258,12 +259,21 @@ impl Render for RootShell {
         let notch_el = (!is_unconfigured
             && super::notch_shows(shown, super::traffic_lights_hidden(window)))
         .then(|| notch::show_sidebar_notch(window));
-        let active_view = if show_connect {
-            let app_state = self.app_state.clone();
-            self.connect_view
-                .get_or_insert_with(|| cx.new(|cx| ServerConnectView::new(app_state, window, cx)))
-                .clone()
-                .into_any_element()
+        // The connection state owns this dialog. A successful connection, a
+        // cancelled switch and navigation to Settings all dismiss it here.
+        if show_connect != self.connect_view.is_some() {
+            cx.defer_in(window, |this, window, cx| {
+                if this.app_state.read(cx).connection_chooser_visible() {
+                    this.connect_view.get_or_insert_with(|| {
+                        ServerConnectView::open(this.app_state.clone(), window, cx)
+                    });
+                } else if this.connect_view.take().is_some() {
+                    window.close_dialog(cx);
+                }
+            });
+        }
+        let active_view = if is_unconfigured && show_connect {
+            div().size_full().bg(rush.sunken).into_any_element()
         } else {
             self.active_view(active_section, window, cx)
         };
@@ -325,8 +335,7 @@ impl Render for RootShell {
                             .h_full()
                             .when(is_unconfigured, |page| page.bg(rush.canvas))
                             .when(
-                                !is_unconfigured
-                                    && (show_connect || !paints_own_panel(active_section)),
+                                !is_unconfigured && !paints_own_panel(active_section),
                                 |page| rush.work_panel(page),
                             )
                             .child(

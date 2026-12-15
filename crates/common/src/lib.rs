@@ -2,7 +2,7 @@
 // keeps Cargo's unused_dependencies lint from flagging it.
 use rushdino_workspace_hack as _;
 
-include!(concat!(env!("OUT_DIR"), "/chat_prompts.rs"));
+pub use rushdino_catalog::chat_prompt;
 
 pub mod asset_sync;
 pub mod bot_identity;

@@ -86,7 +86,11 @@ async fn spawn_server(
     if seed_migrations && !home.join("data.db").exists() {
         super::test_pool(home).await.close().await;
     }
-    rushdino_common::asset_sync::ensure_bundled_core_skills(home).expect("offline bundled skills");
+    rushdino_common::asset_sync::sync_skills_from_dir(
+        home,
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../catalog/skills"),
+    )
+    .expect("offline bundled skills");
     let manifest_path = home.join("skills/.bundled_manifest.json");
     let mut manifest: Value =
         serde_json::from_slice(&std::fs::read(&manifest_path).expect("bundled skill manifest"))
@@ -100,6 +104,7 @@ async fn spawn_server(
             command.env_remove(name);
         }
     }
+    command.env("RUSHDINO_SKIP_ONLINE_SKILL_SYNC", "1");
     // Evaluators are discovered automatically. Each test supplies its own connections.
     for name in [
         "TYPESAFE_API_KEY",

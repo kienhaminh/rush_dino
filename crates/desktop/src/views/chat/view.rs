@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
+use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_action};
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
 use crate::views::chat::input_requests::RequestDraft;
@@ -321,6 +321,13 @@ impl ChatView {
         let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.save_bot_editor(cx);
+            } else if matches!(event, InputEvent::Change)
+                && let Some(editor) = this.bot_editor.as_mut()
+                && editor.name_invalid
+            {
+                editor.error = None;
+                editor.name_invalid = false;
+                cx.notify();
             }
         });
         name_input.update(cx, |i, cx| i.focus(window, cx));
@@ -749,38 +756,40 @@ impl Render for ChatView {
             });
         }
 
-        let transcript = render_transcript_area(self, window, cx);
+        let (transcript, provider_in_center) = render_transcript_area(self, window, cx);
         // With no model to run on, the chat box gives way to the one step that unlocks it.
         let needs_provider = self.app_state.read(cx).needs_model_provider();
         let padding = crate::theme::page_content_padding(window);
         let view = cx.weak_entity();
-        let composer = v_flex()
-            .absolute()
-            .bottom(padding)
-            .left(padding)
-            .right(padding)
-            .items_center()
-            .on_children_prepainted(move |bounds, window, cx| {
-                let Some(field) = bounds.first() else { return };
-                let _ = view.update(cx, |this, cx| {
-                    if this.composer_height != field.size.height {
-                        this.composer_height = field.size.height;
-                        let chat = cx.entity_id();
-                        window.on_next_frame(move |_, cx| cx.notify(chat));
-                    }
-                });
-            })
-            .child(
-                div()
-                    .w_full()
-                    .max_w(crate::theme::COLUMN_MAX_WIDTH)
-                    .block_mouse_except_scroll()
-                    .child(if needs_provider {
-                        render_connect_provider(self.app_state.clone(), cx)
-                    } else {
-                        self.composer.clone().into_any_element()
-                    }),
-            );
+        let composer = (!provider_in_center).then(|| {
+            v_flex()
+                .absolute()
+                .bottom(padding)
+                .left(padding)
+                .right(padding)
+                .items_center()
+                .on_children_prepainted(move |bounds, window, cx| {
+                    let Some(field) = bounds.first() else { return };
+                    let _ = view.update(cx, |this, cx| {
+                        if this.composer_height != field.size.height {
+                            this.composer_height = field.size.height;
+                            let chat = cx.entity_id();
+                            window.on_next_frame(move |_, cx| cx.notify(chat));
+                        }
+                    });
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(crate::theme::COLUMN_MAX_WIDTH)
+                        .block_mouse_except_scroll()
+                        .child(if needs_provider {
+                            render_connect_provider(self.app_state.clone(), cx)
+                        } else {
+                            self.composer.clone().into_any_element()
+                        }),
+                )
+        });
         let inspector = render_inspector(self, cx);
         self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
@@ -793,7 +802,7 @@ impl Render for ChatView {
                         .relative()
                         .size_full()
                         .child(transcript)
-                        .child(composer)
+                        .children(composer)
                         .into_any_element(),
                     rush,
                     self.app_state.read(cx),
@@ -802,6 +811,16 @@ impl Render for ChatView {
                 .children(inspector),
         )
     }
+}
+
+pub(super) fn connect_provider_button(app_state: Entity<AppState>) -> impl IntoElement {
+    primary_action("chat-connect-provider-open")
+        .label("Connect provider")
+        .on_click(move |_, _, cx| {
+            app_state.update(cx, |s, cx| {
+                s.navigate_settings(SettingsSectionKind::Providers, cx)
+            });
+        })
 }
 
 /// Stands in for the chat box while the server has no subscription or signed-in coding CLI
@@ -841,15 +860,7 @@ fn render_connect_provider(app_state: Entity<AppState>, cx: &mut Context<ChatVie
                         ),
                 ),
         )
-        .child(
-            primary_button("chat-connect-provider-open")
-                .label("Connect provider")
-                .on_click(move |_, _, cx| {
-                    app_state.update(cx, |s, cx| {
-                        s.navigate_settings(SettingsSectionKind::Providers, cx)
-                    });
-                }),
-        )
+        .child(connect_provider_button(app_state))
         .into_any_element()
 }
 

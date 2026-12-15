@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rushdino_agent::dreaming::golden_eval::{
+use rushdino_dreaming::golden_eval::{
     evaluate_promotion_gate, evaluate_trial, redact_secrets, summarize_arm, GoldenSuite, Scorecard,
     TrialObservation,
 };

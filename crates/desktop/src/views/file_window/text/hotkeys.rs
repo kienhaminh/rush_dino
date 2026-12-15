@@ -14,11 +14,7 @@ pub(super) enum DocHotkey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DocWindowHotkey {
-    Toolbar,
-    Preview,
-    SourceMode,
     Shortcuts,
-    Outline,
 }
 
 pub(super) struct ShortcutGroup {
@@ -122,19 +118,8 @@ pub(super) fn editor_hotkey(ks: &Keystroke) -> Option<DocHotkey> {
 pub(super) fn window_hotkey(ks: &Keystroke) -> Option<DocWindowHotkey> {
     let m = ks.modifiers;
     let key = ks.key.to_ascii_lowercase();
-    if m.platform && !m.alt && !m.control {
-        if !m.shift && key == "/" {
-            return Some(DocWindowHotkey::Shortcuts);
-        }
-        if m.shift {
-            return match key.as_str() {
-                "t" => Some(DocWindowHotkey::Toolbar),
-                "p" => Some(DocWindowHotkey::Preview),
-                "m" => Some(DocWindowHotkey::SourceMode),
-                "o" => Some(DocWindowHotkey::Outline),
-                _ => None,
-            };
-        }
+    if m.platform && !m.alt && !m.control && !m.shift && key == "/" {
+        return Some(DocWindowHotkey::Shortcuts);
     }
     None
 }
@@ -183,14 +168,7 @@ pub(super) fn shortcut_groups() -> Vec<ShortcutGroup> {
             },
             ShortcutGroup {
                 title: "View & File",
-                items: &[
-                    ("Save document", "⌘S"),
-                    ("Block outline", "⌘⇧O"),
-                    ("Format toolbar", "⌘⇧T"),
-                    ("Preview / reading view", "⌘⇧P"),
-                    ("Markdown source", "⌘⇧M"),
-                    ("Keyboard shortcuts", "⌘/"),
-                ],
+                items: &[("Save document", "⌘S"), ("Keyboard shortcuts", "⌘/")],
             },
         ]
     }
@@ -239,10 +217,6 @@ pub(super) fn shortcut_groups() -> Vec<ShortcutGroup> {
                 title: "View & File",
                 items: &[
                     ("Save document", "Ctrl+S"),
-                    ("Block outline", "Ctrl+Shift+O"),
-                    ("Format toolbar", "Ctrl+Shift+T"),
-                    ("Preview / reading view", "Ctrl+Shift+P"),
-                    ("Markdown source", "Ctrl+Shift+M"),
                     ("Keyboard shortcuts", "Ctrl+/"),
                 ],
             },
@@ -334,25 +308,10 @@ mod tests {
     #[test]
     fn maps_doc_window_hotkeys() {
         assert_eq!(
-            window_hotkey(&ks("t", true, false, true, false)),
-            Some(DocWindowHotkey::Toolbar)
-        );
-        assert_eq!(
-            window_hotkey(&ks("p", true, false, true, false)),
-            Some(DocWindowHotkey::Preview)
-        );
-        assert_eq!(
-            window_hotkey(&ks("m", true, false, true, false)),
-            Some(DocWindowHotkey::SourceMode)
-        );
-        assert_eq!(
-            window_hotkey(&ks("o", true, false, true, false)),
-            Some(DocWindowHotkey::Outline)
-        );
-        assert_eq!(
             window_hotkey(&ks("/", true, false, false, false)),
             Some(DocWindowHotkey::Shortcuts)
         );
+        assert_eq!(window_hotkey(&ks("t", true, false, true, false)), None);
         assert_eq!(window_hotkey(&ks("s", true, false, false, false)), None);
     }
 }

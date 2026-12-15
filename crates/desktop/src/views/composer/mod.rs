@@ -1242,13 +1242,13 @@ impl Composer {
             let item_for_click = item.clone();
             rows.push(
                 h_flex()
+                    .rounded(crate::theme::RADIUS_SM)
                     .id(SharedString::from(format!("{}-mention-{ix}", self.id)))
                     .mx_1()
                     .h(px(30.0))
                     .px_2()
                     .gap_2()
                     .items_center()
-                    .rounded(crate::theme::RADIUS_SM)
                     .cursor_pointer()
                     .when(selected, |s| s.bg(rush.fill))
                     .hover(|s| s.bg(rush.fill))

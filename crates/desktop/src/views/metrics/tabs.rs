@@ -973,88 +973,102 @@ impl MetricsPanel {
             .as_ref()
             .and_then(|r| r.groups.clone())
             .unwrap_or_default();
-        let body = if let Some(s) = status {
-            s
-        } else if !has_breakdown(&groups) {
-            muted(BREAKDOWN_EMPTY, rush)
-        } else {
-            let totals = prompt_totals(&groups);
-            let all: f64 = totals.iter().sum();
-            let colors: Vec<Hsla> = PROMPT_PARTS
-                .iter()
-                .map(|(_, _, c)| series_color(rush, *c))
-                .collect();
-            let names: Vec<&str> = PROMPT_PARTS.iter().map(|(_, l, _)| *l).collect();
-            let labels: Vec<String> = groups
-                .iter()
-                .map(|g| group_label(g.key.as_deref(), by))
-                .collect();
-            let stacks: Vec<Option<Vec<f64>>> = groups
-                .iter()
-                .map(|g| {
-                    Some(
-                        PROMPT_PARTS
-                            .iter()
-                            .map(|(k, _, _)| group_part_tokens(g, k))
-                            .collect(),
-                    )
-                })
-                .collect();
-            let cards: Vec<String> = groups
-                .iter()
-                .zip(&labels)
-                .map(|(g, l)| {
-                    let mut lines = vec![l.clone()];
-                    for (k, name, _) in PROMPT_PARTS {
-                        lines.push(format!("{name} {}", compact(Some(group_part_tokens(g, k)))));
-                    }
-                    lines.join("\n")
-                })
-                .collect();
-            let chart = if all > 0.0 {
-                stacked_bars(
-                    "metrics-breakdown",
-                    &labels,
-                    &stacks,
-                    &colors,
-                    &names,
-                    &cards,
-                    rush,
-                )
+        let body =
+            if let Some(s) = status {
+                s
+            } else if !has_breakdown(&groups) {
+                muted(BREAKDOWN_EMPTY, rush)
             } else {
-                muted(BREAKDOWN_ZERO, rush)
+                let totals = prompt_totals(&groups);
+                let all: f64 = totals.iter().sum();
+                // Use one order for the legend, segments, tooltip and totals.
+                let mut ranked: Vec<_> = PROMPT_PARTS.iter().copied().zip(totals).collect();
+                ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let colors: Vec<Hsla> = ranked
+                    .iter()
+                    .map(|((_, _, c), _)| series_color(rush, *c))
+                    .collect();
+                let names: Vec<&str> = ranked.iter().map(|((_, l, _), _)| *l).collect();
+                let labels: Vec<String> = groups
+                    .iter()
+                    .map(|g| group_label(g.key.as_deref(), by))
+                    .collect();
+                let stacks: Vec<Option<Vec<f64>>> = groups
+                    .iter()
+                    .map(|g| {
+                        Some(
+                            ranked
+                                .iter()
+                                .map(|((k, _, _), _)| group_part_tokens(g, k))
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                let cards: Vec<String> = groups
+                    .iter()
+                    .zip(&labels)
+                    .map(|(g, l)| {
+                        let mut lines = vec![l.clone()];
+                        for &((k, name, _), _) in &ranked {
+                            lines
+                                .push(format!("{name} {}", compact(Some(group_part_tokens(g, k)))));
+                        }
+                        lines.join("\n")
+                    })
+                    .collect();
+                let chart = if all > 0.0 {
+                    stacked_bars(
+                        "metrics-breakdown",
+                        &labels,
+                        &stacks,
+                        &colors,
+                        &names,
+                        &cards,
+                        rush,
+                    )
+                } else {
+                    muted(BREAKDOWN_ZERO, rush)
+                };
+                v_flex()
+                    .gap_4()
+                    .when(all > 0.0, |el| {
+                        let ((_, name, _), top) = ranked[0];
+                        el.child(crate::theme::section_heading(div()).child(format!(
+                            "{name} · {} of prompt tokens",
+                            percent(Some(top / all))
+                        )))
+                    })
+                    .child(chart)
+                    .child(v_flex().gap_1().child(heading("Totals", rush)).children(
+                        ranked.iter().map(|((_, name, c), t)| {
+                            h_flex()
+                                .pt_1()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .size(px(8.0))
+                                        .rounded(crate::theme::RADIUS_MARK)
+                                        .bg(series_color(rush, *c)),
+                                )
+                                .child(div().flex_1().child(muted(*name, rush)))
+                                .child(
+                                    div()
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.text)
+                                        .child(compact(Some(*t))),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(48.0))
+                                        .text_right()
+                                        .child(muted(percent((all > 0.0).then(|| t / all)), rush)),
+                                )
+                        }),
+                    ))
+                    .child(muted(breakdown_note(by), rush))
+                    .into_any_element()
             };
-            v_flex()
-                .gap_4()
-                .child(chart)
-                .child(v_flex().gap_1().child(heading("Totals", rush)).children(
-                    PROMPT_PARTS.iter().zip(&totals).map(|((_, name, c), t)| {
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .size(px(8.0))
-                                    .rounded(crate::theme::RADIUS_MARK)
-                                    .bg(series_color(rush, *c)),
-                            )
-                            .child(div().flex_1().child(muted(*name, rush)))
-                            .child(
-                                div()
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text)
-                                    .child(compact(Some(*t))),
-                            )
-                            .child(
-                                div()
-                                    .w(px(48.0))
-                                    .child(muted(percent((all > 0.0).then(|| t / all)), rush)),
-                            )
-                    }),
-                ))
-                .child(muted(breakdown_note(by), rush))
-                .into_any_element()
-        };
         v_flex()
             .gap_3()
             .child(
@@ -1228,8 +1242,6 @@ impl MetricsPanel {
                             };
                             h_flex()
                                 .py_1()
-                                .border_b_1()
-                                .border_color(rush.hair)
                                 .child(
                                     div()
                                         .w(relative(0.4))
@@ -1293,8 +1305,6 @@ impl MetricsPanel {
                                     .py_2()
                                     .gap_2()
                                     .items_center()
-                                    .border_t_1()
-                                    .border_color(rush.hair)
                                     .child(
                                         v_flex()
                                             .flex_1()

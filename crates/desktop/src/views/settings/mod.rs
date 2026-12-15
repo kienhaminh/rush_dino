@@ -1,6 +1,7 @@
 mod app;
 mod cli_install;
 mod components;
+pub use components::{settings_group, settings_row};
 mod connectors;
 mod devices;
 mod dialogs;
@@ -41,11 +42,8 @@ use crate::client::openrouter_oauth::OpenRouterCallbackListener;
 use crate::models::{CliProviderStatus, ProviderProfileSummary};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_SM, TYPE_BODY, TYPE_MICRO};
+use crate::theme::{ActiveRushTheme, NOTE_HIDE_AFTER, TYPE_MICRO};
 use gpui_kit_assets::IconName as KitIcon;
-
-/// A row in the Settings sidebar, the same height as the app sidebar's page rows.
-const SIDEBAR_ROW_HEIGHT: gpui::Pixels = px(30.0);
 
 /// One `(message, is_error)` note on a Settings page, such as `credentials_feedback`.
 pub(crate) type NoteSlot = fn(&mut SettingsView) -> Option<&mut Option<(String, bool)>>;
@@ -959,18 +957,7 @@ impl SettingsView {
             ),
         ];
         let app_state = self.app_state.clone();
-        let back = h_flex()
-            .id("settings-nav-back")
-            .w_full()
-            .h(SIDEBAR_ROW_HEIGHT)
-            .px_2()
-            .gap_2()
-            .items_center()
-            .rounded(RADIUS_SM)
-            .cursor_pointer()
-            .type_size(TYPE_BODY)
-            .text_color(rush.text_muted)
-            .hover(move |s| s.bg(rush.fill))
+        let back = crate::theme::sidebar_row("settings-nav-back", false, &rush)
             .on_click(move |_, _, cx| {
                 app_state.update(cx, |s, cx| s.leave_settings(cx));
             })
@@ -978,27 +965,13 @@ impl SettingsView {
             .child("Back to app");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
             let selected = kind == active;
-            h_flex()
-                .id(id)
-                .w_full()
-                .h(SIDEBAR_ROW_HEIGHT)
-                .px_2()
-                .gap_2()
-                .items_center()
-                .rounded(RADIUS_SM)
-                .cursor_pointer()
-                .type_size(TYPE_BODY)
-                .text_color(if selected { rush.text } else { rush.text_muted })
-                .when(selected, |row| {
-                    row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .when(!selected, |row| row.hover(move |s| s.bg(rush.fill)))
+            crate::theme::sidebar_row(id, selected, &rush)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_section(kind, cx)))
-                .child(icon.size(px(16.0)).flex_shrink_0().text_color(if selected {
-                    rush.text
-                } else {
-                    rush.icon
-                }))
+                .child(
+                    icon.size(crate::theme::ICON_LG)
+                        .flex_shrink_0()
+                        .text_color(if selected { rush.text } else { rush.icon }),
+                )
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .when(count > 0, |row| {
                     row.child(

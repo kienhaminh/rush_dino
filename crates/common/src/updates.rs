@@ -123,7 +123,16 @@ pub struct InterruptedInstallInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HostedUpdate {
+    pub deployment_id: String,
+    pub pending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateStatusSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosted_update: Option<HostedUpdate>,
     pub current_version: String,
     pub install_supported: bool,
     pub managed_service: bool,
@@ -316,6 +325,7 @@ pub fn read_status_snapshot(
     };
 
     Ok(UpdateStatusSnapshot {
+        hosted_update: None,
         current_version: current_version().to_owned(),
         install_supported,
         managed_service,

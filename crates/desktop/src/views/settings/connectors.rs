@@ -30,7 +30,7 @@ use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
     self, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    field_control, secondary_button, section_label,
+    field_control, secondary_button,
 };
 
 use super::components::{DotTone, inline_feedback, page_header};
@@ -950,9 +950,6 @@ impl SettingsView {
 pub(super) const ROW_LOGO: f32 = 32.0;
 /// Fits the name and one line under it, so every row is the same height.
 const ROW_HEIGHT: f32 = 56.0;
-/// A row's side padding. The lists sit this far outside the page column, so logos line up
-/// with the page title and a hovered row's fill has room around them.
-pub(super) const ROW_INSET: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
 /// From this many rows on, a search field sits on the page title's line.
 pub const SEARCH_FROM: usize = 9;
@@ -1098,7 +1095,7 @@ fn render_lists(
     sections
 }
 
-/// A titled two-column list, and the panel of its chosen row under it.
+/// A titled flat list, and the panel of its chosen row under it.
 pub(super) fn section(
     title: &str,
     rows: Vec<AnyElement>,
@@ -1108,16 +1105,8 @@ pub(super) fn section(
     v_flex()
         .w_full()
         .gap_2()
-        .child(section_label(title.to_owned(), rush))
-        .child(
-            div()
-                .mx(px(-ROW_INSET))
-                .grid()
-                .grid_cols(2)
-                .gap_x_2()
-                .gap_y_1()
-                .children(rows),
-        )
+        .child(theme::detail_heading(title.to_owned(), rush))
+        .child(v_flex().w_full().children(rows))
         .children(panel.map(|panel| div().w_full().pt_2().child(panel)))
         .into_any_element()
 }
@@ -1333,10 +1322,9 @@ impl RowView {
             .id(self.id)
             .min_w_0()
             .h(px(ROW_HEIGHT))
-            .px(px(ROW_INSET))
+            .w_full()
             .gap_3()
             .items_center()
-            .rounded(RADIUS_MD)
             .border_1()
             .border_color(gpui::transparent_black())
             .bg(rest);

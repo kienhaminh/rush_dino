@@ -215,6 +215,14 @@ impl ServerServices {
             client_gateway: runtime_state.client_gateway().clone(),
         });
 
+        // A replacement owns the home lock. Retire the old foreground process's
+        // admission lease before serving work. The launcher owns managed leases.
+        if state.hosted_update.is_some() {
+            sqlx::query("DELETE FROM update_maintenance")
+                .execute(state.pool().as_ref())
+                .await?;
+        }
+
         // Spawn non-critical startup work under the app worker supervisor.
         let runtime_weak = Arc::downgrade(&runtime_state);
         let mcp_weak = Arc::downgrade(&mcp_manager);

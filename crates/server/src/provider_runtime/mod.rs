@@ -6,7 +6,7 @@ pub(crate) mod subscriptions;
 use std::sync::{atomic::Ordering, Arc};
 
 use rushdino_agent::{
-    dreaming::judge::DecisionsClient, engine_deps::EngineBuildInput, jev::JevClient, AgentConfig,
+    engine::decisions::DecisionsClient, engine_deps::EngineBuildInput, jev::JevClient, AgentConfig,
     AgentEngine, ToolContributor,
 };
 use rushdino_common::{

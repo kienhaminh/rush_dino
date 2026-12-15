@@ -66,3 +66,59 @@ fn rejects_dangling_symlink_target() {
     let err = resolve_write_target(&workspace, &workspace, "dangling").unwrap_err();
     assert!(format!("{err}").contains("dangling symlink"));
 }
+
+#[tokio::test]
+async fn allowing_absolute_paths_writes_outside_workspace_when_unfenced_and_blocks_sensitive_or_fenced(
+) {
+    let home = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("nested/note.md");
+    let env_file = outside.path().join(".env");
+
+    let tool = FileWriteTool::new(
+        home.path().to_path_buf(),
+        Arc::new(FileStateStore::default()),
+    )
+    .allowing_absolute_paths();
+
+    let out = tool
+        .execute(json!({
+            "path": target.to_str().unwrap(),
+            "content": "hello local\n"
+        }))
+        .await
+        .unwrap();
+    assert!(out.starts_with("Created "), "{out}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "hello local\n");
+
+    let env_err = tool
+        .execute(json!({
+            "path": env_file.to_str().unwrap(),
+            "content": "SECRET=1\n"
+        }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(env_err.contains("Access denied"), "{env_err}");
+
+    let fenced_ctx = crate::tool_contract::ToolContext {
+        workspace_fenced: true,
+        workspace_override: Some(home.path().to_path_buf()),
+        ..Default::default()
+    };
+    let fenced_err = tool
+        .execute_with_context(
+            &fenced_ctx,
+            json!({
+                "path": outside.path().join("blocked.md").to_str().unwrap(),
+                "content": "nope\n"
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        fenced_err.contains("not under an allowed root"),
+        "{fenced_err}"
+    );
+}

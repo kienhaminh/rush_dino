@@ -240,3 +240,63 @@ async fn remote_client_tool_dispatches_for_teammates_and_blocks_channels() {
         .to_string();
     assert!(err.contains("external channels"), "{err}");
 }
+
+#[tokio::test]
+async fn allowing_absolute_paths_edits_outside_workspace_when_unfenced_and_blocks_sensitive_or_fenced(
+) {
+    let home = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("app.rs");
+    let env_file = outside.path().join(".env");
+    std::fs::write(&target, "let x = 1;\n").unwrap();
+    std::fs::write(&env_file, "API_KEY=secret\n").unwrap();
+
+    let states = Arc::new(FileStateStore::default());
+    let read = FileReadTool::new(home.path().to_path_buf(), states.clone());
+    let edit = FileEditTool::new(home.path().to_path_buf(), states).allowing_absolute_paths();
+
+    read.execute(json!({"path": target.to_str().unwrap()}))
+        .await
+        .unwrap();
+
+    let out = edit
+        .execute(json!({
+            "path": target.to_str().unwrap(),
+            "old_text": "let x = 1;",
+            "new_text": "let x = 2;"
+        }))
+        .await
+        .unwrap();
+    assert!(out.contains("1 replacement"), "{out}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "let x = 2;\n");
+
+    let env_err = edit
+        .execute(json!({
+            "path": env_file.to_str().unwrap(),
+            "old_text": "API_KEY=secret",
+            "new_text": "API_KEY=hacked"
+        }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(env_err.contains("Access denied"), "{env_err}");
+
+    let fenced_ctx = ToolContext {
+        workspace_fenced: true,
+        workspace_override: Some(home.path().to_path_buf()),
+        ..Default::default()
+    };
+    let fenced_err = edit
+        .execute_with_context(
+            &fenced_ctx,
+            json!({
+                "path": target.to_str().unwrap(),
+                "old_text": "let x = 2;",
+                "new_text": "let x = 3;"
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(fenced_err.contains("invalid path"), "{fenced_err}");
+}

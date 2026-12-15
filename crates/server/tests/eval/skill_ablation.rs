@@ -276,9 +276,9 @@ async fn skill_ablation() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3);
-    let bundled: Vec<&str> = rushdino_common::skills::EMBEDDED_SKILL_FILES
+    let bundled: Vec<&str> = rushdino_common::skills::BUNDLED_SKILL_PATHS
         .iter()
-        .filter_map(|(path, _)| path.split_once('/').map(|(name, _)| name))
+        .filter_map(|path| path.split_once('/').map(|(name, _)| name))
         .collect();
     let mut records = Vec::<Value>::new();
     let mut secrets = Vec::new();

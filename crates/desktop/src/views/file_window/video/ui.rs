@@ -46,16 +46,21 @@ impl FileWindow {
     ) -> AnyElement {
         let v = &self.video;
         let Some(p) = v.project.as_ref() else {
+            if let Some(error) = &v.save_error {
+                return crate::theme::load_failed(
+                    "video-retry",
+                    "Couldn’t open video",
+                    error,
+                    cx.listener(|this, _, _, cx| this.load_video(cx)),
+                    &rush,
+                )
+                .into_any_element();
+            }
             return v_flex()
                 .size_full()
                 .items_center()
                 .justify_center()
-                .text_color(rush.text_muted)
-                .child(
-                    v.save_error
-                        .clone()
-                        .unwrap_or_else(|| "Opening video…".into()),
-                )
+                .child(crate::theme::loading_line("Opening video…", &rush))
                 .into_any_element();
         };
         let empty = p.clips.is_empty();

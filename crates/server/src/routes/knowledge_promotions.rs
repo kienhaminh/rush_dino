@@ -3,8 +3,8 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use rushdino_agent::dreaming::promotion::Promotion;
 use rushdino_common::Result;
+use rushdino_dreaming::promotion::Promotion;
 use serde_json::Value;
 
 pub use crate::context_admin::promotions::RejectRequest;

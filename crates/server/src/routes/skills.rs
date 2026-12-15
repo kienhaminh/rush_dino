@@ -37,3 +37,10 @@ pub async fn delete_skill(
     agent_workspace_service::delete_user_skill(&state, &name)?;
     Ok(Json(serde_json::json!({ "deleted": true, "name": name })))
 }
+
+pub async fn sync_skills(
+    State(state): State<AppState>,
+) -> Result<Json<rushdino_common::asset_sync::SkillSyncReport>> {
+    let report = rushdino_common::asset_sync::sync_skills_online(&state.config().data_dir).await?;
+    Ok(Json(report))
+}

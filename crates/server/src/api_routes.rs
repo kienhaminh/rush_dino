@@ -312,6 +312,9 @@ api_routes! {
         PATCH routes::bot_tasks::update_task [body rushdino_agent::UpdateBotTaskInput] => "Update a Kanban board bot task",
         DELETE routes::bot_tasks::delete_task => "Delete a Kanban board bot task",
     }
+    "/api/tasks/:id/completed" {
+        DELETE routes::bot_tasks::delete_completed_task => "Delete a board task only if it is still done",
+    }
     "/api/tasks/:id/notes" {
         GET routes::bot_tasks::list_notes => "List notes left on a board task",
         POST routes::bot_tasks::add_note [body crate::routes::bot_tasks::AddNoteRequest] => "Leave a note on a board task without interrupting its bot",
@@ -420,7 +423,7 @@ api_routes! {
     }
     "/api/dreams/learning-agenda" {
         GET routes::dreams::list_learning_agenda => "List gap-driven Learning Agenda items",
-        POST routes::dreams::enqueue_learning_agenda [body rushdino_agent::dreaming::research::NewAgendaItemInput] => "Enqueue a Learning Agenda item for quarantined web research",
+        POST routes::dreams::enqueue_learning_agenda [body rushdino_dreaming::research::NewAgendaItemInput] => "Enqueue a Learning Agenda item for quarantined web research",
     }
     "/api/dreams/learning-agenda/:id/dismiss" {
         POST routes::dreams::dismiss_learning_agenda => "Dismiss a queued Learning Agenda item",
@@ -464,6 +467,9 @@ api_routes! {
     "/api/skills" {
         GET routes::skills::list_skills => "List installed skills",
         POST routes::skills::upsert_skill [body crate::routes::skills::UpsertSkillRequest] => "Install or update a skill",
+    }
+    "/api/skills/sync" {
+        POST routes::skills::sync_skills => "Sync shipped skills from the remote catalog",
     }
     "/api/skill-catalog" {
         GET routes::skills::skill_catalog => "Skills available to install",
@@ -700,6 +706,9 @@ api_routes! {
     }
     "/api/version/cancel" {
         POST routes::version::cancel_handler [body crate::routes::common::EmptyBody] => "Release update maintenance",
+    }
+    "/api/version/deploy" {
+        POST routes::version::deploy_handler [body crate::routes::version::DeployRequest] => "Ask the configured host to update an idle server",
     }
     "/api/version/upgrade" {
         POST routes::version::trigger_upgrade [body crate::routes::common::EmptyBody] => "Upgrade to the newest release",

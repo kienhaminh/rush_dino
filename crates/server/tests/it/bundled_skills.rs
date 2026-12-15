@@ -177,10 +177,12 @@ async fn bundled_skills_install_and_survive_restarts() {
     for skill in BUNDLED_SKILLS {
         assert!(installed.contains(skill), "{skill} not installed");
     }
-    for (path, content) in skills::EMBEDDED_SKILL_FILES {
+    let catalog_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../catalog/skills");
+    for path in skills::BUNDLED_SKILL_PATHS {
+        let expected = std::fs::read_to_string(catalog_dir.join(path)).unwrap();
         assert_eq!(
             std::fs::read_to_string(skills_dir.join(path)).unwrap(),
-            *content,
+            expected,
             "{path}"
         );
     }

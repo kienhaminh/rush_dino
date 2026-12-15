@@ -4,6 +4,7 @@ pub mod cohort;
 pub mod context;
 pub mod control;
 pub mod cost;
+pub mod dream_telemetry;
 pub mod failure;
 pub mod hooks;
 pub mod opener;
@@ -18,6 +19,8 @@ pub mod store;
 pub mod traced;
 pub mod types;
 pub mod usage;
+pub(crate) mod usage_accounting;
+pub(crate) mod usage_metrics_store;
 
 pub use context::{excerpt_of_messages, Attribution, ModelIdentity, SpanStart, TraceContext};
 pub use cost::estimate_cost_micro_usd;

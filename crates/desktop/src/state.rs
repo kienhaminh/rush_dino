@@ -302,6 +302,8 @@ pub struct AppState {
     pub work_error: Option<String>,
     /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
+    pub(crate) deleting_task: Option<String>,
+    pub(crate) task_delete_error: Option<(String, String)>,
     /// Pages whose sidebar is hidden (⌘\), for this session only.
     /// Whether the app sidebar shows (window-wide, every page).
     pub sidebar: crate::shell::SidebarState,
@@ -722,6 +724,8 @@ impl AppState {
             work_generation: 0,
             work_error: None,
             board_task_id: None,
+            deleting_task: None,
+            task_delete_error: None,
             sidebar: Default::default(),
             brain: Default::default(),
             file_windows: HashMap::new(),
@@ -987,6 +991,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.server_identity() != previous_server {
+            self.updates.server_busy = false;
+            self.updates.server_scope_revision = self.updates.server_scope_revision.wrapping_add(1);
+            self.updates.feedback = None;
             self.attachments_queued = false;
             self.attachments_revision = self.attachments_revision.wrapping_add(1);
         }
@@ -1033,10 +1040,12 @@ impl AppState {
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
-        self.client_gateway = Some(crate::client::local_gateway::spawn_gateway(
-            self.runtime.handle(),
-            api.clone(),
-        ));
+        if self.server_is_remote() {
+            self.client_gateway = Some(crate::client::local_gateway::spawn_gateway(
+                self.runtime.handle(),
+                api.clone(),
+            ));
+        }
         self.api = Some(api);
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
@@ -1371,6 +1380,8 @@ impl AppState {
         self.work_loaded = false;
         self.work_error = None;
         self.board_task_id = None;
+        self.deleting_task = None;
+        self.task_delete_error = None;
         self.brain = Default::default();
         self.telegram_status.clear();
         self.hand_over = None;
@@ -1505,6 +1516,51 @@ impl AppState {
         self.navigate(NavSection::Board, cx);
         self.board_task_id = task_id;
         cx.notify();
+    }
+
+    pub(crate) fn delete_completed_task(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.deleting_task.is_some()
+            || self.board_task_id.as_ref() != Some(&id)
+            || !self
+                .bot_tasks
+                .iter()
+                .any(|t| t.id == id && t.status == "done")
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.task_delete_error = Some((id, "Reconnect to delete this task.".into()));
+            cx.notify();
+            return;
+        };
+        let server = self.server_identity();
+        self.deleting_task = Some(id.clone());
+        self.task_delete_error = None;
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move {
+                let result = api.delete_completed_task(&id).await;
+                (id, result)
+            },
+            move |state, (id, result), cx| {
+                if state.server_identity() != server || state.deleting_task.as_ref() != Some(&id) {
+                    return;
+                }
+                state.deleting_task = None;
+                match result {
+                    Ok(()) => {
+                        state.bot_tasks.retain(|task| task.id != id);
+                        if state.board_task_id.as_ref() == Some(&id) {
+                            state.board_task_id = None;
+                        }
+                    }
+                    Err(err) => state.task_delete_error = Some((id, err.message)),
+                }
+                // Invalidate reads started before the deletion and reconcile reopened tasks.
+                state.refresh_work(cx);
+            },
+        );
     }
 
     /// Settings' "Back to app": the page shown before Settings opened.

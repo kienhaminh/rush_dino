@@ -12,7 +12,7 @@ Edit the files here and rebuild the server. Rust embeds the Markdown and compile
 | [Background jobs](prompts/jobs/README.md) | Compaction, authorization, follow-ups, web extraction, Dreaming and evaluations |
 | [Media](prompts/media/) | Image worker instructions and dictation |
 | [Provider prompts](prompts/providers/) | Provider-specific identity, kept out of the shared chat prompt |
-| [Bundled skills](../common/src/skills/) | Versioned skill packages installed into the operator's home and loaded separately |
+| [Bundled skills](skills/) | Versioned skill packages installed into the operator's home and loaded separately |
 
 [TurnContext::prepare](../agent/src/engine/bootstrap.rs) selects and orders the chat fragments. Preserve whitespace and format placeholders when editing templates. Names, personality overrides, pins, selected skills, workspace context and other live data come from the current turn or storage.
 

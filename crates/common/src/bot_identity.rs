@@ -1,5 +1,5 @@
 //! Stable storage keys for bots. Slugs are selectors only at user-facing boundaries.
-use crate::{AppError, Result};
+use crate::{chat_prompt, AppError, Result};
 use sqlx::SqlitePool;
 
 pub const MAIN_PERSONALITY: &str = chat_prompt!(identity.main_personality);

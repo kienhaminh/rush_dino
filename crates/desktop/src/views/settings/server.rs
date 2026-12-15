@@ -15,7 +15,7 @@ use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
 use crate::state::ServerStatus;
-use crate::theme::{RushTheme, TYPE_MICRO, kv_row, secondary_button};
+use crate::theme::{RushTheme, TYPE_MICRO, detail_list, kv_row, secondary_button};
 
 use super::SettingsView;
 use super::components::{
@@ -149,18 +149,26 @@ pub fn render_server_section(
             }
             menu
         });
+    let mut actions = Vec::new();
+    if matches!(
+        server_status,
+        ServerStatus::Error(_) | ServerStatus::Stopped
+    ) {
+        actions.push(
+            crate::theme::primary_button("settings-reconnect")
+                .label("Reconnect")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.app_state.update(cx, |s, cx| s.retry_connect(cx));
+                }))
+                .into_any_element(),
+        );
+    }
+    actions.extend([
+        switch_server_btn.into_any_element(),
+        server_menu.into_any_element(),
+    ]);
     let mut server_rows = vec![
-        settings_row(
-            server_name,
-            Some(connection_status),
-            None,
-            [
-                switch_server_btn.into_any_element(),
-                server_menu.into_any_element(),
-            ],
-            rush,
-        )
-        .into_any_element(),
+        settings_row(server_name, Some(connection_status), None, actions, rush).into_any_element(),
     ];
 
     // A move sent to the background keeps a row until its report is read.
@@ -203,7 +211,7 @@ pub fn render_server_section(
 
     // The installed version and how it updates belong to the server it runs.
     server_rows.extend(update_rows);
-    let server_group = settings_group(None, None, None, server_rows, rush);
+    let server_group = detail_list(server_rows, rush);
 
     v_flex()
         .w_full()
@@ -220,7 +228,7 @@ pub fn render_server_section(
 
 /// Read-only summary of the server configuration from GET /api/config.
 fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::Div {
-    let content: AnyElement = if let Some(cfg) = view.config.as_ref() {
+    let content = if let Some(cfg) = view.config.as_ref() {
         let text_at = |pointer: &str, fallback: &str| {
             cfg.pointer(pointer)
                 .and_then(Value::as_str)
@@ -237,32 +245,33 @@ fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::D
             .map(|n| n.to_string())
             .unwrap_or_else(|| "Default".to_owned());
 
-        v_flex()
-            .w_full()
-            .py_2()
-            .child(kv_row("Log level", log_level, rush))
-            .child(kv_row("Thinking level", thinking, rush))
-            .child(kv_row("Max context tokens", max_ctx, rush))
-            .child(kv_row(
+        vec![
+            kv_row("Log level", log_level, rush).into_any_element(),
+            kv_row("Thinking level", thinking, rush).into_any_element(),
+            kv_row("Max context tokens", max_ctx, rush).into_any_element(),
+            kv_row(
                 "Data directory",
                 div().font_family(MONO_FONT_FAMILY).child(data_dir),
                 rush,
-            ))
-            .into_any_element()
+            )
+            .into_any_element(),
+        ]
     } else {
-        div()
-            .py_3()
-            .type_size(TYPE_MICRO)
-            .text_color(rush.text_subtle)
-            .child(if view.loading_data {
-                "Loading server configuration…"
-            } else {
-                "Server configuration unavailable."
-            })
-            .into_any_element()
+        vec![
+            div()
+                .py_3()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_subtle)
+                .child(if view.loading_data {
+                    "Loading server configuration…"
+                } else {
+                    "Server configuration unavailable."
+                })
+                .into_any_element(),
+        ]
     };
 
-    settings_group(Some("Configuration"), None, None, [content], rush)
+    settings_group(Some("Configuration"), None, None, content, rush)
 }
 
 /// The server's version row: whether it is up to date, Install update or Retry update when one
@@ -285,6 +294,13 @@ fn render_update_rows(
 
     let (tone, summary) = match status {
         _ if update_checking => (DotTone::Live, "Checking for updates"),
+        Some(s)
+            if s.hosted_update.as_ref().is_some_and(|h| h.pending)
+                || (s.hosted_update.is_some() && update_busy) =>
+        {
+            (DotTone::Live, "Updating server")
+        }
+        Some(s) if s.hosted_update.is_some() => (DotTone::Idle, "Hosted server"),
         Some(s) if s.interrupted_install.is_some() => (DotTone::Bad, "Repair required"),
         Some(s) if s.failure.is_some() => (DotTone::Bad, "Update failed"),
         Some(s) if s.apply_requested => (DotTone::Live, "Installing update"),
@@ -297,7 +313,9 @@ fn render_update_rows(
     let current_version = status.map(|s| s.current_version.clone()).or(health_version);
     let version_detail = match (
         current_version.as_deref(),
-        status.and_then(|s| s.staged.as_ref()),
+        status
+            .filter(|s| s.hosted_update.is_none())
+            .and_then(|s| s.staged.as_ref()),
     ) {
         (Some(cur), Some(staged)) => Some(format!("v{cur} → v{}", staged.version)),
         (Some(cur), None) => Some(format!("v{cur}")),
@@ -308,12 +326,14 @@ fn render_update_rows(
     // At rest the row says only what someone can act on: a failed check. The hold, receipts,
     // dates and install layout are for Developer mode.
     let mut detail_parts: Vec<String> = Vec::new();
-    if let Some(check) = status.and_then(|s| s.last_check.as_ref())
+    if let Some(check) = status
+        .filter(|s| s.hosted_update.is_none())
+        .and_then(|s| s.last_check.as_ref())
         && let Some(err) = check.error.as_deref()
     {
         detail_parts.push(format!("Couldn't check for updates: {err}"));
     }
-    if developer_mode && let Some(s) = status {
+    if developer_mode && let Some(s) = status.filter(|s| s.hosted_update.is_none()) {
         if let Some(held) = s.held_version.as_deref() {
             detail_parts.push(format!("Held on v{held}; automatic upgrades are skipped"));
         }
@@ -327,13 +347,26 @@ fn render_update_rows(
             let short_ts = check.at.split('T').next().unwrap_or(&check.at);
             detail_parts.push(format!("Last checked {short_ts}"));
         }
-        if !s.managed_service || !s.install_supported {
+        if s.hosted_update.is_none() && (!s.managed_service || !s.install_supported) {
             detail_parts.push("Installs on its own only as a managed service.".to_owned());
         }
     }
 
-    let can_install = status.is_some_and(|s| s.managed_service && s.install_supported);
+    let can_install = status
+        .is_some_and(|s| s.hosted_update.is_none() && s.managed_service && s.install_supported);
     let mut actions: Vec<AnyElement> = Vec::new();
+    if let Some(hosted) = status.and_then(|s| s.hosted_update.as_ref()) {
+        let app_state = view.app_state.clone();
+        actions.push(
+            secondary_button("settings-hosted-update")
+                .label("Update now")
+                .disabled(update_busy || update_checking || !has_api || hosted.pending)
+                .on_click(move |_, window, cx| {
+                    crate::shell::updates::confirm_hosted_update(app_state.clone(), window, cx)
+                })
+                .into_any_element(),
+        );
+    }
     if let Some(s) = status
         && can_install
         && s.interrupted_install.is_none()
@@ -363,7 +396,9 @@ fn render_update_rows(
     }
 
     let app_state = view.app_state.clone();
-    let active_mode = status.map(|s| s.mode.unwrap_or(s.effective_mode));
+    let active_mode = status
+        .filter(|s| s.hosted_update.is_none())
+        .map(|s| s.mode.unwrap_or(s.effective_mode));
     let can_check = has_api && !update_busy && !update_checking;
     actions.push(
         crate::theme::action_icon("settings-updates-more", KitIcon::Ellipsis, "Updates")
@@ -414,7 +449,7 @@ fn render_update_rows(
         .into_any_element(),
     ];
 
-    if let Some(s) = status {
+    if let Some(s) = status.filter(|s| s.hosted_update.is_none()) {
         if let Some(interrupted) = s.interrupted_install.as_ref() {
             rows.push(
                 div()

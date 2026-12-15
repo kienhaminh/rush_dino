@@ -1,5 +1,5 @@
-//! Docs and plain text: the file's text in an editor the user and the bots share. The
-//! user's edits save with ⌘S or Save; a change on disk shows when the user has none open.
+//! Docs and plain text: Notion-style per-block editing in an editor the user and bots share.
+//! Edits save with ⌘S or Save; a change on disk shows when the user has none open.
 
 mod blocks;
 mod document;
@@ -10,13 +10,14 @@ mod notion;
 pub(crate) use document::{frontmatter_meta, link as markdown_link, parts as markdown_body};
 pub(crate) use notion::{NOTION_PAGE_MAX_WIDTH, render_notion_markdown_body, render_page_header};
 mod round_trip;
+mod selection_bar;
 mod slash;
 
 use gpui::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Icon, h_flex,
@@ -26,8 +27,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use markdown_editor::{
-    BlockEditor, BlockEditorEvent, BlockEditorState, BlockEditorStyle, BlockKind, BlockPosition,
-    BlockSelection, EditorCommand, EditorToolbar, ImagePolicy,
+    BlockEditor, BlockEditorEvent, BlockEditorState, BlockEditorStyle, BlockKind, BlockSelection,
+    EditorCommand, ImagePolicy, MarkKind, MarkState,
 };
 
 use super::{FileWindow, spawn_api};
@@ -35,7 +36,7 @@ use crate::models::spaces::{FileKind, ago};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     EmbeddedField, ICON_MD, ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, TagTone, action_icon, field_control, ghost_button, tag,
+    TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control, ghost_button, tag,
 };
 
 pub(super) struct TextState {
@@ -44,6 +45,11 @@ pub(super) struct TextState {
     rich_scroll: ScrollHandle,
     rich_original: String,
     rich_baseline: String,
+    page_blocks: Vec<blocks::PageBlock>,
+    next_block_id: u64,
+    active_block_id: Option<u64>,
+    block_menu_id: Option<u64>,
+    syncing_rich: bool,
     /// The text as last read or saved, to tell the user's edits from it.
     saved: Option<String>,
     modified_at: Option<String>,
@@ -55,13 +61,12 @@ pub(super) struct TextState {
     source_mode: bool,
     preview: bool,
     rich_unavailable: bool,
-    toolbar_open: bool,
     shortcuts_open: bool,
-    outline_open: bool,
-    turn_into_open: bool,
     properties_collapsed: bool,
     slash_selected: usize,
     slash_dismissed_prefix: Option<String>,
+    selection_toolbar_pos: Option<Point<Pixels>>,
+    last_mouse_up: Option<Point<Pixels>>,
     #[cfg(target_os = "macos")]
     html_window: Option<html::Preview>,
     format_note: Option<String>,
@@ -91,6 +96,11 @@ impl TextState {
             rich_scroll,
             rich_original: String::new(),
             rich_baseline: String::new(),
+            page_blocks: Vec::new(),
+            next_block_id: 1,
+            active_block_id: None,
+            block_menu_id: None,
+            syncing_rich: false,
             saved: None,
             modified_at: None,
             note: None,
@@ -100,19 +110,24 @@ impl TextState {
             source_mode: false,
             preview: false,
             rich_unavailable: false,
-            toolbar_open: false,
             shortcuts_open: false,
-            outline_open: false,
-            turn_into_open: false,
             properties_collapsed: false,
             slash_selected: 0,
             slash_dismissed_prefix: None,
+            selection_toolbar_pos: None,
+            last_mouse_up: None,
             #[cfg(target_os = "macos")]
             html_window: None,
             format_note: None,
             link_input,
             link_selection: None,
         }
+    }
+
+    fn alloc_block_id(&mut self) -> u64 {
+        let id = self.next_block_id;
+        self.next_block_id += 1;
+        id
     }
 
     pub fn subscribe(
@@ -138,23 +153,72 @@ impl TextState {
                 window,
                 |this, editor, event: &BlockEditorEvent, window, cx| match event {
                     BlockEditorEvent::Changed { .. } => {
-                        let source = editor.read(cx).source();
-                        let source = if source == this.text.rich_baseline {
-                            this.text.rich_original.clone()
-                        } else {
-                            document::edited(&this.text.rich_original, &source)
-                        };
-                        if let Some(input) = &this.text.input {
-                            input.update(cx, |input, cx| input.set_value(source, window, cx));
+                        if this.text.syncing_rich {
+                            return;
                         }
+                        let (source, block_count, composing) = {
+                            let ed = editor.read(cx);
+                            (
+                                ed.source(),
+                                ed.model().document().root().children().count(),
+                                ed.is_composing(),
+                            )
+                        };
+                        if let Some(active_id) = this.text.active_block_id
+                            && let Some(active_idx) =
+                                this.text.page_blocks.iter().position(|b| b.id == active_id)
+                        {
+                            if block_count > 1 && !composing {
+                                let parts =
+                                    blocks::split_editor_blocks(editor.read(cx).model(), &source);
+                                if parts.len() > 1 {
+                                    let mut replacement = Vec::with_capacity(parts.len());
+                                    for (ix, md) in parts.into_iter().enumerate() {
+                                        let id = if ix == 0 {
+                                            active_id
+                                        } else {
+                                            this.text.alloc_block_id()
+                                        };
+                                        replacement.push(blocks::PageBlock { id, markdown: md });
+                                    }
+                                    let next_active = replacement.last().map(|b| b.id);
+                                    this.text
+                                        .page_blocks
+                                        .splice(active_idx..=active_idx, replacement);
+                                    this.text.active_block_id = next_active;
+                                    this.load_active_block_into_rich(false, Some(window), cx);
+                                } else {
+                                    this.text.page_blocks[active_idx].markdown = source;
+                                }
+                            } else {
+                                this.text.page_blocks[active_idx].markdown = source;
+                            }
+                        }
+                        this.sync_input_from_blocks(window, cx);
                         this.sync_slash_state(editor.read(cx).caret_prefix());
                         cx.notify();
                     }
                     BlockEditorEvent::SelectionChanged => {
                         this.sync_slash_state(editor.read(cx).caret_prefix());
+                        let has_selection = matches!(
+                            editor.read(cx).selection(),
+                            BlockSelection::Text { anchor, head } if anchor != head
+                        );
+                        if !has_selection {
+                            this.text.selection_toolbar_pos = None;
+                        } else if this.text.selection_toolbar_pos.is_none()
+                            && let Some(mouse) = this.text.last_mouse_up
+                        {
+                            let bounds = this.text.rich_scroll.bounds();
+                            if bounds.size.width > px(0.0) {
+                                this.text.selection_toolbar_pos =
+                                    Some(selection_bar::place_selection_toolbar(mouse, bounds));
+                            }
+                        }
                         cx.notify();
                     }
                     BlockEditorEvent::EditLinkRequested { url } => {
+                        this.text.selection_toolbar_pos = None;
                         if let Some(input) = &this.text.link_input {
                             this.text.link_selection = Some((
                                 editor.read(cx).selection().clone(),
@@ -201,52 +265,18 @@ impl TextState {
 }
 
 impl FileWindow {
-    pub(super) fn toggle_format_toolbar(&mut self, cx: &mut Context<Self>) {
-        if self.kind != FileKind::Doc || self.text.source_mode || self.text.preview {
-            return;
-        }
-        self.text.toolbar_open = !self.text.toolbar_open;
-        if let Some(rich) = &self.text.rich {
-            let hidden = !self.text.toolbar_open;
-            rich.update(cx, |rich, cx| rich.set_toolbar_hidden(hidden, cx));
-        }
-        cx.notify();
-    }
-
     pub(super) fn close_doc_overlays(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.text.shortcuts_open || self.text.turn_into_open {
+        if self.text.shortcuts_open
+            || self.text.block_menu_id.is_some()
+            || self.text.selection_toolbar_pos.is_some()
+        {
             self.text.shortcuts_open = false;
-            self.text.turn_into_open = false;
+            self.text.block_menu_id = None;
+            self.text.selection_toolbar_pos = None;
             cx.notify();
             return true;
         }
         false
-    }
-
-    fn toggle_source_mode(&mut self, cx: &mut Context<Self>) {
-        if self.text.saved.is_none()
-            || self
-                .text
-                .note
-                .as_deref()
-                .is_some_and(|note| note.contains("Saving is off"))
-            || self.text.rich_unavailable
-        {
-            return;
-        }
-        self.text.link_selection = None;
-        self.text.shortcuts_open = false;
-        self.text.preview = false;
-        if self.text.source_mode {
-            if let (Some(input), Some(rich)) = (self.text.input.clone(), self.text.rich.clone()) {
-                let body = input.read(cx).value().to_string();
-                self.text.source_mode = false;
-                self.set_rich_text(&rich, &body, cx);
-            }
-        } else {
-            self.text.source_mode = true;
-        }
-        cx.notify();
     }
 
     pub(super) fn handle_doc_window_hotkey(
@@ -254,183 +284,209 @@ impl FileWindow {
         ks: &gpui::Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(action) = hotkeys::window_hotkey(ks) else {
+        let Some(hotkeys::DocWindowHotkey::Shortcuts) = hotkeys::window_hotkey(ks) else {
             return false;
         };
-        match action {
-            hotkeys::DocWindowHotkey::Toolbar => self.toggle_format_toolbar(cx),
-            hotkeys::DocWindowHotkey::Preview => {
-                if self.text.saved.is_some() {
-                    self.text.link_selection = None;
-                    self.text.shortcuts_open = false;
-                    self.text.preview = !self.text.preview;
-                    cx.notify();
-                }
-            }
-            hotkeys::DocWindowHotkey::SourceMode => self.toggle_source_mode(cx),
-            hotkeys::DocWindowHotkey::Shortcuts => {
-                if self.text.saved.is_some() {
-                    self.text.shortcuts_open = !self.text.shortcuts_open;
-                    self.text.turn_into_open = false;
-                    cx.notify();
-                }
-            }
-            hotkeys::DocWindowHotkey::Outline => {
-                if self.text.saved.is_some() {
-                    self.text.outline_open = !self.text.outline_open;
-                    cx.notify();
-                }
-            }
+        if self.text.saved.is_some() {
+            self.text.shortcuts_open = !self.text.shortcuts_open;
+            self.text.block_menu_id = None;
+            cx.notify();
         }
         true
     }
 
-    fn focus_block(
-        &mut self,
-        block: &blocks::BlockSummary,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn sync_input_from_blocks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let joined = blocks::join_markdown_blocks(&self.text.page_blocks);
+        let full = if joined == self.text.rich_baseline {
+            self.text.rich_original.clone()
+        } else {
+            document::edited(&self.text.rich_original, &joined)
+        };
+        if let Some(input) = &self.text.input {
+            input.update(cx, |input, cx| input.set_value(full, window, cx));
+        }
+    }
+
+    fn commit_active_block(&mut self, cx: &gpui::App) {
+        let Some(active_id) = self.text.active_block_id else {
+            return;
+        };
         let Some(rich) = &self.text.rich else {
             return;
         };
-        let Some(leaf) = block.first_leaf else {
-            return;
-        };
-        rich.update(cx, |rich, cx| {
-            let _ = rich.set_selection(BlockSelection::caret(BlockPosition::new(leaf, 0)), cx);
-            rich.reveal_caret(cx);
-            rich.focus(window, cx);
-        });
-        cx.notify();
+        if let Some(block) = self.text.page_blocks.iter_mut().find(|b| b.id == active_id) {
+            block.markdown = rich.read(cx).source();
+        }
     }
 
-    fn turn_block_into(
+    fn load_active_block_into_rich(
         &mut self,
-        block: &blocks::BlockSummary,
-        cmd: EditorCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(rich) = &self.text.rich else {
-            return;
-        };
-        self.text.turn_into_open = false;
-        rich.update(cx, |rich, cx| {
-            if let Some(leaf) = block.first_leaf {
-                let _ = rich.set_selection(BlockSelection::caret(BlockPosition::new(leaf, 0)), cx);
-            }
-            let _ = rich.run(cmd, cx);
-            rich.focus(window, cx);
-        });
-        cx.notify();
-    }
-
-    fn move_block(
-        &mut self,
-        block: &blocks::BlockSummary,
-        down: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(rich) = &self.text.rich else {
-            return;
-        };
-        rich.update(cx, |rich, cx| {
-            let _ = rich.set_selection(
-                BlockSelection::Blocks {
-                    anchor: block.id,
-                    head: block.id,
-                },
-                cx,
-            );
-            let _ = rich.run(EditorCommand::MoveBlocks { down }, cx);
-            if let Some(leaf) = block.first_leaf {
-                let _ = rich.set_selection(BlockSelection::caret(BlockPosition::new(leaf, 0)), cx);
-            }
-            rich.reveal_caret(cx);
-            rich.focus(window, cx);
-        });
-        cx.notify();
-    }
-
-    fn insert_block_below(
-        &mut self,
-        block: &blocks::BlockSummary,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(rich) = &self.text.rich else {
-            return;
-        };
-        rich.update(cx, |rich, cx| {
-            if let Some((leaf, len)) = block.last_leaf {
-                let _ =
-                    rich.set_selection(BlockSelection::caret(BlockPosition::new(leaf, len)), cx);
-            }
-            rich.paste(ClipboardItem::new_string("\n".to_owned()), true, cx);
-            rich.reveal_caret(cx);
-            rich.focus(window, cx);
-        });
-        cx.notify();
-    }
-
-    fn duplicate_block_at(
-        &mut self,
-        block_index: usize,
-        window: &mut Window,
+        at_end: bool,
+        focus_window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
         let Some(rich) = self.text.rich.clone() else {
             return;
         };
-        let current = rich.read(cx).source();
-        let Some(updated) = blocks::duplicate_block_markdown(&current, block_index) else {
+        let Some(active_id) = self.text.active_block_id else {
             return;
         };
-        let edited_full = if updated == self.text.rich_baseline {
-            self.text.rich_original.clone()
-        } else {
-            document::edited(&self.text.rich_original, &updated)
-        };
-        if let Some(input) = &self.text.input {
-            input.update(cx, |input, cx| input.set_value(edited_full, window, cx));
-        }
+        let md = self
+            .text
+            .page_blocks
+            .iter()
+            .find(|b| b.id == active_id)
+            .map(|b| b.markdown.clone())
+            .unwrap_or_default();
+        self.text.syncing_rich = true;
         rich.update(cx, |rich, cx| {
-            if rich.set_source(&updated, cx).is_ok() {
-                let (list, _) = blocks::summarize_blocks(rich.model());
-                if let Some(leaf) = list.get(block_index + 1).and_then(|b| b.first_leaf) {
-                    let _ =
-                        rich.set_selection(BlockSelection::caret(BlockPosition::new(leaf, 0)), cx);
-                }
-                rich.reveal_caret(cx);
+            let _ = rich.set_source(&md, cx);
+            let pos = if at_end {
+                rich.model().document().last_caret()
+            } else {
+                rich.model().document().first_caret()
+            };
+            let _ = rich.set_selection(BlockSelection::caret(pos), cx);
+            if let Some(window) = focus_window {
                 rich.focus(window, cx);
             }
         });
-        cx.notify();
+        self.text.syncing_rich = false;
     }
 
-    fn delete_block(
+    fn activate_block(
         &mut self,
-        block: &blocks::BlockSummary,
+        block_id: u64,
+        at_end: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(rich) = &self.text.rich else {
+        self.text.block_menu_id = None;
+        self.text.selection_toolbar_pos = None;
+        if self.text.active_block_id == Some(block_id) {
+            if let Some(rich) = &self.text.rich {
+                rich.update(cx, |rich, cx| rich.focus(window, cx));
+            }
+            cx.notify();
+            return;
+        }
+        self.commit_active_block(cx);
+        self.text.active_block_id = Some(block_id);
+        self.load_active_block_into_rich(at_end, Some(window), cx);
+        cx.notify();
+    }
+
+    fn insert_empty_block_after(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_active_block(cx);
+        let id = self.text.alloc_block_id();
+        let insert_at = (index + 1).min(self.text.page_blocks.len());
+        self.text.page_blocks.insert(
+            insert_at,
+            blocks::PageBlock {
+                id,
+                markdown: String::new(),
+            },
+        );
+        self.text.active_block_id = Some(id);
+        self.text.block_menu_id = None;
+        self.load_active_block_into_rich(false, Some(window), cx);
+        self.sync_input_from_blocks(window, cx);
+        cx.notify();
+    }
+
+    fn duplicate_page_block(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_active_block(cx);
+        let Some(source_md) = self.text.page_blocks.get(index).map(|b| b.markdown.clone()) else {
             return;
         };
-        rich.update(cx, |rich, cx| {
-            let _ = rich.set_selection(
-                BlockSelection::Blocks {
-                    anchor: block.id,
-                    head: block.id,
-                },
-                cx,
-            );
-            let _ = rich.run(EditorCommand::DeleteSelection, cx);
-            rich.focus(window, cx);
-        });
+        let id = self.text.alloc_block_id();
+        self.text.page_blocks.insert(
+            index + 1,
+            blocks::PageBlock {
+                id,
+                markdown: source_md,
+            },
+        );
+        self.text.active_block_id = Some(id);
+        self.text.block_menu_id = None;
+        self.load_active_block_into_rich(false, Some(window), cx);
+        self.sync_input_from_blocks(window, cx);
         cx.notify();
+    }
+
+    fn delete_page_block(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.text.page_blocks.len() {
+            return;
+        }
+        self.text.page_blocks.remove(index);
+        if self.text.page_blocks.is_empty() {
+            let id = self.text.alloc_block_id();
+            self.text.page_blocks.push(blocks::PageBlock {
+                id,
+                markdown: String::new(),
+            });
+        }
+        let next_idx = index.saturating_sub(1).min(self.text.page_blocks.len() - 1);
+        self.text.active_block_id = Some(self.text.page_blocks[next_idx].id);
+        self.text.block_menu_id = None;
+        self.text.selection_toolbar_pos = None;
+        self.load_active_block_into_rich(true, Some(window), cx);
+        self.sync_input_from_blocks(window, cx);
+        cx.notify();
+    }
+
+    fn reorder_page_block(
+        &mut self,
+        from: usize,
+        to: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_active_block(cx);
+        if !blocks::reorder_blocks(&mut self.text.page_blocks, from, to) {
+            return;
+        }
+        let moved_id = self.text.page_blocks[to].id;
+        self.text.active_block_id = Some(moved_id);
+        self.text.block_menu_id = None;
+        self.load_active_block_into_rich(false, Some(window), cx);
+        self.sync_input_from_blocks(window, cx);
+        cx.notify();
+    }
+
+    fn turn_page_block_into(
+        &mut self,
+        index: usize,
+        cmd: EditorCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(block_id) = self.text.page_blocks.get(index).map(|b| b.id) else {
+            return;
+        };
+        if self.text.active_block_id != Some(block_id) {
+            self.commit_active_block(cx);
+            self.text.active_block_id = Some(block_id);
+            self.load_active_block_into_rich(false, Some(window), cx);
+        }
+        self.text.block_menu_id = None;
+        if let Some(rich) = &self.text.rich {
+            rich.update(cx, |rich, cx| {
+                let _ = rich.run(cmd, cx);
+                rich.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn active_block_index(&self) -> Option<usize> {
+        let id = self.text.active_block_id?;
+        self.text.page_blocks.iter().position(|b| b.id == id)
     }
 
     fn handle_editor_hotkey(
@@ -442,23 +498,44 @@ impl FileWindow {
         let Some(action) = hotkeys::editor_hotkey(ks) else {
             return false;
         };
-        if matches!(action, hotkeys::DocHotkey::DuplicateBlock) {
-            if let Some(rich) = &self.text.rich {
-                let (_, active_idx) = blocks::summarize_blocks(rich.read(cx).model());
-                if let Some(idx) = active_idx {
-                    self.duplicate_block_at(idx, window, cx);
+        match action {
+            hotkeys::DocHotkey::DuplicateBlock => {
+                if let Some(idx) = self.active_block_index() {
+                    self.duplicate_page_block(idx, window, cx);
                     return true;
                 }
+                false
             }
-            return false;
-        }
-        let Some(rich) = &self.text.rich else {
-            return false;
-        };
-        rich.update(cx, |rich, cx| {
-            let cmd = match action {
-                hotkeys::DocHotkey::Editor(cmd) => cmd,
-                hotkeys::DocHotkey::ToggleTaskCheck => {
+            hotkeys::DocHotkey::Editor(EditorCommand::MoveBlocks { down }) => {
+                if let Some(idx) = self.active_block_index() {
+                    let target = if down {
+                        (idx + 1).min(self.text.page_blocks.len().saturating_sub(1))
+                    } else {
+                        idx.saturating_sub(1)
+                    };
+                    if target != idx {
+                        self.reorder_page_block(idx, target, window, cx);
+                    }
+                    return true;
+                }
+                false
+            }
+            hotkeys::DocHotkey::Editor(cmd) => {
+                let Some(rich) = &self.text.rich else {
+                    return false;
+                };
+                rich.update(cx, |rich, cx| {
+                    let _ = rich.run(cmd, cx);
+                    rich.focus(window, cx);
+                });
+                cx.notify();
+                true
+            }
+            hotkeys::DocHotkey::ToggleTaskCheck => {
+                let Some(rich) = &self.text.rich else {
+                    return false;
+                };
+                rich.update(cx, |rich, cx| {
                     let checked = rich.model().caret().and_then(|caret| {
                         let parent = rich.model().document().block(caret.block)?.parent()?;
                         match parent.kind() {
@@ -468,18 +545,73 @@ impl FileWindow {
                             _ => None,
                         }
                     });
-                    match checked {
+                    let cmd = match checked {
                         Some(done) => EditorCommand::SetTaskChecked(!done),
                         None => EditorCommand::ToggleTask,
-                    }
+                    };
+                    let _ = rich.run(cmd, cx);
+                    rich.focus(window, cx);
+                });
+                cx.notify();
+                true
+            }
+        }
+    }
+
+    fn try_cross_block_key(
+        &mut self,
+        key: &str,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if modifiers.platform || modifiers.alt || modifiers.control || modifiers.shift {
+            return false;
+        }
+        let Some(active_idx) = self.active_block_index() else {
+            return false;
+        };
+        let Some(rich) = &self.text.rich else {
+            return false;
+        };
+        let ed = rich.read(cx);
+        if ed.is_composing() {
+            return false;
+        }
+        match key {
+            "up" if active_idx > 0 => {
+                let first = ed.model().document().first_caret();
+                let at_start = matches!(
+                    ed.selection(),
+                    BlockSelection::Text { anchor, head }
+                        if anchor == head && head.block == first.block && head.offset == 0
+                );
+                if at_start {
+                    let prev_id = self.text.page_blocks[active_idx - 1].id;
+                    self.activate_block(prev_id, true, window, cx);
+                    return true;
                 }
-                hotkeys::DocHotkey::DuplicateBlock => unreachable!(),
-            };
-            let _ = rich.run(cmd, cx);
-            rich.focus(window, cx);
-        });
-        cx.notify();
-        true
+            }
+            "down" if active_idx + 1 < self.text.page_blocks.len() => {
+                let last = ed.model().document().last_caret();
+                let at_end = matches!(
+                    ed.selection(),
+                    BlockSelection::Text { anchor, head }
+                        if anchor == head && head.block == last.block && head.offset == last.offset
+                );
+                if at_end {
+                    let next_id = self.text.page_blocks[active_idx + 1].id;
+                    self.activate_block(next_id, false, window, cx);
+                    return true;
+                }
+            }
+            "backspace" if self.text.page_blocks.len() > 1 && ed.source().trim().is_empty() => {
+                self.delete_page_block(active_idx, window, cx);
+                return true;
+            }
+            _ => {}
+        }
+        false
     }
 
     fn sync_slash_state(&mut self, prefix: Option<&str>) {
@@ -606,6 +738,22 @@ impl FileWindow {
         );
     }
 
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn preview_document(
+        &mut self,
+        body: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.text.saved = Some(body.into());
+        if let Some(input) = &self.text.input {
+            input.update(cx, |input, cx| input.set_value(body.to_owned(), window, cx));
+        }
+        if let Some(rich) = self.text.rich.clone() {
+            self.set_rich_text(&rich, body, cx);
+        }
+    }
+
     fn set_input_text(
         &mut self,
         input: &Entity<TextareaState>,
@@ -634,7 +782,10 @@ impl FileWindow {
             return;
         }
         let (_, markdown) = document::parts(body);
-        match rich.update(cx, |rich, cx| rich.set_source(markdown, cx)) {
+        self.text.syncing_rich = true;
+        let res = rich.update(cx, |rich, cx| rich.set_source(markdown, cx));
+        self.text.syncing_rich = false;
+        match res {
             Err(err) => {
                 self.text.source_mode = true;
                 self.text.preview = true;
@@ -643,17 +794,27 @@ impl FileWindow {
             }
             Ok(()) => {
                 let canonical = rich.read(cx).source();
-                // Guard against source constructs the editor cannot round-trip.
                 if !round_trip::preserves_document(markdown, &canonical) {
                     self.text.source_mode = true;
                     self.text.preview = true;
                     self.text.rich_unavailable = true;
                     self.text.format_note = Some("Showing Notion reading view — this Markdown uses syntax the block editor cannot preserve. Switch to Edit source to modify it.".to_owned());
                 } else {
+                    let parts = blocks::split_markdown_blocks(markdown);
+                    self.text.page_blocks = parts
+                        .into_iter()
+                        .map(|md| {
+                            let id = self.text.alloc_block_id();
+                            blocks::PageBlock { id, markdown: md }
+                        })
+                        .collect();
                     self.text.rich_original = body.to_owned();
-                    self.text.rich_baseline = canonical;
+                    self.text.rich_baseline = blocks::join_markdown_blocks(&self.text.page_blocks);
+                    self.text.active_block_id = self.text.page_blocks.first().map(|b| b.id);
+                    self.text.block_menu_id = None;
                     self.text.rich_unavailable = false;
                     self.text.format_note = None;
+                    self.load_active_block_into_rich(false, None, cx);
                 }
             }
         }
@@ -709,7 +870,8 @@ impl FileWindow {
                         let text = &mut this.text;
                         text.stale = true;
                         text.error = Some(
-                            "The file changed on disk. Copy your edits before reloading.".into(),
+                            "Someone changed this file since you opened it. Save again to keep your version."
+                                .to_owned(),
                         );
                     }
                     Err(err) => {
@@ -802,10 +964,9 @@ impl FileWindow {
                     .px_4()
                     .gap_2()
                     .items_center()
-                    .when(
-                        !is_doc || self.text.toolbar_open || self.text.source_mode,
-                        |row| row.border_b_1().border_color(rush.hair),
-                    )
+                    .when(!is_doc || self.text.source_mode, |row| {
+                        row.border_b_1().border_color(rush.hair)
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -851,40 +1012,12 @@ impl FileWindow {
                         );
                         bar
                     })
-                    .when(rich_mode && loaded, |this| {
-                        this.child(
-                            ghost_button("file-text-toolbar")
-                                .label(if self.text.toolbar_open {
-                                    "Hide toolbar"
-                                } else {
-                                    "Format"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_format_toolbar(cx);
-                                })),
-                        )
-                    })
                     .when(
-                        is_doc && loaded && !truncated && !self.text.rich_unavailable,
+                        is_doc && loaded && (self.text.rich_unavailable || truncated),
                         |this| {
                             this.child(
-                                ghost_button("file-text-mode")
-                                    .label(if !self.text.source_mode {
-                                        "Markdown source"
-                                    } else {
-                                        "Formatted"
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_source_mode(cx);
-                                    })),
-                            )
-                        },
-                    )
-                    .when(is_doc && loaded, |this| {
-                        this.child(
-                            ghost_button("file-text-preview")
-                                .label(if self.text.rich_unavailable || truncated {
-                                    if preview {
+                                ghost_button("file-text-preview")
+                                    .label(if preview {
                                         if truncated {
                                             "View source"
                                         } else {
@@ -892,19 +1025,15 @@ impl FileWindow {
                                         }
                                     } else {
                                         "Reading view"
-                                    }
-                                } else if preview {
-                                    "Edit"
-                                } else {
-                                    "Preview"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.text.link_selection = None;
-                                    this.text.preview = !this.text.preview;
-                                    cx.notify();
-                                })),
-                        )
-                    })
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.text.link_selection = None;
+                                        this.text.preview = !this.text.preview;
+                                        cx.notify();
+                                    })),
+                            )
+                        },
+                    )
                     .when(self.text.stale, |this| {
                         this.child(
                             ghost_button("file-text-reload")
@@ -1016,181 +1145,27 @@ impl FileWindow {
                 let slash_suffix_and_item = slash
                     .as_ref()
                     .and_then(|(len, items)| items.get(slash_selected).map(|item| (*len, *item)));
-                let (block_list, active_idx) = blocks::summarize_blocks(rich.read(cx).model());
-                let active_block = active_idx.and_then(|ix| block_list.get(ix).cloned());
-                let block_count = block_list.len();
+                let has_text_selection = matches!(
+                    rich.read(cx).selection(),
+                    BlockSelection::Text { anchor, head } if anchor != head
+                );
+                let selection_bar_pos = (has_text_selection
+                    && self.text.link_selection.is_none()
+                    && slash.is_none())
+                .then_some(self.text.selection_toolbar_pos)
+                .flatten();
+                let active_id = self.text.active_block_id;
+                let menu_id = self.text.block_menu_id;
+                let total_blocks = self.text.page_blocks.len();
+                let blocks_snapshot = self.text.page_blocks.clone();
+                let space_id = self.space_id.clone();
+                let path = self.path.clone();
+
                 this.child(
                     v_flex()
-                        .relative()
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .when_some(active_block.clone(), |col, active| {
-                            let idx = active.index;
-                            let can_up = idx > 0;
-                            let can_down = idx + 1 < block_count;
-                            let up_block = active.clone();
-                            let down_block = active.clone();
-                            let ins_block = active.clone();
-                            let del_block = active.clone();
-                            col.child(
-                                h_flex()
-                                    .h(px(34.0))
-                                    .flex_shrink_0()
-                                    .px_4()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .border_b_1()
-                                    .border_color(rush.hair)
-                                    .child(
-                                        h_flex()
-                                            .id("file-blocks-outline")
-                                            .px_2()
-                                            .py(px(3.0))
-                                            .gap_1p5()
-                                            .items_center()
-                                            .rounded(RADIUS_SM)
-                                            .cursor_pointer()
-                                            .when(self.text.outline_open, |s| s.bg(rush.fill))
-                                            .hover(|s| s.bg(rush.fill))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.text.outline_open = !this.text.outline_open;
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                Icon::new(KitIcon::ListFilter)
-                                                    .size(ICON_SM)
-                                                    .text_color(if self.text.outline_open {
-                                                        rush.accent
-                                                    } else {
-                                                        rush.icon
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .type_size(TYPE_MICRO)
-                                                    .text_color(rush.text_subtle)
-                                                    .child(format!("Blocks ({block_count})")),
-                                            ),
-                                    )
-                                    .child(div().w(px(1.0)).h(px(14.0)).bg(rush.hair))
-                                    .child(
-                                        h_flex()
-                                            .id("active-block-turn-into")
-                                            .px_2()
-                                            .py(px(3.0))
-                                            .gap_1p5()
-                                            .items_center()
-                                            .rounded(RADIUS_SM)
-                                            .cursor_pointer()
-                                            .when(self.text.turn_into_open, |s| s.bg(rush.fill))
-                                            .hover(|s| s.bg(rush.fill))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.text.turn_into_open =
-                                                    !this.text.turn_into_open;
-                                                this.text.shortcuts_open = false;
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                Icon::new(active.icon)
-                                                    .size(ICON_SM)
-                                                    .text_color(rush.accent),
-                                            )
-                                            .child(
-                                                div()
-                                                    .type_size(TYPE_MICRO)
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(rush.text)
-                                                    .child(active.label),
-                                            )
-                                            .child(
-                                                Icon::new(KitIcon::ChevronDown)
-                                                    .size(ICON_SM)
-                                                    .text_color(rush.icon),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .type_size(TYPE_MICRO)
-                                            .text_color(rush.text_subtle)
-                                            .child(format!("{} / {}", idx + 1, block_count)),
-                                    )
-                                    .child(div().flex_1())
-                                    .child(
-                                        action_icon(
-                                            "block-move-up",
-                                            KitIcon::ArrowUp,
-                                            "Move block up (⌃⇧↑)",
-                                        )
-                                        .on_click(cx.listener(
-                                            move |this, _, window, cx| {
-                                                if can_up {
-                                                    this.move_block(&up_block, false, window, cx);
-                                                }
-                                            },
-                                        )),
-                                    )
-                                    .child(
-                                        action_icon(
-                                            "block-move-down",
-                                            KitIcon::ArrowDown,
-                                            "Move block down (⌃⇧↓)",
-                                        )
-                                        .on_click(cx.listener(
-                                            move |this, _, window, cx| {
-                                                if can_down {
-                                                    this.move_block(&down_block, true, window, cx);
-                                                }
-                                            },
-                                        )),
-                                    )
-                                    .child(
-                                        action_icon(
-                                            "block-insert-below",
-                                            KitIcon::Plus,
-                                            "Insert block below",
-                                        )
-                                        .on_click(cx.listener(
-                                            move |this, _, window, cx| {
-                                                this.insert_block_below(&ins_block, window, cx);
-                                            },
-                                        )),
-                                    )
-                                    .child(
-                                        action_icon(
-                                            "block-duplicate",
-                                            KitIcon::Copy,
-                                            "Duplicate block (⌘D)",
-                                        )
-                                        .on_click(cx.listener(
-                                            move |this, _, window, cx| {
-                                                this.duplicate_block_at(idx, window, cx);
-                                            },
-                                        )),
-                                    )
-                                    .child(
-                                        action_icon(
-                                            "block-delete",
-                                            KitIcon::Trash,
-                                            "Delete block",
-                                        )
-                                        .on_click(cx.listener(
-                                            move |this, _, window, cx| {
-                                                this.delete_block(&del_block, window, cx);
-                                            },
-                                        )),
-                                    ),
-                            )
-                        })
-                        .when(self.text.toolbar_open, |col| {
-                            col.child(
-                                div()
-                                    .px_4()
-                                    .border_b_1()
-                                    .border_color(rush.hair)
-                                    .child(EditorToolbar::new(&rich)),
-                            )
-                        })
                         .when(self.text.link_selection.is_some(), |this| {
                             let Some(link_input) = self.text.link_input.clone() else {
                                 return this;
@@ -1224,165 +1199,73 @@ impl FileWindow {
                             )
                         })
                         .child(
-                            h_flex()
+                            div()
+                                .relative()
                                 .flex_1()
                                 .min_h_0()
                                 .w_full()
-                                .when(self.text.outline_open, |row| {
-                                    row.child(
-                                        v_flex()
-                                            .w(px(236.0))
-                                            .flex_shrink_0()
-                                            .h_full()
-                                            .border_r_1()
-                                            .border_color(rush.hair)
-                                            .child(
-                                                h_flex()
-                                                    .px_3()
-                                                    .py_2()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .child(
-                                                        div()
-                                                            .type_size(TYPE_MICRO)
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(rush.text_subtle)
-                                                            .child("Blocks"),
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.text.selection_toolbar_pos = None;
+                                        this.text.block_menu_id = None;
+                                        cx.notify();
+                                    }),
+                                )
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                                        this.text.last_mouse_up = Some(event.position);
+                                        let has_selection =
+                                            this.text.rich.as_ref().is_some_and(|r| {
+                                                matches!(
+                                                    r.read(cx).selection(),
+                                                    BlockSelection::Text { anchor, head }
+                                                        if anchor != head
+                                                )
+                                            });
+                                        if has_selection && this.text.link_selection.is_none() {
+                                            let bounds = this.text.rich_scroll.bounds();
+                                            if bounds.size.width > px(0.0) {
+                                                this.text.selection_toolbar_pos = Some(
+                                                    selection_bar::place_selection_toolbar(
+                                                        event.position,
+                                                        bounds,
                                                     ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("file-blocks-outline-list")
-                                                    .flex_1()
-                                                    .min_h_0()
-                                                    .overflow_y_scroll()
-                                                    .px_2()
-                                                    .pb_4()
-                                                    .child(v_flex().gap(px(2.0)).children(
-                                                        block_list.into_iter().map(|block| {
-                                                            let is_active =
-                                                                active_idx == Some(block.index);
-                                                            let can_up = block.index > 0;
-                                                            let can_down =
-                                                                block.index + 1 < block_count;
-                                                            let click_block = block.clone();
-                                                            let up_block = block.clone();
-                                                            let down_block = block.clone();
-                                                            let del_block = block.clone();
-                                                            h_flex()
-                                                                .id(SharedString::from(format!(
-                                                                    "outline-block-{}",
-                                                                    block.index
-                                                                )))
-                                                                .w_full()
-                                                                .px_2()
-                                                                .py_1p5()
-                                                                .gap_1p5()
-                                                                .items_center()
-                                                                .rounded(RADIUS_SM)
-                                                                .cursor_pointer()
-                                                                .when(is_active, |r| {
-                                                                    r.bg(rush.fill)
-                                                                })
-                                                                .hover(|r| r.bg(rush.fill))
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, window, cx| {
-                                                                        this.focus_block(
-                                                                            &click_block,
-                                                                            window,
-                                                                            cx,
-                                                                        );
-                                                                    },
-                                                                ))
-                                                                .child(
-                                                                    Icon::new(block.icon)
-                                                                        .size(ICON_SM)
-                                                                        .text_color(if is_active {
-                                                                            rush.accent
-                                                                        } else {
-                                                                            rush.icon
-                                                                        }),
-                                                                )
-                                                                .child(
-                                                                    div()
-                                                                        .flex_1()
-                                                                        .min_w_0()
-                                                                        .truncate()
-                                                                        .type_size(TYPE_SECONDARY)
-                                                                        .text_color(rush.text)
-                                                                        .child(block.preview),
-                                                                )
-                                                                .when(is_active, |r| {
-                                                                    r.when(can_up, |r| {
-                                                                        r.child(
-                                                                            div()
-                                                                                .id(SharedString::from(format!("outline-up-{}", block.index)))
-                                                                                .p(px(2.0))
-                                                                                .rounded(RADIUS_SM)
-                                                                                .hover(|s| s.bg(rush.item))
-                                                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                    cx.stop_propagation();
-                                                                                    this.move_block(&up_block, false, window, cx);
-                                                                                }))
-                                                                                .child(Icon::new(KitIcon::ArrowUp).size(ICON_SM).text_color(rush.icon)),
-                                                                        )
-                                                                    })
-                                                                    .when(can_down, |r| {
-                                                                        r.child(
-                                                                            div()
-                                                                                .id(SharedString::from(format!("outline-down-{}", block.index)))
-                                                                                .p(px(2.0))
-                                                                                .rounded(RADIUS_SM)
-                                                                                .hover(|s| s.bg(rush.item))
-                                                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                    cx.stop_propagation();
-                                                                                    this.move_block(&down_block, true, window, cx);
-                                                                                }))
-                                                                                .child(Icon::new(KitIcon::ArrowDown).size(ICON_SM).text_color(rush.icon)),
-                                                                        )
-                                                                    })
-                                                                    .child(
-                                                                        div()
-                                                                            .id(SharedString::from(format!("outline-del-{}", block.index)))
-                                                                            .p(px(2.0))
-                                                                            .rounded(RADIUS_SM)
-                                                                            .hover(|s| s.bg(rush.item))
-                                                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                cx.stop_propagation();
-                                                                                this.delete_block(&del_block, window, cx);
-                                                                            }))
-                                                                            .child(Icon::new(KitIcon::Trash).size(ICON_SM).text_color(rush.icon)),
-                                                                    )
-                                                                })
-                                                        }),
-                                                    )),
-                                            ),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .relative()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h_full()
-                                        .capture_key_down(cx.listener(
-                                            move |this, event: &gpui::KeyDownEvent, window, cx| {
-                                                if this.text.turn_into_open
-                                                    && event.keystroke.key.as_str() == "escape"
-                                                {
-                                                    this.text.turn_into_open = false;
-                                                    cx.notify();
-                                                    cx.stop_propagation();
-                                                    return;
-                                                }
-                                                if this.text.shortcuts_open
-                                                    && event.keystroke.key.as_str() == "escape"
-                                                {
-                                                    this.text.shortcuts_open = false;
-                                                    cx.notify();
-                                                    cx.stop_propagation();
-                                                    return;
-                                                }
+                                                );
+                                            }
+                                        } else {
+                                            this.text.selection_toolbar_pos = None;
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .capture_key_down(cx.listener(
+                                    move |this, event: &gpui::KeyDownEvent, window, cx| {
+                                        if this.text.selection_toolbar_pos.is_some()
+                                            && event.keystroke.key.as_str() == "escape"
+                                        {
+                                            this.text.selection_toolbar_pos = None;
+                                            cx.notify();
+                                            cx.stop_propagation();
+                                            return;
+                                        }
+                                        if this.text.block_menu_id.is_some()
+                                            && event.keystroke.key.as_str() == "escape"
+                                        {
+                                            this.text.block_menu_id = None;
+                                            cx.notify();
+                                            cx.stop_propagation();
+                                            return;
+                                        }
+                                        if this.text.shortcuts_open
+                                            && event.keystroke.key.as_str() == "escape"
+                                        {
+                                            this.text.shortcuts_open = false;
+                                            cx.notify();
+                                            cx.stop_propagation();
+                                            return;
+                                        }
                                         if slash_count > 0 {
                                             let key = event.keystroke.key.as_str();
                                             match key {
@@ -1430,6 +1313,15 @@ impl FileWindow {
                                         }
                                         if this.handle_editor_hotkey(&event.keystroke, window, cx) {
                                             cx.stop_propagation();
+                                            return;
+                                        }
+                                        if this.try_cross_block_key(
+                                            event.keystroke.key.as_str(),
+                                            event.keystroke.modifiers,
+                                            window,
+                                            cx,
+                                        ) {
+                                            cx.stop_propagation();
                                         }
                                     },
                                 ))
@@ -1442,23 +1334,328 @@ impl FileWindow {
                                         .child(
                                             v_flex()
                                                 .w_full()
-                                                .max_w(notion::NOTION_PAGE_MAX_WIDTH)
+                                                .max_w(px(768.0))
                                                 .min_h_full()
                                                 .mx_auto()
-                                                .px(px(40.0))
-                                                .pt(px(32.0))
+                                                .px_6()
+                                                .pt_8()
                                                 .pb(px(96.0))
-                                                .children(page_header)
-                                                .child(
-                                                    div()
-                                                        .w_full()
-                                                        .flex_1()
-                                                        .prose_size(TYPE_BODY)
-                                                        .text_color(rush.text)
-                                                        .child(
-                                                            BlockEditor::new(&rich).min_h_full(),
-                                                        ),
-                                                ),
+                                                .when_some(page_header, |col, hdr| {
+                                                    col.child(div().pl(px(48.0)).child(hdr))
+                                                })
+                                                .children(blocks_snapshot.into_iter().enumerate().map(
+                                                    |(ix, block)| {
+                                                        let id = block.id;
+                                                        let is_active = active_id == Some(id);
+                                                        let menu_open = menu_id == Some(id);
+                                                        let group_name: SharedString =
+                                                            format!("notion-block-{id}").into();
+                                                        let preview =
+                                                            blocks::block_preview(&block.markdown);
+                                                        let drag_payload = blocks::DraggedBlock {
+                                                            index: ix,
+                                                            preview,
+                                                        };
+                                                        let doc_space = space_id.clone();
+                                                        let doc_path = path.clone();
+
+                                                        h_flex()
+                                                            .id(SharedString::from(format!(
+                                                                "page-block-{id}"
+                                                            )))
+                                                            .relative()
+                                                            .w_full()
+                                                            .items_start()
+                                                            .gap_1p5()
+                                                            .py(px(2.0))
+                                                            .group(group_name.clone())
+                                                            .drag_over::<blocks::DraggedBlock>(
+                                                                move |s, _, _, _| {
+                                                                    s.border_t_2()
+                                                                        .border_color(rush.accent)
+                                                                },
+                                                            )
+                                                            .on_drop(cx.listener(
+                                                                move |this,
+                                                                      dragged: &blocks::DraggedBlock,
+                                                                      window,
+                                                                      cx| {
+                                                                    this.reorder_page_block(
+                                                                        dragged.index,
+                                                                        ix,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                h_flex()
+                                                                    .w(px(42.0))
+                                                                    .flex_shrink_0()
+                                                                    .pt(px(3.0))
+                                                                    .items_center()
+                                                                    .justify_end()
+                                                                    .gap(px(2.0))
+                                                                    .when(
+                                                                        !is_active && !menu_open,
+                                                                        |g| {
+                                                                            g.invisible()
+                                                                                .group_hover(
+                                                                                    group_name,
+                                                                                    |s| s.visible(),
+                                                                                )
+                                                                        },
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id(SharedString::from(
+                                                                                format!(
+                                                                                    "block-add-{id}"
+                                                                                ),
+                                                                            ))
+                                                                            .p(px(3.0))
+                                                                            .rounded(RADIUS_SM)
+                                                                            .cursor_pointer()
+                                                                            .hover(|s| {
+                                                                                s.bg(rush.fill)
+                                                                            })
+                                                                            .on_click(cx.listener(
+                                                                                move |this,
+                                                                                      _,
+                                                                                      window,
+                                                                                      cx| {
+                                                                                    cx.stop_propagation();
+                                                                                    this.insert_empty_block_after(ix, window, cx);
+                                                                                },
+                                                                            ))
+                                                                            .child(
+                                                                                Icon::new(
+                                                                                    KitIcon::Plus,
+                                                                                )
+                                                                                .size(ICON_SM)
+                                                                                .text_color(
+                                                                                    rush.icon,
+                                                                                ),
+                                                                            ),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .id(SharedString::from(
+                                                                                format!(
+                                                                                    "block-handle-{id}"
+                                                                                ),
+                                                                            ))
+                                                                            .px(px(3.0))
+                                                                            .py(px(1.0))
+                                                                            .rounded(RADIUS_SM)
+                                                                            .cursor_grab()
+                                                                            .when(menu_open, |s| {
+                                                                                s.bg(rush.fill)
+                                                                            })
+                                                                            .hover(|s| {
+                                                                                s.bg(rush.fill)
+                                                                            })
+                                                                            .type_size(TYPE_MICRO)
+                                                                            .text_color(
+                                                                                rush.text_subtle,
+                                                                            )
+                                                                            .on_drag(
+                                                                                drag_payload,
+                                                                                |drag, _, _, cx| {
+                                                                                    cx.new(|_| {
+                                                                                        blocks::DraggedBlockGhost(
+                                                                                            drag.clone(),
+                                                                                        )
+                                                                                    })
+                                                                                },
+                                                                            )
+                                                                            .on_click(cx.listener(
+                                                                                move |this,
+                                                                                      _,
+                                                                                      _,
+                                                                                      cx| {
+                                                                                    cx.stop_propagation();
+                                                                                    this.text.block_menu_id = if menu_open {
+                                                                                        None
+                                                                                    } else {
+                                                                                        Some(id)
+                                                                                    };
+                                                                                    cx.notify();
+                                                                                },
+                                                                            ))
+                                                                            .child("⋮⋮"),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .when(is_active, |col| {
+                                                                        col.prose_size(TYPE_BODY)
+                                                                            .text_color(rush.text)
+                                                                            .child(BlockEditor::new(
+                                                                                &rich,
+                                                                            ))
+                                                                    })
+                                                                    .when(!is_active, |col| {
+                                                                        let empty = block
+                                                                            .markdown
+                                                                            .trim()
+                                                                            .is_empty();
+                                                                        col.child(
+                                                                            div()
+                                                                                .id(SharedString::from(format!("block-view-{id}")))
+                                                                                .w_full()
+                                                                                .min_h(px(24.0))
+                                                                                .cursor_text()
+                                                                                .capture_any_mouse_down(
+                                                                                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                                                                        if event.button == MouseButton::Left {
+                                                                                            this.activate_block(id, false, window, cx);
+                                                                                        }
+                                                                                    }),
+                                                                                )
+                                                                                .when(empty, |d| {
+                                                                                    d.prose_size(TYPE_BODY)
+                                                                                        .text_color(rush.text_subtle)
+                                                                                        .child("Type '/' for commands…")
+                                                                                })
+                                                                                .when(!empty, |d| {
+                                                                                    d.child(
+                                                                                        notion::render_notion_markdown_body(
+                                                                                            "block-md",
+                                                                                            block.markdown,
+                                                                                            rush,
+                                                                                            move |href, _, cx| {
+                                                                                                if let Some(url) = document::link(&doc_space, &doc_path, href) {
+                                                                                                    crate::views::links::open_message_link(&url, cx);
+                                                                                                }
+                                                                                            },
+                                                                                        ),
+                                                                                    )
+                                                                                }),
+                                                                        )
+                                                                    }),
+                                                            )
+                                                            .when(menu_open, |row| {
+                                                                let can_up = ix > 0;
+                                                                let can_down = ix + 1 < total_blocks;
+                                                                row.child(
+                                                                    v_flex()
+                                                                        .id(SharedString::from(format!("block-menu-{id}")))
+                                                                        .absolute()
+                                                                        .top(px(26.0))
+                                                                        .left(px(0.0))
+                                                                        .w(px(210.0))
+                                                                        .max_h(px(340.0))
+                                                                        .overflow_y_scroll()
+                                                                        .occlude()
+                                                                        .bg(rush.surface)
+                                                                        .border_1()
+                                                                        .border_color(rush.hair)
+                                                                        .rounded(RADIUS_LG)
+                                                                        .shadow(rush.shadow_float())
+                                                                        .p_1p5()
+                                                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                                            cx.stop_propagation();
+                                                                        })
+                                                                        .when(can_up, |m| {
+                                                                            m.child(
+                                                                                h_flex().rounded(crate::theme::RADIUS_SM)
+                                                                                    .id("block-menu-up")
+                                                                                    .w_full()
+                                                                                    .px_2()
+                                                                                    .py_1p5()
+                                                                                    .gap_2()
+                                                                                    .items_center()
+                                                                                    .cursor_pointer()
+                                                                                    .hover(|r| r.bg(rush.fill))
+                                                                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                                                                        this.reorder_page_block(ix, ix - 1, window, cx);
+                                                                                    }))
+                                                                                    .child(Icon::new(KitIcon::ArrowUp).size(ICON_MD).text_color(rush.icon))
+                                                                                    .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Move up")),
+                                                                            )
+                                                                        })
+                                                                        .when(can_down, |m| {
+                                                                            m.child(
+                                                                                h_flex().rounded(crate::theme::RADIUS_SM)
+                                                                                    .id("block-menu-down")
+                                                                                    .w_full()
+                                                                                    .px_2()
+                                                                                    .py_1p5()
+                                                                                    .gap_2()
+                                                                                    .items_center()
+                                                                                    .cursor_pointer()
+                                                                                    .hover(|r| r.bg(rush.fill))
+                                                                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                                                                        this.reorder_page_block(ix, ix + 1, window, cx);
+                                                                                    }))
+                                                                                    .child(Icon::new(KitIcon::ArrowDown).size(ICON_MD).text_color(rush.icon))
+                                                                                    .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Move down")),
+                                                                            )
+                                                                        })
+                                                                        .child(
+                                                                            h_flex().rounded(crate::theme::RADIUS_SM)
+                                                                                .id("block-menu-dup")
+                                                                                .w_full()
+                                                                                .px_2()
+                                                                                .py_1p5()
+                                                                                .gap_2()
+                                                                                .items_center()
+                                                                                .cursor_pointer()
+                                                                                .hover(|r| r.bg(rush.fill))
+                                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                                    this.duplicate_page_block(ix, window, cx);
+                                                                                }))
+                                                                                .child(Icon::new(KitIcon::Copy).size(ICON_MD).text_color(rush.icon))
+                                                                                .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Duplicate")),
+                                                                        )
+                                                                        .child(
+                                                                            h_flex().rounded(crate::theme::RADIUS_SM)
+                                                                                .id("block-menu-del")
+                                                                                .w_full()
+                                                                                .px_2()
+                                                                                .py_1p5()
+                                                                                .gap_2()
+                                                                                .items_center()
+                                                                                .cursor_pointer()
+                                                                                .hover(|r| r.bg(rush.fill))
+                                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                                    this.delete_page_block(ix, window, cx);
+                                                                                }))
+                                                                                .child(Icon::new(KitIcon::Trash).size(ICON_MD).text_color(rush.icon))
+                                                                                .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Delete")),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .px_2()
+                                                                                .py(px(2.0))
+                                                                                .type_size(TYPE_MICRO)
+                                                                                .text_color(rush.text_subtle)
+                                                                                .child("Turn into"),
+                                                                        )
+                                                                        .children(blocks::turn_into_options().iter().map(|opt| {
+                                                                            let cmd = opt.command();
+                                                                            h_flex().rounded(crate::theme::RADIUS_SM)
+                                                                                .id(SharedString::from(format!("turn-into-{}", opt.id)))
+                                                                                .w_full()
+                                                                                .px_2()
+                                                                                .py_1p5()
+                                                                                .gap_2()
+                                                                                .items_center()
+                                                                                .cursor_pointer()
+                                                                                .hover(|r| r.bg(rush.fill))
+                                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                                    this.turn_page_block_into(ix, cmd.clone(), window, cx);
+                                                                                }))
+                                                                                .child(Icon::new(opt.icon).size(ICON_MD).text_color(rush.icon))
+                                                                                .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child(opt.label))
+                                                                        })),
+                                                                )
+                                                            })
+                                                    },
+                                                )),
                                         ),
                                 )
                                 .when_some(slash, |wrap, (suffix_len, items)| {
@@ -1474,10 +1671,9 @@ impl FileWindow {
                                             .bg(rush.surface)
                                             .border_1()
                                             .border_color(rush.hair)
-                                            .rounded(crate::theme::RADIUS_LG)
+                                            .rounded(RADIUS_LG)
                                             .shadow(rush.shadow_float())
                                             .p_1p5()
-                                            .gap(px(2.0))
                                             .child(
                                                 div()
                                                     .px_2()
@@ -1489,8 +1685,8 @@ impl FileWindow {
                                             .children(items.into_iter().enumerate().map(
                                                 |(ix, item)| {
                                                     let active = ix == slash_selected;
-                                                    h_flex()
-                                                        .id(gpui::SharedString::from(format!(
+                                                    h_flex().rounded(crate::theme::RADIUS_SM)
+                                                        .id(SharedString::from(format!(
                                                             "slash-item-{}",
                                                             item.id
                                                         )))
@@ -1499,7 +1695,6 @@ impl FileWindow {
                                                         .py_1p5()
                                                         .gap_2p5()
                                                         .items_center()
-                                                        .rounded(RADIUS_SM)
                                                         .cursor_pointer()
                                                         .when(active, |row| row.bg(rush.fill))
                                                         .hover(|row| row.bg(rush.fill))
@@ -1551,66 +1746,169 @@ impl FileWindow {
                                                 },
                                             )),
                                     )
+                                })
+                                .when_some(selection_bar_pos, |wrap, pos| {
+                                    let rich_bar = rich.clone();
+                                    let model = rich.read(cx).model();
+                                    let bold_on = model.mark_state(MarkKind::Bold) == MarkState::On;
+                                    let italic_on =
+                                        model.mark_state(MarkKind::Italic) == MarkState::On;
+                                    let underline_on =
+                                        model.mark_state(MarkKind::Underline) == MarkState::On;
+                                    let strike_on =
+                                        model.mark_state(MarkKind::Strikethrough) == MarkState::On;
+                                    let code_on = model.mark_state(MarkKind::Code) == MarkState::On;
+                                    let highlight_on =
+                                        model.mark_state(MarkKind::Highlight) == MarkState::On;
+                                    let link_on = model.mark_state(MarkKind::Link) == MarkState::On;
+                                    let mark_btn =
+                                        |id: &'static str,
+                                         active: bool,
+                                         kind: MarkKind,
+                                         label: AnyElement| {
+                                            let r = rich_bar.clone();
+                                            div()
+                                                .id(id)
+                                                .h(px(26.0))
+                                                .min_w(px(26.0))
+                                                .px_1p5()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(RADIUS_SM)
+                                                .cursor_pointer()
+                                                .when(active, |s| {
+                                                    s.bg(rush.fill).text_color(rush.accent)
+                                                })
+                                                .when(!active, |s| s.text_color(rush.text))
+                                                .hover(|s| s.bg(rush.fill))
+                                                .on_click(move |_, window, cx| {
+                                                    r.update(cx, |editor, cx| {
+                                                        let _ = editor.run(
+                                                            EditorCommand::ToggleMark(kind),
+                                                            cx,
+                                                        );
+                                                        editor.focus(window, cx);
+                                                    });
+                                                })
+                                                .child(label)
+                                        };
+                                    let link_rich = rich.clone();
+                                    wrap.child(
+                                        h_flex()
+                                            .id("doc-selection-toolbar")
+                                            .absolute()
+                                            .left(pos.x)
+                                            .top(pos.y)
+                                            .h(px(selection_bar::TOOLBAR_HEIGHT))
+                                            .px_1p5()
+                                            .gap_0p5()
+                                            .items_center()
+                                            .occlude()
+                                            .bg(rush.surface)
+                                            .border_1()
+                                            .border_color(rush.hair)
+                                            .rounded(RADIUS_MD)
+                                            .shadow(rush.shadow_float())
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .child(mark_btn(
+                                                "sel-bold",
+                                                bold_on,
+                                                MarkKind::Bold,
+                                                div()
+                                                    .type_size(TYPE_SECONDARY)
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child("B")
+                                                    .into_any_element(),
+                                            ))
+                                            .child(mark_btn(
+                                                "sel-italic",
+                                                italic_on,
+                                                MarkKind::Italic,
+                                                div()
+                                                    .type_size(TYPE_SECONDARY)
+                                                    .italic()
+                                                    .child("I")
+                                                    .into_any_element(),
+                                            ))
+                                            .child(mark_btn(
+                                                "sel-underline",
+                                                underline_on,
+                                                MarkKind::Underline,
+                                                div()
+                                                    .type_size(TYPE_SECONDARY)
+                                                    .underline()
+                                                    .child("U")
+                                                    .into_any_element(),
+                                            ))
+                                            .child(mark_btn(
+                                                "sel-strike",
+                                                strike_on,
+                                                MarkKind::Strikethrough,
+                                                div()
+                                                    .type_size(TYPE_SECONDARY)
+                                                    .line_through()
+                                                    .child("S")
+                                                    .into_any_element(),
+                                            ))
+                                            .child(mark_btn(
+                                                "sel-code",
+                                                code_on,
+                                                MarkKind::Code,
+                                                div()
+                                                    .type_size(TYPE_MICRO)
+                                                    .font_family(crate::fonts::MONO_FONT_FAMILY)
+                                                    .child("<>")
+                                                    .into_any_element(),
+                                            ))
+                                            .child(mark_btn(
+                                                "sel-highlight",
+                                                highlight_on,
+                                                MarkKind::Highlight,
+                                                div()
+                                                    .type_size(TYPE_SECONDARY)
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child("H")
+                                                    .into_any_element(),
+                                            ))
+                                            .child(div().w(px(1.0)).h(px(16.0)).mx_0p5().bg(rush.hair))
+                                            .child(
+                                                div()
+                                                    .id("sel-link")
+                                                    .h(px(26.0))
+                                                    .min_w(px(26.0))
+                                                    .px_1p5()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .rounded(RADIUS_SM)
+                                                    .cursor_pointer()
+                                                    .when(link_on, |s| s.bg(rush.fill))
+                                                    .hover(|s| s.bg(rush.fill))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.text.selection_toolbar_pos = None;
+                                                        link_rich.update(cx, |editor, cx| {
+                                                            editor.request_link_edit(cx);
+                                                        });
+                                                    }))
+                                                    .child(
+                                                        Icon::new(KitIcon::Link)
+                                                            .size(ICON_SM)
+                                                            .text_color(if link_on {
+                                                                rush.accent
+                                                            } else {
+                                                                rush.icon
+                                                            }),
+                                                    ),
+                                            ),
+                                    )
                                 }),
                         ),
-                )
-                .when_some(
-                    active_block.filter(|_| self.text.turn_into_open),
-                    |wrap, active| {
-                        wrap.child(
-                            v_flex()
-                                .id("active-block-turn-into-menu")
-                                .absolute()
-                                .top(px(38.0))
-                                .left(px(108.0))
-                                .w(px(210.0))
-                                .occlude()
-                                .bg(rush.surface)
-                                .border_1()
-                                .border_color(rush.hair)
-                                .rounded(RADIUS_LG)
-                                .shadow(rush.shadow_float())
-                                .p_1p5()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .px_2()
-                                        .py_1()
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_subtle)
-                                        .child("Turn into"),
-                                )
-                                .children(blocks::turn_into_options().iter().map(|opt| {
-                                    let target = active.clone();
-                                    let cmd = opt.command();
-                                    h_flex()
-                                        .id(SharedString::from(format!("turn-into-{}", opt.id)))
-                                        .w_full()
-                                        .px_2()
-                                        .py_1p5()
-                                        .gap_2()
-                                        .items_center()
-                                        .rounded(RADIUS_SM)
-                                        .cursor_pointer()
-                                        .hover(|r| r.bg(rush.fill))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.turn_block_into(&target, cmd.clone(), window, cx);
-                                        }))
-                                        .child(
-                                            Icon::new(opt.icon)
-                                                .size(ICON_MD)
-                                                .text_color(rush.icon),
-                                        )
-                                        .child(
-                                            div()
-                                                .type_size(TYPE_SECONDARY)
-                                                .text_color(rush.text)
-                                                .child(opt.label),
-                                        )
-                                })),
-                        )
-                    },
-                ),
                 )
             })
             .when(!rich_mode && !preview && loaded, |this| {

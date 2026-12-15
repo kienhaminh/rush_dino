@@ -39,6 +39,8 @@ pub enum TeamTaskAction {
     Claim,
     /// Mark your task done, review, or blocked, with a result note.
     Complete,
+    /// Direct manager only. Accept a verified Done result for removal after seven days.
+    Confirm,
     /// What every bot is doing now, and requests waiting between bots.
     TeamNow,
     /// Ask for work on another branch: goes to that bot's manager to decide.
@@ -82,6 +84,8 @@ pub struct TeamTasksArgs {
     pub action: TeamTaskAction,
     /// Task id (for `get`, `update`, `delete`, `dispatch`, `complete`) or bot id (for `get_agent`)
     pub id: Option<String>,
+    /// Receipt from get for this completion (confirm only).
+    pub review_token: Option<String>,
     /// Task title (`create`, `update`)
     pub title: Option<String>,
     /// Task details (`create`, `update`)
@@ -202,6 +206,9 @@ impl TeamTasksTool {
             TeamTaskAction::Get => {
                 let (task, notes) = board.get(args.id).await?;
                 let mut value = json!(task);
+                if let Some(token) = board.review_token(&task).await? {
+                    value["review_token"] = json!(token);
+                }
                 value["notes"] = json!(notes);
                 crate::task_waits::decorate(&self.pool, std::slice::from_mut(&mut value)).await?;
                 Ok(value)
@@ -348,6 +355,10 @@ impl TeamTasksTool {
             TeamTaskAction::Claim => {
                 let (task, overlaps) = board.claim(args.id, args.areas).await?;
                 Ok(json!({ "task": task, "possible_overlaps": overlaps }))
+            }
+            TeamTaskAction::Confirm => {
+                board.confirm(args.id, args.review_token).await?;
+                Ok(json!({"confirmed": true, "retention_days": 7}))
             }
             TeamTaskAction::Complete => {
                 let status = args.status.map(|s| s.as_str());

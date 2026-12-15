@@ -10,21 +10,26 @@ use crate::{
 
 #[derive(Deserialize)]
 struct EditSpec {
+    #[serde(alias = "oldText")]
     old_text: String,
+    #[serde(alias = "newText")]
     new_text: String,
-    #[serde(default)]
+    #[serde(default, alias = "replaceAll")]
     replace_all: bool,
 }
 
 #[derive(Deserialize)]
 struct Args {
     path: String,
-    expected_revision: String,
+    #[serde(default, alias = "expectedRevision")]
+    expected_revision: Option<String>,
     #[serde(default)]
     edits: Vec<EditSpec>,
+    #[serde(alias = "oldText")]
     old_text: Option<String>,
+    #[serde(alias = "newText")]
     new_text: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "replaceAll")]
     replace_all: bool,
 }
 
@@ -42,7 +47,7 @@ impl LocalTool for EditTool {
                 "required": ["path", "expected_revision"],
                 "properties": {
                     "path": { "type": "string", "description": "Absolute or ~/ path on the local computer." },
-                    "expected_revision": { "type": "string", "description": "Revision token returned by local_read." },
+                    "expected_revision": { "type": "string", "description": "Revision token returned by read." },
                     "old_text": { "type": "string", "description": "Exact text to replace (for single edit)." },
                     "new_text": { "type": "string", "description": "Replacement text (for single edit)." },
                     "replace_all": { "type": "boolean", "description": "Replace all occurrences when using old_text/new_text." },
@@ -85,12 +90,19 @@ impl LocalTool for EditTool {
         if parsed.edits.is_empty() {
             return Err("Provide either edits or old_text/new_text".to_owned());
         }
+        let expected_revision = parsed
+            .expected_revision
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                "Missing expected_revision. Read the file first with read and supply the [revision: ...] token."
+                    .to_owned()
+            })?;
         let policy = ctx.policy.clone();
         tokio::task::spawn_blocking(move || {
             let path = policy.expand_path(&parsed.path)?;
             policy.check_path_allowed(&path)?;
             let (mut text, revision) = snapshot_file(&path, policy.max_read_bytes)?;
-            if revision != parsed.expected_revision {
+            if revision != expected_revision {
                 return Err(STALE_REVISION_MSG.to_owned());
             }
 
@@ -130,7 +142,7 @@ impl LocalTool for EditTool {
             save_checked(
                 &path,
                 &text,
-                Some(&parsed.expected_revision),
+                Some(&expected_revision),
                 policy.max_read_bytes,
             )?;
             Ok(Value::String(format!(

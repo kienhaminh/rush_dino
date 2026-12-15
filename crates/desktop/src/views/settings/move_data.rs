@@ -26,8 +26,8 @@ use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_button, ghost_button, grouped_list,
-    primary_button, secondary_button, section_label, segmented_control,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_action, detail_heading, detail_list,
+    ghost_button, primary_action, secondary_button, segmented_control,
 };
 
 use super::SettingsView;
@@ -696,7 +696,6 @@ fn dialog_row(
     h_flex()
         .w_full()
         .min_h(px(44.0))
-        .px_4()
         .py_2p5()
         .gap_4()
         .items_center()
@@ -837,35 +836,37 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
             }
         },
     );
-    let servers = grouped_list(
-        [
-            dialog_row(
-                "From",
-                Vec::new(),
-                vec![server_picker("move-data-from", data, true, cx)],
-                rush,
-            ),
-            dialog_row(
-                "To",
-                Vec::new(),
-                vec![server_picker("move-data-to", data, false, cx)],
-                rush,
-            ),
-            dialog_row(
-                format!("Data on {target_mid}"),
-                vec![(mode, false)],
-                vec![mode_control],
-                rush,
-            ),
-            dialog_row(
-                format!("{source} after the move"),
-                vec![(after, false)],
-                vec![after_control],
-                rush,
-            ),
-        ],
-        rush,
-    );
+    let servers = v_flex()
+        .w_full()
+        .child(dialog_row(
+            "From",
+            Vec::new(),
+            vec![server_picker("move-data-from", data, true, cx)],
+            rush,
+        ))
+        .child(dialog_row(
+            "To",
+            Vec::new(),
+            vec![server_picker("move-data-to", data, false, cx)],
+            rush,
+        ))
+        .child(detail_list(
+            [
+                dialog_row(
+                    format!("Data on {target_mid}"),
+                    vec![(mode, false)],
+                    vec![mode_control],
+                    rush,
+                ),
+                dialog_row(
+                    format!("{source} after the move"),
+                    vec![(after, false)],
+                    vec![after_control],
+                    rush,
+                ),
+            ],
+            rush,
+        ));
 
     let linked = render_linked(data, &source_mid, rush, cx);
 
@@ -894,7 +895,7 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
                 rush,
             )
         };
-    let options = grouped_list(
+    let options = detail_list(
         [
             switch_row(
                 "move-data-skip-traces",
@@ -948,7 +949,6 @@ fn render_linked(
         )],
         Some(Err(err)) => vec![
             div()
-                .px_4()
                 .py_3()
                 .child(note_line(
                     &format!("Could not list linked Spaces: {err}"),
@@ -1032,9 +1032,9 @@ fn render_linked(
             .child(
                 div()
                     .px(px(2.0))
-                    .child(section_label("Linked Spaces", rush)),
+                    .child(detail_heading("Linked Spaces", rush)),
             )
-            .child(grouped_list(rows, rush))
+            .child(detail_list(rows, rush))
             .into_any_element(),
     )
 }
@@ -1052,7 +1052,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
             let start = if data.merge {
                 main_button("move-data-start").label(format!("Merge into {target}"))
             } else {
-                destructive_button("move-data-start").label(format!("Replace data on {target}"))
+                destructive_action("move-data-start").label(format!("Replace data on {target}"))
             };
             start
                 .disabled(data.linked.is_none() || data.from == data.to)
@@ -1063,7 +1063,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
 
 /// The dialog's main action. Only one shows at a time: start a merge, or close the report.
 fn main_button(id: &'static str) -> gpui_component::button::Button {
-    primary_button(id)
+    primary_action(id)
 }
 
 fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> AnyElement {
@@ -1079,7 +1079,6 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
         h_flex()
             .w_full()
             .min_h(px(36.0))
-            .px_4()
             .py_2()
             .gap_3()
             .items_center()
@@ -1107,7 +1106,7 @@ fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> An
             })
             .into_any_element()
     });
-    grouped_list(rows, rush).into_any_element()
+    v_flex().w_full().children(rows).into_any_element()
 }
 
 // Servers send prose rather than structured counts. Only collapse known

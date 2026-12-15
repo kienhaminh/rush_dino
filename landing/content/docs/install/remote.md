@@ -24,8 +24,8 @@ Use **Tailscale** in Desktop to request approval over your private network. If y
 
 1. **On the server**, set up RushDino with Tailscale Serve. For a new Linux VPS, add `--tailscale` after `--server` in the installer command above. Follow the sign-in and HTTPS prompts.
 2. **On this computer**, [install Tailscale](https://tailscale.com/download), sign in and connect to the same Tailscale network as the server.
-3. In RushDino Desktop, choose **Tailscale → Find servers** and select your server. If it isn't listed, enter the HTTPS address printed by the installer, such as `https://studio.example.ts.net`.
-4. Check your device name and click **Request pairing**. Desktop displays a six-character approval code.
+3. In RushDino Desktop, choose **Tailscale → Find servers** and select your server. If it isn't listed, choose **Enter address manually** and paste the HTTPS address printed by the installer, such as `https://studio.example.ts.net`.
+4. Check the server address and your device name. Use **Back to search** to choose a different server, or click **Request pairing**. Desktop displays a six-character approval code.
 5. **On the server**, run the command shown in Desktop, replacing `CODE` with the displayed code.
 
 ```bash
@@ -34,7 +34,7 @@ rushdino pair approve CODE
 
 You can also approve the matching device and code in **Settings → Server** on a desktop already connected to that server. The new desktop connects automatically after approval.
 
-If a saved server disconnects, check that Tailscale is connected on both devices and click **Try again**. If the server requires a connect code, follow [Pair RushDino Desktop](#pair-rushdino-desktop).
+If a saved server disconnects, check that Tailscale is connected on both devices and click **Reconnect**. Choose **Other connections** to switch servers or pair again. If the server requires a connect code, follow [Pair RushDino Desktop](#pair-rushdino-desktop).
 
 ## Docker Compose
 

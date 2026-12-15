@@ -406,7 +406,7 @@ fn check_docs_integrity(root: &Path, errors: &mut Vec<String>) {
     collect_files(root, ".md", &mut md_files);
     for md_path in md_files {
         let rel = rel_posix(root, &md_path);
-        if rel.starts_with("crates/common/src/skills/") {
+        if rel.starts_with("crates/catalog/skills/") {
             continue;
         }
         let text = fs::read_to_string(&md_path).unwrap_or_default();

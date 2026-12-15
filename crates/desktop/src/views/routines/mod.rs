@@ -31,9 +31,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable as _, WindowExt as _,
@@ -52,8 +53,8 @@ use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control,
-    ghost_button, grouped_list, list_row, primary_button, section_label,
+    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, detail_heading,
+    detail_list, field_control, ghost_button, list_row, primary_action,
 };
 use crate::theme::{
     DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
@@ -137,11 +138,15 @@ impl RoutinesDialog {
     ) -> Self {
         let name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Morning briefing"));
-        let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.submit(cx);
-            }
-        });
+        let submit_on_enter = cx.subscribe_in(
+            &name_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit(window, cx);
+                }
+            },
+        );
         let prompt_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 6)
@@ -343,7 +348,7 @@ impl RoutinesDialog {
         cx.notify();
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
@@ -372,6 +377,17 @@ impl RoutinesDialog {
         let body = match body {
             Ok(body) => body,
             Err(message) => {
+                if let Some(field) = model::invalid_field(message) {
+                    let handle = match field {
+                        Field::Name => self.name_input.focus_handle(cx),
+                        Field::Prompt => self.prompt_input.focus_handle(cx),
+                        Field::When if self.draft.cadence == Cadence::Interval => {
+                            self.interval_input.focus_handle(cx)
+                        }
+                        Field::When => self.cron_input.focus_handle(cx),
+                    };
+                    handle.focus(window, cx);
+                }
                 self.form_error = Some(message.to_owned());
                 cx.notify();
                 return;
@@ -481,6 +497,12 @@ impl RoutinesDialog {
         let editing = matches!(self.form, Form::Edit(_));
         let entity = cx.entity();
         let invalid = self.form_error.as_deref().and_then(model::invalid_field);
+        let feedback = |field| {
+            self.form_error
+                .as_deref()
+                .filter(|_| invalid == field)
+                .map(|message| error_line(message, rush))
+        };
 
         let cadence_menu = select_button("routine-cadence", self.draft.cadence.label(), rush)
             .disabled(self.saving)
@@ -586,7 +608,7 @@ impl RoutinesDialog {
         v_flex()
             .w_full()
             .gap_3()
-            .child(section_label(
+            .child(detail_heading(
                 if editing {
                     "Edit routine"
                 } else {
@@ -603,6 +625,7 @@ impl RoutinesDialog {
                 ),
                 rush,
             ))
+            .children(feedback(Some(Field::Name)))
             .child(form_field(
                 "When",
                 h_flex()
@@ -613,20 +636,17 @@ impl RoutinesDialog {
                     .children(custom),
                 rush,
             ))
+            .children(feedback(Some(Field::When)))
             .child(form_field(
                 "Prompt",
                 field_area_invalid(&self.prompt_input, invalid == Some(Field::Prompt), rush),
                 rush,
             ))
+            .children(feedback(Some(Field::Prompt)))
             .child(quiet)
-            .when_some(self.form_error.as_deref(), |this, err| {
-                this.child(error_line(err, rush))
-            })
+            .children(feedback(None))
             .child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .justify_end()
+                crate::theme::dialog_footer()
                     .child(
                         ghost_button("routine-cancel")
                             .label("Cancel")
@@ -634,7 +654,7 @@ impl RoutinesDialog {
                             .on_click(cx.listener(|this, _, _, cx| this.close_form(cx))),
                     )
                     .child(
-                        primary_button("routine-save")
+                        primary_action("routine-save")
                             .label(match (self.saving, editing) {
                                 (true, true) => "Saving…",
                                 (true, false) => "Creating…",
@@ -642,7 +662,7 @@ impl RoutinesDialog {
                                 (false, false) => "Create routine",
                             })
                             .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     ),
             )
             .into_any_element()
@@ -861,7 +881,7 @@ impl RoutinesDialog {
             .w_full()
             .child(list_row().child(info).child(trailing))
             .when_some(runs, |this, runs| {
-                this.child(div().w_full().px_4().pb_3().child(runs))
+                this.child(div().w_full().pb_3().child(runs))
             })
             .into_any_element()
     }
@@ -934,7 +954,7 @@ impl Render for RoutinesDialog {
                         rows.push(self.render_routine(routine, ix, &rush, cx));
                     }
                     rows.push(self.render_add_row(&rush, cx));
-                    grouped_list(rows, &rush).into_any_element()
+                    detail_list(rows, &rush).into_any_element()
                 } else {
                     self.render_form(&rush, cx)
                 }

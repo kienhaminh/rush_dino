@@ -656,3 +656,108 @@ async fn review_feedback_resumes_only_the_requester_and_preserves_group_scope() 
         Some(crate::groups::wakes::conversation_id(&group.id, &dev))
     );
 }
+
+#[tokio::test]
+async fn only_the_manager_can_confirm_the_current_completion() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let pm = tool.agent_manager.resolve("pm").unwrap();
+    let card = run(
+        &tool,
+        "pm",
+        json!({"action":"create","title":"Ship","assigned_agent":"dev"}),
+    )
+    .await
+    .unwrap();
+    let id = &card["id"];
+    let done = json!({"action":"complete","id":id,"note":"Shipped"});
+    run(&tool, "dev", done.clone()).await.unwrap();
+    let inbox = store.inbox(&pm, false).await.unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert!(inbox[0].content.contains(id.as_str().unwrap()));
+    let get = json!({"action":"get","id":id});
+    assert!(run(&tool, "dev", get.clone())
+        .await
+        .unwrap()
+        .get("review_token")
+        .is_none());
+    let review = run(&tool, "pm", get.clone()).await.unwrap();
+    let confirm = json!({"action":"confirm","id":id,"review_token":review["review_token"]});
+    for actor in ["dev", "qa", "main"] {
+        assert!(run(&tool, actor, confirm.clone()).await.is_err());
+    }
+    run(&tool, "pm", confirm.clone()).await.unwrap();
+    assert!(run(&tool, "pm", get.clone())
+        .await
+        .unwrap()
+        .get("review_token")
+        .is_none());
+    assert!(run(&tool, "pm", confirm.clone()).await.is_err());
+    run(
+        &tool,
+        "pm",
+        json!({"action":"update","id":id,"status":"review"}),
+    )
+    .await
+    .unwrap();
+    run(&tool, "dev", done).await.unwrap();
+    assert!(run(&tool, "pm", confirm).await.is_err());
+    let fresh = run(&tool, "pm", get).await.unwrap();
+    assert_ne!(fresh["review_token"], review["review_token"]);
+    run(
+        &tool,
+        "pm",
+        json!({"action":"confirm","id":id,"review_token":fresh["review_token"]}),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dispatched_result_requests_review_once_and_only_from_its_manager() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let pm = tool.agent_manager.resolve("pm").unwrap();
+    let task = run(
+        &tool,
+        "pm",
+        json!({"action":"create","title":"Ship","assigned_agent":"dev"}),
+    )
+    .await
+    .unwrap();
+    let id = &task["id"];
+    let dev = tool.agent_manager.resolve("dev").unwrap();
+    let qa = tool.agent_manager.resolve("qa").unwrap();
+    let sent = store
+        .send(
+            &pm,
+            &dev,
+            "Ship",
+            crate::agent_message_store::AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+    crate::bot_tasks::BotTaskStore::new(store.pool().clone())
+        .mark_dispatched(id.as_str().unwrap(), &dev, &sent.id)
+        .await
+        .unwrap();
+    let message = store.claim_next_pending(&dev).await.unwrap().unwrap();
+    run(
+        &tool,
+        "dev",
+        json!({"action":"complete","id":id,"note":"Shipped"}),
+    )
+    .await
+    .unwrap();
+    assert!(store.inbox(&pm, false).await.unwrap().is_empty());
+    for recipient in [pm.as_str(), qa.as_str(), "operator"] {
+        let request = crate::team_board::completion_review(
+            store.pool().clone(),
+            &message.id,
+            &dev,
+            recipient,
+        )
+        .await
+        .unwrap();
+        assert_eq!(request.is_some(), recipient == pm);
+    }
+}

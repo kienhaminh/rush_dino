@@ -37,11 +37,11 @@ Want your team running 24/7 while your laptop is asleep? Skip the local server a
 
 If Desktop loses the connection, check your network and make sure the server is running. On a Mac, run `rushdino status` and use `rushdino start` if the service has stopped. Click **Try again** or **Reconnect** in the status message.
 
-Choose **Switch server** to see saved servers or set up another connection. If only live updates are paused, Desktop keeps trying to restore them automatically.
+In **Settings → Server**, click **Reconnect** to retry the current server or **Switch server** to open connection options. In the reconnect dialog, choose **Other connections** to see saved servers or set up another connection. If only live updates are paused, Desktop keeps trying to restore them automatically.
 
 ## 3. Connect a model
 
-Open **Settings → Providers** in RushDino Desktop:
+In an empty chat, click **Connect provider** or open **Settings → Providers** in RushDino Desktop.
 
 - **Local server:** Pick a signed-in coding CLI such as **Codex**, **Claude Code**, **OpenCode**, or **Antigravity**.
 - **Remote server:** Sign in directly to ChatGPT or Claude on the server, or add an API key for **OpenRouter** or **Vercel AI Gateway**.

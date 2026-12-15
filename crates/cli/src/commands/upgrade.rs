@@ -32,9 +32,21 @@ pub async fn run(beta: bool, version: Option<String>) -> Result<()> {
     let status = release_updater::upgrade(channel, version).await?;
     println!("{}", status.green());
 
-    // Pristine skill files take the new binary's version; edited ones are kept.
-    asset_sync::ensure_bundled_core_skills(&init::canonical_home_dir())?;
-    println!("{} Bundled skills updated", "✔".green());
+    // Pristine skill files take the remote catalog's version; edited ones are kept.
+    let home = init::canonical_home_dir();
+    asset_sync::ensure_bundled_core_skills(&home)?;
+    match asset_sync::sync_skills_online(&home).await {
+        Ok(report) => println!(
+            "{} Synced shipped skills (installed: {}, updated: {})",
+            "✔".green(),
+            report.installed,
+            report.updated
+        ),
+        Err(err) => println!(
+            "{} Could not sync skills online ({err}); run `rushdino skills sync` later",
+            "⚠".yellow()
+        ),
+    }
 
     Ok(())
 }

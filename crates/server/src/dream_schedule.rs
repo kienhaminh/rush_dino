@@ -3,8 +3,8 @@
 use chrono::{DateTime, Local, Utc};
 use tokio::time::Duration;
 
-use rushdino_agent::dreaming;
 use rushdino_common::{AppError, Result};
+use rushdino_dreaming as dreaming;
 
 use crate::runtime_state::RuntimeState;
 
@@ -45,7 +45,10 @@ async fn run_due_dream(runtime: &RuntimeState, booted: DateTime<Utc>) -> Result<
     ) {
         return Ok(());
     }
-    match engine.dreamer().await?.run(settings).await {
+    match rushdino_dreaming::Dreamer::from_engine(&engine)
+        .run(settings)
+        .await
+    {
         Ok(_) | Err(AppError::Conflict(_)) => Ok(()),
         Err(error) => Err(error),
     }

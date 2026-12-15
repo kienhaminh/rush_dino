@@ -119,11 +119,13 @@ impl ToolContributor for BuiltinToolContributor {
             Arc::new(
                 FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
+                    .allowing_absolute_paths()
                     .with_pool(self.pool.clone()),
             ),
             Arc::new(
                 FileEditTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
+                    .allowing_absolute_paths()
                     .with_pool(self.pool.clone()),
             ),
             Arc::new(GlobSearchTool::new(self.home_dir.clone()).starting_in_work()),
