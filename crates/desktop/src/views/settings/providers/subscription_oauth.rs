@@ -5,7 +5,7 @@ use crate::brand_logos::render_provider_logo;
 use crate::theme::{RushTheme, action_icon, field_control_sm, row_body, secondary_button};
 use crate::views::settings::{
     SettingsView,
-    components::{DotTone, settings_group, settings_row_with_leading, status_line},
+    components::{DotTone, settings_row_with_leading, status_line},
 };
 use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
 use gpui_component::{
@@ -73,6 +73,20 @@ pub(crate) struct SubscriptionSignIn {
     /// The server on this computer catches the browser's redirect itself, so the result arrives
     /// without a paste.
     catches_redirect: bool,
+}
+
+impl SubscriptionSignIn {
+    pub(super) fn provider_kind(&self) -> &'static str {
+        if self.label == "ChatGPT" {
+            "openai"
+        } else {
+            "anthropic"
+        }
+    }
+
+    pub(super) fn matches_profile(&self, profile_id: &str) -> bool {
+        !self.profile_id.is_empty() && self.profile_id == profile_id
+    }
 }
 #[cfg(feature = "visual-snapshot")]
 impl SubscriptionSignIn {
@@ -387,21 +401,26 @@ impl SettingsView {
                 if view.app_state.read(cx).connection_generation != generation {
                     return;
                 }
-                let Some(session) = view
+                if view
                     .subscription_sign_in
-                    .as_mut()
-                    .filter(|s| s.session_id == expected_session)
-                else {
+                    .as_ref()
+                    .is_none_or(|s| s.session_id != expected_session)
+                {
                     return;
-                };
-                session.busy = false;
-                session.finished = true;
-                session.input = None;
+                }
                 match result {
-                    Ok(_) => view.after_subscription_sign_in(profile, generation, cx),
+                    Ok(_) => {
+                        view.subscription_sign_in = None;
+                        view.after_subscription_sign_in(profile, generation, cx);
+                    }
                     Err(_) => {
-                        session.error =
-                            Some("Sign-in did not finish. Start sign-in again.".to_owned())
+                        if let Some(session) = view.subscription_sign_in.as_mut() {
+                            session.busy = false;
+                            session.finished = true;
+                            session.input = None;
+                            session.error =
+                                Some("Sign-in did not finish. Start sign-in again.".to_owned());
+                        }
                     }
                 }
             },
@@ -462,9 +481,8 @@ impl SettingsView {
                 };
                 match result {
                     Ok(status) if status.status == "connected" => {
-                        session.finished = true;
-                        session.input = None;
                         let profile = session.profile_id.clone();
+                        view.subscription_sign_in = None;
                         view.after_subscription_sign_in(profile, generation, cx);
                     }
                     Ok(status) => match sign_in_end_copy(&status.status, status.message.as_deref())
@@ -527,29 +545,17 @@ impl SettingsView {
     }
 }
 
-/// The sign-in under way on this server, while it runs or until its result is dismissed: what to
-/// do in the browser, the field for the code or address it gives back, and how it ended.
-pub(crate) fn render_sign_in_session(
-    view: &SettingsView,
+/// The sign-in under way on this server, rendered inline in its provider row while it runs or
+/// until a failed result is dismissed: what to do in the browser, the field for the code or
+/// address it gives back, and any error.
+pub(super) fn render_sign_in_row(
+    session: &SubscriptionSignIn,
+    title: String,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> Option<gpui::Div> {
-    let session = view.subscription_sign_in.as_ref()?;
+) -> gpui::AnyElement {
     let instruction = if session.finished {
-        if session.error.is_some() {
-            "Sign-in did not finish."
-        } else {
-            match view
-                .app_state
-                .read(cx)
-                .health
-                .as_ref()
-                .and_then(|health| health.chat_ready)
-            {
-                Some(false) => "Signed in, but chat still can't start. See the note above.",
-                _ => "Signed in on this server.",
-            }
-        }
+        "Sign-in did not finish."
     } else if session.catches_redirect {
         "Finish in your browser; RushDino picks up the result. If the last page doesn't load, paste its address here."
     } else if session.label == "ChatGPT" {
@@ -559,15 +565,11 @@ pub(crate) fn render_sign_in_session(
     };
     let tone = if session.error.is_some() {
         DotTone::Bad
-    } else if session.finished {
-        DotTone::Ok
     } else {
         DotTone::Live
     };
     let state = if session.error.is_some() {
         "Sign-in failed"
-    } else if session.finished {
-        "Signed in"
     } else {
         "Waiting for sign-in"
     };
@@ -606,14 +608,9 @@ pub(crate) fn render_sign_in_session(
         }))
         .into_any_element(),
     );
-    let provider = if session.label == "ChatGPT" {
-        "openai"
-    } else {
-        "anthropic"
-    };
     let mut row = v_flex().w_full().child(settings_row_with_leading(
-        render_provider_logo(provider, 20.0, cx),
-        session.label,
+        render_provider_logo(session.provider_kind(), 20.0, cx),
+        title,
         Some(status_line(tone, state, None, false, rush)),
         Some(
             session
@@ -650,13 +647,7 @@ pub(crate) fn render_sign_in_session(
                 ),
             );
     }
-    Some(settings_group(
-        Some("Sign-in"),
-        None,
-        None,
-        [row.into_any_element()],
-        rush,
-    ))
+    row.into_any_element()
 }
 
 #[cfg(test)]

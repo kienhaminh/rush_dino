@@ -451,9 +451,6 @@ pub fn render_providers_section(
     if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
         root = root.child(oauth_card);
     }
-    if let Some(sign_in) = subscription_oauth::render_sign_in_session(view, rush, cx) {
-        root = root.child(sign_in);
-    }
     root = root.children(render_accounts(view, rush, cx));
     if let Some(services) = render_services(view, rush, cx) {
         root = root.child(services);
@@ -522,32 +519,53 @@ fn render_accounts(
                 }))
                 .into_any_element()
         });
+        let inline_sign_in = view.subscription_sign_in.as_ref().filter(|s| {
+            s.provider_kind() == provider.kind
+                && !accounts.iter().any(|a| s.matches_profile(&a.key))
+        });
         if !has_subscription {
-            let sign_in = secondary_button(("add-plan-sign-in", idx))
-                .label("Sign in")
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_subscription_sign_in(
-                        provider.kind,
-                        provider.subscription,
-                        SignInTarget::First,
-                        window,
-                        cx,
-                    )
-                }));
-            rows.push(
-                settings_row_with_leading(
-                    render_provider_logo(provider.kind, 20.0, cx),
+            if let Some(session) = inline_sign_in {
+                rows.push(subscription_oauth::render_sign_in_row(
+                    session,
                     format!("{} subscription", provider.subscription),
-                    None,
-                    None,
-                    [sign_in.into_any_element()],
                     rush,
-                )
-                .into_any_element(),
-            );
+                    cx,
+                ));
+            } else {
+                let sign_in = secondary_button(("add-plan-sign-in", idx))
+                    .label("Sign in")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_subscription_sign_in(
+                            provider.kind,
+                            provider.subscription,
+                            SignInTarget::First,
+                            window,
+                            cx,
+                        )
+                    }));
+                rows.push(
+                    settings_row_with_leading(
+                        render_provider_logo(provider.kind, 20.0, cx),
+                        format!("{} subscription", provider.subscription),
+                        None,
+                        None,
+                        [sign_in.into_any_element()],
+                        rush,
+                    )
+                    .into_any_element(),
+                );
+            }
         }
         rows.extend(rows_of(&accounts, cx));
+        if has_subscription && let Some(session) = inline_sign_in {
+            rows.push(subscription_oauth::render_sign_in_row(
+                session,
+                format!("{} subscription", provider.subscription),
+                rush,
+                cx,
+            ));
+        }
         groups.push(settings_group(Some(provider.title), add, None, rows, rush).into_any_element());
     }
     if !list.subscriptions.is_empty() {
@@ -614,6 +632,13 @@ fn account_row(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    if let Some(session) = view
+        .subscription_sign_in
+        .as_ref()
+        .filter(|s| s.matches_profile(&account.key))
+    {
+        return subscription_oauth::render_sign_in_row(session, account.name.clone(), rush, cx);
+    }
     let not_installed = account.cli.filter(|cli| cli.auth_state == "not_installed");
     // A CLI's own install, while it runs or after it failed, speaks for its row.
     let install = not_installed.and_then(|cli| {
