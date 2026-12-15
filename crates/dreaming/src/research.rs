@@ -579,6 +579,10 @@ impl Researcher<'_> {
                 .or_else(|| item.target_scope.strip_prefix("agent:"))
                 .map(str::trim)
                 .unwrap_or(rushdino_agent::agent_manager::MAIN_BOT_SLUG);
+            if !self.routes.has_bot(owner) {
+                tracing::debug!(agenda_id = %item.id, bot_id = %owner, "skipping web research for deleted bot");
+                continue;
+            }
             let route = match self.routes.get(owner) {
                 Ok(route) => route,
                 Err(err) => {

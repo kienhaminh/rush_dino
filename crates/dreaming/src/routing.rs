@@ -120,6 +120,12 @@ impl<'a> DreamRoutes<'a> {
         &self.1
     }
 
+    pub(crate) fn has_bot(&self, bot: &str) -> bool {
+        self.0.contains_key(bot)
+            || (bot == rushdino_agent::agent_manager::MAIN_BOT_SLUG
+                && self.0.contains_key(self.main_id()))
+    }
+
     pub(crate) fn get(&self, bot: &str) -> Result<&DreamRoute<'a>> {
         self.0
             .get(bot)

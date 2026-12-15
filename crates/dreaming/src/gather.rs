@@ -213,6 +213,10 @@ impl Gatherer<'_> {
         };
         let owner = super::idle_gate::inbox_bot_id(&turn.reply.conversation_id)
             .unwrap_or(self.routes.main_id());
+        if !self.routes.has_bot(owner) {
+            tracing::debug!(bot_id = %owner, "skipping dream feedback for deleted bot");
+            return Ok((Vec::new(), 0, false));
+        }
         let route = match self.routes.get(owner) {
             Ok(route) => route,
             Err(error) => {

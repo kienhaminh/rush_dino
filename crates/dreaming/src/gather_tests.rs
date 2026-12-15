@@ -370,3 +370,54 @@ async fn personal_pin_source_is_not_gathered_and_later_feedback_loses_private_co
     assert_eq!(turn.messages.len(), 1);
     assert_eq!(turn.messages[0].content, "The answer was too long");
 }
+
+#[tokio::test]
+async fn deleted_bot_feedback_is_skipped_without_retrying() {
+    use super::{Gathered, Gatherer};
+    use rushdino_providers::{CompletionsProvider, Provider};
+
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    sqlx::query("INSERT INTO dream_runs (id,trigger,status,started_at) VALUES ('dream','manual','running','now')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO conversations (id,title,kind,source,created_at,updated_at) VALUES ('inbox-deleted-bot','deleted','agent','desktop_peer','now','now')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES ('ask-1','inbox-deleted-bot','user','Write a poem','now'), ('reply-1','inbox-deleted-bot','assistant','Here is a poem','now'), ('feedback-1','inbox-deleted-bot','user','Make it shorter','now')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let provider = Provider::OpenRouter(CompletionsProvider::new(
+        "http://127.0.0.1:9".into(),
+        "noop".into(),
+        None,
+        Some("openrouter".into()),
+    ));
+    let choice = rushdino_agent::background_model::BackgroundChoice {
+        provider: std::sync::Arc::new(provider),
+        provider_name: "openrouter".into(),
+        profile_id: None,
+        model: "noop".into(),
+    };
+    let judge = crate::judge::DreamJudge::new(None, None, &choice.provider, "noop");
+    let routes = crate::routing::DreamRoutes::single_for_test("main", &choice, judge);
+    let gatherer = Gatherer {
+        pool: &pool,
+        routes: &routes,
+        dream_id: "dream",
+        token_budget: 1000,
+    };
+    assert!(matches!(
+        gatherer.run(Default::default()).await.unwrap(),
+        Gathered::Done
+    ));
+    let retries: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM dream_judge_retries WHERE stage='gather' AND item_key='feedback-1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retries, 0);
+}

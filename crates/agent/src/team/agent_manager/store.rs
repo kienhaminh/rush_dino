@@ -455,8 +455,15 @@ impl AgentManager {
                 }
             }
             for name in &unique {
-                // Preserve history while retiring active bindings for this UUID.
+                // Preserve shared group/channel and inter-bot history while removing private 1-1 chats and retiring active bindings for this UUID.
                 for statement in [
+                    "DELETE FROM conversations
+                     WHERE id = 'desktop-peer:' || ?1
+                        OR (id = ?1 AND kind = 'agent' AND source = 'agent')
+                        OR (source = 'telegram_dm' AND substr(id, 1, length('telegram-dm:' || ?1 || ':')) = 'telegram-dm:' || ?1 || ':')
+                        OR id = 'inbox-' || ?1
+                        OR (substr(id, 1, length('inbox-' || ?1 || '@')) = 'inbox-' || ?1 || '@'
+                            AND instr(id, '@channel-') = 0)",
                     "UPDATE bots SET reports_to=NULL WHERE reports_to=?",
                     "DELETE FROM auto_pause WHERE item_kind='agent' AND item_id=?",
                     "UPDATE agent_loops SET enabled=0, next_run_at=NULL WHERE agent_id=? AND enabled=1",
@@ -741,5 +748,170 @@ mod deletion_tests {
             .await
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_bot_removes_private_one_on_one_history_and_keeps_shared_history() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let manager = AgentManager::with_pool(pool.clone(), home.path().to_owned());
+        manager.hydrate().await.unwrap();
+
+        for name in ["peer", "other"] {
+            let mut bot = default_main_template();
+            bot.id = name.into();
+            manager.save_bot(&bot).await.unwrap();
+        }
+        let peer_id = manager.resolve("peer").unwrap();
+        let other_id = manager.resolve("other").unwrap();
+
+        let peer_desktop = format!("desktop-peer:{peer_id}");
+        let peer_tg = format!("telegram-dm:{peer_id}:123:456");
+        let peer_agent = peer_id.clone();
+        let peer_inbox = format!("inbox-{peer_id}");
+        let peer_inbox_desktop = format!("inbox-{peer_id}@desktop");
+        let peer_inbox_tg = format!("inbox-{peer_id}@telegram-dm:{peer_id}:123:456");
+        let peer_channel_inbox = format!("inbox-{peer_id}@channel-shared");
+        let shared_channel = "channel-shared".to_owned();
+        let other_desktop = format!("desktop-peer:{other_id}");
+        let other_tg = format!("telegram-dm:{other_id}:123:456");
+        let other_inbox = format!("inbox-{other_id}");
+        let other_inbox_desktop = format!("inbox-{other_id}@desktop");
+
+        for (conv_id, kind, source, msg_id) in [
+            (&peer_desktop, "user", "desktop_peer", "msg-peer-desktop"),
+            (&peer_tg, "user", "telegram_dm", "msg-peer-tg"),
+            (&peer_agent, "agent", "agent", "msg-peer-agent"),
+            (&peer_inbox, "agent", "desktop_peer", "msg-peer-inbox"),
+            (
+                &peer_inbox_desktop,
+                "agent",
+                "desktop_peer",
+                "msg-peer-inbox-desktop",
+            ),
+            (&peer_inbox_tg, "agent", "telegram_dm", "msg-peer-inbox-tg"),
+            (
+                &peer_channel_inbox,
+                "agent",
+                "channel",
+                "msg-peer-channel-inbox",
+            ),
+            (&shared_channel, "user", "channel", "msg-shared-channel"),
+            (&other_desktop, "user", "desktop_peer", "msg-other-desktop"),
+            (&other_tg, "user", "telegram_dm", "msg-other-tg"),
+            (&other_inbox, "agent", "desktop_peer", "msg-other-inbox"),
+            (
+                &other_inbox_desktop,
+                "agent",
+                "desktop_peer",
+                "msg-other-inbox-desktop",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO conversations (id, title, kind, owner_id, source, created_at, updated_at)
+                 VALUES (?1, ?1, ?2, 'local', ?3, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            )
+            .bind(conv_id)
+            .bind(kind)
+            .bind(source)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO messages (id, conversation_id, role, content, created_at)
+                 VALUES (?1, ?2, 'user', 'hello', '2026-01-01T00:00:00Z')",
+            )
+            .bind(msg_id)
+            .bind(conv_id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO dream_judge_retries (stage, item_key, last_dream)
+             VALUES ('gather', 'msg-peer-inbox-desktop', 'dream-1')",
+        )
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO agent_messages (id, from_agent, to_agent, content, state, created_at, kind)
+             VALUES ('interbot-1', ?1, ?2, 'handoff', 'completed', '2026-01-01T00:00:00Z', 'request')",
+        )
+        .bind(&other_id)
+        .bind(&peer_id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+        manager.delete_bot("peer").await.unwrap();
+
+        for removed in [
+            &peer_desktop,
+            &peer_tg,
+            &peer_agent,
+            &peer_inbox,
+            &peer_inbox_desktop,
+            &peer_inbox_tg,
+        ] {
+            let conv_count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM conversations WHERE id = ?1")
+                    .bind(removed)
+                    .fetch_one(pool.as_ref())
+                    .await
+                    .unwrap();
+            assert_eq!(
+                conv_count, 0,
+                "expected {removed} conversation to be deleted"
+            );
+            let msg_count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = ?1")
+                    .bind(removed)
+                    .fetch_one(pool.as_ref())
+                    .await
+                    .unwrap();
+            assert_eq!(msg_count, 0, "expected {removed} messages to be deleted");
+        }
+
+        let retry_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM dream_judge_retries WHERE stage='gather' AND item_key='msg-peer-inbox-desktop'",
+        )
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+        assert_eq!(retry_count, 0);
+
+        for kept in [
+            &peer_channel_inbox,
+            &shared_channel,
+            &other_desktop,
+            &other_tg,
+            &other_inbox,
+            &other_inbox_desktop,
+        ] {
+            let conv_count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM conversations WHERE id = ?1")
+                    .bind(kept)
+                    .fetch_one(pool.as_ref())
+                    .await
+                    .unwrap();
+            assert_eq!(conv_count, 1, "expected {kept} conversation to be kept");
+            let msg_count: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = ?1")
+                    .bind(kept)
+                    .fetch_one(pool.as_ref())
+                    .await
+                    .unwrap();
+            assert_eq!(msg_count, 1, "expected {kept} messages to be kept");
+        }
+
+        let agent_msg_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id = 'interbot-1'")
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(agent_msg_count, 1);
     }
 }
