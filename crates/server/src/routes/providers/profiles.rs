@@ -97,12 +97,18 @@ impl From<UpdateProfileBody> for UpdateProfileRequest {
 
 pub async fn list_profiles(State(state): State<AppState>) -> Result<Json<Vec<ProviderProfile>>> {
     let config = state.config();
-    let mut profiles = provider_profiles::list_profiles(&state)?;
+    let credentials = state.config_store().load_credentials_cached()?;
+    let mut profiles = provider_profiles::list_profiles(&config, &credentials);
     let probe = state.runtime.local_cli_cache().probe(&config.local_clis);
-    let statuses = state.runtime.cli_providers().cached_or_probe(&probe).await;
-    profiles.extend(crate::cli_providers::virtual_cli_profiles(
-        &statuses, &profiles,
-    ));
+    let included = crate::provider_runtime::accounts::ProviderAccounts::all(&config)
+        .filter(|accounts| accounts.offer_cli(&credentials))
+        .map(|accounts| accounts.cli.id);
+    let statuses = state
+        .runtime
+        .cli_providers()
+        .statuses(&probe, false, included)
+        .await;
+    profiles.extend(crate::cli_providers::virtual_cli_profiles(&statuses));
     Ok(Json(profiles))
 }
 

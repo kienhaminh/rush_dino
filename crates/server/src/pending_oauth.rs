@@ -19,6 +19,8 @@ pub(crate) const OPENROUTER_OAUTH_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug)]
 pub struct PendingOAuthSession {
+    /// A new account lives only in this expiring session until the exchange succeeds.
+    pub(crate) new_profile: Option<rushdino_common::config::ProviderProfile>,
     pub profile_id: String,
     pub verifier: String,
     pub state: String,
@@ -30,6 +32,7 @@ impl PendingOAuthSession {
     pub fn from_login(profile_id: String, login: PendingOAuthLogin, created_at: Instant) -> Self {
         Self {
             profile_id,
+            new_profile: None,
             verifier: login.verifier,
             state: login.state,
             auth_url: login.auth_url,

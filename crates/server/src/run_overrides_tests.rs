@@ -330,6 +330,17 @@ async fn hosted_inherited_model_uses_the_servers_advertised_oauth_models() {
             );
         }
     }
+    // A previously selected CLI should not run once direct sign-in succeeds.
+    config.chat_model_choice = choice("cli:codex", "gpt-6.3-astra");
+    let selected = resolve_available_subscription(
+        &config,
+        &credentials,
+        &path,
+        ProviderResolveDeps::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected.profile_id, "hosted");
     server.abort();
 }
 

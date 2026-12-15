@@ -77,10 +77,7 @@ pub(crate) async fn resolve_default_provider_with_deps(
     }
 }
 
-const SUBSCRIPTION_CLIS: [&str; 3] = ["cli:codex", "cli:claude", "cli:antigravity"];
-
-/// Inherited connections prefer the selected subscription, then other signed-in
-/// providers in the existing OpenAI-first order. Each candidate supplies its own model.
+/// Inherited connections follow Auto's account order, requiring an advertised model.
 pub(crate) async fn resolve_available_subscription(
     config: &AppConfig,
     credentials: &CredentialsConfig,
@@ -97,29 +94,8 @@ async fn select_subscription(
     deps: ProviderResolveDeps<'_>,
     allow_offline_bootstrap: bool,
 ) -> Result<ResolvedRuntimeProvider> {
-    let saved = config
-        .chat_model_choice
-        .as_ref()
-        .map(|choice| choice.profile_id.as_str());
-    let eligible =
-        |p: &ProviderProfile| p.auth_method == AuthMethod::OAuth && p.provider_kind.signs_in_only();
-    let saved = saved.filter(|id| {
-        SUBSCRIPTION_CLIS.contains(id) || config.profiles.iter().any(|p| p.id == *id && eligible(p))
-    });
-    let oauth = config.profiles.iter().filter(|p| eligible(p));
-    let candidates = oauth
-        .clone()
-        .filter(|p| p.provider_kind == Provider::OpenAI)
-        .chain(oauth.filter(|p| p.provider_kind == Provider::Anthropic))
-        .map(|p| p.id.as_str())
-        .chain(
-            SUBSCRIPTION_CLIS
-                .into_iter()
-                .filter(|_| config.remote.mode == RemoteMode::Off),
-        )
-        .filter(|id| Some(*id) != saved);
     let mut bootstrap = None;
-    for profile_id in saved.into_iter().chain(candidates) {
+    for profile_id in super::accounts::auto_candidates(config) {
         match discover_profile(
             config,
             credentials,

@@ -10,7 +10,6 @@ use std::{
 };
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use futures::future;
 use rushdino_common::{
     config::{AuthMethod, Provider, ProviderProfile},
     AppConfig, AppError, Result,
@@ -28,10 +27,11 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::{Mutex, RwLock, Semaphore},
+    sync::{Mutex, Semaphore},
 };
 
 use crate::local_cli::LocalCliProbe;
+use crate::provider_runtime::accounts::SERVER_CLIS;
 
 const PROBE_TTL: Duration = Duration::from_secs(60);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -101,10 +101,15 @@ impl ProbeKey {
 
 #[derive(Default)]
 pub(crate) struct CliProvidersCache {
-    entries: RwLock<Option<(Instant, ProbeKey, Vec<CliProviderStatus>)>>,
-    single_entries: RwLock<HashMap<String, (Instant, ProbeKey, CliProviderStatus)>>,
-    refresh_lock: Mutex<()>,
+    // A targeted read and a full settings refresh share one cache and lock per binary.
+    entries: [Mutex<Option<CachedCli>>; SERVER_CLIS.len()],
     claude_supported_models: Mutex<Option<ClaudeModelList>>,
+}
+
+struct CachedCli {
+    observed: Instant,
+    key: ProbeKey,
+    status: CliProviderStatus,
 }
 
 struct ClaudeModelList {
@@ -137,13 +142,8 @@ impl CliProvidersCache {
         Ok(models)
     }
     pub(crate) async fn cached_or_probe(&self, probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
-        let key = ProbeKey::from_probe(probe);
-        if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
-            if observed.elapsed() < PROBE_TTL && *cached_key == key {
-                return cached.clone();
-            }
-        }
-        self.refresh(probe, false).await
+        self.statuses(probe, false, SERVER_CLIS.iter().map(|cli| cli.id))
+            .await
     }
 
     pub(crate) async fn cached_or_probe_one(
@@ -151,62 +151,66 @@ impl CliProvidersCache {
         probe: &LocalCliProbe,
         cli_id: &str,
     ) -> Option<CliProviderStatus> {
+        self.status(probe, cli_id, false).await
+    }
+
+    pub(crate) async fn status(
+        &self,
+        probe: &LocalCliProbe,
+        cli_id: &str,
+        force: bool,
+    ) -> Option<CliProviderStatus> {
+        let index = SERVER_CLIS.iter().position(|cli| cli.id == cli_id)?;
+        let mut slot = self.entries[index].lock().await;
         let key = ProbeKey::from_probe(probe);
-        if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
-            if observed.elapsed() < PROBE_TTL && *cached_key == key {
-                return cached.iter().find(|s| s.id == cli_id).cloned();
+        if !force {
+            if let Some(entry) = slot
+                .as_ref()
+                .filter(|entry| entry.observed.elapsed() < PROBE_TTL && entry.key == key)
+            {
+                return Some(entry.status.clone());
             }
         }
-        if let Some((observed, cached_key, cached)) = self.single_entries.read().await.get(cli_id) {
-            if observed.elapsed() < PROBE_TTL && *cached_key == key {
-                return Some(cached.clone());
-            }
+        if force && cli_id == "claude" {
+            *self.claude_supported_models.lock().await = None;
         }
-        let _guard = self.refresh_lock.lock().await;
-        if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
-            if observed.elapsed() < PROBE_TTL && *cached_key == key {
-                return cached.iter().find(|s| s.id == cli_id).cloned();
-            }
-        }
-        if let Some((observed, cached_key, cached)) = self.single_entries.read().await.get(cli_id) {
-            if observed.elapsed() < PROBE_TTL && *cached_key == key {
-                return Some(cached.clone());
-            }
-        }
-        let fresh = detect_provider(probe, cli_id).await?;
-        self.single_entries
-            .write()
-            .await
-            .insert(cli_id.to_owned(), (Instant::now(), key, fresh.clone()));
-        Some(fresh)
+        let status = detect_provider(probe, cli_id).await?;
+        *slot = Some(CachedCli {
+            observed: Instant::now(),
+            key,
+            status: status.clone(),
+        });
+        Some(status)
     }
 
     pub(crate) async fn force_refresh(&self, probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
-        *self.claude_supported_models.lock().await = None;
-        self.refresh(probe, true).await
+        self.statuses(probe, true, SERVER_CLIS.iter().map(|cli| cli.id))
+            .await
     }
 
-    async fn refresh(&self, probe: &LocalCliProbe, force: bool) -> Vec<CliProviderStatus> {
-        let _guard = self.refresh_lock.lock().await;
-        let key = ProbeKey::from_probe(probe);
-        if !force {
-            if let Some((observed, cached_key, cached)) = self.entries.read().await.as_ref() {
-                if observed.elapsed() < PROBE_TTL && *cached_key == key {
-                    return cached.clone();
-                }
-            }
-        }
-        let fresh = detect_all_providers(probe).await;
-        let now = Instant::now();
-        {
-            let mut single = self.single_entries.write().await;
-            single.clear();
-            for item in &fresh {
-                single.insert(item.id.clone(), (now, key.clone(), item.clone()));
-            }
-        }
-        *self.entries.write().await = Some((now, key, fresh.clone()));
-        fresh
+    pub(crate) async fn statuses(
+        &self,
+        probe: &LocalCliProbe,
+        force: bool,
+        ids: impl Iterator<Item = &'static str>,
+    ) -> Vec<CliProviderStatus> {
+        let probes = ids.map(|id| self.status(probe, id, force));
+        futures::future::join_all(probes)
+            .await
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    pub(crate) async fn profile_models(
+        &self,
+        probe: &LocalCliProbe,
+        profile_id: &str,
+        force: bool,
+    ) -> Option<(ProviderProfile, Vec<ModelInfo>)> {
+        let id = cli_id_from_profile_id(profile_id)?;
+        let status = self.status(probe, id, force).await?;
+        cli_profile_models_for_status(&status, id)
     }
 }
 
@@ -283,16 +287,6 @@ pub(crate) async fn detect_provider(
         "opencode" => Some(probe_opencode(probe.locate_opencode(), &probe.home).await),
         _ => None,
     }
-}
-
-pub(crate) async fn detect_all_providers(probe: &LocalCliProbe) -> Vec<CliProviderStatus> {
-    let (codex, claude, antigravity, opencode) = tokio::join!(
-        probe_codex(probe.locate_codex(), &probe.home),
-        probe_claude(probe.locate_claude(), &probe.home),
-        probe_antigravity(probe.locate_antigravity(), &probe.home),
-        probe_opencode(probe.locate_opencode(), &probe.home),
-    );
-    vec![codex, claude, antigravity, opencode]
 }
 
 fn base_status(
@@ -1457,116 +1451,58 @@ fn duration_label(duration_mins: i64) -> String {
     }
 }
 
-/// Concurrent status check helper used when refreshing CLI subscription quotas.
-pub(crate) async fn check_ready_for_quota(probe: &LocalCliProbe) -> (bool, bool, bool) {
-    let (codex, claude, agy) = future::join3(
-        async {
-            match probe.locate_codex() {
-                Some(bin) => {
-                    match run_cli(&bin, &probe.home, &["login", "status"], PROBE_TIMEOUT).await {
-                        Ok(out) => {
-                            parse_codex_login_status(out.status.code(), &out.stdout, &out.stderr)
-                                .auth_state
-                                == CliAuthState::Ready
-                        }
-                        Err(_) => false,
-                    }
-                }
-                None => false,
-            }
-        },
-        async {
-            match probe.locate_claude() {
-                Some(bin) => match run_cli(
-                    &bin,
-                    &probe.home,
-                    &["auth", "status", "--json"],
-                    PROBE_TIMEOUT,
-                )
-                .await
-                {
-                    Ok(out) => {
-                        parse_claude_auth_status(out.status.code(), &out.stdout, &out.stderr)
-                            .auth_state
-                            == CliAuthState::Ready
-                    }
-                    Err(_) => false,
-                },
-                None => false,
-            }
-        },
-        async {
-            match probe.locate_antigravity() {
-                Some(bin) => match run_cli(&bin, &probe.home, &["models"], PROBE_TIMEOUT).await {
-                    Ok(out) => {
-                        out.status.success()
-                            && !parse_agy_models(&String::from_utf8_lossy(&out.stdout)).is_empty()
-                    }
-                    Err(_) => false,
-                },
-                None => false,
-            }
-        },
-    )
-    .await;
-    (codex, claude, agy)
-}
-
-pub(crate) fn cli_id_from_profile_id(profile_id: &str) -> Option<&str> {
+/// Check only the binary selected for this quota read.
+pub(crate) async fn check_ready_for_quota(profile_id: &str, bin: &Path, home: &Path) -> bool {
+    let args: &[&str] = match profile_id {
+        "cli:codex" => &["login", "status"],
+        "cli:claude" => &["auth", "status", "--json"],
+        "cli:antigravity" => &["models"],
+        _ => return false,
+    };
+    let Ok(out) = run_cli(bin, home, args, PROBE_TIMEOUT).await else {
+        return false;
+    };
     match profile_id {
-        "cli:codex" => Some("codex"),
-        "cli:claude" => Some("claude"),
-        "cli:antigravity" => Some("antigravity"),
-        "cli:opencode" => Some("opencode"),
-        _ => None,
+        "cli:codex" => {
+            parse_codex_login_status(out.status.code(), &out.stdout, &out.stderr).auth_state
+                == CliAuthState::Ready
+        }
+        "cli:claude" => {
+            parse_claude_auth_status(out.status.code(), &out.stdout, &out.stderr).auth_state
+                == CliAuthState::Ready
+        }
+        "cli:antigravity" => {
+            out.status.success()
+                && !parse_agy_models(&String::from_utf8_lossy(&out.stdout)).is_empty()
+        }
+        _ => false,
     }
 }
 
+pub(crate) fn cli_id_from_profile_id(profile_id: &str) -> Option<&str> {
+    SERVER_CLIS
+        .iter()
+        .find(|cli| cli.profile_id == profile_id)
+        .map(|cli| cli.id)
+}
+
 pub(crate) fn virtual_cli_profile(status: &CliProviderStatus) -> Option<ProviderProfile> {
-    let (id, name, provider_kind) = match status.id.as_str() {
-        "codex" => ("cli:codex", "Codex CLI", Provider::OpenAI),
-        "claude" => ("cli:claude", "Claude Code", Provider::Anthropic),
-        "antigravity" => ("cli:antigravity", "Antigravity", Provider::Antigravity),
-        "opencode" => ("cli:opencode", "OpenCode CLI", Provider::OpenCode),
-        _ => return None,
-    };
+    let cli = SERVER_CLIS.iter().find(|cli| cli.id == status.id)?;
     Some(ProviderProfile {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        provider_kind,
+        id: cli.profile_id.to_owned(),
+        name: cli.name.to_owned(),
+        provider_kind: cli.provider.clone(),
         auth_method: AuthMethod::Cli,
         base_url: None,
     })
 }
 
-pub(crate) fn virtual_cli_profiles(
-    statuses: &[CliProviderStatus],
-    saved_profiles: &[ProviderProfile],
-) -> Vec<ProviderProfile> {
-    // A subscription already saved as an OAuth profile is offered once, not again as its CLI.
-    let has_oauth = |kind: Provider| {
-        saved_profiles
-            .iter()
-            .any(|p| p.provider_kind == kind && p.auth_method == AuthMethod::OAuth)
-    };
-    let (has_openai_oauth, has_anthropic_oauth) =
-        (has_oauth(Provider::OpenAI), has_oauth(Provider::Anthropic));
+pub(crate) fn virtual_cli_profiles(statuses: &[CliProviderStatus]) -> Vec<ProviderProfile> {
     statuses
         .iter()
         .filter(|status| status.auth_state == CliAuthState::Ready)
-        .filter(|status| !(status.id == "codex" && has_openai_oauth))
-        .filter(|status| !(status.id == "claude" && has_anthropic_oauth))
         .filter_map(virtual_cli_profile)
         .collect()
-}
-
-pub(crate) fn cli_profile_models(
-    statuses: &[CliProviderStatus],
-    profile_id: &str,
-) -> Option<(ProviderProfile, Vec<ModelInfo>)> {
-    let cli_id = cli_id_from_profile_id(profile_id)?;
-    let status = statuses.iter().find(|s| s.id == cli_id)?;
-    cli_profile_models_for_status(status, cli_id)
 }
 
 fn cli_profile_models_for_status(

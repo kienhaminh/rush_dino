@@ -168,12 +168,17 @@ pub struct UpdateProfileRequest {
 }
 
 /// The saved profiles, without [`leftover_sign_ins`].
-pub(crate) fn list_profiles(state: &AppState) -> Result<Vec<ProviderProfile>> {
-    let mut profiles = state.config_store().load_config()?.profiles;
-    let credentials = state.config_store().load_credentials_cached()?;
-    let leftovers = leftover_sign_ins(&profiles, &credentials);
-    profiles.retain(|p| !leftovers.contains(&p.id));
-    Ok(profiles)
+pub(crate) fn list_profiles(
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+) -> Vec<ProviderProfile> {
+    let leftovers = leftover_sign_ins(&config.profiles, credentials);
+    config
+        .profiles
+        .iter()
+        .filter(|p| !leftovers.contains(&p.id))
+        .cloned()
+        .collect()
 }
 
 /// The access token a sign-in profile holds, if it was ever signed in.

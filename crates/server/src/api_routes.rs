@@ -671,6 +671,9 @@ api_routes! {
     "/api/providers/subscriptions/:kind/profile" {
         POST routes::providers::subscription_oauth::ensure_subscription_profile => "Find or create the server subscription profile for sign-in",
     }
+    "/api/providers/subscriptions/:kind/accounts/start" {
+        POST routes::providers::subscription_oauth::start_add_account [body routes::providers::subscription_oauth::AddAccount] => "Start sign-in for a new named subscription without replacing another account",
+    }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",
     }

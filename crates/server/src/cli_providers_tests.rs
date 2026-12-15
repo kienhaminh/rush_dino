@@ -297,9 +297,7 @@ fn parses_opencode_models_and_auth_list() {
 }
 
 #[test]
-fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
-    use rushdino_common::config::{AuthMethod, Provider, ProviderProfile};
-
+fn synthesizes_only_ready_cli_profiles() {
     let statuses = vec![
         CliProviderStatus {
             id: "codex".to_owned(),
@@ -385,42 +383,26 @@ fn synthesizes_virtual_cli_profiles_and_deduplicates_subscription_oauth() {
         },
     ];
 
-    let all = virtual_cli_profiles(&statuses, &[]);
+    let all = virtual_cli_profiles(&statuses);
     let ids: Vec<_> = all.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, vec!["cli:codex", "cli:claude", "cli:antigravity"]);
 
-    let saved_openai = ProviderProfile {
-        id: "saved-openai".to_owned(),
-        name: "OpenAI".to_owned(),
-        provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::OAuth,
-        base_url: None,
-    };
-    let deduped = virtual_cli_profiles(&statuses, &[saved_openai]);
-    let deduped_ids: Vec<_> = deduped.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(deduped_ids, vec!["cli:claude", "cli:antigravity"]);
-
-    let saved_anthropic = ProviderProfile {
-        id: "saved-anthropic".to_owned(),
-        name: "Anthropic".to_owned(),
-        provider_kind: Provider::Anthropic,
-        auth_method: AuthMethod::OAuth,
-        base_url: None,
-    };
-    let claude_deduped = virtual_cli_profiles(&statuses, &[saved_anthropic]);
-    let claude_deduped_ids: Vec<_> = claude_deduped.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(claude_deduped_ids, vec!["cli:codex", "cli:antigravity"]);
-
-    let (claude_prof, claude_models) =
-        cli_profile_models(&statuses, "cli:claude").expect("claude catalog");
+    let (claude_prof, claude_models) = cli_profile_models_for_status(
+        statuses.iter().find(|s| s.id == "claude").unwrap(),
+        "claude",
+    )
+    .expect("claude catalog");
     assert_eq!(claude_prof.provider_kind, Provider::Anthropic);
     assert!(
         !claude_models.is_empty(),
         "claude falls back to static catalog"
     );
 
-    let (agy_prof, agy_models) =
-        cli_profile_models(&statuses, "cli:antigravity").expect("agy catalog");
+    let (agy_prof, agy_models) = cli_profile_models_for_status(
+        statuses.iter().find(|s| s.id == "antigravity").unwrap(),
+        "antigravity",
+    )
+    .expect("agy catalog");
     assert_eq!(agy_prof.provider_kind, Provider::Antigravity);
     assert_eq!(agy_models.len(), 1);
     assert_eq!(agy_models[0].id, "gemini-4-neon-high");
@@ -486,5 +468,26 @@ async fn resolve_cli_provider_probes_only_target_cli_and_reuses_cache() {
         second_log.lines().count(),
         first_lines,
         "second resolution must reuse CliProvidersCache without spawning claude"
+    );
+    let probe = LocalCliProbe::for_model_selection(&config.local_clis);
+    cache
+        .profile_models(&probe, "cli:claude", false)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&claude_calls).unwrap(), second_log);
+    cache
+        .profile_models(&probe, "cli:claude", true)
+        .await
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&claude_calls)
+            .unwrap()
+            .lines()
+            .count()
+            > first_lines
+    );
+    assert!(
+        !codex_calls.exists(),
+        "Refreshing one catalog must not probe other CLIs"
     );
 }

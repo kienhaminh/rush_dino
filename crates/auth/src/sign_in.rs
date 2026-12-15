@@ -7,7 +7,7 @@ use std::{
 
 use reqwest::Client;
 use rushdino_common::{
-    config::{Provider, ProviderProfile},
+    config::{ProfileSecrets, Provider, ProviderProfile},
     provider_failure::{ProviderErrorKind, ProviderFailure},
     AppError, CredentialsConfig, Result,
 };
@@ -67,8 +67,25 @@ pub async fn complete(
     redirect: &str,
     credentials_path: &Path,
 ) -> Result<()> {
+    let tokens = exchange_subscription(&profile.provider_kind, pending, redirect).await?;
+    let _lock = profile_lock(&profile.id).lock_owned().await;
+    let _file_lock = lock_credentials(credentials_path).await?;
+    let mut credentials = CredentialsConfig::load_from_path(credentials_path)?;
+    let secrets = credentials.profiles.entry(profile.id.clone()).or_default();
+    secrets.access_token = tokens.access_token;
+    secrets.refresh_token = tokens.refresh_token;
+    secrets.token_expires_at = tokens.token_expires_at;
+    credentials.save_to_path(credentials_path)
+}
+
+/// Validate and exchange a sign-in before committing a new account and its credentials together.
+pub async fn exchange_subscription(
+    provider: &Provider,
+    pending: &PendingOAuthLogin,
+    redirect: &str,
+) -> Result<ProfileSecrets> {
     let client = oauth_http_client()?;
-    let tokens = match profile.provider_kind {
+    let tokens = match provider {
         Provider::OpenAI => {
             let code = oauth_pkce::extract_authorization_code(redirect, &pending.state)?;
             oauth_pkce::complete_login(&client, &code, &pending.verifier).await?
@@ -77,16 +94,14 @@ pub async fn complete(
             let code = anthropic::extract_anthropic_code(redirect, &pending.verifier)?;
             anthropic::complete_anthropic_login(&client, &code, &pending.verifier).await?
         }
-        ref other => return Err(unsupported(other)),
+        other => return Err(unsupported(other)),
     };
-    let _lock = profile_lock(&profile.id).lock_owned().await;
-    let _file_lock = lock_credentials(credentials_path).await?;
-    let mut credentials = CredentialsConfig::load_from_path(credentials_path)?;
-    let secrets = credentials.profiles.entry(profile.id.clone()).or_default();
-    secrets.access_token = Some(tokens.access_token);
-    secrets.refresh_token = Some(tokens.refresh_token);
-    secrets.token_expires_at = Some(tokens.expires_at);
-    credentials.save_to_path(credentials_path)
+    Ok(ProfileSecrets {
+        access_token: Some(tokens.access_token),
+        refresh_token: Some(tokens.refresh_token),
+        token_expires_at: Some(tokens.expires_at),
+        ..Default::default()
+    })
 }
 
 #[derive(Debug, Clone)]

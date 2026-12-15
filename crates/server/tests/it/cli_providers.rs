@@ -292,8 +292,8 @@ exit 1
     assert_eq!(claude_status, reqwest::StatusCode::OK, "{claude_reply}");
     assert_eq!(claude_reply["content"], "Reply from Claude CLI");
 
-    // Adding a saved OpenAI OAuth profile deduplicates cli:codex from GET /api/profiles
-    let (create_status, _created) = api
+    // Starting sign-in must not remove the working CLI before the user finishes.
+    let (create_status, created) = api
         .call(
             Method::POST,
             "/api/profiles",
@@ -313,9 +313,25 @@ exit 1
         .filter_map(|p| p["id"].as_str())
         .collect();
     assert!(
-        !ids_after.contains(&"cli:codex"),
-        "cli:codex must be deduplicated when saved OpenAI OAuth profile exists: {profiles_after}"
+        ids_after.contains(&"cli:codex"),
+        "pending OAuth should keep Codex available: {profiles_after}"
     );
     assert!(ids_after.contains(&"cli:claude"));
     assert!(ids_after.contains(&"cli:antigravity"));
+
+    // Only a connected subscription takes over the default model list.
+    let id = created["id"].as_str().unwrap();
+    let path = home.path().join("credentials.toml");
+    let mut credentials = CredentialsConfig::load_from_path(&path).unwrap();
+    credentials
+        .profiles
+        .entry(id.into())
+        .or_default()
+        .access_token = Some("fixture".into());
+    credentials.save_to_path(&path).unwrap();
+    let result = api.get("/api/profiles").await;
+    let connected = result.as_array().expect("profiles array");
+    assert!(connected.iter().any(|p| p["id"] == id));
+    assert!(!connected.iter().any(|p| p["id"] == "cli:codex"));
+    assert!(connected.iter().any(|p| p["id"] == "cli:claude"));
 }

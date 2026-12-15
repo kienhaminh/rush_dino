@@ -1,3 +1,4 @@
+pub(crate) mod accounts;
 mod config;
 mod resolve;
 mod subscription_models;
