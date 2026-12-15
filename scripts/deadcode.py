@@ -132,8 +132,26 @@ def workspaces():
         yield desktop
 
 
+def local_crates(workspace):
+    """Follow local Cargo paths, including indirect dependencies shared with the server."""
+    pending = [workspace]
+    seen = set()
+    while pending:
+        directory = pending.pop()
+        if directory in seen or not directory.is_relative_to(ROOT / "crates"):
+            continue
+        seen.add(directory)
+        yield directory.relative_to(ROOT).as_posix()
+        manifest = tomllib.loads((directory / "Cargo.toml").read_text())
+        for table in (manifest, *manifest.get("target", {}).values()):
+            for section in DEP_SECTIONS:
+                for spec in table.get(section, {}).values():
+                    if isinstance(spec, dict) and "path" in spec:
+                        pending.append((directory / spec["path"]).resolve())
+
+
 def index_key(workspace):
-    """Include dirty and untracked sources, manifests and the shared desktop video crate."""
+    """Include dirty and untracked sources, manifests and shared local crates."""
     digest = hashlib.sha256(Path(__file__).read_bytes())
     for tool in ("rust-analyzer", "rustc", "cargo"):
         try:
@@ -149,7 +167,7 @@ def index_key(workspace):
     if workspace == ROOT:
         inputs += ["crates", ":!crates/desktop"]
     else:
-        inputs += ["crates/desktop", "crates/video"]
+        inputs.extend(local_crates(workspace))
     paths = subprocess.check_output(
         ["git", "ls-files", "-cot", "--exclude-standard", "-z", "--", *inputs], cwd=ROOT,
     )

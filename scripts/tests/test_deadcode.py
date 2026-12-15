@@ -46,6 +46,14 @@ class WorkspaceScan(unittest.TestCase):
         self.assertEqual(deadcode.orphan_files(), ["crates/video/src/lib.rs"])
 
     def test_cache_invalidates_only_affected_workspaces_and_shared_dependencies(self):
+        # Desktop -> local client -> shared crate. A transitive change affects both indexes.
+        client = self.root / "crates/local-client"
+        client.mkdir()
+        (client / "Cargo.toml").write_text('[dependencies]\nvideo={path="../video"}\n')
+        (self.video.parents[1] / "Cargo.toml").write_text('[package]\nname="video"\n')
+        with (self.desktop / "Cargo.toml").open("a") as manifest:
+            manifest.write('[dependencies]\nlocal-client={path="../local-client"}\n')
+
         def keys():
             return tuple(deadcode.index_key(w) for w in deadcode.workspaces())
 
@@ -65,6 +73,8 @@ class WorkspaceScan(unittest.TestCase):
             g, h = keys()
             self.assertNotEqual(g, e)
             self.assertNotEqual(h, f)
+            (client / "lib.rs").write_text("pub fn connect() {}")
+            self.assertNotEqual(deadcode.index_key(self.desktop), h)
 
     def test_semantic_cache_keeps_cross_workspace_references_and_rechecks_on_change(self):
         def collect(workspace, _index, _tracked, definitions, used):
