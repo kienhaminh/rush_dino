@@ -881,6 +881,14 @@ fn uuid_main_uses_home_and_peers_keep_uuid_identity() {
     assert_eq!(options[0].id, "main");
     assert_eq!(options[1].id, peer.id);
     assert_eq!(crate::models::agent_display_name("main", &agents), "Dino");
+    assert_eq!(
+        crate::models::agent_display_name(&peer.id, &agents),
+        "Builder"
+    );
+    assert_eq!(
+        crate::models::agent_display_name("33333333-3333-4333-8333-333333333333", &agents),
+        "Deleted bot"
+    );
     assert_eq!(crate::models::bots_below(&agents, &main.id).len(), 1);
     assert_eq!(crate::models::team_order(&agents, &[&peer])[0].1, 1);
     assert_eq!(

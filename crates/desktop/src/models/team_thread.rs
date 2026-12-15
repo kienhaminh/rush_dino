@@ -44,7 +44,7 @@ pub fn bot_name(id: &str, names: &HashMap<String, String>) -> String {
             .get(id)
             .filter(|name| !name.trim().is_empty())
             .cloned()
-            .unwrap_or_else(|| if id == "main" { "Dino" } else { id }.to_owned()),
+            .unwrap_or_else(|| crate::models::fallback_bot_label(id).to_owned()),
     }
 }
 

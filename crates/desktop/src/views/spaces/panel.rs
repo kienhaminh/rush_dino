@@ -49,7 +49,7 @@ impl SpacesView {
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| {
                     if p.bot_name.is_empty() {
-                        p.bot_id.clone()
+                        crate::models::fallback_bot_label(&p.bot_id).to_owned()
                     } else {
                         p.bot_name.clone()
                     }

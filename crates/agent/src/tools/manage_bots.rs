@@ -28,7 +28,7 @@ pub enum ManageBotsAction {
     SetReportsTo,
     /// Clear a peer's automatic pause only when directly requested.
     Resume,
-    /// Remove peers and their private workspaces. Use exact IDs from team_tasks list_agents.
+    /// Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from team_tasks list_agents.
     Delete,
 }
 

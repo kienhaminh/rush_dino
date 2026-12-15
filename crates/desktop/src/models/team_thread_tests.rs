@@ -89,11 +89,19 @@ fn answers_open_questions_by_shape() {
 
 #[test]
 fn names_bots() {
-    let names: HashMap<String, String> = [("designer".to_owned(), "Designer".to_owned())].into();
+    let known_uuid = "11111111-1111-4111-8111-111111111111";
+    let deleted_uuid = "22222222-2222-4222-8222-222222222222";
+    let names: HashMap<String, String> = [
+        ("designer".to_owned(), "Designer".to_owned()),
+        (known_uuid.to_owned(), "Known".to_owned()),
+    ]
+    .into();
     assert_eq!(bot_name("main", &names), "Dino");
     let renamed = [("main".to_owned(), "Rex".to_owned())].into();
     assert_eq!(bot_name("main", &renamed), "Rex");
     assert_eq!(bot_name("designer", &names), "Designer");
+    assert_eq!(bot_name(known_uuid, &names), "Known");
+    assert_eq!(bot_name(deleted_uuid, &names), "Deleted bot");
     assert_eq!(bot_name("x", &names), "x");
 }
 

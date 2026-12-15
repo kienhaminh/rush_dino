@@ -1,6 +1,20 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub const DELETED_BOT_LABEL: &str = "Deleted bot";
+
+/// Friendly fallback when a bot ID is not present in the active roster.
+/// Active bot IDs are UUIDs, so an unresolved UUID refers to a deleted bot.
+pub fn fallback_bot_label(id: &str) -> &str {
+    if id == "main" {
+        "Dino"
+    } else if uuid::Uuid::parse_str(id).is_ok() {
+        DELETED_BOT_LABEL
+    } else {
+        id
+    }
+}
+
 /// Resolve an agent's current display name while preserving its stable routing ID.
 pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a str {
     agents
@@ -8,7 +22,7 @@ pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a st
         .find(|agent| agent.matches_id(id))
         .map(|agent| agent.name.trim())
         .filter(|name| !name.is_empty())
-        .unwrap_or(if id == "main" { "Dino" } else { id })
+        .unwrap_or_else(|| fallback_bot_label(id))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

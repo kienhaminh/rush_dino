@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
@@ -448,7 +448,7 @@ impl GroupFeed {
             },
         );
     }
-    fn name(&self, id: &str) -> String {
+    fn name(&self, id: &str, cx: &App) -> String {
         if id == "operator" {
             return "You".into();
         }
@@ -456,7 +456,17 @@ impl GroupFeed {
             .as_ref()
             .and_then(|g| g.members.iter().find(|m| m.id == id))
             .map(|m| m.display_name.clone())
-            .unwrap_or_else(|| id.to_owned())
+            .or_else(|| {
+                self.app_state
+                    .read(cx)
+                    .agents
+                    .iter()
+                    .find(|a| a.matches_id(id))
+                    .map(|a| a.name.trim())
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| crate::models::fallback_bot_label(id).to_owned())
     }
     fn message_row(&self, index: usize, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let m = &self.messages[index];
@@ -474,7 +484,7 @@ impl GroupFeed {
                 let author = if original.author == "operator" {
                     "you".to_owned()
                 } else {
-                    self.name(&original.author)
+                    self.name(&original.author, cx)
                 };
                 let preview: String = original.body.chars().take(240).collect();
                 (author, Some(preview))
@@ -517,8 +527,16 @@ impl GroupFeed {
                                         .min_w_0()
                                         .truncate()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rush.text)
-                                        .child(self.name(&m.author)),
+                                        .text_color(
+                                            if agent.is_none()
+                                                && uuid::Uuid::parse_str(&m.author).is_ok()
+                                            {
+                                                rush.text_muted
+                                            } else {
+                                                rush.text
+                                            },
+                                        )
+                                        .child(self.name(&m.author, cx)),
                                 )
                         })
                         .when(m.silent, |v| v.child("Note"))
@@ -551,7 +569,7 @@ impl GroupFeed {
                             .text_color(rush.danger)
                             .child(format!(
                                 "{} could not receive this{}",
-                                self.name(&d.bot_id),
+                                self.name(&d.bot_id, cx),
                                 d.error
                                     .as_ref()
                                     .map(|e| format!(": {e}"))
@@ -607,7 +625,7 @@ impl GroupFeed {
                                     div()
                                         .type_size(TYPE_MICRO)
                                         .text_color(rush.text_muted)
-                                        .child(self.name(id)),
+                                        .child(self.name(id, cx)),
                                 )
                             })
                             .into_any_element()
@@ -725,7 +743,7 @@ impl Render for GroupFeed {
             self.messages
                 .iter()
                 .find(|m| &m.id == id)
-                .map(|m| format!("Replying to {}", self.name(&m.author)))
+                .map(|m| format!("Replying to {}", self.name(&m.author, cx)))
                 .unwrap_or_else(|| "Replying to a message".into())
         });
         v_flex()
