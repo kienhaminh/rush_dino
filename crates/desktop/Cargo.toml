@@ -13,7 +13,6 @@ name = "RushDino"
 path = "src/main.rs"
 
 [dependencies]
-rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-local-client = { path = "../local-client" }
 rushdino-video = { path = "../video" }
 usvg = "=0.46.0"
@@ -52,9 +51,6 @@ chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
 open = "5"
 dirs = "5"
-regex = "1"
-globset = "0.4"
-walkdir = "2"
 image = { version = "0.25", default-features = false }
 rushdino-dino = { path = "dino" }
 

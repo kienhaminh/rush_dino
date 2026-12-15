@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
-futures.workspace = true
 reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -20,7 +19,6 @@ toml.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 rushdino-agent = { path = "../agent" }
-rushdino-catalog = { path = "../catalog" }
 rushdino-common = { path = "../common" }
 rushdino-providers = { path = "../providers" }
 rushdino-security = { path = "../security" }
