@@ -116,6 +116,7 @@ fn dark_theme_meets_wcag_contrast_targets() {
         ("success", t.success),
         ("danger", t.danger),
         ("syntax_keyword", t.syntax_keyword),
+        ("syntax_number", t.syntax_number),
     ] {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 5.6, "{name} contrast {ratio:.2} < 5.6");
@@ -141,6 +142,7 @@ fn light_theme_meets_wcag_contrast_floors() {
         ("success", t.success),
         ("danger", t.danger),
         ("syntax_keyword", t.syntax_keyword),
+        ("syntax_number", t.syntax_number),
     ] {
         let ratio = contrast_ratio(color, worst);
         assert!(ratio >= 4.2, "{name} contrast {ratio:.2} < 4.2");
@@ -463,11 +465,13 @@ fn segmented_chosen_segment_sits_above_its_track_on_every_surface() {
 }
 
 #[test]
-fn needs_you_has_its_own_dot_apart_from_running_and_failed() {
+fn needs_you_dot_stays_apart_from_done_and_failed() {
+    // Needs-you shares the indigo accent with running since amber left the app; the
+    // label or icon beside it says which.
     for rush in [RushTheme::dark(), RushTheme::light()] {
         let attention = DotTone::Attention.color(&rush);
         assert_eq!(attention, rush.attention_fill);
-        for other in [DotTone::Ok, DotTone::Live, DotTone::Bad] {
+        for other in [DotTone::Ok, DotTone::Bad] {
             assert_ne!(attention, other.color(&rush), "{other:?}");
         }
         // A 6px dot is a graphic: it needs 3:1 on the surfaces rows sit on.
@@ -617,5 +621,16 @@ fn interactive_states_keep_labels_legible_and_focus_distinct() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn attention_wears_the_accent_not_amber() {
+    // The app has no amber: what needs the operator is indigo (DESIGN_RULES.md).
+    for t in [RushTheme::light(), RushTheme::dark()] {
+        assert_eq!(t.attention, t.accent_text);
+        assert_eq!(t.attention_fill, t.accent_text);
+        assert_eq!(t.attention_surface, t.accent_surface);
+        assert!(contrast_ratio(t.on_attention, t.attention) >= 4.5);
     }
 }

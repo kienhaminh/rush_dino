@@ -151,7 +151,7 @@ fn track_color(part: &str, rush: &RushTheme) -> Hsla {
         "melody" => s.slate,
         "chords" => s.magenta,
         "bass" => s.indigo,
-        "drums" => s.amber,
+        "drums" => s.pink,
         "vocal" | "vocals" => s.green,
         _ => s.grey,
     }

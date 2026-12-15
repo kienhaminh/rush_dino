@@ -98,14 +98,14 @@ impl FileWindow {
                                 .h(px(19.0))
                                 .rounded(RADIUS_SM)
                                 .bg(if active {
-                                    rush.series.amber
+                                    rush.series.pink
                                 } else if step / 4 % 2 == 0 {
                                     rush.fill
                                 } else {
                                     rush.item
                                 })
                                 .border_1()
-                                .border_color(if active { rush.series.amber } else { rush.hair }),
+                                .border_color(if active { rush.series.pink } else { rush.hair }),
                         )
                         .when(row == 0 && step == 0, |cell| {
                             cell.debug_selector(|| "song-beat-cell".into())

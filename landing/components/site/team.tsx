@@ -33,7 +33,7 @@ type AvatarProps = {
   className?: string;
 };
 
-/** A bot's portrait. `waiting` adds the app's amber "waiting on you" badge. */
+/** A bot's portrait. `waiting` adds the app's "waiting on you" badge. */
 export function BotAvatar({ bot, presence = "rest", size = 34, waiting, className }: AvatarProps) {
   return (
     <span className={`relative inline-flex shrink-0 ${className ?? ""}`} style={{ width: size, height: size }}>

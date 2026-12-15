@@ -140,8 +140,8 @@ pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
 pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
 /// 8-color chart palette. Fields are named for their hue; `indigo` matches the app accent.
-/// Adjacent slots slate, mist, indigo, magenta and green pass the dataviz validator
-/// (CVD ΔE >= 8, normal-vision ΔE >= 15) on `surface` in both themes.
+/// Adjacent slots slate, mist, indigo, magenta, green and violet pass the dataviz validator
+/// (CVD ΔE >= 8, normal-vision ΔE >= 15) on `surface` in both themes. The app has no amber.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Series {
     pub slate: Hsla,
@@ -149,7 +149,7 @@ pub struct Series {
     pub indigo: Hsla,
     pub magenta: Hsla,
     pub green: Hsla,
-    pub amber: Hsla,
+    pub violet: Hsla,
     pub pink: Hsla,
     pub grey: Hsla,
 }
@@ -157,13 +157,13 @@ pub struct Series {
 impl Series {
     pub const fn dark_hex() -> [u32; 8] {
         [
-            0x8FAAD0, 0x50627A, 0x858DFF, 0xD96BC2, 0x00BA69, 0xE28600, 0xFF6463, 0x8D8D8D,
+            0x8FAAD0, 0x50627A, 0x858DFF, 0xD96BC2, 0x00BA69, 0x9F7AEA, 0xFF6463, 0x8D8D8D,
         ]
     }
 
     pub const fn light_hex() -> [u32; 8] {
         [
-            0x4C6D96, 0x93A7BF, 0x4F46E5, 0xB4379A, 0x006A3B, 0x884A00, 0xAF1B2C, 0x7E7E7E,
+            0x4C6D96, 0x93A7BF, 0x4F46E5, 0xB4379A, 0x006A3B, 0x8250DF, 0xAF1B2C, 0x7E7E7E,
         ]
     }
 
@@ -176,14 +176,14 @@ impl Series {
     }
 
     fn from_hex(values: [u32; 8]) -> Self {
-        let [slate, mist, indigo, magenta, green, amber, pink, grey] = values.map(hex);
+        let [slate, mist, indigo, magenta, green, violet, pink, grey] = values.map(hex);
         Self {
             slate,
             mist,
             indigo,
             magenta,
             green,
-            amber,
+            violet,
             pink,
             grey,
         }
@@ -371,7 +371,8 @@ impl RushTheme {
         // Indigo: primary actions and the state/focus accent share it.
         let indigo = hex(0x5B5BD6);
         let indigo_hover = hex(0x6461DE);
-        let attention = hex(0xF19D2C);
+        let accent_text = hex(0x8B93FF);
+        let accent_surface = hex(0x1D1E3D);
         let success = hex(0x00BA69);
         Self {
             preference: AppearancePreference::Dark,
@@ -410,16 +411,18 @@ impl RushTheme {
             accent: indigo,
             on_accent: hex(0xFFFFFF),
             accent_hover: indigo_hover,
-            accent_text: hex(0x8B93FF),
-            accent_surface: hex(0x1D1E3D),
+            accent_text,
+            accent_surface,
 
             user_bubble: hex(0x292A52),
             on_user_bubble: text,
 
-            attention,
+            // What needs the operator wears the indigo accent: the app has no amber. The
+            // lighter accent text keeps a 6px dot at 3:1 on raised dark surfaces.
+            attention: accent_text,
             on_attention: hex(0x141414),
-            attention_surface: hex(0x37270F),
-            attention_fill: attention,
+            attention_surface: accent_surface,
+            attention_fill: accent_text,
 
             success,
             success_fill: success,
@@ -430,7 +433,7 @@ impl RushTheme {
 
             syntax_keyword: hex(0xA582FF),
             syntax_string: success,
-            syntax_number: attention,
+            syntax_number: hex(0xE07BC9),
 
             series: Series::dark(),
         }
@@ -441,7 +444,7 @@ impl RushTheme {
         // Indigo: primary actions and the state/focus accent share it.
         let indigo = hex(0x4F46E5);
         let indigo_hover = hex(0x4338CA);
-        let attention = hex(0x884A00);
+        let accent_surface = hex(0xEEF0FE);
         let success = hex(0x006A3B);
         Self {
             preference: AppearancePreference::Light,
@@ -481,15 +484,16 @@ impl RushTheme {
             on_accent: hex(0xFFFFFF),
             accent_hover: indigo_hover,
             accent_text: indigo,
-            accent_surface: hex(0xEEF0FE),
+            accent_surface,
 
             user_bubble: indigo,
             on_user_bubble: hex(0xFFFFFF),
 
-            attention,
+            // What needs the operator wears the indigo accent: the app has no amber.
+            attention: indigo,
             on_attention: hex(0xFFFFFF),
-            attention_surface: hex(0xF2EADE),
-            attention_fill: hex(0xAA6300),
+            attention_surface: accent_surface,
+            attention_fill: indigo,
 
             success,
             success_fill: hex(0x00854A),
@@ -500,7 +504,7 @@ impl RushTheme {
 
             syntax_keyword: hex(0x7547D0),
             syntax_string: success,
-            syntax_number: attention,
+            syntax_number: hex(0xB4379A),
 
             series: Series::light(),
         }

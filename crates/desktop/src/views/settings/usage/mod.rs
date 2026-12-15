@@ -278,7 +278,7 @@ fn series_color(rush: &RushTheme, index: usize) -> Hsla {
         3 => rush.series.indigo,
         4 => rush.series.magenta,
         5 => rush.series.green,
-        6 => rush.series.amber,
+        6 => rush.series.violet,
         7 => rush.series.pink,
         _ => rush.series.grey,
     }

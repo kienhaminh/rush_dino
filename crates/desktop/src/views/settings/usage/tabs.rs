@@ -462,7 +462,7 @@ impl UsagePanel {
         let colors = [
             rush.success,
             rush.danger,
-            rush.series.amber,
+            rush.series.mist,
             rush.series.indigo,
         ];
         let labels: Vec<String> = a
@@ -734,7 +734,7 @@ impl UsagePanel {
         let tone = |t: &super::tools::OptimizationTool| match rate_tone(error_rate(t)) {
             0 => rush.text_muted,
             5 => rush.danger,
-            3 => rush.series.amber,
+            3 => rush.series.violet,
             _ => rush.series.mist,
         };
         let dots = timed.iter().enumerate().map(|(i, t)| {
@@ -806,7 +806,7 @@ impl UsagePanel {
             .child(legend(
                 &[
                     ("<5% failed", rush.series.mist),
-                    ("5–<20%", rush.series.amber),
+                    ("5–<20%", rush.series.violet),
                     ("≥20%", rush.danger),
                 ],
                 rush,
