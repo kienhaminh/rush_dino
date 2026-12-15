@@ -483,6 +483,23 @@ fn a_failed_request_reads_as_what_happened() {
         "The bot is paused."
     );
     assert_eq!(plain_reason("  "), "Something went wrong.");
+    // The kind the server sent it under says nothing to the reader.
+    assert_eq!(
+        plain_reason("provider error: Connect your ChatGPT or Claude subscription."),
+        "Connect your ChatGPT or Claude subscription."
+    );
+    assert_eq!(
+        plain_reason("provider error (rate_limit): Too many requests"),
+        "Too many requests"
+    );
+    assert_eq!(
+        plain_reason("not found: No bot named Ada"),
+        "No bot named Ada"
+    );
+    assert_eq!(
+        plain_reason("Conflict resolved: none"),
+        "Conflict resolved: none"
+    );
     assert_eq!(TRY_AGAIN, "Try again");
 }
 

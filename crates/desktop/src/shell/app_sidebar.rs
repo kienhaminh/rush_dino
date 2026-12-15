@@ -16,7 +16,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::header_icon_button;
 use super::notch::sidebar_toggle;
-use super::sidebar_state::APP_SIDEBAR_WIDTH;
+use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
 use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
@@ -225,7 +225,7 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .w_full()
         .h(px(FOOTER_HEIGHT))
         .flex_shrink_0()
-        .px(px(10.0))
+        .px(SIDEBAR_INSET)
         .gap(px(2.0))
         .items_center()
         .children(quota::quota_rings(app_state, cx))
