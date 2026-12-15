@@ -163,14 +163,6 @@ async fn remote_client_tool_dispatches_for_teammates_and_blocks_channels() {
 
     #[async_trait::async_trait]
     impl ClientGateway for MockGateway {
-        fn is_client_connected(&self, _client_id: &str) -> bool {
-            true
-        }
-
-        fn connected_clients(&self) -> Vec<String> {
-            vec!["desktop-1".into()]
-        }
-
         async fn invoke_tool(
             &self,
             client_id: &str,

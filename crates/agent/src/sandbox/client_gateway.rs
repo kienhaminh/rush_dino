@@ -4,88 +4,17 @@
 //! the server's `AxumClientGateway` wraps each spec in a `RemoteClientTool` and
 //! registers it into `ToolRegistry` under `ToolSource::Client(client_id)`.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, RwLock},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 pub use rushdino_client_rpc::{DeviceDescriptor, RemoteToolSpec};
 use rushdino_common::{AppError, Result};
 use serde_json::Value;
 
-use crate::tool_contract::{Tool, ToolCategory, ToolContext, ToolMetadata, ToolSource};
-
-/// Live registry of devices currently connected to the Cloud Server over WSS/RPC.
-#[derive(Default)]
-pub struct ConnectedDeviceRegistry {
-    devices: RwLock<BTreeMap<String, DeviceDescriptor>>,
-}
-
-impl ConnectedDeviceRegistry {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn register(&self, descriptor: DeviceDescriptor) {
-        self.devices
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(descriptor.device_id.clone(), descriptor);
-    }
-
-    pub fn unregister(&self, device_id: &str) -> Option<DeviceDescriptor> {
-        self.devices
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(device_id)
-    }
-
-    pub fn update_tools(&self, device_id: &str, tools: Vec<RemoteToolSpec>) {
-        if let Some(entry) = self
-            .devices
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_mut(device_id)
-        {
-            entry.tools = tools;
-        }
-    }
-
-    pub fn list(&self) -> Vec<DeviceDescriptor> {
-        self.devices
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .cloned()
-            .collect()
-    }
-
-    pub fn get(&self, device_id: &str) -> Option<DeviceDescriptor> {
-        self.devices
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(device_id)
-            .cloned()
-    }
-
-    pub fn default_device_id(&self) -> Option<String> {
-        self.devices
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .next()
-            .cloned()
-    }
-}
+use crate::tool_contract::{Tool, ToolCategory, ToolContext, ToolMetadata};
 
 #[async_trait]
 pub trait ClientGateway: Send + Sync {
-    fn is_client_connected(&self, client_id: &str) -> bool;
-
-    fn connected_clients(&self) -> Vec<String>;
-
     async fn invoke_tool(
         &self,
         client_id: &str,
@@ -207,9 +136,4 @@ pub fn build_client_tools(
             Arc::new(RemoteClientTool::new(client_id, spec, gateway.clone())) as Arc<dyn Tool>
         })
         .collect()
-}
-
-/// Helper to check whether a tool source is `ToolSource::Client`.
-pub fn is_client_source(source: &ToolSource) -> bool {
-    source.is_client()
 }

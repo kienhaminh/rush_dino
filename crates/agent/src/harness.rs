@@ -1,28 +1,12 @@
-//! `AgentHarness` & `ExecutionRouter`: unifies the Cloud-side orchestration pillars:
-//! - `ToolRegistry` & `RuntimeRegistry`
-//! - `ToolDiscovery` (`tool_search`)
-//! - `PermissionEngine` (`action_review`)
-//! - `ExecutionRouter` (resolves Cloud vs specific Device runtime, validates & authorizes)
-//! - `CloudDispatcher` (`cloud_executor`) & `DeviceGateway` (`client_gateway`)
+//! Resolve tool calls to cloud or connected device runtimes.
 
 use std::{path::Path, sync::Arc};
 
-use rushdino_common::models::ToolCall;
-use rushdino_providers::Provider;
-use rushdino_security::taint::TaintLevel;
-use tokio::sync::mpsc;
-
 use crate::{
-    file_state::FileStateStore,
-    react_loop::StreamingEvent,
-    react_loop_guard::TurnGuard,
     runtime_context::ToolExecutionContext,
     runtime_registry::{RuntimeDescriptor, RuntimeKind, CLOUD_RUNTIME_ID},
-    tool_call_metrics::ToolCallObserver,
-    tool_contract::{ExecutionTarget, Tool, ToolInvocation},
+    tool_contract::{Tool, ToolInvocation},
     tool_registry::ToolRegistry,
-    tool_router::{self, DispatchContext, DispatchOutcome},
-    tracing::TraceContext,
 };
 
 #[derive(Clone)]
@@ -153,63 +137,6 @@ impl ExecutionRouter {
     }
 }
 
-pub struct AgentHarness {
-    pub registry: Arc<ToolRegistry>,
-    pub file_states: Arc<FileStateStore>,
-}
-
-impl AgentHarness {
-    pub fn new(registry: Arc<ToolRegistry>, file_states: Arc<FileStateStore>) -> Self {
-        Self {
-            registry,
-            file_states,
-        }
-    }
-
-    pub fn execution_target(&self, tool_name: &str) -> Option<ExecutionTarget> {
-        self.registry
-            .get(tool_name)
-            .map(|tool| tool.metadata().source.execution_target())
-    }
-
-    pub fn resolve_tool(
-        registry: &ToolRegistry,
-        invocation: &ToolInvocation,
-    ) -> Option<Arc<dyn Tool>> {
-        ExecutionRouter::resolve(registry, invocation)
-            .ok()
-            .map(|r| r.tool)
-    }
-
-    #[allow(dead_code, clippy::too_many_arguments)]
-    pub(crate) async fn dispatch(
-        &self,
-        calls: Vec<ToolCall>,
-        base_taint: TaintLevel,
-        events: Option<&mpsc::Sender<StreamingEvent>>,
-        guard: &mut TurnGuard,
-        trace: Option<&Arc<TraceContext>>,
-        observer: Option<&ToolCallObserver>,
-        provider: Option<Arc<Provider>>,
-        exec_ctx: &ToolExecutionContext,
-    ) -> DispatchOutcome {
-        tool_router::dispatch_tool_calls(
-            calls,
-            DispatchContext {
-                registry: self.registry.clone(),
-                base_taint,
-                events,
-                guard,
-                trace,
-                observer,
-                provider,
-                exec_ctx,
-            },
-        )
-        .await
-    }
-}
-
 fn should_route_to_client(
     tool_name: &str,
     args: &serde_json::Value,
@@ -249,7 +176,7 @@ fn should_route_to_client(
 mod tests {
     use super::*;
     use crate::{
-        client_gateway::{ClientGateway, RemoteClientTool},
+        client_gateway::{build_client_tools, ClientGateway},
         tool_contract::{ToolCategory, ToolContext, ToolMetadata},
     };
     use rushdino_client_rpc::{DeviceDescriptor, RemoteToolSpec};
@@ -283,12 +210,6 @@ mod tests {
     struct DummyGw;
     #[async_trait::async_trait]
     impl ClientGateway for DummyGw {
-        fn is_client_connected(&self, _: &str) -> bool {
-            true
-        }
-        fn connected_clients(&self) -> Vec<String> {
-            vec![]
-        }
         async fn invoke_tool(
             &self,
             _: &str,
@@ -323,11 +244,25 @@ mod tests {
             tools: specs.clone(),
             connected_at_unix: 1,
         });
-        let client_tools = specs
-            .into_iter()
-            .map(|s| Arc::new(RemoteClientTool::new(id, s, gw.clone())) as Arc<dyn Tool>)
-            .collect();
+        let client_tools = build_client_tools(id, specs, gw);
         registry.replace_client_tools(id, client_tools);
+    }
+
+    #[test]
+    fn tool_discovery_tracks_device_order_updates_and_disconnects() {
+        let registry = ToolRegistry::new();
+        register_device(&registry, "b", "Laptop", vec!["read"]);
+        register_device(&registry, "a", "Desktop", vec!["read", "edit"]);
+        let runtimes = registry.runtimes();
+        assert_eq!(
+            runtimes.device_names_providing("read"),
+            ["Desktop", "Laptop"]
+        );
+        assert_eq!(runtimes.device_names_providing("edit"), ["Desktop"]);
+        runtimes.update_device_tools("a", vec![spec("edit")]);
+        assert_eq!(runtimes.device_names_providing("read"), ["Laptop"]);
+        runtimes.unregister_device("b");
+        assert!(runtimes.device_names_providing("read").is_empty());
     }
 
     #[test]

@@ -36,7 +36,7 @@ pub struct ClientHello {
     pub tools: Vec<RemoteToolSpec>,
 }
 
-/// Live device entry maintained in the server/agent `ConnectedDeviceRegistry`.
+/// Live device entry advertised to the server during the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceDescriptor {

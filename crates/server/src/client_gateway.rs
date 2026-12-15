@@ -1,7 +1,7 @@
 //! `AxumClientGateway`: Cloud-side bidirectional WSS/RPC gateway for Local Clients.
 //!
 //! Manages connected devices, validates `Hello`/`HelloAck` handshakes, populates
-//! `ConnectedDeviceRegistry`, dynamically registers `RemoteClientTool`s into
+//! `RuntimeRegistry`, dynamically registers `RemoteClientTool`s into
 //! `ToolRegistry` under `ToolSource::Client(device_id)`, and routes `ToolInvoke` /
 //! `ToolCancel` / `ToolResult` messages.
 
@@ -17,10 +17,7 @@ use std::{
 use async_trait::async_trait;
 use axum::extract::ws::{Message, WebSocket};
 use futures::{SinkExt, StreamExt};
-use rushdino_agent::{
-    build_client_tools, ClientGateway, DeviceDescriptor, SharedClientGateway, ToolRegistry,
-    ToolSource,
-};
+use rushdino_agent::{build_client_tools, ClientGateway, DeviceDescriptor, ToolRegistry};
 use rushdino_client_rpc::{ClientHello, RemoteToolSpec, RpcMessage, PROTOCOL_VERSION};
 use rushdino_common::{time::unix_secs, AppError, Result};
 use serde_json::Value;
@@ -87,57 +84,38 @@ impl AxumClientGateway {
     }
 
     pub fn register_into(self: &Arc<Self>, registry: &ToolRegistry) {
-        let snapshot: Vec<DeviceDescriptor> = self.connected_devices();
-        let gateway: SharedClientGateway = self.clone();
-        for descriptor in snapshot {
-            let device_id = descriptor.device_id.clone();
-            let tools = build_client_tools(&device_id, descriptor.tools.clone(), gateway.clone());
-            registry.runtimes().register_device(descriptor);
-            registry.replace_client_tools(device_id, tools);
+        for descriptor in self.connected_devices() {
+            self.register_device(registry, descriptor);
         }
     }
 
-    fn sync_device_connected(self: &Arc<Self>, descriptor: DeviceDescriptor) {
-        let maybe_registry = self
-            .registry
+    fn registry(&self) -> Option<Arc<ToolRegistry>> {
+        self.registry
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .and_then(Weak::upgrade);
-        if let Some(registry) = maybe_registry {
-            let device_id = descriptor.device_id.clone();
-            let gateway: SharedClientGateway = self.clone();
-            let tools = build_client_tools(&device_id, descriptor.tools.clone(), gateway);
-            registry.runtimes().register_device(descriptor);
-            registry.replace_client_tools(device_id, tools);
-        }
+            .and_then(Weak::upgrade)
+    }
+
+    fn register_device(self: &Arc<Self>, registry: &ToolRegistry, descriptor: DeviceDescriptor) {
+        let device_id = descriptor.device_id.clone();
+        let tools = build_client_tools(&device_id, descriptor.tools.clone(), self.clone());
+        registry.runtimes().register_device(descriptor);
+        registry.replace_client_tools(device_id, tools);
     }
 
     fn sync_client_tools(self: &Arc<Self>, device_id: &str, specs: Vec<RemoteToolSpec>) {
-        let maybe_registry = self
-            .registry
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .and_then(Weak::upgrade);
-        if let Some(registry) = maybe_registry {
-            let gateway: SharedClientGateway = self.clone();
-            let tools = build_client_tools(device_id, specs.clone(), gateway);
+        if let Some(registry) = self.registry() {
+            let tools = build_client_tools(device_id, specs.clone(), self.clone());
             registry.runtimes().update_device_tools(device_id, specs);
-            registry.replace_client_tools(device_id.to_owned(), tools);
+            registry.replace_client_tools(device_id, tools);
         }
     }
 
     fn remove_client_tools(&self, device_id: &str) {
-        let maybe_registry = self
-            .registry
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .and_then(Weak::upgrade);
-        if let Some(registry) = maybe_registry {
+        if let Some(registry) = self.registry() {
             registry.runtimes().unregister_device(device_id);
-            registry.replace_source(ToolSource::Client(device_id.to_owned()), Vec::new());
+            registry.remove_client(device_id);
         }
     }
 
@@ -250,7 +228,7 @@ impl AxumClientGateway {
             platform,
             arch,
             capabilities,
-            tools: tools.clone(),
+            tools,
             connected_at_unix: unix_secs(),
         };
 
@@ -267,7 +245,9 @@ impl AxumClientGateway {
                 },
             );
         }
-        self.sync_device_connected(descriptor);
+        if let Some(registry) = self.registry() {
+            self.register_device(&registry, descriptor);
+        }
 
         let (mut sink, mut source) = socket.split();
         let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
@@ -350,22 +330,6 @@ async fn send_ack(
 
 #[async_trait]
 impl ClientGateway for AxumClientGateway {
-    fn is_client_connected(&self, client_id: &str) -> bool {
-        self.clients
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(client_id)
-    }
-
-    fn connected_clients(&self) -> Vec<String> {
-        self.clients
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect()
-    }
-
     async fn invoke_tool(
         &self,
         client_id: &str,
@@ -444,7 +408,7 @@ mod tests {
     use super::*;
     use axum::{extract::State, routing::get, Router};
     use rushdino_agent::{
-        AgentHarness, Tool, ToolCategory, ToolContext, ToolInvocation, ToolMetadata,
+        harness::ExecutionRouter, Tool, ToolCategory, ToolContext, ToolInvocation, ToolMetadata,
     };
     use rushdino_local_client::{
         tools::register_default_tools, ConnectionManager, LocalPolicy, LocalToolExecutor,
@@ -522,7 +486,7 @@ mod tests {
         // Wait until the handshake registers the device and its canonical tools.
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if gateway.is_client_connected("desktop-test")
+                if gateway.device_status("desktop-test").is_some()
                     && registry.get_client("read", Some("desktop-test")).is_some()
                 {
                     break;
@@ -541,14 +505,16 @@ mod tests {
         // Cloud + desktop-test are both in RuntimeRegistry.
         assert_eq!(registry.runtimes().list().len(), 2);
 
-        // AgentHarness::resolve_tool routes relative paths to Cloud, ~/ paths to Client!
+        // ExecutionRouter::resolve routes relative paths to Cloud, ~/ paths to Client!
         let cloud_inv = ToolInvocation {
             call_id: "1".into(),
             tool_name: "read".into(),
             arguments: json!({"path": "documents/notes.txt"}),
             context: ToolContext::default(),
         };
-        let resolved_cloud = AgentHarness::resolve_tool(&registry, &cloud_inv).unwrap();
+        let resolved_cloud = ExecutionRouter::resolve(&registry, &cloud_inv)
+            .unwrap()
+            .tool;
         assert!(!resolved_cloud.metadata().source.is_client());
         assert_eq!(
             resolved_cloud
@@ -574,7 +540,9 @@ mod tests {
             arguments: json!({"path": "~/hello.txt"}),
             context: ToolContext::default(),
         };
-        let resolved_client = AgentHarness::resolve_tool(&registry, &client_inv).unwrap();
+        let resolved_client = ExecutionRouter::resolve(&registry, &client_inv)
+            .unwrap()
+            .tool;
         assert!(resolved_client.metadata().source.is_client());
         let read_out = resolved_client
             .execute_with_context(&ToolContext::default(), client_inv.arguments)
@@ -589,11 +557,11 @@ mod tests {
             .unwrap();
         assert!(bash_out.contains("hello from rpc"));
 
-        // Disconnect client and verify DeviceRegistry + ToolRegistry cleanup.
+        // Disconnect client and verify RuntimeRegistry + ToolRegistry cleanup.
         client_task.abort();
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if !gateway.is_client_connected("desktop-test")
+                if gateway.device_status("desktop-test").is_none()
                     && registry.runtimes().devices().is_empty()
                     && registry.get_client("read", Some("desktop-test")).is_none()
                 {

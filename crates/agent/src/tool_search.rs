@@ -182,11 +182,11 @@ impl TypedTool for Search {
             .iter()
             .filter_map(|&i| {
                 let name = &self.catalog[i].name;
-                let devices = self.runtimes.runtimes_providing(name);
+                let devices = self.runtimes.device_names_providing(name);
                 (!devices.is_empty()).then(|| {
                     json!({
                         "tool": name,
-                        "devices": devices.into_iter().map(|d| d.name).collect::<Vec<_>>(),
+                        "devices": devices,
                     })
                 })
             })

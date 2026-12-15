@@ -14,9 +14,6 @@ use crate::executor::LocalToolExecutor;
 pub struct ConnectionManager {
     device_id: String,
     device_name: String,
-    platform: String,
-    arch: String,
-    capabilities: Vec<String>,
     executor: Arc<LocalToolExecutor>,
 }
 
@@ -29,22 +26,8 @@ impl ConnectionManager {
         Self {
             device_id: device_id.into(),
             device_name: device_name.into(),
-            platform: std::env::consts::OS.to_owned(),
-            arch: std::env::consts::ARCH.to_owned(),
-            capabilities: vec!["fs".into(), "shell".into()],
             executor,
         }
-    }
-
-    pub fn with_platform(mut self, platform: impl Into<String>, arch: impl Into<String>) -> Self {
-        self.platform = platform.into();
-        self.arch = arch.into();
-        self
-    }
-
-    pub fn with_capabilities(mut self, capabilities: Vec<String>) -> Self {
-        self.capabilities = capabilities;
-        self
     }
 
     /// Runs a single connected WebSocket session until close or error.
@@ -62,9 +45,9 @@ impl ConnectionManager {
             protocol_version: PROTOCOL_VERSION,
             device_id: self.device_id.clone(),
             device_name: self.device_name.clone(),
-            platform: self.platform.clone(),
-            arch: self.arch.clone(),
-            capabilities: self.capabilities.clone(),
+            platform: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            capabilities: vec!["fs".into(), "shell".into()],
             tools: self.executor.specs(),
         });
         let hello_text =

@@ -156,14 +156,6 @@ async fn remote_client_read_allows_main_and_teammates_but_blocks_channels() {
 
     #[async_trait::async_trait]
     impl ClientGateway for MockGateway {
-        fn is_client_connected(&self, _client_id: &str) -> bool {
-            true
-        }
-
-        fn connected_clients(&self) -> Vec<String> {
-            vec!["desktop-1".into()]
-        }
-
         async fn invoke_tool(
             &self,
             _client_id: &str,

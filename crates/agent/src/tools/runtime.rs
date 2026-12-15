@@ -162,12 +162,6 @@ mod tests {
     struct DummyGw;
     #[async_trait]
     impl ClientGateway for DummyGw {
-        fn is_client_connected(&self, _: &str) -> bool {
-            true
-        }
-        fn connected_clients(&self) -> Vec<String> {
-            vec![]
-        }
         async fn invoke_tool(
             &self,
             _: &str,

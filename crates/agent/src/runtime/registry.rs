@@ -135,14 +135,6 @@ impl RuntimeRegistry {
             .collect()
     }
 
-    pub fn get(&self, runtime_id: &str) -> Option<RuntimeDescriptor> {
-        self.runtimes
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(runtime_id)
-            .cloned()
-    }
-
     /// Matches exact `runtime_id` or case-insensitive `name` (e.g. `"macbook"`, `"cloud"`).
     pub fn find(&self, query: &str) -> Option<RuntimeDescriptor> {
         let trimmed = query.trim();
@@ -150,17 +142,16 @@ impl RuntimeRegistry {
         if let Some(exact) = guard.get(trimmed) {
             return Some(exact.clone());
         }
-        let lower = trimmed.to_ascii_lowercase();
         guard
             .values()
             .find(|r| {
-                r.runtime_id.eq_ignore_ascii_case(&lower) || r.name.eq_ignore_ascii_case(&lower)
+                r.runtime_id.eq_ignore_ascii_case(trimmed) || r.name.eq_ignore_ascii_case(trimmed)
             })
             .cloned()
     }
 
-    /// Online `Device` runtimes that declare `tool_name`.
-    pub fn runtimes_providing(&self, tool_name: &str) -> Vec<RuntimeDescriptor> {
+    /// Names of online devices that declare `tool_name`.
+    pub(crate) fn device_names_providing(&self, tool_name: &str) -> Vec<String> {
         self.runtimes
             .read()
             .unwrap_or_else(|e| e.into_inner())
@@ -168,16 +159,7 @@ impl RuntimeRegistry {
             .filter(|r| {
                 r.kind == RuntimeKind::Device && r.tools.iter().any(|t| t.name == tool_name)
             })
-            .cloned()
+            .map(|r| r.name.clone())
             .collect()
-    }
-
-    pub fn default_device_id(&self) -> Option<String> {
-        self.runtimes
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .find(|r| r.kind == RuntimeKind::Device)
-            .map(|r| r.runtime_id.clone())
     }
 }

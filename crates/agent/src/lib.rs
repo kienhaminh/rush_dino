@@ -127,8 +127,7 @@ pub use bot_tasks::{
     TurnTaskOutcome, UpdateBotTaskInput,
 };
 pub use client_gateway::{
-    build_client_tools, ClientGateway, ConnectedDeviceRegistry, DeviceDescriptor, RemoteClientTool,
-    SharedClientGateway,
+    build_client_tools, ClientGateway, DeviceDescriptor, RemoteClientTool, SharedClientGateway,
 };
 pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
@@ -138,7 +137,6 @@ pub use event_triggers::{
     CreateEventTriggerInput, EventTrigger, EventTriggerDelivery, EventTriggerStore,
     FireEventTriggerInput, FireEventTriggerOutcome, UpdateEventTriggerInput,
 };
-pub use harness::AgentHarness;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
