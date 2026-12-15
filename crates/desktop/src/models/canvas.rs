@@ -4,6 +4,7 @@
 //! Frame markup is written by bots, so it is read by a small tokenizer that never runs it, never
 //! recurses on the input, and stops at fixed bounds.
 
+pub mod cursors;
 pub mod edit;
 pub mod vector;
 
@@ -1060,5 +1061,4 @@ impl CanvasState {
 }
 
 #[cfg(test)]
-#[path = "canvas_tests.rs"]
 mod tests;

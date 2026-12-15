@@ -1,20 +1,21 @@
-//! Settings › Usage (web `MetricsPage`; the detailed tabs are in [`tabs`]): what the bots used
-//! and cost for a range, read from `/api/metrics`. By default four figures, tokens over time and
-//! tokens by model; Developer mode adds calls, cache, latency, the server log and the tabs. Rules live in [`model`]; this view only loads and draws.
+//! Settings › Usage shows bot consumption and cost from `/api/metrics`.
+//! Developer mode adds diagnostics and detailed tabs.
 
-//! Settings › Usage. Show bot consumption first and keep detailed diagnostics in Developer mode.
-
-pub mod analysis;
+mod analysis;
 mod dreaming;
-pub mod model;
+mod model;
+mod quota;
 mod tabs;
-pub mod tools;
+mod tools;
 mod work_log;
+
+pub(crate) use model::Slot;
+pub(crate) use quota::*;
 
 #[cfg(test)]
 mod analysis_tests;
 #[cfg(test)]
-mod metrics_tests;
+mod usage_tests;
 
 /// Fixture seam for `capture_ui`: the page normally loads from the server.
 #[cfg(feature = "visual-snapshot")]
@@ -65,10 +66,10 @@ const CHART_HEIGHT: f32 = 132.0;
 const SPARK_HEIGHT: f32 = 22.0;
 const AXIS_WIDTH: f32 = 44.0;
 
-/// Whether `MetricsPanel` should reload overview (and force-refresh the active tab once
+/// Whether `UsagePanel` should reload overview (and force-refresh the active tab once
 /// overview lands) on an `AppState` notification. Reloads when the panel becomes visible
 /// or owes an initial/post-reconnect load, while suppressing duplicate in-flight loads.
-pub(crate) fn should_reload_on_metrics_observe(
+fn should_reload_on_usage_observe(
     visible: bool,
     was_visible: bool,
     needs_load: bool,
@@ -77,7 +78,7 @@ pub(crate) fn should_reload_on_metrics_observe(
     visible && !loading && (!was_visible || needs_load)
 }
 
-pub struct MetricsPanel {
+pub(super) struct UsagePanel {
     app_state: Entity<AppState>,
     range: MetricsRange,
     load: LoadState,
@@ -94,8 +95,8 @@ pub struct MetricsPanel {
     _subscriptions: Vec<Subscription>,
 }
 
-impl MetricsPanel {
-    pub fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+impl UsagePanel {
+    pub(super) fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let initial_gen = app_state.read(cx).connection_generation;
         // Loads when the section is shown and the server is ready; no polling.
         let sub = cx.observe(&app_state, |this, state, cx| {
@@ -113,7 +114,7 @@ impl MetricsPanel {
                 this.dream.reset();
             }
             let visible = this.visible(cx);
-            let should_reload = should_reload_on_metrics_observe(
+            let should_reload = should_reload_on_usage_observe(
                 visible,
                 this.was_visible,
                 this.needs_load,
@@ -626,7 +627,7 @@ fn bot_usage(
     data: &Overview,
     agents: &[AgentSummary],
     rush: &RushTheme,
-    cx: &Context<MetricsPanel>,
+    cx: &Context<UsagePanel>,
 ) -> AnyElement {
     let total = data.totals.total_tokens.unwrap_or_default();
     let cell = |text: String, header: bool| {
@@ -750,7 +751,7 @@ fn overview(
     developer: bool,
     agents: &[AgentSummary],
     rush: &RushTheme,
-    cx: &Context<MetricsPanel>,
+    cx: &Context<UsagePanel>,
 ) -> AnyElement {
     let kpis = if developer {
         data.kpis()
@@ -932,7 +933,7 @@ fn overview(
         .into_any_element()
 }
 
-impl Render for MetricsPanel {
+impl Render for UsagePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let ready = self.app_state.read(cx).server_status.is_ready();
@@ -1029,9 +1030,9 @@ impl Render for MetricsPanel {
                 })
                 .child(if self.show_dream {
                     self.dream_view(&rush, cx)
-                } else if tab == analysis::MetricsTab::Overview && self.log.agent.is_some() {
+                } else if tab == analysis::UsageTab::Overview && self.log.agent.is_some() {
                     self.task_history(&rush, cx)
-                } else if tab == analysis::MetricsTab::Overview {
+                } else if tab == analysis::UsageTab::Overview {
                     overview(data, developer, &self.app_state.read(cx).agents, &rush, cx)
                 } else {
                     self.render_tab(tab, data, &rush, cx)

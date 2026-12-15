@@ -22,7 +22,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::models::canvas::CanvasState;
-use crate::models::canvas_cursors::CursorBoard;
+use crate::models::canvas::cursors::CursorBoard;
 use crate::models::spaces::{
     FileDetail, FileKind, FileMessageRequest, file_name, file_team, space_relative_path,
 };
@@ -54,7 +54,7 @@ pub mod snapshot {
 
     use super::FileWindow;
     use crate::models::canvas::CanvasState;
-    use crate::models::canvas_cursors::CursorBoard;
+    use crate::models::canvas::cursors::CursorBoard;
     use crate::models::spaces::{FileDetail, FileKind};
     use crate::state::AppState;
 

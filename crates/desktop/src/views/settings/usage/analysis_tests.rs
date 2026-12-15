@@ -1,9 +1,9 @@
 use serde_json::json;
 
 use super::analysis::{
-    BottlenecksResponse, Change, CohortFilter, CompareResponse, Dimension, GroupBy, MetricsTab,
-    PromptCacheReport, bottlenecks_path, cache_path, compare_path, compare_ready, compare_rows,
-    group_label, groups_path, has_breakdown, prompt_totals, short_id, visible_tab,
+    BottlenecksResponse, Change, CohortFilter, CompareResponse, Dimension, GroupBy,
+    PromptCacheReport, UsageTab, bottlenecks_path, cache_path, compare_path, compare_ready,
+    compare_rows, group_label, groups_path, has_breakdown, prompt_totals, short_id, visible_tab,
 };
 use super::model::MetricsRange;
 use super::tools::{
@@ -14,10 +14,10 @@ use super::tools::{
 
 #[test]
 fn hidden_tabs_fall_back_to_overview() {
-    assert_eq!(visible_tab(MetricsTab::Compare, true), MetricsTab::Compare);
+    assert_eq!(visible_tab(UsageTab::Compare, true), UsageTab::Compare);
     assert_eq!(
-        visible_tab(MetricsTab::Compare, false),
-        MetricsTab::Overview,
+        visible_tab(UsageTab::Compare, false),
+        UsageTab::Overview,
         "Developer mode off"
     );
 }

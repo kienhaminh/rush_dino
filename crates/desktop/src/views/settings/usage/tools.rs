@@ -1,4 +1,4 @@
-//! Rules of the Developer-mode Metrics **Tools** tab (web `ToolActivityCharts`,
+//! Rules of the Developer-mode Usage **Tools** tab (web `ToolActivityCharts`,
 //! `ToolOptimizationCharts`): recorded tool outcomes over time, by day and hour, and
 //! which tools fail, run slow or score poorly.
 

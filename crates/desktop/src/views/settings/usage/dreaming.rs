@@ -235,7 +235,7 @@ fn sample(s: &Sample, detector: &str) -> String {
     }
     detail
 }
-impl MetricsPanel {
+impl UsagePanel {
     fn load_proposal(&mut self, id: &str, cx: &mut Context<Self>) {
         let escaped = id
             .bytes()

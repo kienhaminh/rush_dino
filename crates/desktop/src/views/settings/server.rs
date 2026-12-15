@@ -17,6 +17,9 @@ use crate::models::UpdateMode;
 use crate::state::ServerStatus;
 use crate::theme::{RushTheme, TYPE_MICRO, detail_list, kv_row, secondary_button};
 
+pub(super) mod devices;
+pub(super) mod move_data;
+
 use super::SettingsView;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, status_line,
@@ -70,7 +73,7 @@ pub fn render_server_section(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let update_rows = render_update_rows(view, rush, cx);
-    let computers = super::devices::render_computers(view, rush, cx);
+    let computers = devices::render_computers(view, rush, cx);
     let state = view.app_state.read(cx);
     let developer_mode = state.developer_mode;
     let server_status = state.server_status.clone();

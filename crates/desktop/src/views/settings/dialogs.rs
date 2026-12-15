@@ -40,6 +40,7 @@ const TITLE_LOGO: f32 = 20.0;
 /// A dialog Settings can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsDialog {
+    AddSubscription,
     /// Add or replace the key saved under this credentials field.
     Key(&'static str),
     /// Choose how to add the package of this name (Gmail or Gmail read only).
@@ -172,6 +173,11 @@ impl SettingsView {
                 })
             })
             .or_else(|| {
+                self.add_subscription
+                    .as_ref()
+                    .map(|_| SettingsDialog::AddSubscription)
+            })
+            .or_else(|| {
                 wanted_dialog(
                     self.connectors.panel.as_ref(),
                     self.connectors.client_form.as_ref(),
@@ -205,6 +211,11 @@ impl SettingsView {
 
     fn focus_dialog_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.dialog_kind {
+            Some(SettingsDialog::AddSubscription) => {
+                if let Some(form) = &self.add_subscription {
+                    form.input.update(cx, |input, cx| input.focus(window, cx));
+                }
+            }
             Some(SettingsDialog::Key(field)) => {
                 if let Some(input) = self.credential_inputs.get(*field) {
                     input.update(cx, |input, cx| input.focus(window, cx));
@@ -225,6 +236,7 @@ impl SettingsView {
     /// × , Escape or the backdrop closed the dialog: forget what it was for and what was typed.
     fn dialog_closed(&mut self, cx: &mut Context<Self>) {
         self.dialog_open = false;
+        self.add_subscription = None;
         match &self.connectors.panel {
             Some(Panel::Key(field)) => self
                 .pending_clear_credential_inputs
@@ -262,6 +274,7 @@ impl SettingsView {
 
     fn dialog_busy(&self) -> bool {
         match self.dialog_kind {
+            Some(SettingsDialog::AddSubscription) => self.subscription_sign_in_busy,
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
             Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
             Some(SettingsDialog::MoveData) => self.move_data.as_ref().is_some_and(|d| d.running()),
@@ -277,6 +290,7 @@ impl SettingsView {
             return;
         }
         match self.dialog_kind.clone() {
+            Some(SettingsDialog::AddSubscription) => self.submit_add_subscription(window, cx),
             Some(SettingsDialog::Key(field)) => {
                 if self.key_typed(field, cx) {
                     self.save_credential_field(field, false, Some(window), cx);
@@ -322,6 +336,7 @@ impl SettingsView {
         let rush = *cx.rush_theme();
         let kind = self.dialog_kind.clone()?;
         Some(match kind {
+            SettingsDialog::AddSubscription => self.add_subscription_parts(&rush, cx)?,
             SettingsDialog::Key(field) => self.key_parts(field, &rush, cx),
             SettingsDialog::Package(name) => self.package_parts(&name, &rush, cx)?,
             SettingsDialog::Custom => self.custom_parts(&rush, cx),
@@ -350,6 +365,46 @@ impl SettingsView {
                 setup_url,
                 issuer,
             } => self.client_parts(&connector, setup_url, issuer.as_deref(), &rush, cx),
+        })
+    }
+
+    fn add_subscription_parts(&self, rush: &RushTheme, cx: &mut Context<Self>) -> Option<Parts> {
+        let form = self.add_subscription.as_ref()?;
+        let busy = self.subscription_sign_in_busy;
+        let ready = self.app_state.read(cx).server_status.is_ready();
+        let field = field_invalid(
+            field_control(Input::new(&form.input)),
+            form.name_error.is_some(),
+            rush,
+        )
+        .disabled(busy);
+        let body = form_field("Account name", field, rush)
+            .child(match form.name_error {
+                Some(reason) => error_line(reason, rush),
+                None => note_line(
+                    "Use a name you’ll recognize when choosing a model.".to_owned(),
+                    rush,
+                ),
+            })
+            .children(form.error.as_ref().map(|message| error_line(message, rush)));
+        let footer = dialog_footer()
+            .child(self.cancel_button("account-cancel", busy, cx))
+            .child(
+                main_button(
+                    "account-start",
+                    if busy { "Starting…" } else { "Sign in" },
+                    busy || !ready,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.dialog_submit(window, cx))),
+            );
+        Some(Parts {
+            title: dialog_title(
+                logo(form.provider.kind, rush, cx),
+                format!("Add a {} account", form.provider.subscription),
+            ),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
         })
     }
 
@@ -823,7 +878,7 @@ impl SettingsView {
         let place = if self.app_state.read(cx).server_is_remote() {
             "on the server"
         } else {
-            "on this computer"
+            "on the local server"
         };
         let run = self.cli_sign_in.as_ref().filter(|run| run.cli == id);
         let session = run.and_then(|run| run.session.as_ref());
@@ -1016,7 +1071,7 @@ impl SettingsView {
         let place = if remote {
             "on the server"
         } else {
-            "on this computer"
+            "on the local server"
         };
         let (title, explain, label, command, after, main, guide_label) = if install {
             let command = cli.install_command.clone()?;

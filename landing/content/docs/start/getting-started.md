@@ -43,8 +43,7 @@ In **Settings → Server**, click **Reconnect** to retry the current server or *
 
 In an empty chat, click **Connect provider** or open **Settings → Providers** in RushDino Desktop.
 
-- **Local server:** Pick a signed-in coding CLI such as **Codex**, **Claude Code**, **OpenCode**, or **Antigravity**.
-- **Remote server:** Sign in directly to ChatGPT or Claude on the server, or add an API key for **OpenRouter** or **Vercel AI Gateway**.
+Sign in to ChatGPT or Claude, select a coding CLI installed on the connected server, or add an API key for **OpenRouter** or **Vercel AI Gateway**. Auto prefers direct sign-in over the matching CLI. On a remote server, choose a server CLI explicitly if you want to use it.
 
 See [Models & Providers](../models/providers.md) for full details on model selection and per-bot tiers.
 

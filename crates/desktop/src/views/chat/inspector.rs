@@ -19,6 +19,8 @@ use crate::theme::{
 };
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
+use crate::views::chat::routines::open_routines_dialog;
+use crate::views::chat::telegram::open_telegram_dialog;
 use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 
@@ -138,7 +140,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                 .hover(|s| s.bg(rush.fill))
                 .active(|s| s.bg(rush.selection))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    crate::views::telegram::open_telegram_dialog(
+                    open_telegram_dialog(
                         this.app_state().clone(),
                         bot_id.clone(),
                         bot_name.clone(),
@@ -336,7 +338,7 @@ fn suggested_section(
         .hover(|s| s.bg(rush.fill))
         .active(|s| s.bg(rush.selection))
         .on_click(cx.listener(move |this, _, window, cx| {
-            crate::views::routines::open_routines_dialog(
+            open_routines_dialog(
                 this.app_state().clone(),
                 bot_id.clone(),
                 bot_name.clone(),

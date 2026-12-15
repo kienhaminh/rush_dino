@@ -11,9 +11,9 @@ use gpui::Context;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::SettingsView;
-use super::components::DotTone;
 pub(crate) use crate::models::CliSignInSession;
+use crate::views::settings::SettingsView;
+use crate::views::settings::components::DotTone;
 
 /// The dialog a CLI row opens, by the CLI's id.
 #[derive(Debug, Clone, PartialEq, Eq)]

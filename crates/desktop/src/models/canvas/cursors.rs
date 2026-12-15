@@ -10,9 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use super::canvas::{
-    CanvasPage, FrameSize, Layer, LayerKind, LayerProps, ParsedFrame, parse_attrs,
-};
+use super::{CanvasPage, FrameSize, Layer, LayerKind, LayerProps, ParsedFrame, parse_attrs};
 
 /// How often an open canvas asks where the bots are.
 pub const CURSOR_POLL: Duration = Duration::from_millis(700);
@@ -603,5 +601,4 @@ pub fn layer_label(layer: &Layer) -> String {
 }
 
 #[cfg(test)]
-#[path = "canvas_cursors_tests.rs"]
 mod tests;

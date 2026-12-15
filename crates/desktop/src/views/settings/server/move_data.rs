@@ -30,9 +30,9 @@ use crate::theme::{
     ghost_button, primary_action, secondary_button, segmented_control,
 };
 
-use super::SettingsView;
-use super::components::{DotTone, status_dot};
 use crate::theme::TypeScale as _;
+use crate::views::settings::SettingsView;
+use crate::views::settings::components::{DotTone, status_dot};
 
 /// How often the dialog redraws while bytes move.
 const PROGRESS_REDRAW: Duration = Duration::from_millis(120);
@@ -64,7 +64,7 @@ pub(crate) struct MoveData {
     /// Servers opened for this dialog, by key. A local server started for it stays up until the
     /// move ends or the dialog closes.
     opened: HashMap<String, OpenedServer>,
-    pub(super) background: bool,
+    pub(in crate::views::settings) background: bool,
     show_details: bool,
     pub phase: Phase,
 }
@@ -87,7 +87,7 @@ impl MoveData {
         self.background
     }
 
-    pub(super) fn background_status(&self) -> Option<(&'static str, String)> {
+    pub(in crate::views::settings) fn background_status(&self) -> Option<(&'static str, String)> {
         if !self.background {
             return None;
         }
@@ -221,7 +221,7 @@ fn bytes_detail(progress: &Progress) -> Option<String> {
 struct MoveNotice;
 
 impl SettingsView {
-    pub(super) fn notify_background_move(
+    pub(in crate::views::settings) fn notify_background_move(
         &self,
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
@@ -595,7 +595,7 @@ impl SettingsView {
 
 /// The Move data dialog's body, footer and whether a move is running. Settings frames it as
 /// one of its dialogs and opens it only while the move is not in the background.
-pub(super) fn move_dialog_content(
+pub(in crate::views::settings) fn move_dialog_content(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
@@ -1315,8 +1315,10 @@ fn render_failure(data: &MoveData, failure: &MoveFailure, rush: &RushTheme) -> A
 
 /// The dialog as `capture_ui` shows it.
 #[cfg(feature = "visual-snapshot")]
-pub(super) fn from_fixture(fixture: super::snapshot::MoveDataFixture) -> MoveData {
-    use super::snapshot::MoveDataShown;
+pub(in crate::views::settings) fn from_fixture(
+    fixture: crate::views::settings::snapshot::MoveDataFixture,
+) -> MoveData {
+    use crate::views::settings::snapshot::MoveDataShown;
     MoveData {
         linked_modes: fixture
             .linked

@@ -1,5 +1,4 @@
-//! Settings › MCP servers: the servers the operator adds by their address, kept apart from the
-//! ready-made connectors because each person's list is their own and grows with them. One row
+//! Connectors › MCP servers lists the servers added by address. One row
 //! per server (its state, tools and host), a ⋯ menu to edit, sign out, review changed tools or
 //! remove it, and a last row that adds one. Adding and editing open small dialogs.
 
@@ -8,32 +7,26 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, div, px,
 };
 use gpui_component::menu::PopupMenuItem;
-use gpui_component::{Disableable as _, Icon, input::Input, menu::DropdownMenu as _, v_flex};
+use gpui_component::{Disableable as _, menu::DropdownMenu as _};
 use gpui_kit_assets::IconName as KitIcon;
 use reqwest::Url;
 
-use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, field_control, secondary_button};
+use crate::theme::{RushTheme, action_icon, secondary_button};
 
-use super::SettingsView;
-use super::components::{
-    DotTone, inline_feedback, page_title_row, settings_add_row, settings_group,
-    settings_row_with_leading, status_line,
-};
-use super::connectors::{
+use super::{
     Connector, ConnectorState, Panel, ServerAuth, initial, is_ready_made, loaded_list,
-    matches_search, shows_search, text_mark,
+    matches_search, text_mark,
 };
-use crate::theme::TypeScale as _;
+use crate::views::settings::SettingsView;
+use crate::views::settings::components::{
+    DotTone, settings_add_row, settings_group, settings_row_with_leading, status_line,
+};
 
 /// A server's letter mark in its row.
 const ROW_MARK: f32 = 24.0;
-const SEARCH_WIDTH: f32 = 220.0;
 
 /// The servers the operator added by address: every connector not made from a ready-made one.
-pub fn own_servers<'a>(
-    list: &'a [Connector],
-    presets: &[super::connectors::Preset],
-) -> Vec<&'a Connector> {
+pub fn own_servers<'a>(list: &'a [Connector], presets: &[super::Preset]) -> Vec<&'a Connector> {
     list.iter().filter(|c| !is_ready_made(c, presets)).collect()
 }
 
@@ -64,55 +57,18 @@ pub fn server_detail(server: &Connector, signing_in: bool) -> String {
     }
 }
 
-pub fn render_mcp_servers_section(
+pub(super) fn render_servers(
     view: &SettingsView,
+    query: &str,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let query = view
-        .connectors
-        .server_search_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_owned();
-    let count = match view.connectors.list.as_ref() {
-        Some(Ok(list)) => own_servers(list, &view.connectors.presets).len(),
-        _ => 0,
-    };
-    let search = shows_search(count, &query).then(|| {
-        div()
-            .w(px(SEARCH_WIDTH))
-            .flex_shrink_0()
-            .child(
-                field_control(Input::new(&view.connectors.server_search_input))
-                    .cleanable(true)
-                    .prefix(
-                        Icon::new(KitIcon::Search)
-                            .size(crate::theme::ICON_MD)
-                            .text_color(rush.icon),
-                    ),
-            )
-            .into_any_element()
-    });
-    let header = v_flex()
-        .gap_1()
-        .child(page_title_row("MCP servers", search, rush))
-        .child(
-            div()
-                .type_size(TYPE_SECONDARY)
-                .text_color(rush.text_muted)
-                .child("Servers you add by their address. Their tools are available to every bot."),
-        );
-    let mut root = v_flex().w_full().gap_6().child(header);
-    if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
-        root = root.child(inline_feedback(message, *is_error, rush));
-    }
     let list = match loaded_list(view, "Loading servers…", rush, cx) {
         Ok(list) => list,
-        Err(stand_in) => return root.child(stand_in).into_any_element(),
+        Err(stand_in) => return stand_in,
     };
     let servers = own_servers(list, &view.connectors.presets);
+    let count = servers.len();
     let mut rows: Vec<AnyElement> = Vec::new();
     if servers.is_empty() {
         rows.push(
@@ -132,7 +88,7 @@ pub fn render_mcp_servers_section(
     }
     let shown: Vec<&Connector> = servers
         .into_iter()
-        .filter(|server| matches_search(&query, &[&server.name, &server.url]))
+        .filter(|server| matches_search(query, &[&server.name, &server.url]))
         .collect();
     if count > 0 && shown.is_empty() {
         rows.push(
@@ -154,13 +110,7 @@ pub fn render_mcp_servers_section(
             }))
             .into_any_element(),
     );
-    root.child(
-        v_flex()
-            .w_full()
-            .gap_3()
-            .child(settings_group(None, None, None, rows, rush)),
-    )
-    .into_any_element()
+    settings_group(None, None, None, rows, rush).into_any_element()
 }
 
 fn server_row(

@@ -39,31 +39,50 @@ a:hover img{border-color:var(--accent)}
 <script>
 const files = /* CAPTURES */ [];
 const $ = selector => document.querySelector(selector);
-const families = ['gallery','home','groups','server_connect','avatar','board','work','brain','channels','spaces','routines','telegram','settings_usage','settings_providers','settings_connectors','settings_mcp_servers','settings_move_data','settings_server','settings','file_canvas','file_song','file_video','file_document','updates','quota','rail'];
-const title = text => text.replaceAll('_',' ').replace(/^./, c=>c.toUpperCase()).replace('Mcp','MCP');
-const label = key => ({gallery:'Components',file_canvas:'Canvas',file_document:'Document',server_connect:'Connection',settings_usage:'Usage',settings_mcp_servers:'MCP servers',settings_move_data:'Move data',rail:'Credits'})[key] || title(key.replace(/^settings_/,''));
-// Older gallery links and snapshot filenames still open their shared editor.
-const editorKey = key => ({
-  file_text:'file_document_plain_text',
-  file_revision:'file_document_revision',
-  file_document:'file_document_markdown'
-})[key] || key.replace(/^file_design(?=_|$)/, 'file_canvas');
-const familyOf = name => families.find(key=>name===key||name.startsWith(key+'_')) || 'other';
+// Group by the feature being reviewed. Capture filenames remain stable for CLI filters and comparisons.
+const families = ['gallery','home','bots','groups','brain','board','channels','spaces','file_document','file_canvas','file_song','file_video','server_connect','settings_providers','settings_connectors','settings_usage','settings_sandbox','settings_server','settings_app','updates'];
+const title = text => text.replaceAll('_',' ').replace(/^./, c=>c.toUpperCase()).replace(/\bmcp\b/i,'MCP').replace(/\bcodex\b/i,'Codex');
+const label = key => ({gallery:'Components',spaces:'My Space',server_connect:'Connection'})[key] || title(key.replace(/^(settings|file)_/,''));
+const belongs = (name,key) => name===key || name.startsWith(key+'_');
+const aliases = {
+  home_bot:'bots_chat', avatar:'bots_avatar', work_member:'bots_task_queue',
+  telegram:'bots_telegram', routines:'bots_routines', work_wait:'board_task_wait',
+  rail_codex_credits:'settings_usage_quota_codex_credits', quota:'settings_usage_quota',
+  settings_hosted_server:'settings_server_hosted', settings_hosted_providers:'settings_providers_hosted',
+  settings_mcp_servers:'settings_connectors_mcp_servers', settings_move_data:'settings_server_move_data',
+  file_text:'file_document_plain_text', file_revision:'file_document_revision', file_design:'file_canvas'
+};
+function featureKey(key){
+  const prefix=Object.keys(aliases).find(from=>belongs(key,from));
+  return prefix ? aliases[prefix]+key.slice(prefix.length) : key;
+}
+const familyOf = name => families.find(key=>belongs(name,key)) || 'other';
 const items = files.filter(f=>f.includes('_light')).map(file=>{
-  const name=editorKey(file.replace('_light','').replace('.png',''));
+  const original=file.replace('_light','').replace('.png','');
+  const name=original==='file_document'?'file_document_markdown':featureKey(original);
   const family=familyOf(name);
-  return {name,family,file};
+  const search=[title(name),title(original),label(family),family==='file_canvas'?'design':''].join(' ').toLowerCase();
+  return {name,family,file,search};
 });
 const groups = [...families,'other'].filter(key=>items.some(item=>item.family===key));
 const modes = [...document.querySelectorAll('.controls button')];
-const currentGroup = () => {
+const requestedFeature = () => {
   const key=location.hash.slice(1);
-  return key ? familyOf(editorKey(key)) : groups[0];
+  const oldGroups={work:'board_task_wait',rail:'settings_usage_quota_codex_credits',settings:'settings_app'};
+  return Object.hasOwn(oldGroups,key) ? oldGroups[key] : featureKey(key);
 };
+const currentGroup = () => familyOf(requestedFeature());
 let group=groups.includes(currentGroup())?currentGroup():groups[0], mode=0;
 function render(){
   const query=$('#search').value.trim().toLowerCase();
-  const visible=items.filter(({name,family})=>query?query.split(/\s+/).every(word=>(title(name)+' '+label(family)+(family==='file_canvas'?' design':'')).toLowerCase().includes(word)):group===family);
+  const words=query.split(/\s+/);
+  const visible=items.filter(item=>query ? words.every(word=>item.search.includes(word)) : group===item.family);
+  // Legacy links open the requested states first, with the rest of the feature still available.
+  if (!query) {
+    const target=requestedFeature();
+    const rank=({name})=>name===target?0:belongs(name,target)?1:name===group?2:3;
+    visible.sort((a,b)=>rank(a)-rank(b));
+  }
   $('h1').textContent=query?'Search results':label(group);
   $('#count').textContent=visible.length+' / '+items.length+' states · Open an image at full size';
   modes.forEach((button,i)=>button.setAttribute('aria-pressed',i===mode));
@@ -96,7 +115,7 @@ groups.forEach(key=>{
   button.append(number);$('nav').append(button);
   button.onclick=()=>{location.hash=key;$('#search').value='';group=key;render();scrollTo(0,0)};
 });
-window.onhashchange=()=>{const key=currentGroup();if(groups.includes(key)&&key!==group){group=key;$('#search').value='';render();scrollTo(0,0)}};
+window.onhashchange=()=>{const key=currentGroup();if(groups.includes(key)){group=key;$('#search').value='';render();scrollTo(0,0)}};
 modes.forEach((button,i)=>button.onclick=()=>{mode=i;render()});
 $('#search').oninput=()=>{render();scrollTo(0,0)};
 render();

@@ -37,7 +37,7 @@ pub enum SettingsSectionKind {
     Providers,
     /// Ready-made connectors (Gmail, GitHub…) the bots can use, and signing in to them.
     Connectors,
-    /// The MCP servers the operator adds by address, each managed on its own.
+    /// Connectors → MCP servers. Keep the saved section key so restoring opens the right tab.
     McpServers,
     /// What the bots used: cost, tokens, runs (once "Metrics").
     #[serde(alias = "metrics")]

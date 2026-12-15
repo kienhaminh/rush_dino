@@ -135,7 +135,7 @@ fn summary(tasks: &[Task]) -> String {
     text
 }
 
-impl MetricsPanel {
+impl UsagePanel {
     pub(super) fn show_tasks(&mut self, id: String, cx: &mut Context<Self>) {
         let offset = tz_offset_minutes(chrono::Local::now().offset().local_minus_utc());
         let path = format!(

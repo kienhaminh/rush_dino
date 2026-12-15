@@ -36,6 +36,12 @@ Each bot in your roster has four core settings:
 3. **Model tier** — assign a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
 4. **Tool permissions** — choose which tools and folders the bot is allowed to access.
 
+## Connecting tools
+
+Open **Settings → Connectors**. Choose **Apps** to add a listed service such as Gmail or GitHub, or **MCP servers** to add a server by address. Each tab remembers its own search while you switch between them.
+
+Connected tools are available to every bot. Use the menu beside a connection to manage it or remove it.
+
 ## Task handoffs & Board cards
 
 You can ask Dino to hand work off between bots:

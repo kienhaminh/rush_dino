@@ -1,18 +1,13 @@
 mod app;
-mod cli_install;
 mod components;
 pub use components::{settings_group, settings_row};
 mod connectors;
-mod devices;
 mod dialogs;
-mod mcp_servers;
-mod move_data;
 mod providers;
 mod sandbox;
 mod server;
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot;
-mod subscription_oauth;
 pub(crate) mod usage;
 
 #[cfg(test)]
@@ -22,6 +17,8 @@ mod sandbox_tests;
 #[cfg(test)]
 mod settings_tests;
 
+use providers::{cli_install, subscription_oauth};
+use server::{devices, move_data};
 use std::collections::HashMap;
 
 use gpui::{
@@ -163,6 +160,7 @@ pub struct SettingsView {
     // Providers -> OpenRouter OAuth
     pub(crate) oauth_session: Option<OAuthSessionState>,
     pub(crate) oauth_busy: bool,
+    add_subscription: Option<subscription_oauth::AddSubscription>,
     pub(crate) subscription_sign_in: Option<subscription_oauth::SubscriptionSignIn>,
     pub(crate) subscription_sign_in_busy: bool,
     oauth_task: Option<gpui::Task<()>>,
@@ -176,7 +174,7 @@ pub struct SettingsView {
     models_visit: Option<u64>,
     last_connection_generation: u64,
     loaded_for_generation: Option<u64>,
-    metrics: Entity<crate::views::metrics::MetricsPanel>,
+    usage: Entity<usage::UsagePanel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -249,7 +247,7 @@ impl SettingsView {
         });
 
         subscriptions.push(sub);
-        let metrics = cx.new(|cx| crate::views::metrics::MetricsPanel::new(app_state.clone(), cx));
+        let usage = cx.new(|cx| usage::UsagePanel::new(app_state.clone(), cx));
         let connectors = connectors::ConnectorsState::new(window, cx);
         let mut view = Self {
             app_state,
@@ -280,6 +278,7 @@ impl SettingsView {
             expanded_accounts: Default::default(),
             oauth_session: None,
             oauth_busy: false,
+            add_subscription: None,
             subscription_sign_in: None,
             subscription_sign_in_busy: false,
             oauth_task: None,
@@ -291,7 +290,7 @@ impl SettingsView {
             models_visit: None,
             last_connection_generation: initial_gen,
             loaded_for_generation: None,
-            metrics,
+            usage,
             _subscriptions: subscriptions,
         };
 
@@ -368,6 +367,15 @@ impl SettingsView {
                 view.profiles = profiles;
             }
             view.expanded_accounts = fixture.expanded_accounts.into_iter().collect();
+            if let Some((kind, name)) = fixture.add_subscription
+                && let Some(provider) = providers::PROVIDERS.into_iter().find(|p| p.kind == kind)
+            {
+                view.open_add_subscription(provider, window, cx);
+                if let Some(form) = &view.add_subscription {
+                    form.input
+                        .update(cx, |input, cx| input.set_value(name, window, cx));
+                }
+            }
             if let Some((label, catches_redirect)) = fixture.subscription_sign_in {
                 let input = cx.new(|cx| InputState::new(window, cx));
                 view.subscription_sign_in = Some(subscription_oauth::SubscriptionSignIn::waiting(
@@ -498,6 +506,7 @@ impl SettingsView {
         self.credentials_feedback = None;
         self.oauth_session = None;
         self.oauth_busy = false;
+        self.add_subscription = None;
         self.subscription_sign_in = None;
         self.subscription_sign_in_busy = false;
     }
@@ -550,26 +559,32 @@ impl SettingsView {
 
     fn refresh_models_on_entry(&mut self, cx: &mut Context<Self>) {
         if entered_models(&mut self.models_visit, self.app_state.read(cx)) {
-            self.refresh_models(cx);
+            self.refresh_models(false, cx);
         }
     }
 
     /// Looks for the coding agent CLIs where the server runs (this computer or the server's
     /// machine) and reads usage again; a remote server's health too.
-    fn refresh_models(&mut self, cx: &mut Context<Self>) {
+    fn refresh_models(&mut self, force: bool, cx: &mut Context<Self>) {
         if self.app_state.read(cx).server_is_remote() {
             self.app_state
                 .update(cx, |state, cx| state.refresh_health(cx));
         }
-        self.refresh_cli_providers_and_usage(cx);
+        self.load_cli_providers_and_usage(force, cx);
     }
 
     pub(crate) fn refresh_cli_providers_and_usage(&mut self, cx: &mut Context<Self>) {
+        self.load_cli_providers_and_usage(true, cx);
+    }
+
+    // Opening Providers uses the server cache. Only explicit checks and setup
+    // completions need a fresh probe, even if they race a cached read.
+    fn load_cli_providers_and_usage(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
         if self.cli_providers_loading {
-            self.cli_providers_again = true;
+            self.cli_providers_again |= force;
             return;
         }
         let conn_gen = self.last_connection_generation;
@@ -580,7 +595,13 @@ impl SettingsView {
 
         self.spawn_api(
             cx,
-            async move { api.refresh_cli_providers().await },
+            async move {
+                if force {
+                    api.refresh_cli_providers().await
+                } else {
+                    api.get_cli_providers().await
+                }
+            },
             move |view, res, cx| {
                 if view.last_connection_generation != conn_gen {
                     return;
@@ -875,7 +896,7 @@ impl SettingsView {
 }
 
 impl SettingsView {
-    /// Opens one of the seven pages. Choosing one closes a connector's panel and refreshes what
+    /// Opens one of the settings pages. Choosing one closes a connector's panel and refreshes what
     /// the page lists.
     fn select_section(&mut self, kind: SettingsSectionKind, cx: &mut Context<Self>) {
         match kind {
@@ -894,7 +915,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The app sidebar's body while Settings shows: "Back to app", then the seven pages, Providers
+    /// The app sidebar's body while Settings shows: "Back to app", then the settings pages, Providers
     /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
     pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let rush = *cx.rush_theme();
@@ -905,7 +926,7 @@ impl SettingsView {
         } else {
             0
         };
-        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 7] = [
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 6] = [
             (
                 SettingsSectionKind::Providers,
                 "settings-nav-providers",
@@ -918,13 +939,6 @@ impl SettingsView {
                 "settings-nav-connectors",
                 "Connectors",
                 Icon::new(KitIcon::Plug),
-                0,
-            ),
-            (
-                SettingsSectionKind::McpServers,
-                "settings-nav-mcp-servers",
-                "MCP servers",
-                Icon::new(KitIcon::Blocks),
                 0,
             ),
             (
@@ -964,7 +978,9 @@ impl SettingsView {
             .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
             .child("Back to app");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
-            let selected = kind == active;
+            let selected = kind == active
+                || (kind == SettingsSectionKind::Connectors
+                    && active == SettingsSectionKind::McpServers);
             crate::theme::sidebar_row(id, selected, &rush)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_section(kind, cx)))
                 .child(
@@ -1024,7 +1040,7 @@ impl Render for SettingsView {
         let active_section = self.app_state.read(cx).active_settings_section;
 
         // The header row only drags the window (and clears the notch while the sidebar is
-        // hidden); the seven pages are listed in the sidebar, see `render_sidebar_nav`.
+        // hidden); the settings pages are listed in the sidebar, see `render_sidebar_nav`.
         let header = crate::shell::window_drag(h_flex().id("settings-header"))
             .w_full()
             .h(crate::shell::WINDOW_HEADER_HEIGHT)
@@ -1032,13 +1048,10 @@ impl Render for SettingsView {
 
         let page_content = match active_section {
             SettingsSectionKind::Providers => providers::render_providers_section(self, &rush, cx),
-            SettingsSectionKind::Connectors => {
+            SettingsSectionKind::Connectors | SettingsSectionKind::McpServers => {
                 connectors::render_connectors_section(self, &rush, cx)
             }
-            SettingsSectionKind::McpServers => {
-                mcp_servers::render_mcp_servers_section(self, &rush, cx)
-            }
-            SettingsSectionKind::Usage => self.metrics.clone().into_any_element(),
+            SettingsSectionKind::Usage => self.usage.clone().into_any_element(),
             SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),
             SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
             SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),

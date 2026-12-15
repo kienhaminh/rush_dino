@@ -46,8 +46,8 @@ use rushdino_desktop::views::settings::snapshot::{
 };
 use rushdino_desktop::views::{
     channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
-    connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
-    routines::snapshot as routines_snapshot, telegram::snapshot as telegram_snapshot,
+    chat::routines::snapshot as routines_snapshot, chat::telegram::snapshot as telegram_snapshot,
+    connect::snapshot as connect_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
@@ -1029,6 +1029,16 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("settings_providers", setup_settings_providers, true),
+        scene(
+            "settings_providers_accounts",
+            setup_settings_providers_accounts,
+            true,
+        ),
+        scene(
+            "settings_providers_add_account",
+            setup_settings_add_account,
+            true,
+        ),
         // Services that take a key: web search saved, the rest offered under Add.
         scene(
             "settings_providers_services",
@@ -1217,10 +1227,11 @@ fn scenes() -> Vec<Scene> {
             setup_settings_sandbox_empty,
             false,
         ),
-        scene(
+        // Switch from Apps using the same list. There are no custom servers yet.
+        click_scene(
             "settings_mcp_servers_empty",
-            setup_settings_mcp_servers_empty,
-            false,
+            setup_settings_connectors_empty,
+            |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 52.0, 68.0),
         ),
         scene(
             "settings_mcp_servers_many",
@@ -2996,6 +3007,28 @@ fn setup_settings_providers(state: &mut AppState) {
     }));
 }
 
+/// Two independent subscriptions and a server CLI. The second subscription is active.
+fn setup_settings_providers_accounts(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.subscriptions[0].profile_name = "Work".into();
+    let mut personal = state.subscriptions[0].clone();
+    personal.profile_id = "personal".into();
+    personal.profile_name = "Personal".into();
+    personal.plan_type = Some("plus".into());
+    personal.credits = None;
+    personal.windows[0].used_percent = 27.0;
+    state.subscriptions.insert(0, personal);
+}
+
+fn setup_settings_add_account(state: &mut AppState) {
+    setup_settings_providers_accounts(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        add_subscription: Some(("openai", "Research")),
+        ..Default::default()
+    }));
+}
+
 /// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
 const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
 const NEW_GROUP: ClickAt = |_, _| (236., 244.);
@@ -4130,7 +4163,7 @@ fn mcp_servers_fixture() -> serde_json::Value {
           "status": { "kind": "connected" }, "tool_count": 6 },
         { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connecting" }, "tool_count": 0 },
         { "name": "notes", "url": "https://notes.example.com/mcp", "oauth": true, "signed_in": false,
-          "status": { "kind": "sign_in_required", "message": "Sign in to notes in Settings › MCP servers." }, "tool_count": 0 },
+          "status": { "kind": "sign_in_required", "message": "Sign in to notes in Settings › Connectors › MCP servers." }, "tool_count": 0 },
         { "name": "tracker", "url": "https://mcp.tracker.example.com/v1", "oauth": true, "signed_in": true,
           "status": { "kind": "connected" }, "tool_count": 23, "tools_changed": ["create_issue"] },
     ]);
@@ -4159,13 +4192,7 @@ fn setup_settings_mcp_servers(state: &mut AppState) {
     mcp_servers_scene(state, mcp_servers_fixture(), SettingsFixture::default());
 }
 
-/// Only ready-made connectors so far: the page says how to add a server.
-fn setup_settings_mcp_servers_empty(state: &mut AppState) {
-    let gmail = connectors_fixture()[0].clone();
-    mcp_servers_scene(state, json!([gmail]), SettingsFixture::default());
-}
-
-/// A dozen servers: a search field joins the title.
+/// A long server list exposes the search field below the tabs.
 fn setup_settings_mcp_servers_many(state: &mut AppState) {
     let mut list = mcp_servers_fixture();
     if let Some(items) = list.as_array_mut() {
@@ -4329,7 +4356,7 @@ fn metrics_fixture() -> serde_json::Value {
 fn setup_metrics_with(state: &mut AppState, fixture: serde_json::Value) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::Usage;
-    metrics_snapshot::set(Some(fixture));
+    settings_snapshot::usage::set(Some(fixture));
 }
 
 fn setup_metrics(state: &mut AppState) {
@@ -5131,7 +5158,7 @@ fn apply_base_fixture(state: &mut AppState) {
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
     channels_snapshot::set(None);
-    metrics_snapshot::set(None);
+    settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
     state.show_server_connect = false;
     state.api = None;

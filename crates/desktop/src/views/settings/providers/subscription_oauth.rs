@@ -1,21 +1,65 @@
 //! Direct subscription sign-in: the server signs in to ChatGPT or Claude itself and keeps the
 //! session, wherever it runs. The browser's result comes back by paste, or, on a server on this
 //! computer that catches the redirect itself, on its own.
-use super::{
+use crate::brand_logos::render_provider_logo;
+use crate::theme::{RushTheme, action_icon, field_control_sm, row_body, secondary_button};
+use crate::views::settings::{
     SettingsView,
     components::{DotTone, settings_group, settings_row_with_leading, status_line},
 };
-use crate::brand_logos::render_provider_logo;
-use crate::theme::{RushTheme, action_icon, field_control_sm, row_body, secondary_button};
 use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
 use gpui_component::{
     Disableable as _, h_flex,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use super::Provider;
+
+pub(in crate::views::settings) struct AddSubscription {
+    pub(in crate::views::settings) provider: Provider,
+    pub(in crate::views::settings) input: Entity<InputState>,
+    pub(in crate::views::settings) name_error: Option<&'static str>,
+    pub(in crate::views::settings) error: Option<String>,
+    _changes: gpui::Subscription,
+}
+
+pub(super) enum SignInTarget {
+    First,
+    Reconnect(String),
+    Additional(String),
+}
+
+#[derive(Deserialize)]
+struct AccountStart {
+    profile_id: String,
+    #[serde(flatten)]
+    start: Start,
+}
+
+fn account_name<'a, 'b>(
+    raw: &'a str,
+    mut existing: impl Iterator<Item = &'b str>,
+) -> Result<&'a str, &'static str> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("Enter an account name.");
+    }
+    if name.chars().count() > 64 {
+        return Err("Use 64 characters or fewer.");
+    }
+    if name.chars().any(char::is_control) {
+        return Err("Remove control characters from the account name.");
+    }
+    let folded = name.to_lowercase();
+    if existing.any(|other| other.trim().to_lowercase() == folded) {
+        return Err("This provider already has an account with that name.");
+    }
+    Ok(name)
+}
 
 pub(crate) struct SubscriptionSignIn {
     profile_id: String,
@@ -23,7 +67,7 @@ pub(crate) struct SubscriptionSignIn {
     auth_url: String,
     label: &'static str,
     input: Option<Entity<InputState>>,
-    pub(super) busy: bool,
+    pub(in crate::views::settings) busy: bool,
     finished: bool,
     error: Option<String>,
     /// The server on this computer catches the browser's redirect itself, so the result arrives
@@ -33,7 +77,7 @@ pub(crate) struct SubscriptionSignIn {
 #[cfg(feature = "visual-snapshot")]
 impl SubscriptionSignIn {
     /// A sign-in waiting in the browser, as `capture_ui` shows it.
-    pub(super) fn waiting(
+    pub(in crate::views::settings) fn waiting(
         label: &'static str,
         catches_redirect: bool,
         input: Entity<InputState>,
@@ -116,10 +160,100 @@ fn valid_auth_url(kind: &str, raw: &str) -> bool {
 }
 
 impl SettingsView {
-    pub(crate) fn start_subscription_sign_in(
+    pub(super) fn subscription_pending(&self) -> bool {
+        self.subscription_sign_in
+            .as_ref()
+            .is_some_and(|session| !session.finished)
+    }
+
+    pub(in crate::views::settings) fn open_add_subscription(
+        &mut self,
+        provider: Provider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Work"));
+        let changes = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(form) = &mut this.add_subscription
+            {
+                form.name_error = None;
+                form.error = None;
+                cx.notify();
+            }
+        });
+        self.add_subscription = Some(AddSubscription {
+            provider,
+            input,
+            name_error: None,
+            error: None,
+            _changes: changes,
+        });
+        cx.notify();
+    }
+
+    pub(in crate::views::settings) fn submit_add_subscription(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.app_state.read(cx);
+        if !state.server_status.is_ready()
+            || self.subscription_sign_in_busy
+            || self.subscription_pending()
+        {
+            return;
+        }
+        let Some(form) = &mut self.add_subscription else {
+            return;
+        };
+        let provider = form.provider;
+        let raw = form.input.read(cx).value();
+        let names = state
+            .subscriptions
+            .iter()
+            .filter(|s| s.provider == provider.kind && !super::is_cli_reading(s))
+            .map(|s| s.profile_name.as_str())
+            .chain(
+                self.profiles
+                    .iter()
+                    .filter(|p| {
+                        p.provider_kind == provider.kind
+                            && p.auth_method.as_deref() == Some("oauth")
+                    })
+                    .map(|p| p.name.as_str()),
+            );
+        let name = match account_name(&raw, names) {
+            Ok(name) => name.to_owned(),
+            Err(message) => {
+                form.name_error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        form.error = None;
+        self.start_subscription_sign_in(
+            provider.kind,
+            provider.subscription,
+            SignInTarget::Additional(name),
+            window,
+            cx,
+        );
+    }
+
+    fn start_error(&mut self, message: &str) {
+        if let Some(form) = &mut self.add_subscription {
+            form.error = Some(message.to_owned());
+        } else {
+            self.cli_providers_feedback = Some((message.to_owned(), true));
+        }
+    }
+
+    pub(super) fn start_subscription_sign_in(
         &mut self,
         kind: &'static str,
         label: &'static str,
+        target: SignInTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -143,22 +277,34 @@ impl SettingsView {
                 "Paste the code from Claude"
             })
         });
+        let additional = matches!(target, SignInTarget::Additional(_));
+        cx.notify();
         self.spawn_api(
             cx,
             async move {
-                let profile: Profile = api
-                    .post_json(
-                        &format!("/api/providers/subscriptions/{kind}/profile"),
-                        Some(&json!({})),
-                    )
-                    .await?;
+                // Reconnect the selected profile, even if another profile is the default.
+                let profile: Profile = match target {
+                    SignInTarget::Additional(name) => {
+                        return api.post_json::<AccountStart>(
+                            &format!("/api/providers/subscriptions/{kind}/accounts/start"),
+                            Some(&json!({"name": name})),
+                        ).await;
+                    }
+                    SignInTarget::Reconnect(id) => Profile { id },
+                    SignInTarget::First => api
+                        .post_json(
+                            &format!("/api/providers/subscriptions/{kind}/profile"),
+                            Some(&json!({})),
+                        )
+                        .await?,
+                };
                 let start: Start = api
                     .post_json(
                         &format!("/api/providers/{}/connect-oauth/start", profile.id),
                         Some(&json!({})),
                     )
                     .await?;
-                Ok::<_, crate::client::ApiError>((profile, start))
+                Ok(AccountStart {profile_id: profile.id, start})
             },
             move |view, result, cx| {
                 if view.app_state.read(cx).connection_generation != generation {
@@ -166,17 +312,18 @@ impl SettingsView {
                 }
                 view.subscription_sign_in_busy = false;
                 match result {
-                    Ok((profile, start)) => {
+                    Ok(AccountStart {profile_id, start}) => {
                         if !valid_auth_url(kind, &start.auth_url) {
-                            view.cli_providers_feedback = Some(("The server returned an invalid sign-in address. Try again or check the server.".to_owned(), true));
+                            view.start_error("The server returned an invalid sign-in address. Try again or check the server.");
                             return;
                         }
+                        view.add_subscription = None;
                         view.app_state
                             .update(cx, |state, _| state.open_external_url(&start.auth_url));
                         let catches_redirect = local && start.callback_listening;
                         let session_id = start.session_id.clone();
                         view.subscription_sign_in = Some(SubscriptionSignIn {
-                            profile_id: profile.id,
+                            profile_id,
                             session_id: start.session_id,
                             auth_url: start.auth_url,
                             label,
@@ -190,7 +337,13 @@ impl SettingsView {
                             view.check_sign_in_later(session_id, generation, cx);
                         }
                     }
-                    Err(_) => view.cli_providers_feedback = Some(("Could not start sign-in. Check the server and try again.".to_owned(), true)),
+                    Err(err) if additional && matches!(err.status_code, Some(404 | 405)) => {
+                        view.start_error("Update the RushDino server to add another account.")
+                    }
+                    Err(err) if additional && matches!(err.status_code, Some(400 | 409 | 422)) => {
+                        view.start_error(&crate::theme::plain_reason(&err.message))
+                    }
+                    Err(_) => view.start_error("Could not start sign-in. Check the server and try again."),
                 }
             },
         );
@@ -356,7 +509,8 @@ impl SettingsView {
                         || state.active_settings_section
                             != crate::state::SettingsSectionKind::Providers
                         || !state.subscriptions.iter().any(|sub| {
-                            sub.profile_id == profile && super::usage::awaiting_usage(sub)
+                            sub.profile_id == profile
+                                && crate::views::settings::usage::awaiting_usage(sub)
                         })
                     {
                         return false;
@@ -507,7 +661,31 @@ pub(crate) fn render_sign_in_session(
 
 #[cfg(test)]
 mod tests {
-    use super::{sign_in_end_copy, valid_auth_url};
+    use super::{AccountStart, account_name, sign_in_end_copy, valid_auth_url};
+
+    #[test]
+    fn account_names_are_trimmed_unique_and_bounded_by_characters() {
+        assert_eq!(account_name("  Work ", ["Home"].into_iter()), Ok("Work"));
+        assert!(account_name("  ", [].into_iter()).is_err());
+        assert!(account_name("A\nB", [].into_iter()).is_err());
+        assert!(account_name("WORK", [" Work "].into_iter()).is_err());
+        assert!(account_name(&"á".repeat(64), [].into_iter()).is_ok());
+        assert!(account_name(&"á".repeat(65), [].into_iter()).is_err());
+    }
+
+    #[test]
+    fn additional_sign_in_needs_its_own_profile_and_session() {
+        let mut response = serde_json::json!({
+            "profile_id": "work", "session_id": "second", "auth_url": "https://claude.ai/oauth/authorize",
+            "callback_listening": true
+        });
+        let result: AccountStart = serde_json::from_value(response.clone()).unwrap();
+        assert_eq!(result.profile_id, "work");
+        assert_eq!(result.start.session_id, "second");
+        assert!(result.start.callback_listening);
+        response.as_object_mut().unwrap().remove("profile_id");
+        assert!(serde_json::from_value::<AccountStart>(response).is_err());
+    }
 
     #[test]
     fn a_sign_in_that_ended_without_one_says_why() {

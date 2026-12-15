@@ -17,12 +17,12 @@ pub(super) fn capture(
     pref: AppearancePreference,
     path: &Path,
 ) {
+    use rushdino_desktop::models::canvas::cursors::{
+        ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
+    };
     use rushdino_desktop::models::canvas::{
         CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing, FrameImage,
         FrameKind, Layer, frame_key, parse_frame,
-    };
-    use rushdino_desktop::models::canvas_cursors::{
-        ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
     };
     use rushdino_desktop::models::spaces::{FileDetail, FolderSpace};
     use rushdino_desktop::views::file_window::snapshot as file_window_snapshot;

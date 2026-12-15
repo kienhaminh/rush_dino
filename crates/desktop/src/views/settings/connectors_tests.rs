@@ -1,11 +1,11 @@
 use serde_json::json;
 
+use super::connectors::mcp_servers::{host, own_servers, server_detail};
 use super::connectors::{
     ConnectorState, SEARCH_FROM, client_body, client_form_text, connector_detail, display_name,
     is_ready_made, key_header, matches_search, offers, package_of, packages, parse_connectors,
     parse_presets, row_detail, shown_name, shows_search,
 };
-use super::mcp_servers::{host, own_servers, server_detail};
 
 #[test]
 fn parses_each_connector_state_from_the_server_tag() {

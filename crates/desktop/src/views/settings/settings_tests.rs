@@ -10,7 +10,7 @@ use super::components::DotTone;
 use super::count_noun;
 use super::profile_key_provider;
 use super::providers::{
-    Account, account_status, accounts, chat_blocker_copy, credential_is_set, missing_subscriptions,
+    Account, PROVIDERS, account_status, accounts, chat_blocker_copy, credential_is_set,
     oauth_status_label, profile_api_key_set,
 };
 use super::server::{connection_line, network_label};
@@ -335,7 +335,10 @@ fn subscriptions_and_clis_stay_apart() {
     let names =
         |rows: &[Account]| -> Vec<String> { rows.iter().map(|row| row.name.clone()).collect() };
     // Only the sign-in RushDino holds is a subscription, named for the account.
-    assert_eq!(names(&rows.subscriptions), ["ChatGPT"]);
+    assert_eq!(
+        names(&rows.subscriptions),
+        ["ChatGPT subscription · openai plan"]
+    );
     assert!(rows.subscriptions[0].cli.is_none());
     // Every supported CLI is its own row under its own name, with only its own reading,
     // installed or not.
@@ -359,28 +362,37 @@ fn subscriptions_and_clis_stay_apart() {
     assert!(rows.subscriptions.is_empty());
     assert_eq!(rows.clis[0].key, "cli:codex");
     assert_eq!(rows.clis[0].logo, "codex");
-
-    // Two subscriptions of one provider keep their own names.
-    let subs = [
-        plan("a", "anthropic", "available"),
-        plan("b", "anthropic", "available"),
-    ];
-    let rows = accounts(&subs, &[], &[]);
-    assert_eq!(rows.subscriptions[0].name, "anthropic plan");
 }
 
-// Failure case: Codex CLI's usage reading counts as a ChatGPT subscription, so Add hides
-// ChatGPT's sign-in and the server never gets a session of its own.
 #[test]
-fn add_offers_each_subscription_the_server_has_no_sign_in_for() {
-    assert_eq!(
-        missing_subscriptions(&[plan("cli:codex", "openai", "available")]),
-        [("openai", "ChatGPT"), ("anthropic", "Claude")]
-    );
-    assert_eq!(
-        missing_subscriptions(&[plan("codex-oauth", "openai", "disconnected")]),
-        [("anthropic", "Claude")]
-    );
+fn paired_clis_never_replace_direct_sign_in_or_borrow_a_profiles_usage() {
+    let mut subs = [
+        plan("cli:codex", "openai", "available"),
+        plan("a", "anthropic", "available"),
+        plan("b", "anthropic", "disconnected"),
+        plan("cli:claude", "anthropic", "available"),
+    ];
+    subs[1].profile_name = "Work".into();
+    subs[2].profile_name = "Personal".into();
+    let clis = [
+        cli("opencode", "needs_login", None),
+        cli("claude", "ready", None),
+    ];
+    let mut list = accounts(&subs, &clis, &["openrouter_api_key"]);
+    let openai = list.take_provider(PROVIDERS[0]);
+    assert_eq!(openai.len(), 1);
+    assert_eq!(openai[0].name, "Codex CLI");
+    assert!(openai[0].subscription().is_none());
+    let anthropic = list.take_provider(PROVIDERS[1]);
+    assert_eq!(anthropic.len(), 3);
+    assert_eq!(anthropic[0].name, "Claude subscription · Work");
+    assert_eq!(anthropic[1].name, "Claude subscription · Personal");
+    assert_eq!(anthropic[1].subscription().unwrap().profile_id, "b");
+    assert_eq!(anthropic[2].name, "Claude Code CLI");
+    assert_eq!(anthropic[2].sub.unwrap().profile_id, "cli:claude");
+    assert_eq!(list.clis.len(), 1);
+    assert_eq!(list.clis[0].key, "cli:opencode");
+    assert_eq!(list.keys[0].name, "OpenRouter");
 }
 
 #[test]
@@ -424,11 +436,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     let rows = accounts(&[], &clis, &[]);
     assert_eq!(
         account_status(&rows.clis[0], false, false),
-        (
-            DotTone::Attention,
-            "Sign in required",
-            Some("Run `opencode login` in your terminal".to_owned())
-        )
+        (DotTone::Idle, "Signed out", None)
     );
 
     let mut failed = cli("antigravity", "unknown", None);
@@ -465,7 +473,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     let rows = accounts(&[], &clis, &[]);
     assert_eq!(
         account_status(&rows.clis[0], false, true).2.as_deref(),
-        Some("Run `codex login` in a terminal on the server")
+        None
     );
 
     let rows = accounts(&[], &[], &["vercel_api_key"]);

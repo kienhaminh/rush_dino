@@ -7,14 +7,19 @@ RushDino does not lock you into a single model vendor or sell marked-up tokens. 
 
 ## Supported providers
 
-### Coding CLIs (local or signed-in)
+### Subscriptions and server CLIs
 
-- **Claude Code** — use your Claude subscription directly through RushDino.
-- **Codex (OpenAI)** — sign in with your ChatGPT / Codex account.
-- **OpenCode** — run supported models via your OpenCode setup.
-- **Antigravity** — connect your Antigravity account.
+In **Settings → Providers**, open the OpenAI or Anthropic section. Sign in to your ChatGPT or Claude subscription directly, or use Codex CLI or Claude Code on the server. OpenCode and Antigravity are available under **Server CLIs**.
 
-On a local Mac server, RushDino can detect signed-in CLIs automatically. On a remote server, you can sign in to ChatGPT or Claude directly from **Settings → Providers**.
+The connected server checks its own CLI installations and sign-ins. When using a remote server, a CLI installed only on your laptop is unavailable to it. The server can keep running after you close Desktop. Choose **Refresh** to check again after changing a sign-in outside RushDino.
+
+Auto prefers a direct subscription for the selected provider over its CLI. A bot pinned to a specific profile keeps that choice. On a remote server, select a CLI explicitly to use it as a fallback. A CLI and a direct sign-in can belong to different accounts. Use the menu on the corresponding subscription row to sign in again.
+
+### Add another subscription
+
+In **Settings → Providers**, select **+ Add account** beside OpenAI or Anthropic. Give the account a distinct name such as *Work* or *Personal* and sign in with the intended account in your browser. Follow the instructions in Desktop to finish. The new profile appears after sign-in succeeds.
+
+Repeat these steps for each additional account. Each subscription has separate credentials and usage. **Sign in again** reconnects the existing row.
 
 ### API key providers
 

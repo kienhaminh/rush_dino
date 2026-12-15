@@ -32,7 +32,7 @@ use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
     TYPE_TITLE, action_icon, secondary_button, segmented,
 };
-use crate::views::metrics::model::Slot;
+use crate::views::settings::usage::Slot;
 
 const LOAD_TITLE: &str = "Couldn't load the trace";
 

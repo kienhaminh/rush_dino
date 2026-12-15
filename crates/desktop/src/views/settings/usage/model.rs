@@ -1,4 +1,4 @@
-//! Rules of the Metrics Overview (web `MetricsOverview` and `format.ts`): the response
+//! Rules of the Usage overview (web `MetricsOverview` and `format.ts`): the response
 //! shape, how each figure is written and which sections show. A value the server did not
 //! send is `None` and reads "—", never zero.
 

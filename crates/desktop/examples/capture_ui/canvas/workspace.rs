@@ -6,11 +6,11 @@ use gpui::{
 use gpui_component::Root;
 use rushdino_desktop::{
     models::{
+        canvas::cursors::CursorBoard,
         canvas::{
             CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing,
             FrameImage, FrameKind, frame_key, parse_frame,
         },
-        canvas_cursors::CursorBoard,
         spaces::{FileDetail, FolderSpace},
     },
     state::AppState,

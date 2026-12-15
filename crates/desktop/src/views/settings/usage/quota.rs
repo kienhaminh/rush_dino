@@ -8,7 +8,7 @@ use gpui_component::h_flex;
 use crate::models::{QuotaCredits, QuotaWindow, SubscriptionMetrics};
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 
-use super::components::{DotTone, status_line};
+use super::super::components::{DotTone, status_line};
 use crate::theme::TypeScale as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,7 +251,7 @@ pub fn group_quota_windows(windows: &[QuotaWindow]) -> Vec<QuotaGroup<'_>> {
     groups
 }
 
-pub(super) fn awaiting_usage(sub: &SubscriptionMetrics) -> bool {
+pub(in crate::views::settings) fn awaiting_usage(sub: &SubscriptionMetrics) -> bool {
     sub.status == "unavailable"
         && sub.observed_at.is_none()
         && sub

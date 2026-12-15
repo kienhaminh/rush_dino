@@ -3,9 +3,11 @@
 //! ready-made one's) show their state, a Sign in button when one is needed and a ⋯ menu (Sign
 //! out, Remove connector). Available ones (`GET /api/mcp/presets`, grouped into packages such as
 //! Gmail) carry a + to add them. A search field shows once the lists grow. Servers added by
-//! address are on Settings › MCP servers (`mcp_servers`), which shares this state and actions.
+//! address are on the MCP servers tab (`mcp_servers`), which shares this state and actions.
 //! Connected tools are available to every bot. A sign-in comes back to a loopback address on
 //! this computer, and the desktop passes it on to the server, which may run elsewhere.
+
+pub(super) mod mcp_servers;
 
 use std::time::Duration;
 
@@ -33,7 +35,7 @@ use crate::theme::{
     field_control, secondary_button,
 };
 
-use super::components::{DotTone, inline_feedback, page_header};
+use super::components::{DotTone, inline_feedback, page_title_row};
 use super::{SettingsView, count_noun};
 use crate::theme::TypeScale as _;
 
@@ -255,7 +257,7 @@ pub fn packages(presets: &[Preset]) -> Vec<Package> {
 }
 
 /// What Available offers: the packages without a connector of their name, in the server's
-/// order. A server added by its address lives on Settings › MCP servers instead.
+/// order. A server added by its address lives on the MCP servers tab instead.
 pub fn offers(list: &[Connector], packages: &[Package]) -> Vec<String> {
     packages
         .iter()
@@ -436,7 +438,7 @@ pub struct ConnectorsState {
     /// A server's API key, sent as a header.
     pub(super) key_input: Entity<InputState>,
     search_input: Entity<InputState>,
-    pub(super) server_search_input: Entity<InputState>,
+    server_search_input: Entity<InputState>,
     _search_change: Subscription,
     _server_search_change: Subscription,
 }
@@ -951,7 +953,7 @@ pub(super) const ROW_LOGO: f32 = 32.0;
 /// Fits the name and one line under it, so every row is the same height.
 const ROW_HEIGHT: f32 = 56.0;
 const SEARCH_WIDTH: f32 = 220.0;
-/// From this many rows on, a search field sits on the page title's line.
+/// From this many rows on, a search field sits below the tabs.
 pub const SEARCH_FROM: usize = 9;
 
 /// Whether the page shows its search field: once the list is long, or while a search is typed.
@@ -964,52 +966,78 @@ pub fn render_connectors_section(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let query = view
-        .connectors
-        .search_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_owned();
-    let presets = &view.connectors.presets;
-    let rows = match view.connectors.list.as_ref() {
+    let active = view.app_state.read(cx).active_settings_section;
+    let servers = active == SettingsSectionKind::McpServers;
+    let state = &view.connectors;
+    let input = if servers {
+        &state.server_search_input
+    } else {
+        &state.search_input
+    };
+    let query = input.read(cx).value().trim().to_owned();
+    let presets = &state.presets;
+    let rows = match state.list.as_ref() {
+        Some(Ok(list)) if servers => mcp_servers::own_servers(list, presets).len(),
         Some(Ok(list)) => {
             list.iter().filter(|c| is_ready_made(c, presets)).count()
                 + offers(list, &packages(presets)).len()
         }
         _ => 0,
     };
-    let mut title_line = h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .child(page_header("Connectors", rush));
+    let settings = cx.entity();
+    let tabs = theme::segmented_control(
+        "connector-source",
+        &[
+            (SettingsSectionKind::Connectors, "Apps"),
+            (SettingsSectionKind::McpServers, "MCP servers"),
+        ],
+        active,
+        rush,
+        move |kind, _, cx| {
+            if kind != active {
+                settings.update(cx, |this, cx| {
+                    this.connectors.confirm_remove = None;
+                    this.connectors.feedback = None;
+                    this.select_section(kind, cx);
+                });
+            }
+        },
+    );
+    let mut header = v_flex()
+        .gap_1()
+        .child(page_title_row("Connectors", [tabs], rush))
+        .child(
+            div()
+                .type_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child(if servers {
+                    "Add servers by address. Their tools are available to every bot."
+                } else {
+                    "Connect your apps. Their tools are available to every bot."
+                }),
+        );
     if shows_search(rows, &query) {
-        title_line = title_line.child(
-            div().w(px(SEARCH_WIDTH)).flex_shrink_0().child(
-                field_control(Input::new(&view.connectors.search_input))
-                    .cleanable(true)
-                    .prefix(
-                        Icon::new(KitIcon::Search)
-                            .size(crate::theme::ICON_MD)
-                            .text_color(rush.icon),
-                    ),
+        header = header.child(
+            div().pt_2().w(px(SEARCH_WIDTH)).child(
+                field_control(Input::new(input)).cleanable(true).prefix(
+                    Icon::new(KitIcon::Search)
+                        .size(crate::theme::ICON_MD)
+                        .text_color(rush.icon),
+                ),
             ),
         );
     }
-    let header = v_flex().gap_1().child(title_line).child(
-        div()
-            .type_size(TYPE_SECONDARY)
-            .text_color(rush.text_muted)
-            .child("Connect your apps. Their tools are available to every bot."),
-    );
     let mut root = v_flex().w_full().gap_6().child(header);
     if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
-    root.children(render_lists(view, &query, rush, cx))
-        .into_any_element()
+    if servers {
+        root.child(mcp_servers::render_servers(view, &query, rush, cx))
+            .into_any_element()
+    } else {
+        root.children(render_lists(view, &query, rush, cx))
+            .into_any_element()
+    }
 }
 
 pub(super) fn note(text: &str, rush: &RushTheme) -> AnyElement {

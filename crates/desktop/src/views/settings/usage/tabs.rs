@@ -1,4 +1,4 @@
-//! The Developer-mode Metrics tabs: loading each tab's request when it is shown, and
+//! The Developer-mode Usage tabs: loading each tab's request when it is shown, and
 //! drawing Tools, Cache, Breakdown, Compare and Bottlenecks. Rules live in [`super::tools`]
 //! and [`super::analysis`].
 
@@ -22,7 +22,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use super::analysis::{
     BREAKDOWN_EMPTY, BREAKDOWN_ZERO, BottlenecksResponse, CACHE_INTRO, CACHE_TRUNCATED,
     COMPARE_NONE, COMPARE_PROMPT, Change, CohortFilter, CompareResponse, Dimension, GroupBy,
-    MetricsTab, NO_VALUES, NOTHING_RANKED, PROMPT_PARTS, PromptCacheReport, bottlenecks_path,
+    NO_VALUES, NOTHING_RANKED, PROMPT_PARTS, PromptCacheReport, UsageTab, bottlenecks_path,
     breakdown_note, cache_path, catalog_values, compare_path, compare_ready, compare_rows,
     conversation_title, group_label, group_part_tokens, groups_path, has_breakdown, prompt_totals,
     rollup_note,
@@ -39,7 +39,7 @@ use super::tools::{
     heatmap_dates, intensity, no_calls_line, quality, quality_label, rate_tone, selected_line,
     tool_options,
 };
-use super::{MetricsPanel, grid, heading, legend, muted, series_color, x_axis};
+use super::{UsagePanel, grid, heading, legend, muted, series_color, x_axis};
 use crate::client::ApiClient;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -56,7 +56,7 @@ pub struct Catalog(pub [Vec<String>; 3]);
 /// State of the Developer-mode tabs.
 #[derive(Default)]
 pub struct TabsState {
-    pub tab: MetricsTab,
+    pub tab: UsageTab,
     pub tool: String,
     pub tool_activity: Slot<ToolActivity>,
     pub group: ToolGroup,
@@ -105,7 +105,7 @@ impl TabsState {
                 .unwrap_or_default()
                 .to_owned()
         };
-        self.tab = MetricsTab::ALL
+        self.tab = UsageTab::ALL
             .into_iter()
             .find(|t| t.label() == text("tab"))
             .unwrap_or_default();
@@ -135,12 +135,12 @@ impl TabsState {
         if let Some(err) = f.get("tabError").and_then(|v| v.as_str()) {
             let err = Some(err.to_owned());
             match self.tab {
-                MetricsTab::Tools => self.tool_activity.error = err,
-                MetricsTab::Cache => self.cache.error = err,
-                MetricsTab::Breakdown => self.breakdown.error = err,
-                MetricsTab::Compare => self.compare.error = err,
-                MetricsTab::Bottlenecks => self.bottlenecks.error = err,
-                MetricsTab::Overview => {}
+                UsageTab::Tools => self.tool_activity.error = err,
+                UsageTab::Cache => self.cache.error = err,
+                UsageTab::Breakdown => self.breakdown.error = err,
+                UsageTab::Compare => self.compare.error = err,
+                UsageTab::Bottlenecks => self.bottlenecks.error = err,
+                UsageTab::Overview => {}
             }
         }
     }
@@ -150,7 +150,7 @@ fn tz() -> i32 {
     tz_offset_minutes(chrono::Local::now().offset().local_minus_utc())
 }
 
-impl MetricsPanel {
+impl UsagePanel {
     /// Loads the shown tab's request when it is not loaded for this range yet (or always,
     /// with `force`, after Refresh or a range change).
     pub(super) fn ensure_tab(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -160,8 +160,8 @@ impl MetricsPanel {
         };
         let range = self.range;
         match tab {
-            MetricsTab::Overview => {}
-            MetricsTab::Tools => {
+            UsageTab::Overview => {}
+            UsageTab::Tools => {
                 if !self.tabs.tool.is_empty() {
                     let path = format!(
                         "{}&toolName={}",
@@ -182,7 +182,7 @@ impl MetricsPanel {
                     );
                 }
             }
-            MetricsTab::Cache => {
+            UsageTab::Cache => {
                 let path = cache_path(range, tz(), &self.tabs.cache_conversation);
                 self.fetch(
                     path.clone(),
@@ -192,7 +192,7 @@ impl MetricsPanel {
                     move |api| async move { api.get(&path).await.map_err(|e| e.message) },
                 );
             }
-            MetricsTab::Breakdown => {
+            UsageTab::Breakdown => {
                 let path = groups_path(&from, self.tabs.group_by.as_str());
                 self.fetch(
                     path.clone(),
@@ -202,7 +202,7 @@ impl MetricsPanel {
                     move |api| async move { api.get(&path).await.map_err(|e| e.message) },
                 );
             }
-            MetricsTab::Compare => {
+            UsageTab::Compare => {
                 let key = format!("catalog:{from}");
                 let paths = Dimension::ALL.map(|d| groups_path(&from, d.as_str()));
                 self.fetch(
@@ -230,7 +230,7 @@ impl MetricsPanel {
                     );
                 }
             }
-            MetricsTab::Bottlenecks => {
+            UsageTab::Bottlenecks => {
                 let path = bottlenecks_path(&from);
                 self.fetch(
                     path.clone(),
@@ -247,7 +247,7 @@ impl MetricsPanel {
         &mut self,
         key: String,
         force: bool,
-        slot: fn(&mut MetricsPanel) -> &mut Slot<T>,
+        slot: fn(&mut UsagePanel) -> &mut Slot<T>,
         cx: &mut Context<Self>,
         request: F,
     ) where
@@ -296,18 +296,18 @@ impl MetricsPanel {
         cx.notify();
     }
 
-    pub(super) fn shown_tab(&self, cx: &gpui::App) -> MetricsTab {
+    pub(super) fn shown_tab(&self, cx: &gpui::App) -> UsageTab {
         super::analysis::visible_tab(self.tabs.tab, self.app_state.read(cx).developer_mode)
     }
 
-    pub(super) fn set_tab(&mut self, tab: MetricsTab, cx: &mut Context<Self>) {
+    pub(super) fn set_tab(&mut self, tab: UsageTab, cx: &mut Context<Self>) {
         self.tabs.tab = tab;
         self.ensure_tab(false, cx);
         cx.notify();
     }
 
-    pub(super) fn tab_bar(&self, tab: MetricsTab, cx: &mut Context<Self>) -> TabBar {
-        let tabs = MetricsTab::ALL;
+    pub(super) fn tab_bar(&self, tab: UsageTab, cx: &mut Context<Self>) -> TabBar {
+        let tabs = UsageTab::ALL;
         TabBar::new("metrics-tabs")
             .underline()
             .children(tabs.map(|item| Tab::new().label(item.label())))
@@ -316,23 +316,23 @@ impl MetricsPanel {
                     .position(|item| *item == tab)
                     .unwrap_or_default(),
             )
-            .on_click(cx.listener(|this, &index, _, cx| this.set_tab(MetricsTab::ALL[index], cx)))
+            .on_click(cx.listener(|this, &index, _, cx| this.set_tab(UsageTab::ALL[index], cx)))
     }
 
     pub(super) fn render_tab(
         &mut self,
-        tab: MetricsTab,
+        tab: UsageTab,
         data: &Overview,
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match tab {
-            MetricsTab::Overview => div().into_any_element(),
-            MetricsTab::Tools => self.render_tools(data, rush, cx),
-            MetricsTab::Cache => self.render_cache(rush, cx),
-            MetricsTab::Breakdown => self.render_breakdown(rush, cx),
-            MetricsTab::Compare => self.render_compare(rush, cx),
-            MetricsTab::Bottlenecks => self.render_bottlenecks(rush, cx),
+            UsageTab::Overview => div().into_any_element(),
+            UsageTab::Tools => self.render_tools(data, rush, cx),
+            UsageTab::Cache => self.render_cache(rush, cx),
+            UsageTab::Breakdown => self.render_breakdown(rush, cx),
+            UsageTab::Compare => self.render_compare(rush, cx),
+            UsageTab::Bottlenecks => self.render_bottlenecks(rush, cx),
         }
     }
 

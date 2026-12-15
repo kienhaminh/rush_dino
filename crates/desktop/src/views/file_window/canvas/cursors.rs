@@ -1,4 +1,4 @@
-//! Bot cursors on the canvas board (`models::canvas_cursors`): each bot working in the canvas's
+//! Bot cursors on the canvas board (`models::canvas::cursors`): each bot working in the canvas's
 //! chat shows an arrow in its color with its avatar and a tag saying what it does, resting on
 //! the frame or layer its calls really work on, gliding when it moves and fading once the bot
 //! stops.
@@ -16,11 +16,11 @@ use super::{FileWindow, spawn_api};
 use crate::assets::{CURSOR_FILL, CURSOR_OUTLINE};
 use crate::models::AgentSummary;
 use crate::models::board::board_agent_name;
-use crate::models::canvas::{FrameContent, PlacedFrame, find_layer, key_path};
-use crate::models::canvas_cursors::{
+use crate::models::canvas::cursors::{
     CURSOR_POLL, ChangeVerb, CursorAction, CursorStatus, FrameChange, Glide, Spot, describe_change,
     frame_spot, layer_label, parked_spot, step_label, target_name,
 };
+use crate::models::canvas::{FrameContent, PlacedFrame, find_layer, key_path};
 use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 use crate::views::chat::avatar::{bot_accent, render_bot_avatar};

@@ -26,12 +26,12 @@ use crate::theme::{
     RushTheme, TYPE_MICRO, action_icon, field_control_sm, ghost_button, secondary_button,
 };
 
-use super::SettingsView;
-use super::components::{
+use crate::theme::TypeScale as _;
+use crate::views::settings::SettingsView;
+use crate::views::settings::components::{
     DotTone, ROW_MIN_HEIGHT, inline_feedback, settings_add_row, settings_group, settings_row,
     settings_row_with_leading, status_line,
 };
-use crate::theme::TypeScale as _;
 
 pub const DEVICES_REFRESH: Duration = Duration::from_secs(5);
 

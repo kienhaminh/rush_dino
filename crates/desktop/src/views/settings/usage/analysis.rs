@@ -1,4 +1,4 @@
-//! Rules of the Developer-mode Metrics tabs that read the analysis routes (web
+//! Rules of the Developer-mode Usage tabs that read the analysis routes (web
 //! `analysis-api.ts`, `analysisMeta.ts`, `BreakdownPanel`, `ComparePanel`,
 //! `BottlenecksPanel`, `MetricsCache`). Missing figures stay `None` and read "—".
 
@@ -11,7 +11,7 @@ use crate::client::ApiClient;
 
 /// The tabs; only Overview shows without Developer mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum MetricsTab {
+pub enum UsageTab {
     #[default]
     Overview,
     Tools,
@@ -21,7 +21,7 @@ pub enum MetricsTab {
     Bottlenecks,
 }
 
-impl MetricsTab {
+impl UsageTab {
     pub const ALL: [Self; 6] = [
         Self::Overview,
         Self::Tools,
@@ -44,11 +44,11 @@ impl MetricsTab {
 }
 
 /// The tab on screen: a hidden tab (Developer mode off) shows Overview.
-pub fn visible_tab(chosen: MetricsTab, developer_mode: bool) -> MetricsTab {
+pub fn visible_tab(chosen: UsageTab, developer_mode: bool) -> UsageTab {
     if developer_mode {
         chosen
     } else {
-        MetricsTab::Overview
+        UsageTab::Overview
     }
 }
 
