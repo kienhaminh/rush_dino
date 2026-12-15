@@ -206,13 +206,13 @@ impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let now = std::time::Instant::now();
-        let (active_section, active_space, server_status, show_server_connect, shown, sliding) = {
+        let (active_section, active_space, server_status, show_connect, shown, sliding) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
                 s.spaces.current_folder().map(|space| space.name.clone()),
                 s.server_status.clone(),
-                s.show_server_connect,
+                s.connection_chooser_visible(),
                 s.sidebar.shown(now),
                 s.sidebar.sliding(now),
             )
@@ -221,8 +221,6 @@ impl Render for RootShell {
             window.request_animation_frame();
         }
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
-        let show_connect =
-            show_server_connect || (is_unconfigured && active_section != NavSection::Settings);
         let window_title = crate::macos_app::window_title(active_section, active_space.as_deref());
         if self.window_title != window_title {
             self.window_title = window_title.clone();

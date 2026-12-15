@@ -164,7 +164,7 @@ const FUNNEL_BLOCKED: &str =
 
 /// The server answers a wrong, used and expired code alike, so a guess learns nothing.
 pub const CODE_REFUSED: &str = "This connect code can't be used.";
-const NEEDS_CODE: &str = "This server takes a connect code from another computer. On the server, run rushdino connect-code and paste the code here.";
+const NEEDS_CODE: &str = "This server requires a connect code. Choose Remote server, run rushdino connect-code on the server and paste the code into Connect code.";
 
 fn clean_device_name(device_name: &str) -> &str {
     let device_name = device_name.trim();

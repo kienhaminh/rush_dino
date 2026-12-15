@@ -247,6 +247,74 @@ fn scenes() -> Vec<Scene> {
         scene("home_api_error", setup_home_api_error, false),
         scene("home_needs_provider", setup_home_needs_provider, false),
         scene("server_connect", setup_server_connect, true),
+        #[cfg(target_os = "macos")]
+        scene(
+            "server_connect_local_stopped",
+            |state| {
+                setup_server_connect(state);
+                state.saved_servers.active_profile_id = Some("local".into());
+                state.local_data_folder = Some("/Users/demo/.rushdino".into());
+                state.last_error =
+                    Some("error sending request for url (http://127.0.0.1:28848/healthz)".into());
+            },
+            true,
+        ),
+        click_scene("server_connect_tailscale", setup_server_connect, |w, _| {
+            (w / 2.0 + 160.0, 330.0)
+        }),
+        steps_scene(
+            "server_connect_tailscale_found",
+            |state| {
+                setup_server_connect(state);
+                connect_snapshot::set_mock_discovery(true);
+            },
+            Some(|w, _| (w / 2.0 + 160.0, 330.0)),
+            &[|w, _| (w / 2.0 + 195.0, 490.0)],
+            None,
+        ),
+        steps_scene(
+            "server_connect_tailscale_selected",
+            |state| {
+                setup_server_connect(state);
+                connect_snapshot::set_mock_discovery(true);
+            },
+            Some(|w, _| (w / 2.0 + 160.0, 330.0)),
+            &[
+                |w, _| (w / 2.0 + 195.0, 490.0),
+                |w, _| (w / 2.0 + 200.0, 541.0),
+            ],
+            None,
+        ),
+        click_scene(
+            "server_connect_local_ready",
+            |state| {
+                setup_server_connect(state);
+                #[cfg(target_os = "macos")]
+                {
+                    state.local_discovered = Some("http://127.0.0.1:4100".into());
+                }
+            },
+            |w, _| (w / 2.0 - 120.0, 330.0),
+        ),
+        scene(
+            "server_connect_first_run",
+            |state| {
+                setup_server_connect(state);
+                state.saved_servers.profiles.clear();
+                state.local_binary_available = false;
+            },
+            true,
+        ),
+        scene(
+            "server_connect_recovery",
+            |state| {
+                setup_server_connect(state);
+                state.saved_servers.active_profile_id = Some("remote-1".into());
+                state.server_status = ServerStatus::Error("Connection timed out".into());
+                state.show_server_connect = true;
+            },
+            true,
+        ),
         scene(
             "server_connect_from_settings",
             |state| {
@@ -2425,6 +2493,12 @@ fn setup_home_needs_provider(state: &mut AppState) {
 }
 
 fn setup_server_connect(state: &mut AppState) {
+    #[cfg(target_os = "macos")]
+    {
+        state.local_discovered = None;
+        state.local_data_folder = None;
+    }
+    state.active_server = None;
     state.server_status = ServerStatus::Unconfigured;
     state.local_binary_available = true;
     state.saved_servers = SavedServers {
@@ -5159,6 +5233,7 @@ fn set_requests(state: &mut AppState, request: serde_json::Value) {
 fn apply_base_fixture(state: &mut AppState) {
     // Reset everything a scene may have changed.
     settings_snapshot::set(None);
+    connect_snapshot::set_mock_discovery(false);
     connect_snapshot::set_waiting(None);
     connect_snapshot::set_error(None);
     telegram_snapshot::set(None);

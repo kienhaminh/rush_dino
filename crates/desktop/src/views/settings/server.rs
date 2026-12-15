@@ -26,11 +26,7 @@ use crate::theme::TypeScale as _;
 /// How this desktop reaches a server elsewhere: its tailnet name, or HTTPS at its own address,
 /// `pinned` when the server serves a certificate it made itself (`client::tls`).
 pub(crate) fn network_label(api_url: Option<&str>, pinned: bool) -> &'static str {
-    let host = api_url
-        .and_then(|url| url.split("://").nth(1))
-        .and_then(|rest| rest.split(['/', ':']).next())
-        .unwrap_or_default();
-    if host.ends_with(".ts.net") {
+    if api_url.is_some_and(crate::client::discovery::is_tailnet_url) {
         "Tailscale"
     } else if pinned {
         "HTTPS, pinned certificate"

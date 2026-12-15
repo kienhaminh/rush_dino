@@ -71,7 +71,22 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         }
     };
 
-    let can_switch_server = matches!(kind, BannerKind::Error(_) | BannerKind::Stopped);
+    let guidance = match kind {
+        BannerKind::Error(_) | BannerKind::FeedReconnecting(_) | BannerKind::Stopped
+            if state
+                .active_server
+                .as_ref()
+                .and_then(|s| s.api_url.as_deref())
+                .is_some_and(crate::client::discovery::is_tailnet_url) =>
+        {
+            Some("Check Tailscale on both devices and make sure RushDino is running.")
+        }
+        BannerKind::Error(_) | BannerKind::FeedReconnecting(_) => {
+            Some("Check your connection and make sure the server is running.")
+        }
+        BannerKind::Stopped => Some("Reconnect or choose another server."),
+        _ => None,
+    };
     let is_starting = matches!(kind, BannerKind::Starting | BannerKind::Sending);
     let is_api_error = matches!(kind, BannerKind::ApiError(_));
     let is_note = matches!(kind, BannerKind::HandedOver(_));
@@ -161,7 +176,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .when(guidance.is_none(), |this| this.truncate())
                 .type_size(TYPE_SECONDARY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
@@ -197,6 +212,15 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                         this.tooltip(move |window, cx| Tooltip::new(raw.clone()).build(window, cx))
                     }),
             )
+        })
+        .when_some(guidance, |this, hint| {
+            this.child(
+                div()
+                    .pl(px(22.0))
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text_muted)
+                    .child(hint),
+            )
         });
 
     if let Some((action_label, card_action)) = action {
@@ -223,16 +247,13 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                             });
                         }),
                 )
-                .when(can_switch_server, |this| {
+                .when(guidance.is_some(), |this| {
                     this.child(
-                        action_icon(
-                            "status-banner-switch-server",
-                            KitIcon::ServerCog,
-                            "Switch server",
-                        )
-                        .on_click(move |_, _, cx| {
-                            state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
-                        }),
+                        secondary_button("status-banner-switch-server")
+                            .label("Switch server")
+                            .on_click(move |_, _, cx| {
+                                state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
+                            }),
                     )
                 }),
         );
