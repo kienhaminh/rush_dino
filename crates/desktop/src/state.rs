@@ -217,6 +217,13 @@ mod source_identity_tests {
     }
 }
 
+#[derive(Debug, Clone)]
+struct OptimisticMessage {
+    conversation_id: String,
+    base_len: usize,
+    message: ChatMessage,
+}
+
 /// Shared GPUI application state entity bridging a Tokio runtime to GPUI views.
 pub struct AppState {
     runtime: Arc<tokio::runtime::Runtime>,
@@ -277,6 +284,7 @@ pub struct AppState {
     pub capabilities: Option<SystemCapabilitiesResponse>,
 
     pub messages: Arc<Vec<ChatMessage>>,
+    pending_optimistic_messages: Vec<OptimisticMessage>,
     pub has_older_messages: bool,
     pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
@@ -703,6 +711,7 @@ impl AppState {
             usage_request: 0,
             capabilities: None,
             messages: Arc::new(Vec::new()),
+            pending_optimistic_messages: Vec::new(),
             has_older_messages: false,
             loading_older_messages: false,
             team_activity: Vec::new(),
@@ -1359,6 +1368,7 @@ impl AppState {
         self.subscriptions.clear();
         self.capabilities = None;
         self.messages = Arc::new(Vec::new());
+        self.pending_optimistic_messages.clear();
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.team_activity.clear();
@@ -1610,6 +1620,7 @@ impl AppState {
         }
         self.active_conversation_id = next;
         self.messages = Arc::new(Vec::new());
+        self.pending_optimistic_messages.clear();
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.conversation_state = None;
@@ -1799,20 +1810,11 @@ impl AppState {
         cx.notify();
     }
 
-    /// Apply only the confirmed identity field and discard older roster reads.
-    pub(crate) fn apply_bot_identity(
-        &mut self,
-        updated: AgentSummary,
-        name: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Apply the confirmed bot name and discard older roster reads.
+    pub(crate) fn apply_bot_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
         self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
         if let Some(agent) = self.agents.iter_mut().find(|agent| agent.id == updated.id) {
-            if name {
-                agent.name = updated.name;
-            } else {
-                agent.description = updated.description;
-            }
+            agent.name = updated.name;
         } else {
             self.agents.push(updated);
         }
@@ -2183,6 +2185,23 @@ impl AppState {
         }
         if let Some(bot_id) = self.active_peer_bot_id() {
             let target_bot = bot_id.clone();
+            let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
+            self.direct_bot_messages.push(TeamMessage {
+                id: optimistic_id.clone(),
+                from_agent: "operator".to_owned(),
+                to_agent: target_bot.clone(),
+                content: message.clone(),
+                read: true,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                state: "pending".to_owned(),
+                reply_to_message_id: None,
+                failure_reason: None,
+                kind: None,
+                mission_id: None,
+                loop_id: None,
+            });
+            self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
+            cx.notify();
             self.spawn_tokio(
                 cx,
                 async move { api.assign_agent_work(&bot_id, &message).await },
@@ -2193,6 +2212,12 @@ impl AppState {
                         state.refresh_agents(cx);
                     }
                     Err(err) => {
+                        let before = state.direct_bot_messages.len();
+                        state.direct_bot_messages.retain(|m| m.id != optimistic_id);
+                        if state.direct_bot_messages.len() != before {
+                            state.direct_messages_version =
+                                state.direct_messages_version.wrapping_add(1);
+                        }
                         state.last_error = Some(err.message);
                     }
                 },
@@ -2208,6 +2233,28 @@ impl AppState {
             .map(|r| ChatSteering::new(&r.id));
         let feed = self.feed.clone();
 
+        let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
+        let optimistic_msg = ChatMessage {
+            id: optimistic_id.clone(),
+            role: crate::models::ChatRole::User,
+            content: message.clone(),
+            tool_calls: None,
+            rich_content: None,
+            thinking: None,
+            created_at: Some(chrono::Utc::now().to_rfc3339()),
+            trace_id: None,
+        };
+        self.pending_optimistic_messages.push(OptimisticMessage {
+            conversation_id: conversation_id.clone(),
+            base_len: self.server_message_count(),
+            message: optimistic_msg.clone(),
+        });
+        let mut next = (*self.messages).clone();
+        next.push(optimistic_msg);
+        self.messages = Arc::new(next);
+        self.messages_version = self.messages_version.wrapping_add(1);
+        cx.notify();
+
         self.spawn_tokio(
             cx,
             async move {
@@ -2220,7 +2267,8 @@ impl AppState {
                 }
                 Ok::<_, crate::client::ApiError>(run)
             },
-            |state, result, cx| {
+            move |state, result, cx| {
+                state.remove_optimistic_message(&optimistic_id, cx);
                 if let Err(err) = result {
                     // No model to run on: the connect panel in place of the chat box says so,
                     // not an error card.
@@ -2483,6 +2531,56 @@ impl AppState {
         .detach();
     }
 
+    fn server_message_count(&self) -> usize {
+        self.messages
+            .iter()
+            .filter(|m| !m.id.starts_with("optimistic-"))
+            .count()
+    }
+
+    fn apply_optimistic_to_snapshot(
+        &mut self,
+        conversation_id: &str,
+        snapshot_messages: Arc<Vec<ChatMessage>>,
+    ) -> Arc<Vec<ChatMessage>> {
+        self.pending_optimistic_messages.retain(|opt| {
+            if opt.conversation_id != conversation_id {
+                return true;
+            }
+            !snapshot_messages.iter().skip(opt.base_len).any(|m| {
+                m.role == crate::models::ChatRole::User && m.content == opt.message.content
+            })
+        });
+        let pending: Vec<ChatMessage> = self
+            .pending_optimistic_messages
+            .iter()
+            .filter(|opt| opt.conversation_id == conversation_id)
+            .map(|opt| opt.message.clone())
+            .collect();
+        if pending.is_empty() {
+            return snapshot_messages;
+        }
+        let mut merged = (*snapshot_messages).clone();
+        merged.extend(pending);
+        Arc::new(merged)
+    }
+
+    fn remove_optimistic_message(&mut self, optimistic_id: &str, cx: &mut Context<Self>) {
+        self.pending_optimistic_messages
+            .retain(|opt| opt.message.id != optimistic_id);
+        if self.messages.iter().any(|m| m.id == optimistic_id) {
+            let filtered: Vec<ChatMessage> = self
+                .messages
+                .iter()
+                .filter(|m| m.id != optimistic_id)
+                .cloned()
+                .collect();
+            self.messages = Arc::new(filtered);
+            self.messages_version = self.messages_version.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
     fn apply_feed_snapshot_outcome(&mut self, snapshot: FeedSnapshot) -> FeedApplyOutcome {
         if snapshot.conversation_id != self.active_conversation_id {
             return FeedApplyOutcome {
@@ -2491,8 +2589,10 @@ impl AppState {
             };
         }
         let prev_len = self.messages.len();
-        let messages_changed = !Arc::ptr_eq(&self.messages, &snapshot.messages)
-            && !(self.messages.is_empty() && snapshot.messages.is_empty());
+        let next_messages =
+            self.apply_optimistic_to_snapshot(&snapshot.conversation_id, snapshot.messages);
+        let messages_changed =
+            !Arc::ptr_eq(&self.messages, &next_messages) && *self.messages != *next_messages;
         let prev_run_active = self
             .conversation_state
             .as_ref()
@@ -2505,7 +2605,7 @@ impl AppState {
             .map(|r| (r.id.clone(), r.state.clone()));
 
         if messages_changed {
-            self.messages = snapshot.messages;
+            self.messages = next_messages;
             self.messages_version = self.messages_version.wrapping_add(1);
         }
 
@@ -2898,5 +2998,55 @@ mod tests {
         assert!(outcome2.notify);
         assert_eq!(state.live_draft_version, 2);
         assert!(state.live_draft.is_none());
+    }
+
+    #[test]
+    fn optimistic_message_survives_stale_snapshot_and_reconciles_when_persisted() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        state.messages = Arc::new(vec![test_message("m1", ChatRole::User, "hi")]);
+        state.pending_optimistic_messages.push(OptimisticMessage {
+            conversation_id: conv_id.clone(),
+            base_len: state.server_message_count(),
+            message: test_message("optimistic-1", ChatRole::User, "hello world"),
+        });
+
+        // Stale snapshot (before server persisted "hello world"): optimistic message stays.
+        let stale = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: Arc::new(vec![test_message("m1", ChatRole::User, "hi")]),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(stale);
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].id, "optimistic-1");
+        assert_eq!(state.pending_optimistic_messages.len(), 1);
+
+        // Snapshot now contains the persisted user message: optimistic entry is pruned cleanly.
+        let persisted = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![
+                test_message("m1", ChatRole::User, "hi"),
+                test_message("m2", ChatRole::User, "hello world"),
+            ]),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(persisted);
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].id, "m2");
+        assert!(state.pending_optimistic_messages.is_empty());
     }
 }

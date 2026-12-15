@@ -800,21 +800,13 @@ impl ApiClient {
             .await
     }
 
-    /// Updates just one identity field, preserving the bot ID and other settings.
-    pub async fn update_agent_identity(
+    /// Updates the bot display name, preserving the bot ID and other settings.
+    pub async fn update_agent_name(
         &self,
         agent_id: &str,
-        display_name: Option<&str>,
-        description: Option<&str>,
+        display_name: &str,
     ) -> Result<AgentSummary, ApiError> {
-        let mut body = serde_json::Map::new();
-        if let Some(name) = display_name {
-            body.insert("displayName".into(), json!(name));
-        }
-        if let Some(label) = description {
-            body.insert("description".into(), json!(label));
-        }
-        self.update_agent_fields(agent_id, Value::Object(body))
+        self.update_agent_fields(agent_id, json!({ "displayName": display_name }))
             .await
     }
 

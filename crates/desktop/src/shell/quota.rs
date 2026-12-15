@@ -321,7 +321,7 @@ fn render_subscription_ring(
         .rounded(RADIUS_PILL)
         .on_click(move |_, _, cx| {
             state.update(cx, |s, cx| {
-                s.navigate_settings(SettingsSectionKind::Usage, cx);
+                s.navigate_settings(SettingsSectionKind::Providers, cx);
             });
         })
         .child(

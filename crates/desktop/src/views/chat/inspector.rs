@@ -206,20 +206,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                             ))
                             .when_some(agent.as_ref(), |column, agent| {
                                 column
-                                    .child(super::main_name::identity_field(
-                                        view,
-                                        agent,
-                                        super::main_name::IdentityKind::Name,
-                                        rush,
-                                        cx,
-                                    ))
-                                    .child(super::main_name::identity_field(
-                                        view,
-                                        agent,
-                                        super::main_name::IdentityKind::Label,
-                                        rush,
-                                        cx,
-                                    ))
+                                    .child(super::main_name::identity_field(view, agent, rush, cx))
                             })
                             .when(agent.is_none(), |column| {
                                 column.child(

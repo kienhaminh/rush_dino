@@ -54,7 +54,7 @@ impl EnterMotion {
 
     pub(crate) fn duration(self) -> Duration {
         Duration::from_millis(match self {
-            Self::Sent => 340,
+            Self::Sent => 200,
             Self::Received => 280,
             Self::Typing => 200,
             Self::Divider => 240,
@@ -64,7 +64,7 @@ impl EnterMotion {
     /// Distance the row travels up while it enters, in px.
     fn rise(self) -> f32 {
         match self {
-            Self::Sent => 20.0,
+            Self::Sent => 12.0,
             Self::Received => 8.0,
             Self::Typing => 6.0,
             Self::Divider => 0.0,
@@ -108,12 +108,29 @@ impl EnteringRows {
         self.started
             .retain(|_, at| now.saturating_duration_since(*at) < ENTER_WINDOW);
         let old: HashSet<&str> = old_keys.iter().map(String::as_str).collect();
+        let new_set: HashSet<&str> = new_keys.iter().map(String::as_str).collect();
+        let mut replaced_optimistic: HashMap<&str, usize> = HashMap::new();
+        for old_key in old_keys {
+            if !new_set.contains(old_key.as_str())
+                && let Some((prefix, _)) = old_key.split_once("optimistic-")
+            {
+                *replaced_optimistic.entry(prefix).or_insert(0) += 1;
+            }
+        }
         let first_kept = new_keys
             .iter()
             .position(|k| old.contains(k.as_str()))
             .unwrap_or(0);
         for key in &new_keys[first_kept..] {
             if !old.contains(key.as_str()) {
+                if !key.contains("optimistic-")
+                    && let Some((_, count)) = replaced_optimistic
+                        .iter_mut()
+                        .find(|(prefix, count)| **count > 0 && key.starts_with(**prefix))
+                {
+                    *count -= 1;
+                    continue;
+                }
                 self.started.entry(key.clone()).or_insert(now);
             }
         }
@@ -199,12 +216,33 @@ mod tests {
         let (opacity, offset) = EnterMotion::Sent.frame(0.5);
         assert_eq!(opacity, 1.0);
         assert!(offset > 0.0);
-        assert_eq!(EnterMotion::Sent.frame(0.0), (0.0, 20.0));
+        assert_eq!(EnterMotion::Sent.frame(0.0), (0.0, 12.0));
         assert_eq!(EnterMotion::Sent.frame(1.0), (1.0, 0.0));
     }
 
     #[test]
     fn dividers_fade_without_moving() {
         assert_eq!(EnterMotion::Divider.frame(0.25), (0.25, 0.0));
+    }
+
+    #[test]
+    fn optimistic_row_replaced_by_server_id_does_not_reenter() {
+        let mut entering = EnteringRows::default();
+        let t0 = Instant::now();
+        entering.note_sync(
+            &keys(&["user:1"]),
+            &keys(&["user:1", "user:optimistic-1"]),
+            t0,
+        );
+        assert!(entering.is_entering("user:optimistic-1", t0));
+
+        let t1 = t0 + Duration::from_millis(80);
+        entering.note_sync(
+            &keys(&["user:1", "user:optimistic-1"]),
+            &keys(&["user:1", "user:2", "working"]),
+            t1,
+        );
+        assert!(!entering.is_entering("user:2", t1));
+        assert!(entering.is_entering("working", t1));
     }
 }

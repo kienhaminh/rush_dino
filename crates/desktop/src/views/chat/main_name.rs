@@ -201,15 +201,8 @@ impl NameEditor {
 }
 
 /// The Bot Info identity fields edit in place and remain attached to their original bot.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IdentityKind {
-    Name,
-    Label,
-}
-
 pub(crate) struct IdentityEdit {
     bot_id: String,
-    kind: IdentityKind,
     input: Entity<InputState>,
     generation: u64,
     identity: std::rc::Rc<()>,
@@ -218,13 +211,10 @@ pub(crate) struct IdentityEdit {
     _events: Subscription,
 }
 
-fn validate_identity(kind: IdentityKind, value: &str) -> Result<String, &'static str> {
+fn validate_bot_name(value: &str) -> Result<String, &'static str> {
     let value = value.trim();
-    if kind == IdentityKind::Name && value.is_empty() {
+    if value.is_empty() {
         return Err("Enter a name.");
-    }
-    if kind == IdentityKind::Label && value.chars().count() > 120 {
-        return Err("Use 120 characters or fewer.");
     }
     Ok(value.to_owned())
 }
@@ -233,15 +223,10 @@ impl super::ChatView {
     fn edit_identity(
         &mut self,
         bot: crate::models::AgentSummary,
-        kind: IdentityKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let value = match kind {
-            IdentityKind::Name => bot.name,
-            IdentityKind::Label => bot.description,
-        };
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(bot.name));
         let events = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.save_identity(cx);
@@ -253,7 +238,6 @@ impl super::ChatView {
         });
         self.identity_edit = Some(IdentityEdit {
             bot_id: bot.id,
-            kind,
             input,
             generation: self.app_state().read(cx).connection_generation,
             identity: std::rc::Rc::new(()),
@@ -271,7 +255,7 @@ impl super::ChatView {
         if edit.saving {
             return;
         }
-        let value = match validate_identity(edit.kind, &edit.input.read(cx).value()) {
+        let value = match validate_bot_name(&edit.input.read(cx).value()) {
             Ok(value) => value,
             Err(message) => {
                 if let Some(edit) = &mut self.identity_edit {
@@ -293,7 +277,6 @@ impl super::ChatView {
         };
         let bot_id = edit.bot_id.clone();
         let expected = bot_id.clone();
-        let kind = edit.kind;
         let generation = edit.generation;
         let identity = std::rc::Rc::clone(&edit.identity);
         if let Some(edit) = &mut self.identity_edit {
@@ -304,16 +287,7 @@ impl super::ChatView {
         self.app_state().update(cx, |app, cx| {
             app.spawn_tokio(
                 cx,
-                async move {
-                    match kind {
-                        IdentityKind::Name => {
-                            api.update_agent_identity(&bot_id, Some(&value), None).await
-                        }
-                        IdentityKind::Label => {
-                            api.update_agent_identity(&bot_id, None, Some(&value)).await
-                        }
-                    }
-                },
+                async move { api.update_agent_name(&bot_id, &value).await },
                 move |app, result, cx| {
                     if app.connection_generation != generation {
                         let _ = view.update(cx, |view, cx| {
@@ -359,7 +333,7 @@ impl super::ChatView {
                         cx.notify();
                     });
                     if let Some(bot) = saved {
-                        app.apply_bot_identity(bot, kind == IdentityKind::Name, cx);
+                        app.apply_bot_name(bot, cx);
                     }
                 },
             );
@@ -371,7 +345,6 @@ impl super::ChatView {
 pub(super) fn identity_field(
     view: &super::ChatView,
     bot: &crate::models::AgentSummary,
-    kind: IdentityKind,
     rush: crate::theme::RushTheme,
     cx: &mut Context<super::ChatView>,
 ) -> gpui::AnyElement {
@@ -379,7 +352,7 @@ pub(super) fn identity_field(
     let editing = view
         .identity_edit
         .as_ref()
-        .filter(|edit| edit.bot_id == bot.id && edit.kind == kind);
+        .filter(|edit| edit.bot_id == bot.id);
     if let Some(edit) = editing {
         return v_flex()
             .w_full()
@@ -401,10 +374,7 @@ pub(super) fn identity_field(
                     .child(
                         div().flex_1().min_w_0().child(
                             field_control(Input::new(&edit.input))
-                                .aria_label(match kind {
-                                    IdentityKind::Name => "Bot name",
-                                    IdentityKind::Label => "Bot label",
-                                })
+                                .aria_label("Bot name")
                                 .disabled(edit.saving),
                         ),
                     )
@@ -431,15 +401,8 @@ pub(super) fn identity_field(
             })
             .into_any_element();
     }
-    let text = match kind {
-        IdentityKind::Name => bot.name.clone(),
-        IdentityKind::Label if bot.description.trim().is_empty() => "Add a label".into(),
-        IdentityKind::Label => bot.description.clone(),
-    };
-    let id = match kind {
-        IdentityKind::Name => "identity-edit-name",
-        IdentityKind::Label => "identity-edit-label",
-    };
+    let id = "identity-edit-name";
+    let text = bot.name.clone();
     let bot = bot.clone();
     ghost_button(id)
         .group(id)
@@ -450,25 +413,14 @@ pub(super) fn identity_field(
             div()
                 .min_w_0()
                 .truncate()
-                .type_size(match kind {
-                    IdentityKind::Name => crate::theme::TYPE_HEADLINE,
-                    IdentityKind::Label => crate::theme::TYPE_SECONDARY,
-                })
-                .text_color(match kind {
-                    IdentityKind::Name => rush.text,
-                    IdentityKind::Label => rush.text_muted,
-                })
+                .type_size(crate::theme::TYPE_HEADLINE)
+                .text_color(rush.text)
                 .child(text),
         )
         .child(hover_pencil(id, crate::theme::ICON_SM, rush))
-        .tooltip(match kind {
-            IdentityKind::Name => "Edit name",
-            IdentityKind::Label => "Edit label",
-        })
+        .tooltip("Edit name")
         .on_click(
-            cx.listener(move |view, _, window, cx| {
-                view.edit_identity(bot.clone(), kind, window, cx)
-            }),
+            cx.listener(move |view, _, window, cx| view.edit_identity(bot.clone(), window, cx)),
         )
         .into_any_element()
 }
@@ -490,13 +442,8 @@ pub(super) fn hover_pencil(
 mod identity_tests {
     use super::*;
     #[test]
-    fn name_is_required_and_label_can_be_cleared() {
-        assert!(validate_identity(IdentityKind::Name, "  ").is_err());
-        assert_eq!(
-            validate_identity(IdentityKind::Name, "  Builder ").unwrap(),
-            "Builder"
-        );
-        assert_eq!(validate_identity(IdentityKind::Label, " ").unwrap(), "");
-        assert!(validate_identity(IdentityKind::Label, &"a".repeat(121)).is_err());
+    fn name_is_required() {
+        assert!(validate_bot_name("  ").is_err());
+        assert_eq!(validate_bot_name("  Builder ").unwrap(), "Builder");
     }
 }
