@@ -161,3 +161,112 @@ async fn online_sync_rejects_checksum_mismatch() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn online_sync_falls_back_when_primary_manifest_returns_404() {
+    let source = catalog_skills_dir();
+    let primary_app = Router::new().route(
+        "/*path",
+        get(|| async { (StatusCode::NOT_FOUND, Vec::<u8>::new()) }),
+    );
+    let fallback_app = Router::new().route(
+        "/*path",
+        get({
+            let source = source.clone();
+            move |AxumPath(rel): AxumPath<String>| {
+                let source = source.clone();
+                async move {
+                    if !is_safe_relative_path(&rel) && rel != "manifest.json" {
+                        return (StatusCode::BAD_REQUEST, Vec::new());
+                    }
+                    match std::fs::read(source.join(&rel)) {
+                        Ok(bytes) => (StatusCode::OK, bytes),
+                        Err(_) => (StatusCode::NOT_FOUND, Vec::new()),
+                    }
+                }
+            }
+        }),
+    );
+
+    let primary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_addr = primary_listener.local_addr().unwrap();
+    let primary_server = tokio::spawn(async move {
+        let _ = axum::serve(primary_listener, primary_app).await;
+    });
+
+    let fallback_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fallback_addr = fallback_listener.local_addr().unwrap();
+    let fallback_server = tokio::spawn(async move {
+        let _ = axum::serve(fallback_listener, fallback_app).await;
+    });
+
+    let home = tempfile::tempdir().unwrap();
+    let report = sync_skills_with_fallback(
+        home.path(),
+        &format!("http://{primary_addr}"),
+        &format!("http://{fallback_addr}"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.installed, crate::skills::BUNDLED_SKILL_PATHS.len());
+    assert!(home.path().join("skills/cli-delegation/SKILL.md").exists());
+
+    primary_server.abort();
+    fallback_server.abort();
+}
+
+#[tokio::test]
+async fn online_sync_does_not_fall_back_on_non_404_manifest_error() {
+    let source = catalog_skills_dir();
+    let primary_app = Router::new().route(
+        "/manifest.json",
+        get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, Vec::<u8>::new()) }),
+    );
+    let fallback_app = Router::new().route(
+        "/*path",
+        get({
+            let source = source.clone();
+            move |AxumPath(rel): AxumPath<String>| {
+                let source = source.clone();
+                async move {
+                    match std::fs::read(source.join(&rel)) {
+                        Ok(bytes) => (StatusCode::OK, bytes),
+                        Err(_) => (StatusCode::NOT_FOUND, Vec::new()),
+                    }
+                }
+            }
+        }),
+    );
+
+    let primary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_addr = primary_listener.local_addr().unwrap();
+    let primary_server = tokio::spawn(async move {
+        let _ = axum::serve(primary_listener, primary_app).await;
+    });
+
+    let fallback_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fallback_addr = fallback_listener.local_addr().unwrap();
+    let fallback_server = tokio::spawn(async move {
+        let _ = axum::serve(fallback_listener, fallback_app).await;
+    });
+
+    let home = tempfile::tempdir().unwrap();
+    let primary_url = format!("http://{primary_addr}");
+    let err = sync_skills_with_fallback(
+        home.path(),
+        &primary_url,
+        &format!("http://{fallback_addr}"),
+    )
+    .await
+    .unwrap_err();
+    let message = err.to_string();
+    assert!(message.contains("500"), "unexpected error: {message}");
+    assert!(
+        message.contains(&format!("{primary_url}/manifest.json")),
+        "expected manifest URL in error: {message}"
+    );
+    assert!(!home.path().join("skills/cli-delegation/SKILL.md").exists());
+
+    primary_server.abort();
+    fallback_server.abort();
+}
