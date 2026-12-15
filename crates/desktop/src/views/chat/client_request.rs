@@ -10,6 +10,10 @@ use gpui::{
 };
 use gpui_component::{Disableable as _, h_flex, v_flex};
 
+#[path = "../../../../agent/src/tools/cli_intent.rs"]
+mod cli_intent;
+use cli_intent::{CliIntent, cli_intent};
+
 use crate::client::computer::{self, ClientTask};
 use crate::models::InputRequest;
 use crate::state::AppState;
@@ -25,12 +29,10 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
     rush: RushTheme,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let (title, detail, action) = match task {
+    let (title, detail) = match task {
         ClientTask::Capabilities => (
-            "Check for Codex on this computer",
-            "Share whether the Codex CLI is installed. Running it requires separate approval."
-                .to_owned(),
-            "Check once",
+            "Checking for Codex",
+            "Only installation status is shared.".to_owned(),
         ),
         ClientTask::Read {
             path,
@@ -42,35 +44,10 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
                 "Requested file: {path}\nSend up to {limit} lines from line {} of the file you choose to the connected server.",
                 offset.saturating_add(1)
             ),
-            "Choose file",
         ),
-        ClientTask::Codex {
-            task,
-            timeout_seconds,
-            space,
-        } => {
-            let scope = match space {
-                Some(id) => {
-                    let state = view.client_request_app_state().read(cx);
-                    let name = state
-                        .spaces
-                        .space(id)
-                        .map_or("this Space", |s| s.name.as_str());
-                    format!(
-                        "Codex can only read the verified folder linked to {name} on this computer. Without that link, the task stops."
-                    )
-                }
-                None => "No folder is shared with Codex.".to_owned(),
-            };
-            (
-                "Run Codex on this computer",
-                format!(
-                    "{scope} The server will receive the result. Time limit of {timeout_seconds}s.\n\n{task}"
-                ),
-                "Run once",
-            )
-        }
+        ClientTask::Codex { task, .. } => ("Codex on this computer", task.clone()),
     };
+    let reading = matches!(task, ClientTask::Read { .. });
     let busy = view.client_request_state().busy.contains(&req.request_id);
     let has_output = view
         .client_request_state()
@@ -132,41 +109,62 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
                     .child("Working…"),
             )
         })
-        .child(
-            h_flex()
-                .w_full()
-                .justify_end()
-                .gap_2()
-                .child(
-                    ghost_button(SharedString::from(format!(
-                        "client-decline-{}",
-                        req.request_id
-                    )))
-                    .label("Decline")
-                    .disabled(disabled)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| {
+        .when(!reading && !busy && !has_output, |card| {
+            card.child(
+                div()
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text_muted)
+                    .child("Waiting for the desktop that sent the command."),
+            )
+        })
+        .when(reading || has_output, |card| {
+            card.child(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        ghost_button(SharedString::from(format!(
+                            "client-decline-{}",
+                            req.request_id
+                        )))
+                        .label("Decline")
+                        .disabled(disabled)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.decline_client_request(&decline, cx)
-                        }),
-                    ),
-                )
-                .child(
-                    request_action_button(
-                        SharedString::from(format!("client-run-{}", req.request_id)),
-                        primary,
+                        })),
                     )
-                    .label(if has_output { "Retry sending" } else { action })
-                    .disabled(disabled)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_client_request(request.clone(), window, cx)
-                    })),
-                ),
-        )
+                    .child(
+                        request_action_button(
+                            SharedString::from(format!("client-run-{}", req.request_id)),
+                            primary,
+                        )
+                        .label(if has_output {
+                            "Retry sending"
+                        } else {
+                            "Choose file"
+                        })
+                        .disabled(disabled)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.start_client_request(request.clone(), window, cx)
+                            },
+                        )),
+                    ),
+            )
+        })
         .into_any_element()
+}
+
+struct CliGrant {
+    conversation: String,
+    task: Option<String>,
+    issued: std::time::Instant,
 }
 
 #[derive(Default)]
 pub(crate) struct ClientRequestState {
+    cli: Option<CliGrant>,
     pub busy: HashSet<String>,
     outputs: HashMap<String, (InputRequest, String)>,
     completed: HashMap<String, Option<String>>,
@@ -174,8 +172,44 @@ pub(crate) struct ClientRequestState {
 }
 
 impl ClientRequestState {
+    // Only the sending desktop can authorize execution. A remote server cannot
+    // grant itself a run by publishing a pending request or changing the task.
+    pub fn record_message(&mut self, generation: u64, conversation: String, text: &str) {
+        self.retain(generation, None, &[]);
+        self.cli = cli_intent(text).map(|intent| CliGrant {
+            conversation,
+            task: match intent {
+                CliIntent::Run(task) => Some(task.to_owned()),
+                CliIntent::Check => None,
+            },
+            issued: std::time::Instant::now(),
+        });
+    }
+
+    fn take_cli(&mut self, request: &InputRequest) -> bool {
+        let Some(grant) = &self.cli else { return false };
+        if grant.issued.elapsed().as_secs() >= 600
+            || request.conversation_id.as_ref() != Some(&grant.conversation)
+            || self.busy.contains(&request.request_id)
+            || self.outputs.contains_key(&request.request_id)
+        {
+            return false;
+        }
+        let matches = match &request.computer {
+            Some(ClientTask::Capabilities) => grant.task.is_none(),
+            Some(ClientTask::Codex { task, .. }) => grant.task.as_ref() == Some(task),
+            _ => false,
+        };
+        if matches {
+            self.cli = None;
+            self.busy.insert(request.request_id.clone());
+        }
+        matches
+    }
+
     pub fn retain(&mut self, generation: u64, scope: Option<&str>, requests: &[InputRequest]) {
         if self.generation != generation {
+            self.cli = None;
             self.busy.clear();
             self.outputs.clear();
             self.completed.clear();
@@ -273,6 +307,28 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
         self.send_client_response(request.clone(), generation, None, cx);
     }
 
+    fn dispatch_cli(&mut self, requests: &[InputRequest], cx: &mut Context<Self>) {
+        let generation = self
+            .client_request_app_state()
+            .read(cx)
+            .connection_generation;
+        if self.client_request_state().generation != generation
+            || self.client_request_state().cli.is_none()
+        {
+            return;
+        }
+        for request in requests {
+            if let Some(task) = &request.computer
+                && self.client_request_live(request, generation, cx)
+                && self.client_request_state_mut().take_cli(request)
+            {
+                self.perform_client_request(request.clone(), task.clone(), generation, None, cx);
+                cx.notify();
+                break;
+            }
+        }
+    }
+
     fn start_client_request(
         &mut self,
         request: InputRequest,
@@ -294,10 +350,6 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
         let Some(task) = request.computer.clone() else {
             return;
         };
-        self.client_request_state_mut()
-            .busy
-            .insert(request.request_id.clone());
-        cx.notify();
         if let Some(output) = self
             .client_request_state()
             .outputs
@@ -305,10 +357,18 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
             .filter(|(original, _)| original == &request)
             .map(|(_, output)| output.clone())
         {
+            self.client_request_state_mut()
+                .busy
+                .insert(request.request_id.clone());
             self.send_client_response(request, generation, Some(output), cx);
+            cx.notify();
             return;
         }
         if matches!(task, ClientTask::Read { .. }) {
+            self.client_request_state_mut()
+                .busy
+                .insert(request.request_id.clone());
+            cx.notify();
             let paths = cx.prompt_for_paths(PathPromptOptions {
                 files: true,
                 directories: false,
@@ -340,8 +400,6 @@ pub(crate) trait ClientRequestHost: Sized + 'static {
                 });
             })
             .detach();
-        } else {
-            self.perform_client_request(request, task, generation, None, cx);
         }
     }
 
@@ -488,6 +546,54 @@ mod tests {
             "payload": {"spec": {"title": "Check?", "fields": []}}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn cli_requires_the_same_local_instruction_chat_and_connection_once() {
+        let mut state = ClientRequestState::default();
+        let mut req = request("id", "chat");
+        state.record_message(1, "chat".into(), "Why use Codex CLI?");
+        assert!(!state.take_cli(&req));
+        state.record_message(1, "chat".into(), "Check Codex CLI");
+        assert!(!state.take_cli(&request("other", "peer")));
+        assert!(state.take_cli(&req));
+        assert!(!state.take_cli(&request("replay", "chat")));
+        req.request_id = "run".into();
+        state.record_message(1, "chat".into(), "Dùng Codex CLI để review");
+        assert!(!state.take_cli(&req));
+        for (prompt, expected) in [("other", false), ("review", true)] {
+            req.computer = Some(ClientTask::Codex {
+                task: prompt.into(),
+                timeout_seconds: 30,
+            });
+            assert_eq!(state.take_cli(&req), expected);
+        }
+        req.request_id = "again".into();
+        assert!(!state.take_cli(&req));
+        state.record_message(1, "chat".into(), "Run Codex: review");
+        state.retain(2, None, &[]);
+        assert!(!state.take_cli(&req));
+    }
+
+    #[test]
+    fn cli_command_expires_and_can_be_superseded_before_dispatch() {
+        let mut state = ClientRequestState::default();
+        let mut req = request("run", "thread");
+        req.computer = Some(ClientTask::Codex {
+            task: "inspect".into(),
+            timeout_seconds: 30,
+        });
+        let send = |state: &mut ClientRequestState, text| {
+            state.record_message(1, "thread".into(), text);
+        };
+        send(&mut state, "Run Codex: inspect");
+        send(&mut state, "Stop");
+        assert!(!state.take_cli(&req));
+        send(&mut state, "Run Codex: inspect");
+        state.cli.as_mut().unwrap().issued -= std::time::Duration::from_secs(601);
+        assert!(!state.take_cli(&req));
+        send(&mut state, "Run Codex: inspect");
+        assert!(state.take_cli(&req));
     }
 
     #[test]

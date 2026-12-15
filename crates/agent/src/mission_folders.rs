@@ -1,10 +1,6 @@
-//! Missions pinned to one folder (docs/features/safety.md, Runtime guardrails).
-//!
-//! A Space file's mission is pinned to the Space folder when its first turn starts: a file's team
-//! chat works in the folder that holds the file. Every turn on that mission (Main's and each teammate's) then uses the folder as its workspace, and its
-//! shell and file tools may write only there, in the temp directories and in package caches, even
-//! under Full Access. Only the server pins a mission, from a folder the operator registered; no
-//! request or tool argument names the folder.
+//! Legacy mission folder fences and retirement checks. Desktop artifact chats
+//! use a Space mission ID without a backend folder. Reject any old folder pin
+//! for such a mission, including pins left from earlier installations.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,7 +9,7 @@ use std::sync::{LazyLock, Mutex};
 use rushdino_common::{AppError, Result};
 use sqlx::SqlitePool;
 
-/// Tool rounds a turn on a pinned mission (a Space file's) may take: work on a folder's files
+/// Tool rounds a turn on a pinned mission may take: work on a folder's files
 /// reads, edits and checks far more than a chat reply. A higher `agent.max_iterations` still wins.
 pub const PINNED_MAX_ITERATIONS: usize = 150;
 
@@ -63,8 +59,7 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// Retires `mission_id`'s folder when its Space or file is removed. The row stays with an
 /// empty folder, so a message still queued on the mission fails instead of running unfenced, and
-/// keeps the folder it had in `retired_folder`. The caller also stops the mission's background
-/// processes.
+/// keeps the folder it had in `retired_folder`.
 pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
     RETIRED
         .lock()
@@ -81,17 +76,6 @@ pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
     .execute(pool)
     .await?;
     Ok(())
-}
-
-/// Retires `mission_id` and stops its background processes; returns how many it stopped. A
-/// command already running finishes or meets its own time limit.
-pub async fn retire_and_stop(
-    pool: &SqlitePool,
-    processes: &crate::background_processes::BackgroundProcesses,
-    mission_id: &str,
-) -> Result<usize> {
-    retire(pool, mission_id).await?;
-    Ok(processes.stop_mission(mission_id).await)
 }
 
 /// Refuses work for a mission retired while its turn was running.
@@ -157,7 +141,7 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
     let Some(folder) = folder else {
         return Ok(None);
     };
-    if folder.is_empty() {
+    if desktop_mission(Some(mission_id)) || folder.is_empty() {
         return Err(AppError::Validation(
             "this Space or file was removed; its work stops here".into(),
         ));
@@ -182,23 +166,26 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
 /// directories. Used by the in-process file tools, which do not run under the shell fence.
 pub fn check_write(folder: &Path, target: &Path) -> Result<()> {
     let resolved = resolve_existing_prefix(target);
-    let inside = std::iter::once(folder.to_path_buf())
-        .chain(crate::shell_runner::temp_roots())
-        .any(|root| resolved.starts_with(root));
-    if inside && resolved.strip_prefix(folder).is_ok_and(touches_git_dir) {
-        Err(AppError::Validation(format!(
-            "`{}` is inside a `.git` folder; bots on a Space mission do not write git internals",
-            target.display()
-        )))
-    } else if inside {
-        Ok(())
-    } else {
-        Err(AppError::Validation(format!(
-            "`{}` is outside this mission's Space folder `{}`; write inside it",
-            target.display(),
-            folder.display()
-        )))
+    if let Ok(relative) = resolved.strip_prefix(folder) {
+        if touches_git_dir(relative) {
+            return Err(AppError::Validation(format!(
+                "`{}` is inside a `.git` folder; bots on a Space mission do not write git internals",
+                target.display()
+            )));
+        }
+        return Ok(());
     }
+    if crate::shell_runner::temp_roots()
+        .iter()
+        .any(|root| resolved.starts_with(root))
+    {
+        return Ok(());
+    }
+    Err(AppError::Validation(format!(
+        "`{}` is outside this mission's Space folder `{}`; write inside it",
+        target.display(),
+        folder.display()
+    )))
 }
 
 /// Whether `rel` (relative to the mission's folder) goes through a `.git` entry, in any case.
@@ -235,3 +222,7 @@ fn resolve_existing_prefix(path: &Path) -> PathBuf {
 #[cfg(test)]
 #[path = "mission_folders_tests.rs"]
 mod tests;
+
+pub(crate) fn desktop_mission(id: Option<&str>) -> bool {
+    id.is_some_and(|id| id.starts_with("space-file-"))
+}

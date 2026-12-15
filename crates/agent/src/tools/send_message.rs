@@ -49,20 +49,14 @@ impl TypedTool for SendUserTool {
     type Args = SendUserArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "send_user"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::SEND_USER;
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
         crate::ActionScope::Conversation
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("send_user", ToolCategory::Messaging)
-    }
-
-    fn description(&self) -> &str {
-        "Send text directly to the user in the active conversation: a brief acknowledgement, a meaningful progress update or blocker, or your answer. For Telegram photos and videos, use channel_send. Set `final: true` on a text answer to end your turn after it is sent. Give your answer either this way or as your closing text, never both; plain text alongside tool calls stays internal."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Messaging)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

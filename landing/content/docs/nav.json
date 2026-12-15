@@ -1,0 +1,87 @@
+{
+  "tabs": [
+    {
+      "id": "start",
+      "label": "Get Started",
+      "groups": [
+        {
+          "group": "Overview",
+          "pages": [
+            "index",
+            "start/getting-started",
+            "start/concepts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "install",
+      "label": "Install",
+      "groups": [
+        {
+          "group": "Desktop & Server",
+          "pages": [
+            "install/macos",
+            "install/remote",
+            "install/windows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guides",
+      "label": "Guides",
+      "groups": [
+        {
+          "group": "Team & Collaboration",
+          "pages": [
+            "guides/bots",
+            "guides/groups",
+            "guides/routines"
+          ]
+        },
+        {
+          "group": "Workspaces",
+          "pages": [
+            "guides/spaces",
+            "guides/music"
+          ]
+        },
+        {
+          "group": "Intelligence & Learning",
+          "pages": [
+            "guides/memory",
+            "guides/dreaming",
+            "guides/skills"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "models-channels",
+      "label": "Models & Channels",
+      "groups": [
+        {
+          "group": "Providers & Messaging",
+          "pages": [
+            "models/providers",
+            "channels/telegram"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ops",
+      "label": "Operations",
+      "groups": [
+        {
+          "group": "Security & CLI",
+          "pages": [
+            "ops/safety",
+            "ops/cli"
+          ]
+        }
+      ]
+    }
+  ]
+}

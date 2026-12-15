@@ -93,18 +93,10 @@ impl TypedTool for BackgroundProcessTool {
     type Args = BackgroundProcessArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "background_process"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::BACKGROUND_PROCESS;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("background_process", ToolCategory::Registered)
-    }
-
-    fn description(&self) -> &str {
-        "Start, list, inspect, read logs, wait on, or stop long-running background processes \
-         (dev servers, watchers, long test runs) in your workspace under runtime guardrails. \
-         Stop them when you are done."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

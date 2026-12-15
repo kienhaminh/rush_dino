@@ -114,9 +114,20 @@ pub async fn list(
             let is_current = current.as_deref() == Some(device.id.as_str());
             let mut value = serde_json::to_value(&device).expect("device serializes");
             value["current"] = Value::Bool(is_current);
+            if let Some(live) = state.client_gateway.device_status(&device.id) {
+                value["online"] = Value::Bool(true);
+                value["platform"] = Value::String(live.platform);
+                value["arch"] = Value::String(live.arch);
+                value["capabilities"] = json!(live.capabilities);
+                value["tools"] = json!(live.tools.iter().map(|t| &t.name).collect::<Vec<_>>());
+                value["connectedAt"] = json!(live.connected_at_unix);
+            } else {
+                value["online"] = Value::Bool(false);
+            }
             value
         })
         .collect();
+    let connected_devices = state.client_gateway.connected_devices();
     // Addresses the remote port shut out after too many failed signatures.
     let blocked: Vec<Value> = state
         .remote
@@ -127,9 +138,11 @@ pub async fn list(
             json!({ "address": address.to_string(), "retryAfterSecs": left.as_secs().max(1) })
         })
         .collect();
-    Ok(Json(
-        json!({ "devices": devices, "blockedAddresses": blocked }),
-    ))
+    Ok(Json(json!({
+        "devices": devices,
+        "connectedDevices": connected_devices,
+        "blockedAddresses": blocked
+    })))
 }
 
 /// `PATCH /api/devices/:id`

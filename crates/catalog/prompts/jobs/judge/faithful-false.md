@@ -1,0 +1,1 @@
+`text` drops or flips a negation or condition, changes the subject or scope, or adds something the sources do not say.

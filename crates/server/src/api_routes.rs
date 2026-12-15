@@ -57,6 +57,9 @@ api_routes! {
     "/api/ws/dictation" {
         GET routes::dictation::socket => "Dictation WebSocket",
     }
+    "/api/ws/client-gateway" {
+        GET routes::client_gateway::socket => "Desktop client WSS/RPC gateway",
+    }
     "/api/dictation/capabilities" {
         GET routes::dictation::capabilities => "Dictation engines available here",
     }
@@ -508,16 +511,12 @@ api_routes! {
     }
     "/api/spaces/:id/knowledge/releases" {
         GET crate::knowledge_bundle::list => "List pinned Knowledge releases",
-        POST crate::knowledge_bundle::publish [body crate::knowledge_bundle::Selection] => "Publish a portable Knowledge release",
     }
     "/api/spaces/:id/knowledge/releases/selection" {
         POST crate::knowledge_bundle::selection::select [body crate::knowledge_bundle::selection::Change] => "Select a Knowledge release for new Space turns",
     }
     "/api/spaces/:id/knowledge/releases/:release/download" {
         GET crate::knowledge_bundle::download => "Download a fixed OKF release",
-    }
-    "/api/knowledge/import" {
-        POST crate::knowledge_bundle::import => "Import an OKF archive into a managed Space",
     }
     "/api/knowledge/shared" {
         GET routes::knowledge::list_shared => "Find shared Knowledge",
@@ -560,7 +559,6 @@ api_routes! {
     }
     "/api/spaces" {
         GET routes::spaces::list_spaces => "List Spaces",
-        POST routes::spaces::add_space [body crate::routes::spaces::AddSpaceRequest] => "Add a local folder as a Space",
     }
     "/api/uploads" {
         POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder, a Space or a state import",
@@ -605,16 +603,11 @@ api_routes! {
     "/api/uploads/:id/finish" {
         POST routes::uploads::finish => "Put an upload's files in place once every piece arrived",
     }
-    "/api/spaces/browse" {
-        GET routes::spaces::browse_folders => "Browse folders on the machine when adding a Space",
-    }
     "/api/spaces/personal" {
         PUT routes::spaces::personal_space => "Ensure the personal Space",
     }
     "/api/spaces/:id" {
         GET routes::spaces::get_space => "Get a Space",
-        PATCH routes::spaces::rename_space [body crate::routes::spaces::RenameSpaceRequest] => "Rename a Space",
-        DELETE routes::spaces::remove_space => "Remove a Space without touching its folder",
     }
     "/api/spaces/:id/local-jobs" {
         POST crate::spaces::local_jobs::handle [body crate::spaces::local_jobs::Request] => "Operate a local Space job",
@@ -625,34 +618,6 @@ api_routes! {
     "/api/spaces/:id/tree" {
         GET routes::spaces::tree => "List a Space's folders and files with their kinds",
     }
-    "/api/spaces/:id/file" {
-        GET routes::spaces::read_file => "Read one file of a Space",
-        PUT routes::spaces::write_file [body crate::routes::spaces::WriteFileRequest] => "Write one text file of a Space",
-    }
-    "/api/spaces/:id/download" {
-        GET routes::spaces::download_file => "Download one file of a Space as it is",
-    }
-    "/api/spaces/:id/folders" {
-        POST routes::spaces::create_folder [body crate::routes::spaces::CreateFolderRequest] => "Make a folder in a Space",
-    }
-    "/api/spaces/:id/files" {
-        POST routes::spaces::create_file [body crate::routes::spaces::CreateFileRequest] => "Make a new canvas, song or doc in a Space",
-    }
-    "/api/spaces/:id/files/markdown-copy" {
-        POST routes::spaces::markdown_copy [body crate::routes::spaces::PathRequest] => "Copy a text file as Markdown",
-    }
-    "/api/spaces/:id/import" {
-        POST routes::spaces::import_files [body crate::routes::spaces::ImportRequest] => "Copy local files or folders into a Space",
-    }
-    "/api/spaces/:id/move" {
-        POST routes::spaces::move_entry [body crate::routes::spaces::MoveRequest] => "Move or rename a file or folder of a Space",
-    }
-    "/api/spaces/:id/entries" {
-        DELETE routes::spaces::trash_entry => "Move a file or folder of a Space to its trash",
-    }
-    "/api/spaces/:id/canvas" {
-        GET routes::spaces::canvas => "List a canvas's pages and frames",
-    }
     "/api/spaces/:id/files/open" {
         POST routes::spaces::open_file [body crate::routes::spaces::PathRequest] => "Open a file's team chat, with its tasks and team posts",
     }
@@ -661,9 +626,6 @@ api_routes! {
     }
     "/api/spaces/:id/files/messages" {
         POST routes::spaces::send_message [body crate::spaces::FileMessageRequest] => "Send or steer a message to Main on one file of a Space",
-    }
-    "/api/spaces/:id/results" {
-        GET routes::spaces::results => "List what the bots made for a Space",
     }
     "/api/spaces/:id/presence" {
         GET routes::spaces::presence => "List the bots working on a Space's files now",

@@ -267,11 +267,10 @@ pub fn default_main_template() -> AgentTemplate {
         is_main: true,
         display_name: Some("Dino".to_owned()),
         description: "Primary workspace bot".to_owned(),
-        system_prompt: crate::system_prompt::MAIN_PERSONALITY.to_owned(),
-        rules: Some(
-            "Coordinate with peer bots when specialist work helps. Keep replies direct, verified, and in the user's language."
-                .to_owned(),
-        ),
+        system_prompt: rushdino_common::bot_identity::MAIN_PERSONALITY
+            .trim()
+            .to_owned(),
+        rules: Some(rushdino_common::bot_identity::MAIN_RULES.trim().to_owned()),
         icon: Some("🦕".to_owned()),
         tools: None,
         skills: None,

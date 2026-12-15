@@ -21,9 +21,6 @@ const DEFAULT_LIMIT: u64 = 2000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileReadArgs {
-    /// Server by default. On client the operator chooses the file to share.
-    #[serde(default)]
-    pub target: super::computer::ComputerTarget,
     /// Absolute path or relative path. Relative reads check the current workspace (default work
     /// folder) first and fall back to the RushDino home for paths such as `documents/notes.txt`.
     pub path: String,
@@ -35,7 +32,6 @@ pub struct FileReadArgs {
 }
 
 pub struct FileReadTool {
-    operator: Option<crate::system_broker::SharedUserInputBroker>,
     /// Home directory (~/.rushdino). Relative paths are resolved here so that
     /// sub-paths like `memory/daily/YYYY-MM-DD.md` or `documents/foo.txt` work
     /// without requiring the caller to supply an absolute path.
@@ -45,16 +41,7 @@ pub struct FileReadTool {
 
 impl FileReadTool {
     pub fn new(home_dir: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self {
-            home_dir,
-            states,
-            operator: None,
-        }
-    }
-
-    pub fn with_operator(mut self, broker: crate::system_broker::SharedUserInputBroker) -> Self {
-        self.operator = Some(broker);
-        self
+        Self { home_dir, states }
     }
 
     async fn read(
@@ -119,40 +106,15 @@ impl TypedTool for FileReadTool {
     type Args = FileReadArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "read"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::READ;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("read", ToolCategory::Files).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Read numbered lines on the server. Relative paths start in the workspace, then the runtime home. \
-         In direct desktop chat, target=client asks the operator to choose and share a text file."
-    }
-
-    fn concurrency_safe_for_args(&self, args: &serde_json::Value) -> bool {
-        !super::computer::is_client(args)
-    }
-
-    fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
-        super::computer::is_client(args)
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Files).with_concurrency_safe(true)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let offset = args.offset.unwrap_or(0);
         let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
-        if args.target == super::computer::ComputerTarget::Client {
-            return super::computer::client_read(
-                self.operator.as_ref(),
-                ctx,
-                args.path,
-                offset,
-                limit,
-            )
-            .await;
-        }
         let (offset, limit) = (offset as usize, limit as usize);
         let path = Path::new(&args.path);
 

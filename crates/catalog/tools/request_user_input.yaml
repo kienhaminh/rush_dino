@@ -1,0 +1,292 @@
+name: request_user_input
+description: >-
+  Ask the workspace user for informational input through a question or form, pause the current run,
+  and resume when they respond. Forms collect data only and do not grant permissions.
+parameters:
+  additionalProperties: false
+  properties:
+    cancel_label:
+      description: Text on the cancel button.
+      type:
+        - string
+        - 'null'
+    choices:
+      description: 'For select/multiselect questions: strings or `{label, value}` objects'
+      items:
+        anyOf:
+          - type: string
+          - additionalProperties: false
+            properties:
+              label:
+                type: string
+              value:
+                type: string
+            required:
+              - label
+              - value
+            type: object
+      type: array
+    columns:
+      description: 'Columns the fields are laid out in: 1 (default) or 2.'
+      format: uint8
+      maximum: 2
+      minimum: 1
+      type:
+        - integer
+        - 'null'
+    default_value:
+      description: 'For `kind=question`: the answer the field starts with.'
+    description:
+      description: More context, shown under the question or the form title.
+      type:
+        - string
+        - 'null'
+    fields:
+      description: 'For `kind=form`: array of field specs with name, label, type, and optional validation'
+      items:
+        additionalProperties: false
+        properties:
+          choices:
+            description: 'For select, radio and multiselect fields: strings or `{label, value}` objects.'
+            items:
+              anyOf:
+                - type: string
+                - additionalProperties: false
+                  properties:
+                    label:
+                      type: string
+                    value:
+                      type: string
+                  required:
+                    - label
+                    - value
+                  type: object
+            type: array
+          default_value:
+            description: The value the field starts with.
+          description:
+            description: Help shown under the label.
+            type:
+              - string
+              - 'null'
+          label:
+            description: Text shown beside the field.
+            type: string
+          max:
+            description: 'For number fields: the highest value allowed.'
+            format: int64
+            type:
+              - integer
+              - 'null'
+          max_length:
+            description: 'For text fields: the most characters allowed.'
+            format: uint
+            minimum: 0
+            type:
+              - integer
+              - 'null'
+          min:
+            description: 'For number fields: the lowest value allowed.'
+            format: int64
+            type:
+              - integer
+              - 'null'
+          min_length:
+            description: 'For text fields: the fewest characters allowed.'
+            format: uint
+            minimum: 0
+            type:
+              - integer
+              - 'null'
+          name:
+            description: Key the answer comes back under.
+            type: string
+          placeholder:
+            description: Hint shown in the empty field.
+            type:
+              - string
+              - 'null'
+          required:
+            default: false
+            description: The user must fill the field before submitting.
+            type: boolean
+          section:
+            description: The id of the section in `sections` the field sits in.
+            type:
+              - string
+              - 'null'
+          type:
+            enum:
+              - text
+              - textarea
+              - select
+              - radio
+              - multiselect
+              - boolean
+              - checkbox
+              - number
+              - date
+            type: string
+          visible_when:
+            anyOf:
+              - additionalProperties: false
+                properties:
+                  equals:
+                    description: The value of that field that shows this one.
+                  field:
+                    description: Name of the field to watch.
+                    type: string
+                required:
+                  - field
+                  - equals
+                type: object
+              - type: 'null'
+            description: Show the field only while another field holds a given value.
+        required:
+          - name
+          - label
+          - type
+        type: object
+      type: array
+    kind:
+      description: '`question` asks one thing; `form` asks for several fields at once.'
+      enum:
+        - question
+        - form
+      type: string
+    label:
+      description: Optional field label for `kind=question`
+      type:
+        - string
+        - 'null'
+    max:
+      description: 'For `kind=question` number fields: the highest value allowed.'
+      format: int64
+      type:
+        - integer
+        - 'null'
+    max_length:
+      description: 'For `kind=question` text fields: the most characters allowed.'
+      format: uint
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    min:
+      description: 'For `kind=question` number fields: the lowest value allowed.'
+      format: int64
+      type:
+        - integer
+        - 'null'
+    min_length:
+      description: 'For `kind=question` text fields: the fewest characters allowed.'
+      format: uint
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    name:
+      description: Optional field name for `kind=question`; defaults to `answer`
+      type:
+        - string
+        - 'null'
+    placeholder:
+      description: 'For `kind=question`: hint shown in the empty field.'
+      type:
+        - string
+        - 'null'
+    prompt:
+      description: Question prompt for `kind=question`
+      type:
+        - string
+        - 'null'
+    required:
+      default: false
+      description: 'For `kind=question`: the user must answer before submitting.'
+      type: boolean
+    section:
+      description: 'For `kind=question`: the id of the section in `sections` the field sits in.'
+      type:
+        - string
+        - 'null'
+    sections:
+      default: []
+      description: Headed groups of fields; a field joins one by naming its id in `section`.
+      items:
+        additionalProperties: false
+        properties:
+          description:
+            description: Text shown under the heading.
+            type:
+              - string
+              - 'null'
+          id:
+            description: What fields name in `section` to sit in this group.
+            type: string
+          title:
+            description: Heading shown above the group.
+            type: string
+        required:
+          - id
+          - title
+        type: object
+      type: array
+    submit_label:
+      description: Text on the submit button.
+      type:
+        - string
+        - 'null'
+    title:
+      description: Form title for `kind=form`
+      type:
+        - string
+        - 'null'
+    type:
+      anyOf:
+        - enum:
+            - text
+            - textarea
+            - select
+            - radio
+            - multiselect
+            - boolean
+            - checkbox
+            - number
+            - date
+          type: string
+        - type: 'null'
+      description: Field type for `kind=question`
+    version:
+      description: Version of this request format. Leave it out.
+      format: uint32
+      minimum: 1
+      type:
+        - integer
+        - 'null'
+    visible_when:
+      anyOf:
+        - additionalProperties: false
+          properties:
+            equals:
+              description: The value of that field that shows this one.
+            field:
+              description: Name of the field to watch.
+              type: string
+          required:
+            - field
+            - equals
+          type: object
+        - type: 'null'
+      description: 'For `kind=question`: show the field only while another field holds a given value.'
+  required:
+    - kind
+  type: object
+discovery:
+  summary: Ask the user for information through a question or form.
+  aliases:
+    - ask user
+    - input form
+  keywords: question choices response information survey collect clarification
+  examples:
+    - ask the user to choose an option
+    - collect answers in a form

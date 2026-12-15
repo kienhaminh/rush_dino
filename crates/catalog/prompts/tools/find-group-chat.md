@@ -1,0 +1,1 @@
+ For persistent group conversations, load group_chat.

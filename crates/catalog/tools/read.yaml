@@ -1,0 +1,28 @@
+name: read
+description: >-
+  Read numbered lines on the server. Relative paths start in the workspace, then the runtime home.
+parameters:
+  additionalProperties: false
+  properties:
+    limit:
+      description: Maximum number of lines to return (default 2000)
+      format: uint64
+      minimum: 1
+      type:
+        - integer
+        - 'null'
+    offset:
+      description: Line number to start reading from (0-indexed, default 0)
+      format: uint64
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    path:
+      description: |-
+        Absolute or relative path. Relative reads check the current workspace (default work
+        folder) first and fall back to the RushDino home for paths such as `documents/notes.txt`.
+      type: string
+  required:
+    - path
+  type: object

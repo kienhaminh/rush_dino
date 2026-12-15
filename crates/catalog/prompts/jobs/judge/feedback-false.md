@@ -1,0 +1,1 @@
+The user thanks, continues, or asks something new without judging the reply.

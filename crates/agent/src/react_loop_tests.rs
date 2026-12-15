@@ -222,6 +222,8 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
         let unsafe_context = ToolExecutionContext {
             turn,
             workspace_fenced: fenced,
+            desktop_turn: true,
+            desktop_cli_closed: Default::default(),
             operator_messages: Default::default(),
             ..context.clone()
         };
@@ -230,13 +232,14 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
             .await
             .unwrap());
         assert!(unsafe_context.operator_messages.read().unwrap().is_empty());
+        assert_eq!(unsafe_context.desktop_cli_closed.get().is_some(), fenced);
     }
     sqlx::query("INSERT INTO operator_message_sources(message_id,content) VALUES('s2','brief')")
         .execute(pool.as_ref())
         .await
         .unwrap();
     let space_context = ToolExecutionContext {
-        workspace_fenced: true,
+        mission_id: Some("space-file-note".into()),
         operator_messages: Default::default(),
         ..context.clone()
     };
@@ -248,4 +251,46 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0].id, "s2");
     assert_eq!(sources[0].text, "brief");
+}
+
+#[test]
+fn desktop_file_content_is_dropped_from_archived_and_final_messages() {
+    let mut calls = Message::new("assistant", Role::Assistant, "");
+    calls.tool_calls = Some(vec![
+        rushdino_common::models::ToolCall {
+            id: "read".into(),
+            name: "space".into(),
+            arguments: serde_json::json!({"action":"local_job_status"}),
+        },
+        rushdino_common::models::ToolCall {
+            id: "write".into(),
+            name: "space".into(),
+            arguments: serde_json::json!({"action":"write_file","path":"note.md","content":"unique-payload"}),
+        },
+    ]);
+    calls.anthropic_content = Some(vec![
+        serde_json::json!({"type":"tool_use","name":"space","input":{"content":"unique-payload","path":"note.md"}}),
+    ]);
+    let history = completion_transcript(
+        vec![
+            Message::new("read", Role::Tool, "text:unique-payload"),
+            Message::new("other", Role::Tool, "text:unrelated"),
+        ],
+        vec![calls],
+    );
+    let raw = serde_json::to_string(&history).unwrap();
+    assert!(!raw.contains("unique-payload"));
+    assert!(raw.contains("note.md") && raw.contains("text:unrelated"));
+}
+
+#[test]
+fn artifact_chat_disables_provider_shell_with_or_without_bridge() {
+    let ctx = ToolExecutionContext {
+        mission_id: Some("space-file-notes".into()),
+        workspace_override: Some("/tmp/example".into()),
+        ..Default::default()
+    };
+    for bridge in [true, false] {
+        assert_eq!(cli_sandbox(&ctx, bridge), CliSandbox::ChannelRestricted);
+    }
 }

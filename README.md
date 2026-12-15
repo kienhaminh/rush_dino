@@ -12,7 +12,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#remote-setup">Remote setup</a> ·
   <a href="#development">Development</a> ·
-  <a href="docs/index.md">Docs</a> ·
+  <a href="https://docs.rushdino.app">Docs</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
 
@@ -25,15 +25,15 @@ Dino can hand the draft to the reviewer. You can open it in a **Space** and ask 
 ## How the team works
 
 - **Give each bot a role.** Write its instructions in plain language, choose a model, and decide which tools it can use. Bots can work together or take requests from you directly.
-- **Keep the work with your files.** Start in **My Space** or link an existing folder. Each file has its own team chat. Open **Results** to find what the bots saved.
+- **Keep the work with your files.** Start in **My Space** or link an existing folder. Each file has its own team chat.
 - **Let work continue between chats.** Bots can remember preferences, run recurring tasks, and respond to events while the server is running. You can also reach them through Telegram.
 - **Decide when to step in.** Bots choose how to carry out routine work within their permissions. The runtime reviews requests for more access and can ask you to decide in chat.
 
-The server runs tools and keeps conversation history, memory, and configuration on the host you choose. A hosted model or connected service can receive the context it needs for a request. Review [tool access](docs/features/tools-and-commands.md) and [platform-specific sandbox limits](docs/features/safety.md) before connecting sensitive folders or accounts.
+The server runs tools and keeps conversation history, memory, and configuration on the host you choose. A hosted model or connected service can receive the context it needs for a request. Review [safety & guardrails](https://docs.rushdino.app/ops/safety) before connecting sensitive folders or accounts.
 
 ## Quick start
 
-On macOS, install **RushDino Desktop** and choose where to run the server. The Mac app ships separately from the server. For Windows, follow the [Windows guide](docs/windows.md).
+On macOS, install **RushDino Desktop** and choose where to run the server. The Mac app ships separately from the server. For Windows, follow the [Windows guide](https://docs.rushdino.app/install/windows).
 
 ### 1. Install Desktop
 
@@ -74,13 +74,13 @@ rushdino start
 
 ### 3. Connect a model and try a task
 
-Open **Settings → Providers**. For a local server, choose a signed-in coding CLI such as Codex or Claude Code. For a remote server, you can sign in to ChatGPT or Claude on that server. You can also add an API key for OpenRouter or Vercel AI Gateway. See [model selection](docs/features/models.md) for details.
+Open **Settings → Providers**. For a local server, choose a signed-in coding CLI such as Codex or Claude Code. For a remote server, you can sign in to ChatGPT or Claude on that server. You can also add an API key for OpenRouter or Vercel AI Gateway. See [models & providers](https://docs.rushdino.app/models/providers) for details.
 
 In **My Space**, choose **+ New → Upload files** and select a short text file. Open the file and try this request in its chat.
 
 > Turn these notes into a checklist. Save it as `checklist.md` in this Space and leave the original untouched.
 
-Open **Results** to review the checklist alongside the original notes.
+Open `checklist.md` in **My Space** to review it alongside the original notes.
 
 ## Remote setup
 
@@ -115,29 +115,30 @@ With Git and rustup installed, clone the repository and start both processes in 
 git clone https://github.com/kienhaminh/rush_dino.git
 cd rush_dino
 cargo install cargo-watch
-./scripts/dev-server-desktop.sh --pair
+./scripts/run.sh --pair
 ```
 
-Follow the pairing instructions printed in the terminal. This mode uses a separate development home and reloads both processes as you edit. Add `--once` to run without file watchers or `--desktop-only` to watch just the UI.
+Follow the pairing instructions printed in the terminal. This mode uses a separate development home and reloads both processes as you edit. To run and reload them independently in separate terminals, start `./scripts/run.sh --server` first and `./scripts/run.sh --desktop` in another terminal. Add `--once` to run without file watchers or `--desktop-only` to watch just the UI.
 
 ### Development tools
 
 | Task | Command |
 | --- | --- |
-| Start both watchers using the older shortcut | `./scripts/dev-watch.sh --desktop` |
+| Build the workspace or macOS desktop bundle | `./scripts/build.sh` · `./scripts/build.sh --app` |
+| Run server and desktop watchers separately | `./scripts/run.sh --server` · `./scripts/run.sh --desktop` |
 | Inspect the last ten runs in a disposable database | `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` opens SQLite read-only. The script also accepts `messages` and `spans`. |
 | Scan both Rust workspaces for unused code | `python3 scripts/deadcode.py --full` exits with status 1 for findings. Check that both indexes finished and no checks were skipped. |
-| Compare agent runs and Dreaming with a scripted provider | `python3 scripts/eval.py demo` runs the examples in the [evaluation guide](docs/research/rushdino-evals.md). |
-| Preview the docs from the `docs/` directory | `MINTLIFY_TELEMETRY_DISABLED=1 bunx mint@4.3.11 dev --port 3333` |
+| Compare agent runs and Dreaming with a scripted provider | `python3 scripts/eval.py demo` runs the scripted evaluation suite. |
+| Preview the landing and docs site locally | `cd landing && bun run dev` |
 
 ### Where to look
 
 | If you're working on… | Start here |
 | --- | --- |
-| How a message becomes a run | [Architecture](docs/architecture.md) · [Glossary](docs/glossary.md) |
-| How bots collaborate and remember | [Team](docs/features/team.md) · [Memory](docs/features/memory.md) · [Context](docs/features/context.md) |
-| Files and the desktop experience | [Spaces](docs/features/spaces.md) · [Desktop](docs/features/desktop-app.md) · [Design rules](DESIGN_RULES.md) |
-| Server lifecycle, updates, and backups | [Operations](docs/features/operations.md) · [Known gaps](docs/tech-debt.md) |
+| Getting started & core concepts | [Getting Started](https://docs.rushdino.app/start/getting-started) · [Concepts](https://docs.rushdino.app/start/concepts) |
+| How bots collaborate and remember | [Bots & Roles](https://docs.rushdino.app/guides/bots) · [Memory](https://docs.rushdino.app/guides/memory) · [Dreaming](https://docs.rushdino.app/guides/dreaming) |
+| Files and the desktop experience | [Spaces](https://docs.rushdino.app/guides/spaces) · [Design rules](DESIGN_RULES.md) |
+| Server lifecycle, safety, and CLI | [Safety](https://docs.rushdino.app/ops/safety) · [CLI Reference](https://docs.rushdino.app/ops/cli) |
 
 ### Releases
 
@@ -155,7 +156,7 @@ The Docker Hub job needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKER
 
 From a clean, synchronized `dev`, run `./scripts/release.sh patch --publish` to open a release PR into `main`, wait for checks, merge it, then build and upload the package from this Mac. Use `patch --latest` or `patch --beta` to prepare a PR for manual review instead. To retry after a merge or add another platform from a supported machine, run `./scripts/local-desktop-release.sh vX.Y.Z <merge-commit>`.
 
-For a local installer, `./scripts/build-mac-installer.sh` writes `dist/RushDino-<version>-<arch>.dmg`. Set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` for signing and notarization. Otherwise the build uses ad hoc signing.
+For a local installer, `./scripts/build.sh --dmg` writes `dist/RushDino-<version>-<arch>.dmg`. Set `APPLE_SIGNING_IDENTITY` and `APPLE_NOTARY_PROFILE` for signing and notarization. Otherwise the build uses ad hoc signing.
 
 </details>
 
@@ -163,7 +164,7 @@ For a local installer, `./scripts/build-mac-installer.sh` writes `dist/RushDino-
 
 Bug reports, documentation fixes, and code contributions are welcome. For a bug, include your OS, Desktop and server versions, steps to reproduce, and what you expected. Remove credentials, connect codes, and private conversation content from logs and screenshots.
 
-Before opening a pull request, read [AGENTS.md](AGENTS.md), update the relevant [feature docs](docs/index.md) if behavior changes, and run `./scripts/check.sh`. It checks formatting, Clippy, repository rules, and affected tests against `origin/dev`. Use `./scripts/check.sh full` for the full suite.
+Before opening a pull request, read [AGENTS.md](AGENTS.md), update the relevant docs in [landing/content/docs/](landing/content/docs/) if user-facing behavior changes, and run `./scripts/check.sh`. It checks formatting, Clippy, repository rules, and affected tests against `origin/dev`. Use `./scripts/check.sh full` for the full suite.
 
 ## License
 

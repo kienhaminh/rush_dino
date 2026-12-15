@@ -22,6 +22,8 @@ mod channel_memory;
 pub mod channel_receipt;
 pub mod channel_turn;
 pub mod checkpoint;
+pub mod client_gateway;
+pub mod cloud_executor;
 mod command_output;
 mod compaction;
 mod context;
@@ -46,6 +48,9 @@ mod file_edit_ops;
 mod file_search;
 pub mod file_state;
 pub mod fresh_bootstrap;
+mod group_work;
+pub mod groups;
+pub mod harness;
 pub mod images;
 mod inbox_dispatcher;
 pub mod input_validation;
@@ -71,6 +76,7 @@ pub mod repo_context;
 mod run_recovery;
 pub mod runtime;
 pub mod runtime_context;
+pub mod runtime_registry;
 pub mod safety;
 pub mod sandbox;
 pub mod sessions;
@@ -78,9 +84,6 @@ mod shell_guard_lift;
 pub mod shell_runner;
 mod skill_manager;
 mod source_reads;
-pub use source_reads::{KnowledgeRead, RunEvidence, SkillRead};
-mod group_work;
-pub mod groups;
 mod steering;
 pub mod system_broker;
 pub mod system_prompt;
@@ -91,6 +94,7 @@ pub mod team_inbox;
 pub mod team_ops;
 pub mod tool_activity;
 pub mod tool_call_metrics;
+pub mod tool_catalog;
 pub mod tool_contract;
 mod tool_orchestrator;
 pub mod tool_registry;
@@ -122,6 +126,10 @@ pub use bot_tasks::{
     BotTask, BotTaskNote, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput,
     TurnTaskOutcome, UpdateBotTaskInput,
 };
+pub use client_gateway::{
+    build_client_tools, ClientGateway, ConnectedDeviceRegistry, DeviceDescriptor, RemoteClientTool,
+    SharedClientGateway,
+};
 pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
 pub use engine::background::list_background_actions_in;
@@ -130,11 +138,13 @@ pub use event_triggers::{
     CreateEventTriggerInput, EventTrigger, EventTriggerDelivery, EventTriggerStore,
     FireEventTriggerInput, FireEventTriggerOutcome, UpdateEventTriggerInput,
 };
+pub use harness::AgentHarness;
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,
 };
 pub use runtime_context::{RootChat, ToolExecutionContext};
+pub use runtime_registry::{RuntimeDescriptor, RuntimeKind, RuntimeRegistry, CLOUD_RUNTIME_ID};
 pub use safety::{Safety, SpendBudgetStatus};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
@@ -145,8 +155,8 @@ pub use system_broker::{
     ShellLaunch, SystemBroker, UserInputBroker,
 };
 pub use tool_contract::{
-    snake_case_keys, ActionScope, IntoToolOutput, JsonOutput, Tool, ToolCategory, ToolContext,
-    ToolInvocation, ToolMetadata, ToolSource, TypedTool,
+    snake_case_keys, ActionScope, ExecutionTarget, IntoToolOutput, JsonOutput, Tool, ToolCategory,
+    ToolContext, ToolInvocation, ToolMetadata, ToolSource, TypedTool,
 };
 pub use tool_registry::{ToolContributor, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};

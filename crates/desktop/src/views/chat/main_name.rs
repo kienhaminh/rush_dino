@@ -442,6 +442,7 @@ pub(super) fn identity_field(
     };
     let bot = bot.clone();
     ghost_button(id)
+        .group(id)
         .max_w(px(290.))
         .min_w_0()
         .gap_1()
@@ -459,12 +460,7 @@ pub(super) fn identity_field(
                 })
                 .child(text),
         )
-        .child(
-            Icon::new(IconName::Pencil)
-                .size(crate::theme::ICON_SM)
-                .flex_shrink_0()
-                .text_color(rush.icon),
-        )
+        .child(hover_pencil(id, crate::theme::ICON_SM, rush))
         .tooltip(match kind {
             IdentityKind::Name => "Edit name",
             IdentityKind::Label => "Edit label",
@@ -475,6 +471,19 @@ pub(super) fn identity_field(
             }),
         )
         .into_any_element()
+}
+
+pub(super) fn hover_pencil(
+    group: &'static str,
+    size: gpui::Pixels,
+    rush: crate::theme::RushTheme,
+) -> Div {
+    div()
+        .size(size)
+        .flex_shrink_0()
+        .invisible()
+        .group_hover(group, |style| style.visible())
+        .child(Icon::new(IconName::Pencil).size(size).text_color(rush.icon))
 }
 
 #[cfg(test)]

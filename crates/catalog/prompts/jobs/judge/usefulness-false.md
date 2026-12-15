@@ -1,0 +1,1 @@
+The result provides no relevant progress or usable evidence for the task.

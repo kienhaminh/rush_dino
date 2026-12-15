@@ -326,10 +326,10 @@ async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
 // A fenced turn's calls land in the registry's activity log, finished once they return, and a
 // turn's own registry shares the engine's log.
 #[tokio::test]
-async fn fenced_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
+async fn space_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
     let engine_registry = ToolRegistry::new();
     engine_registry.register(Scripted {
-        name: "read",
+        name: "space",
         timeout: None,
     });
     let (turn_registry, _) =
@@ -337,13 +337,12 @@ async fn fenced_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
             .for_turn(&engine_registry);
     let mut ctx = desktop_context();
     ctx.actor_id = "pixel".to_owned();
-    ctx.workspace_fenced = true;
     ctx.mission_id = Some("space-file-1".to_owned());
     dispatch_tool_calls(
         vec![ToolCall {
             id: "call-1".to_owned(),
-            name: "read".to_owned(),
-            arguments: json!({ "path": "App.canvas/Home.svg" }),
+            name: "space".to_owned(),
+            arguments: json!({ "path": "@local/App.canvas/Home.svg" }),
         }],
         DispatchContext {
             registry: Arc::new(turn_registry),
@@ -361,7 +360,7 @@ async fn fenced_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
     let call = &calls["pixel"][0];
     assert_eq!(
         (call.tool.as_str(), call.arg("path")),
-        ("read", Some("App.canvas/Home.svg"))
+        ("space", Some("@local/App.canvas/Home.svg"))
     );
     assert!(!call.running() && !call.failed);
 }

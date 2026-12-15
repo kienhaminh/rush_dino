@@ -1,28 +1,22 @@
 //! The system layer that tells the model where an assistant reply is read.
 
-use rushdino_common::models::TELEGRAM_DM_SOURCE;
+use rushdino_common::{chat_prompt, models::TELEGRAM_DM_SOURCE};
 
 macro_rules! chat_hint {
-    ($delivery:literal) => {
+    ($delivery:expr) => {
         concat!(
-            "Honor requested formats and inline detail. Otherwise reply naturally in 1–3 short sentences. \
-             Lead with the outcome, essential links or blockers. Skip routine recaps. \
-             Put substantial detail in a document automatically unless already delivered. ",
+            chat_prompt!(core.reply),
+            " ",
             $delivery,
-            " If delivery fails, briefly explain and give the essentials here."
+            " ",
+            chat_prompt!(core.delivery_failure)
         )
     };
 }
 
-pub const TELEGRAM_DM_HINT: &str = chat_hint!(
-    "In this Telegram DM, attach documents with a short caption. \
-     If already answered, reply exactly [NO_REPLY] to suppress another post."
-);
+pub const TELEGRAM_DM_HINT: &str = chat_hint!(chat_prompt!(telegram.direct));
 
-pub const WIDE_CHAT_HINT: &str = chat_hint!(
-    "Publish documents as Markdown Results in the current, requested or default Space. \
-     In chat, separate Markdown blocks with blank lines and start table rows with `|`."
-);
+pub const WIDE_CHAT_HINT: &str = chat_hint!(chat_prompt!(desktop.delivery));
 
 /// The hint for a conversation, fixed by its `source` so the cached prompt
 /// prefix stays the same turn to turn.

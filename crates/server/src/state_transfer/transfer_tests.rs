@@ -893,7 +893,7 @@ fn git_in(repo: &Path, args: &[&str]) {
 
 #[tokio::test]
 async fn linked_spaces_are_copied_without_ignored_files_or_left_out() {
-    // Space git runs pass `--no-lazy-fetch`, which git learned in 2.44.
+    // Legacy repository transfers pass `--no-lazy-fetch`, which git learned in 2.44.
     let modern_git = std::process::Command::new("git")
         .args(["--no-lazy-fetch", "version"])
         .output()

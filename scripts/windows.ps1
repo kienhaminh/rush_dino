@@ -6,7 +6,7 @@ param(
     [switch]$Release
 )
 $ErrorActionPreference = 'Stop'
-if ($env:OS -ne 'Windows_NT') { throw 'This entrypoint requires native Windows. Use scripts/dev-build.sh on Unix.' }
+if ($env:OS -ne 'Windows_NT') { throw 'This entrypoint requires native Windows. Use scripts/build.sh on Unix.' }
 if ($Action -eq 'install') {
     & (Join-Path $PSScriptRoot 'install.ps1')
     return

@@ -11,12 +11,12 @@ use tokio::sync::mpsc;
 use crate::client::credential::Credential;
 use crate::models::{
     AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
-    BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus,
-    CompactConversationResponse, ConversationHistory, ConversationListResponse, ConversationRun,
-    ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
-    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
-    ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
-    TeamActivityPage, UpdateMode, UpdateStatusSnapshot,
+    BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus, ConversationHistory,
+    ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
+    DictationCapabilities, HealthResponse, InputRequestDecision, InputRequestResponse,
+    InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse,
+    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode,
+    UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -222,21 +222,6 @@ impl ApiClient {
             .await?;
         serde_json::from_slice(&resp)
             .map_err(|e| ApiError::new(format!("JSON decode error on PUT {path}: {e}"), None, None))
-    }
-
-    pub async fn post_zip(&self, path: &str, bytes: Vec<u8>) -> Result<Value, ApiError> {
-        let resp = self
-            .request_with(
-                Method::POST,
-                path,
-                Some(bytes),
-                "application/zip",
-                Some(Duration::from_secs(120)),
-            )
-            .await?;
-        serde_json::from_slice(&resp).map_err(|e| {
-            ApiError::new(format!("JSON decode error on POST {path}: {e}"), None, None)
-        })
     }
 
     /// Reads a response as it is (a downloaded file), allowing `timeout` for it.
@@ -486,18 +471,6 @@ impl ApiClient {
         self.get(&format!(
             "/api/conversations/{seg}/messages?before={before_seg}"
         ))
-        .await
-    }
-
-    pub async fn compact_conversation(
-        &self,
-        conversation_id: &str,
-    ) -> Result<CompactConversationResponse, ApiError> {
-        let seg = Self::path_segment(conversation_id);
-        self.post_json(
-            &format!("/api/conversations/{seg}/compact"),
-            Some(&json!({})),
-        )
         .await
     }
 
@@ -972,14 +945,26 @@ impl ApiClient {
     pub fn dictation_ws_request(
         &self,
     ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
+        self.signed_ws_request("/api/ws/dictation")
+    }
+
+    pub fn client_gateway_ws_request(
+        &self,
+    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
+        self.signed_ws_request("/api/ws/client-gateway")
+    }
+
+    fn signed_ws_request(
+        &self,
+        path: &str,
+    ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
         use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
 
-        const PATH: &str = "/api/ws/dictation";
-        let url = websocket_url(&self.base_url, PATH)?;
+        let url = websocket_url(&self.base_url, path)?;
         let mut request = url
             .into_client_request()
             .map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        let auth = self.authorization("GET", PATH, b"");
+        let auth = self.authorization("GET", path, b"");
         let value =
             HeaderValue::from_str(&auth).map_err(|e| ApiError::new(e.to_string(), None, None))?;
         request.headers_mut().insert("authorization", value);

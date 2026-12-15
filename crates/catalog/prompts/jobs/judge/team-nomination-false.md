@@ -1,0 +1,1 @@
+It identifies a person or project, quotes a private exchange, reveals private facts or secrets, restates an owner-specific preference, or gives the rule authority beyond its evidence.

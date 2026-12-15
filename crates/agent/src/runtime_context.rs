@@ -48,6 +48,10 @@ pub struct ToolExecutionContext {
     /// Current request as presented to this turn, captured before any model output. It is
     /// evidence for reviewing an action, never proof of the sender's identity or authority.
     pub action_request: Option<Arc<str>>,
+    /// Screen raw operator text, including later steering, before desktop CLI dispatch.
+    pub desktop_cli_redactor: Option<Arc<rushdino_security::SecretRedactor>>,
+    /// A dispatch or an unverified steer closes desktop CLI access across all turn clones.
+    pub desktop_cli_closed: Arc<OnceLock<()>>,
     /// Output files generated for this channel turn, shared by its tool calls only.
     pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.
@@ -96,6 +100,23 @@ pub struct ToolExecutionContext {
     pub run_pool: Option<Arc<SqlitePool>>,
     /// Event-driven cancellation signal for the active run and its descendants.
     pub cancellation_token: Option<tokio_util::sync::CancellationToken>,
+    /// Shared active runtime pin for the turn (`"cloud"`, a `device_id`, or device name).
+    pub active_runtime: Arc<RwLock<Option<String>>>,
+}
+
+impl ToolExecutionContext {
+    pub fn active_runtime(&self) -> Option<String> {
+        self.active_runtime
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn set_active_runtime(&self, runtime: Option<String>) {
+        if let Ok(mut guard) = self.active_runtime.write() {
+            *guard = runtime;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

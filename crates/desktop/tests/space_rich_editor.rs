@@ -205,7 +205,7 @@ mod native {
             "switching views must not dirty the document"
         );
         // Replace with plain text, select it, and use the standard bold shortcut.
-        click(&mut cx, window, 110.0, 150.0);
+        click(&mut cx, window, 220.0, 220.0);
         cx.simulate_keystrokes(window, "cmd-a");
         cx.simulate_input(window, "Typed phrase");
         cx.simulate_keystrokes(window, "cmd-a cmd-b cmd-s");

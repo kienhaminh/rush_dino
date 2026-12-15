@@ -1,0 +1,68 @@
+name: git_remote
+description: >-
+  Push, fetch, pull or clone a git repository with the operator's keys, which `bash` does not hold:
+  `bash` runs every other git command. The repository must be one this turn may write; a push goes to
+  a configured remote and never force-pushes the default branch.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      oneOf:
+        - const: push
+          description: Push a branch to a configured remote.
+          type: string
+        - const: fetch
+          description: Fetch from a configured remote.
+          type: string
+        - const: pull
+          description: Fetch and merge (or rebase, as the repository's `pull.rebase` says).
+          type: string
+        - const: clone
+          description: Clone a repository into a new folder.
+          type: string
+    branch:
+      description: The branch to push (the current one when omitted), or to fetch or pull.
+      type:
+        - string
+        - 'null'
+    force_with_lease:
+      default: false
+      description: |-
+        For `push`: replace the remote branch if it has not moved since the last fetch. Refused
+        for the default and protected branches.
+      type: boolean
+    remote:
+      description: A remote configured in the repository (`git remote`); `origin` when omitted.
+      type:
+        - string
+        - 'null'
+    repo:
+      description: |-
+        The repository folder, relative to the workspace or absolute; the workspace when
+        omitted. For `clone`, the folder to clone into (it must not exist yet).
+      type:
+        - string
+        - 'null'
+    set_upstream:
+      default: false
+      description: 'For `push`: record the remote branch as the branch''s upstream.'
+      type: boolean
+    url:
+      description: 'For `clone`: the repository URL (`https://…`, `ssh://…` or `git@host:owner/repo.git`).'
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object
+discovery:
+  summary: Push, fetch, pull or clone a Git repository.
+  aliases:
+    - git push
+    - git fetch
+    - git pull
+    - git clone
+  keywords: git origin upstream remote repository branch sync
+  examples:
+    - push the current branch to origin
+    - clone a repository

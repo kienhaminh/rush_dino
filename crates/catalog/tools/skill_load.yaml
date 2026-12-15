@@ -1,0 +1,23 @@
+name: skill_load
+description: >-
+  Load the current instructions for an enabled skill by name, including a skill found with skill_search
+  or assigned to a bot in team_tasks. Returns the name, description, instructions, exact file hash,
+  and absolute SKILL.md path; use that path with read for referenced resources.
+parameters:
+  additionalProperties: false
+  properties:
+    name:
+      description: Installed skill name, such as `code-review`.
+      type: string
+  required:
+    - name
+  type: object
+discovery:
+  summary: Load the instructions for an enabled skill by name.
+  aliases:
+    - load skill
+    - read skill instructions
+  keywords: skill instructions SKILL.md open guide
+  examples:
+    - load the named skill
+    - open the skill guide

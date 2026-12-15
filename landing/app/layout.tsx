@@ -15,10 +15,28 @@ const DESCRIPTION =
   "RushDino turns Claude Code, Codex, OpenCode and Antigravity into teammates you talk to in one chat. It runs on your Mac or your own server.";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://rushdino.app"),
   title: TITLE,
   description: DESCRIPTION,
   keywords: ["coding agents", "Claude Code", "Codex", "OpenCode", "Antigravity", "AI team", "macOS", "self-hosted"],
-  openGraph: { title: TITLE, description: DESCRIPTION, type: "website" },
+  alternates: { canonical: "https://rushdino.app" },
+  openGraph: {
+    title: TITLE,
+    description: DESCRIPTION,
+    url: "https://rushdino.app",
+    siteName: "RushDino",
+    locale: "en_US",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: TITLE,
+    description: DESCRIPTION,
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
 };
 
 export default function RootLayout({
@@ -29,6 +47,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${vietnam.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
+        <meta name="color-scheme" content="light dark" />
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="antialiased">{children}</body>

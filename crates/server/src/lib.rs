@@ -15,6 +15,7 @@ mod capabilities_service;
 mod channels;
 mod cli_providers;
 mod cli_setup;
+pub mod client_gateway;
 #[cfg(target_os = "macos")]
 mod codex_app_server;
 mod codex_dictation;
@@ -51,6 +52,8 @@ mod operator;
 pub mod parent_lifeline;
 mod pending_map;
 mod pending_oauth;
+#[cfg(unix)]
+mod process_group;
 mod provider_profiles;
 mod provider_runtime;
 mod remote;

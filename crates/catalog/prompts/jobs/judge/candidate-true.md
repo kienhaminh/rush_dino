@@ -1,0 +1,1 @@
+The candidate directly answers the query or supplies a fact needed for a correct answer.

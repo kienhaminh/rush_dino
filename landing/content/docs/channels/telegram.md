@@ -1,0 +1,25 @@
+---
+title: "Telegram"
+description: "Connect your bots to Telegram with one-time DM pairing and reach your team from anywhere."
+---
+
+RushDino lets you message your bots over Telegram so you can ask questions, check on long-running work, or trigger routines away from your desk.
+
+## Pair your Telegram account
+
+1. Create a bot token via [@BotFather](https://t.me/BotFather) on Telegram.
+2. Open **Settings → Channels → Telegram** in RushDino Desktop and paste the bot token.
+3. RushDino validates the token and generates a **one-time 6-character pairing code** (valid for 10 minutes).
+4. Open a private DM with your bot on Telegram and send:
+
+```text
+/pair <CODE>
+```
+
+Once paired, only your authorized Telegram chat is bound to that bot.
+
+## Tips for using Telegram
+
+- Pair a **Remote Server** (Linux VPS, Docker, or Railway) if you want your Telegram bots to respond 24/7 even when your Mac is asleep.
+- Bots keep the same memory, Space access, and safety rules whether you talk to them in Desktop or on Telegram.
+- You can assign separate Telegram accounts to specific peer teammates if you want dedicated channels for different roles.

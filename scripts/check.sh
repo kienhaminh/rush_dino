@@ -2,6 +2,7 @@
 # The pre-merge gate: run it before merging into dev, or ask for it on a branch.
 #
 #   scripts/check.sh [fast|full] [--base <ref>]
+#   scripts/check.sh --worktree <branch|commit> [fast|full] [--base <ref>] [--keep]
 #
 #   scripts/check.sh focus <crate-directory> [--lib] [test-substring]
 #   scripts/check.sh focus scripts [test_module]
@@ -22,7 +23,7 @@
 set -uo pipefail
 
 original_args=("$@")
-level=fast base="" focus="" filter="" lib=""
+level=fast base="" focus="" filter="" lib="" worktree_ref="" keep=0
 if [[ "${1:-}" == focus ]]; then
   level=focus
   focus="${2:-}"
@@ -43,10 +44,46 @@ while (($#)); do
   case "$1" in
     fast | full) level="$1"; shift ;;
     --base) base="${2:?--base needs a ref}"; shift 2 ;;
+    --worktree) worktree_ref="${2:?--worktree needs a branch or commit}"; shift 2 ;;
+    --keep) keep=1; shift ;;
     -h | --help) sed -n '2,/^set -/ { /^#/p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) printf 'check: unexpected argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
+
+if (( keep )) && [[ -z "$worktree_ref" ]]; then
+  echo "check: --keep requires --worktree <branch|commit>" >&2
+  exit 2
+fi
+
+if [[ -n "$worktree_ref" ]]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  source "$here/worktree/lib.sh"
+  root="$(repo_root)"
+  cd "$root" || exit 2
+  git fetch --quiet origin || log "fetch failed; using local refs"
+  sha="$(git rev-parse --verify --quiet "origin/$worktree_ref^{commit}" \
+    || git rev-parse --verify --quiet "$worktree_ref^{commit}")" \
+    || die "$worktree_ref is neither a branch on origin nor a commit"
+  branch="check/${sha:0:12}"
+
+  path="$("$here/worktree/create.sh" "$branch" --base "$sha" | tail -n 1)"
+  cleanup_worktree() {
+    if ((keep)); then
+      log "kept $path"
+    else
+      "$here/worktree/remove.sh" "$branch" --confirm-disposable --force --delete-branch --into "$sha"
+    fi
+  }
+  trap cleanup_worktree EXIT
+
+  log "checking $worktree_ref at ${sha:0:12} in $path"
+  wt_args=("$level")
+  [[ -n "$base" ]] && wt_args+=(--base "$base")
+  status=0
+  "$path/scripts/check.sh" "${wt_args[@]}" || status=$?
+  exit "$status"
+fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root" || exit 2
@@ -223,6 +260,13 @@ else
     case "$path" in
       Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml) all_workspace=1 ;;
       crates/desktop/*) desktop=1 ;;
+      crates/catalog/*)
+        for dir in agent server providers common; do
+          if [[ "$crate_dirs" != *" $dir "* ]]; then
+            crate_dirs="$crate_dirs$dir "
+          fi
+        done
+        ;;
       crates/*/*)
         dir="${path#crates/}"
         dir="${dir%%/*}"

@@ -66,20 +66,16 @@ fn direct_request(ctx: &ToolContext) -> bool {
 impl TypedTool for ChannelScheduleTool {
     type Args = ChannelScheduleArgs;
     type Output = Value;
-    fn name(&self) -> &str {
-        "channel_schedule"
-    }
+    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
+        &rushdino_agent::tool_catalog::CHANNEL_SCHEDULE;
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core("channel_schedule", ToolCategory::Messaging)
+        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Messaging)
     }
     fn action_scope(&self, _: &Value) -> ActionScope {
         ActionScope::Workspace
     }
     fn offered(&self, ctx: &ToolContext) -> bool {
         direct_request(ctx)
-    }
-    fn description(&self) -> &str {
-        "When directly asked in this paired Telegram DM, schedule a plain text message at a future RFC 3339 time with explicit UTC offset, list messages, or cancel a pending message. Ask when the timezone is unclear."
     }
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {
         if !direct_request(ctx) {

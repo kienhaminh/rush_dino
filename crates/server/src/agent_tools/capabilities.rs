@@ -19,22 +19,17 @@ impl TypedTool for CapabilitiesTool {
     type Args = CapabilitiesArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "capabilities"
-    }
-
-    fn description(&self) -> &str {
-        "Explain how to request coding CLI work on the operator's client."
-    }
+    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
+        &rushdino_agent::tool_catalog::CAPABILITIES;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core("capabilities", ToolCategory::Registered)
+        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Registered)
             .with_concurrency_safe(true)
     }
 
     async fn call(&self, _ctx: &ToolContext, _args: Self::Args) -> Result<Self::Output> {
         Ok(serde_json::json!({
-            "guidance": "In direct desktop chat, use bash with target=client and command=capabilities to check for Codex. If available, request codex exec <plain text task> on that client. Each request needs approval. Codex can only inspect a verified linked desktop folder. Do not retry on another host. Use server tools for server files."
+            "guidance": include_str!("../../../catalog/prompts/tools/capabilities.md")
         }))
     }
 }

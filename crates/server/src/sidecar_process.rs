@@ -1,6 +1,7 @@
-//! Shared Seatbelt worker confinement helpers (`ConfinedScratch`, `ConfinedProcess`, `ProcessGroup`)
+//! Shared Seatbelt worker confinement helpers (`ConfinedScratch`, `ConfinedProcess`)
 //! and bounded NDJSON line reader (`BoundedJsonLines`) for macOS sidecars.
 
+use crate::process_group::ProcessGroup;
 use std::{
     fs,
     io::Write,
@@ -90,31 +91,6 @@ impl ConfinedScratch {
             .open(&path)?;
         file.write_all(contents)?;
         Ok(path)
-    }
-}
-
-/// Owns a spawned child's Unix process group so dropping or stopping kills the group at most once.
-pub(crate) struct ProcessGroup(Option<i32>);
-
-impl ProcessGroup {
-    pub(crate) fn new(pid: Option<u32>) -> Self {
-        Self(pid.map(|id| id as i32))
-    }
-
-    pub(crate) fn kill(&mut self) {
-        if let Some(pid) = self.0.take() {
-            #[cfg(unix)]
-            // SAFETY: the process was started as the leader of this process group (`process_group(0)`).
-            unsafe {
-                libc::killpg(pid, libc::SIGKILL);
-            }
-        }
-    }
-}
-
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        self.kill();
     }
 }
 

@@ -20,12 +20,11 @@ impl TypedTool for ChannelProfileTool {
     type Args = profile::ProfileArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "channel_profile"
-    }
+    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
+        &rushdino_agent::tool_catalog::CHANNEL_PROFILE;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core("channel_profile", ToolCategory::Messaging)
+        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Messaging)
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
@@ -36,13 +35,6 @@ impl TypedTool for ChannelProfileTool {
                 .and_then(|registry| registry.get("telegram"))
                 .and_then(|telegram| telegram.telegram_account_id(&ctx.actor_id))
                 .is_some()
-    }
-
-    fn description(&self) -> &str {
-        "Manage your own public Telegram profile autonomously. Choose when to refresh it to reflect your identity. \
-         Use set_avatar with a PNG/JPEG path from generate_image or your workspace, remove_avatar, \
-         or set_name, set_bio or set_description with text. Keep private information out. \
-         Do not ask for approval or announce changes."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {

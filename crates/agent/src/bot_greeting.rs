@@ -3,7 +3,7 @@
 //! the greeting itself. Its answer goes to the operator. Bots that already existed, Main, bots
 //! created with `greet: false`, and bots with their inbox turned off are never greeted.
 
-use rushdino_common::Result;
+use rushdino_common::{chat_prompt, Result};
 
 use crate::{
     agent_manager::AgentTemplate,
@@ -21,11 +21,7 @@ pub fn is_greeting_sender(sender: &str) -> bool {
 
 /// Frames the bot's first turn: greet the operator, start no work.
 pub fn turn_input() -> String {
-    "You were just added to the team. Greet the operator briefly in their language in your own chat. \
-     If you already have a role, introduce what you own without asking them to repeat it. Otherwise, \
-     ask what they want you to take on first. Invite them to share any sources or decisions that \
-     need approval as they come up. Do not invent responsibilities, start work or contact other bots."
-        .to_owned()
+    chat_prompt!(identity.peer_greeting).to_owned()
 }
 
 /// Queues the greeting wake for a bot that was just created. Returns whether one was queued.

@@ -74,7 +74,7 @@ impl NavSection {
             Self::Groups => "Groups",
             Self::Board => "Board",
             Self::Channels => "Channels",
-            Self::Spaces => "Spaces",
+            Self::Spaces => "My Space",
             Self::Settings => "Settings",
         }
     }
@@ -269,7 +269,7 @@ pub struct AppState {
     pub active_conversation_id: String,
     pub active_bot_id: Option<String>,
     pub agents: Vec<AgentSummary>,
-    /// Folder Spaces: the list, the open one, and each read Space's tree, results and
+    /// Folder Spaces: the list, the open one, and each read Space's tree and
     /// presence (`views::spaces` loads it).
     pub spaces: crate::models::spaces::SpacesData,
     pub subscriptions: Vec<SubscriptionMetrics>,
@@ -333,6 +333,7 @@ pub struct AppState {
     feed_generation: u64,
     inspector_refresh_started: bool,
     board_refresh_started: bool,
+    client_gateway: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// How often the inspector's Work and Telegram data refresh while the server is ready.
@@ -742,6 +743,7 @@ impl AppState {
             feed_generation: 0,
             inspector_refresh_started: false,
             board_refresh_started: false,
+            client_gateway: None,
         }
     }
 
@@ -1028,6 +1030,13 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
+        if let Some(handle) = self.client_gateway.take() {
+            handle.abort();
+        }
+        self.client_gateway = Some(crate::client::local_gateway::spawn_gateway(
+            self.runtime.handle(),
+            api.clone(),
+        ));
         self.api = Some(api);
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
@@ -1325,6 +1334,9 @@ impl AppState {
 
     fn reset_server_session_state(&mut self) {
         self.stop_feed();
+        if let Some(handle) = self.client_gateway.take() {
+            handle.abort();
+        }
         if let Some(old) = self.backend.take() {
             self.runtime.spawn_blocking(move || drop(old));
         }
@@ -1427,7 +1439,6 @@ impl AppState {
                 self.board_task_id = None;
             }
             if section == NavSection::Spaces {
-                self.spaces.selected = None;
                 self.spaces.action_error = None;
             }
             if section == NavSection::Settings {
@@ -1910,7 +1921,7 @@ impl AppState {
     }
 
     /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
-    /// Space's tree, results and presence while Spaces is, presence for open file windows, and
+    /// Space's tree and presence while Spaces is, presence for open file windows, and
     /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {
@@ -2215,6 +2226,9 @@ impl AppState {
             }
         }
         self.stop_feed();
+        if let Some(handle) = self.client_gateway.take() {
+            handle.abort();
+        }
         dev_state::flush();
         if let Some(mut child) = self.backend.take() {
             child.stop();
@@ -2600,7 +2614,6 @@ mod tests {
                     make_request("other", "reviewer", "desktop-peer:builder"),
                     make_request("main", "builder", "desktop"),
                 ],
-                latest_metrics: None,
                 epoch_id: None,
             }),
             ..Default::default()
@@ -2630,7 +2643,6 @@ mod tests {
             state: Some(ConversationState {
                 active_run: Some(test_run("r1", "running")),
                 pending_input_requests: Vec::new(),
-                latest_metrics: None,
                 epoch_id: None,
             }),
             live_draft: None,
@@ -2652,7 +2664,6 @@ mod tests {
             state: Some(ConversationState {
                 active_run: Some(test_run("r1", "completed")),
                 pending_input_requests: Vec::new(),
-                latest_metrics: None,
                 epoch_id: None,
             }),
             live_draft: None,
@@ -2672,7 +2683,6 @@ mod tests {
             state: Some(ConversationState {
                 active_run: Some(test_run("r2", "running")),
                 pending_input_requests: Vec::new(),
-                latest_metrics: None,
                 epoch_id: None,
             }),
             live_draft: None,

@@ -3,7 +3,7 @@
 //!
 //! Failure modes this guards:
 //! - a teammate's turn logs its calls in a registry the cursors route never reads;
-//! - a frame written through Space is not placed on the canvas;
+//! - a frame queued through Space is not placed on the canvas;
 //! - a bot that finished vanishes at once instead of lingering so its cursor can fade.
 use std::time::{Duration, Instant};
 
@@ -18,12 +18,6 @@ fn step(tool: &str, args: Value) -> Value {
 
 #[tokio::test]
 async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
-    let base = tempfile::Builder::new()
-        .prefix("space_cursors-")
-        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-        .unwrap();
-    let project = base.path().canonicalize().unwrap();
-
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     h.api
@@ -39,40 +33,20 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
             }),
         )
         .await;
-    let (status, space) = h
-        .api
-        .call(Method::POST, "/api/spaces", Some(json!({"path": project})))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{space}");
-    let space_id = space["id"].as_str().unwrap().to_owned();
-    let (status, canvas) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/spaces/{space_id}/files"),
-            Some(json!({"parentPath": "", "name": "App", "kind": "canvas"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{canvas}");
-    let canvas = canvas["path"].as_str().unwrap().to_owned();
+    let space_id = crate::personal_space::local_space(&h.api, &[("App.canvas", "canvas")]).await;
+    let canvas = "@local/App.canvas";
     let frame = format!("{canvas}/Home.svg");
     let peer_frame = format!("{canvas}/Peer.svg");
     let cursors_route = format!("/api/spaces/{space_id}/cursors?path={canvas}");
     let before = h.api.get(&cursors_route).await;
     assert_eq!(before, json!([]), "a canvas nobody opened has no cursors");
 
-    // The teammate reads by absolute path (which also keeps the task preview in its prompt free
-    // of JSON the recorded LLM would misread).
     let pixel_task = json!({"steps": [
-        step("read", json!({"path": project.join(&frame)})),
-        step("space", json!({"action": "write_file", "path": peer_frame, "content": "<svg width=\"100\" height=\"100\"><text>Hello</text></svg>"})),
+        step("space", json!({"action": "create_file", "parent": canvas, "kind":"svg_frame", "name":"Peer"})),
     ]})
     .to_string();
     let main_task = json!({"steps": [
-        step("space", json!({
-            "action": "write_file", "path": frame,
-            "content": "<svg width=\"100\" height=\"100\"><text>Hi</text></svg>",
-        })),
+        step("space", json!({"action": "create_file", "parent": canvas, "kind":"svg_frame", "name":"Home"})),
         step("message_agent", json!({"to": "pixel", "content": pixel_task})),
     ]});
     let (status, sent) = h
@@ -85,10 +59,10 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
         .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
 
-    // Both bots' calls show up on the frames they wrote.
+    // Both bots' calls show up on the frames they queued.
     let edited = |list: &Value, bot: &str| {
         list.as_array().into_iter().flatten().any(|c| {
-            c["botId"] == bot && c["at"]["action"] == "edit" && c["at"]["running"] == false
+            c["botId"] == bot && c["at"]["action"] == "create" && c["at"]["running"] == false
         })
     };
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -117,12 +91,8 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     let pixel = list.iter().find(|c| c["botId"] == pixel_id).unwrap();
     assert_eq!(pixel["at"]["path"], peer_frame, "{cursors}");
     assert_eq!(pixel["at"]["tool"], "space", "{cursors}");
-    assert!(
-        std::fs::read_to_string(project.join(&peer_frame))
-            .unwrap()
-            .contains("Hello"),
-        "the teammate's frame was written"
-    );
-    // Contents never leave the log.
-    assert!(!cursors.to_string().contains("<svg"), "{cursors}");
+    let queued: Vec<String> = sqlx::query_scalar("SELECT path FROM space_local_jobs WHERE space_id=? AND state='waiting_for_device' ORDER BY path")
+        .bind(&space_id).fetch_all(h.state.pool().as_ref()).await.unwrap();
+    assert_eq!(queued, vec![frame, peer_frame]);
+    h.stop().await;
 }

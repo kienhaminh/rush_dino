@@ -1,0 +1,1 @@
+Generate hypothetical requests using only the supplied shared guidance. Return one JSON object with nonempty strings: {"positive":"a request where the guidance applies","negative":"a similar request where it does not apply"}.

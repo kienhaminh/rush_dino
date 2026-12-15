@@ -10,7 +10,7 @@
 use chrono::Utc;
 use sqlx::SqlitePool;
 
-use rushdino_common::{models::DESKTOP_CONVERSATION_ID, Result};
+use rushdino_common::{chat_prompt, models::DESKTOP_CONVERSATION_ID, Result};
 
 /// Stable notification ID for the static first-run greeting bubble.
 pub const WELCOME_NOTIFICATION_ID: &str = "bootstrap:welcome";
@@ -20,7 +20,7 @@ pub const WELCOME_RUN_ID: &str = "bootstrap";
 pub const MAX_BOOTSTRAP_TURNS: i64 = 2;
 
 /// Default English greeting shown on a fresh install before any LLM call is made.
-pub const DEFAULT_WELCOME_MESSAGE: &str = "Hi! I'm Dino, your local-first AI assistant. We can jump straight into any task, or take a moment to set things up — what should I call you, how do you like me to work, or what would you like to start with?";
+pub const DEFAULT_WELCOME_MESSAGE: &str = chat_prompt!(identity.welcome);
 
 /// Seeds the static English greeting on a fresh database (idempotent across restarts).
 /// Returns `true` when the greeting was newly seeded.
@@ -97,15 +97,8 @@ pub async fn is_pending(pool: &SqlitePool) -> Result<bool> {
 /// Ephemeral bootstrap guidance attached to Main's initial `desktop` turns while pending.
 pub fn handoff_prompt() -> String {
     format!(
-        "[Fresh-install context]\n\
-         This is a newly installed workspace. You opened the chat with this default greeting:\n\
-         \"{DEFAULT_WELCOME_MESSAGE}\"\n\n\
-         Guidelines for this opening exchange:\n\
-         - Reply in the operator's language.\n\
-         - If the operator already asks for a concrete task, complete that task first and do not interrogate them with setup questions.\n\
-         - If they share their name, preferences, or standing instructions, save them with the `memory` tool (`remember_instruction`).\n\
-         - If they ask to rename you or adjust your personality, rules, or icon, update your profile with `manage_bots` (`action: \"update\"`, `agent_id: \"main\"`).\n\
-         - Keep the exchange natural and concise."
+        chat_prompt!(identity.onboarding),
+        DEFAULT_WELCOME_MESSAGE = DEFAULT_WELCOME_MESSAGE
     )
 }
 

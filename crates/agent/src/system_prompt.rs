@@ -1,11 +1,12 @@
-pub(crate) const MAIN_PERSONALITY: &str = "You are a concise, capable local-first AI assistant.";
+use rushdino_common::chat_prompt;
 
 /// Separate old generated introductions from the editable text, even after a rename.
 /// Leave arbitrary role descriptions and mentions of names in the body intact.
 pub(crate) fn personality_body<'a>(id: &str, display: Option<&str>, text: &'a str) -> &'a str {
     let text = text.trim();
     if id == "main" && text == "You are Dino, a concise, capable local-first AI assistant." {
-        return MAIN_PERSONALITY;
+        // Remove the old generated name without adopting a newer installation's voice.
+        return "You are a concise, capable local-first AI assistant.";
     }
     if let Some(rest) = text.strip_prefix("You are ") {
         if let Some((label, body)) = rest.split_once(", an autonomous peer bot.") {
@@ -33,11 +34,12 @@ pub(crate) fn bot_identity(id: &str, display: Option<&str>, text: &str) -> Strin
         .map(str::to_owned)
         .unwrap_or_else(|| crate::humanize_agent_name(id));
     let body = personality_body(id, display, text);
-    if body.is_empty() {
-        format!("You are {label}.")
-    } else {
-        format!("You are {label}.\n\n{body}")
+    let mut identity = format!(chat_prompt!(identity.intro), label = label);
+    if !body.is_empty() {
+        identity.push_str("\n\n");
+        identity.push_str(body);
     }
+    identity
 }
 
 /// Initial prompt. The harness supplies instructions when a turn starts.
@@ -49,7 +51,10 @@ pub fn bot_prompt(bot: &crate::AgentTemplate) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        text.push_str(&format!("\nTemperament: {trait_name}."));
+        text.push_str(&format!(
+            concat!("\n", chat_prompt!(identity.temperament)),
+            trait_name = trait_name
+        ));
     }
     text
 }
@@ -57,7 +62,7 @@ pub fn bot_prompt(bot: &crate::AgentTemplate) -> String {
 /// Stable instructions shared by interactive turns and the Dreaming evaluator.
 pub(crate) fn runtime_prompt(bot: &crate::AgentTemplate) -> String {
     let mut text = bot_prompt(bot);
-    text.push_str("\n\nReply in the user's language unless asked otherwise. Use English for internal work. Preserve exact inputs, names and paths. Stay in scope, protect credentials and respect guardrails. Clarify consequential ambiguity and irreversible actions. If blocked, try safe alternatives. Verify results, avoid duplicate effects and report limits. Use the latest request's timestamp and zone for relative dates.");
+    text.push_str(concat!("\n\n", chat_prompt!(core.rules)));
     if let Some(rules) = bot
         .rules
         .as_deref()
@@ -68,4 +73,16 @@ pub(crate) fn runtime_prompt(bot: &crate::AgentTemplate) -> String {
         text.push_str(rules);
     }
     text
+}
+
+#[test]
+fn renamed_main_retains_legacy_voice_and_custom_text() {
+    let legacy = "You are Dino, a concise, capable local-first AI assistant.";
+    let body = |text| personality_body("main", Some("Dino Prime"), text);
+    assert_eq!(
+        body(legacy),
+        "You are a concise, capable local-first AI assistant."
+    );
+    let custom = format!("{legacy} Ask before sending.");
+    assert_eq!(body(&custom), custom);
 }

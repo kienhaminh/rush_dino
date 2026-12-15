@@ -1,0 +1,1 @@
+Does `result` provide useful progress or evidence for `task`? Empty search results or a clear blocker can be useful evidence. Do not equate execution success with task correctness.

@@ -1,0 +1,53 @@
+---
+title: "Getting Started"
+description: "Go from zero to your first AI team task on macOS or a self-hosted server."
+---
+
+RushDino pairs an open-source desktop app with a server you control. You start with **Dino** — your main assistant — and can add specialized teammates whenever you need them.
+
+## 1. Install RushDino Desktop
+
+On macOS, download the `.dmg` from [Desktop releases](https://github.com/kienhaminh/rush_dino/releases?q=desktop-v) (Apple Silicon is the default build; Intel builds are listed when available), open it, and drag **RushDino** into **Applications**.
+
+On Windows x64, download `RushDino-Windows-x64.exe` from the same releases page. See the [Windows guide](../install/windows.md) for details.
+
+## 2. Start the server
+
+If you want RushDino to run on your Mac, install the CLI and start the local service:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | bash
+```
+
+Then initialize and start the daemon:
+
+```bash
+rushdino init
+rushdino start
+rushdino status
+```
+
+Open **RushDino Desktop** and select the local server when it appears. Closing the Desktop window leaves the background service running so scheduled tasks and Telegram messages keep working.
+
+<Tip>
+Want your team running 24/7 while your laptop is asleep? Skip the local server and follow the [Remote Server guide](/install/remote) for Linux VPS, Docker, or Railway.
+</Tip>
+
+## 3. Connect a model
+
+Open **Settings → Providers** in RushDino Desktop:
+
+- **Local server:** Pick a signed-in coding CLI such as **Codex**, **Claude Code**, **OpenCode**, or **Antigravity**.
+- **Remote server:** Sign in directly to ChatGPT or Claude on the server, or add an API key for **OpenRouter** or **Vercel AI Gateway**.
+
+See [Models & Providers](../models/providers.md) for full details on model selection and per-bot tiers.
+
+## 4. Try your first task in a Space
+
+1. Open **My Space** in RushDino Desktop.
+2. Click **+ New → Upload files** and pick a short text or Markdown file (for example, meeting notes).
+3. Open the file and ask in its chat:
+
+> Turn these notes into a checklist. Save it as `checklist.md` in this Space and leave the original untouched.
+
+4. Open `checklist.md` in **My Space** to review it alongside your original notes.

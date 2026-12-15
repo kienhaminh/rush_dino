@@ -1,19 +1,11 @@
-//! Spaces opens on the folder overview. Each selected folder shows its files, saved Results
-//! and active bots.
+//! Browse the personal folder on this computer.
 
 mod folder_browser;
-mod knowledge;
 mod load;
-mod my_space;
-use my_space::HomeAction;
-mod overview;
 mod panel;
-mod policies;
-mod releases;
-mod server_folders;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, FontWeight,
+    AnyElement, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
@@ -27,21 +19,21 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::spaces::{
-    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SpaceResult, TreeError,
-    presence_line, valid_entry_name,
+    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, TreeError, presence_line,
+    valid_entry_name,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     action_icon, field_control, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 
 const MY_SPACE: &str = "My Space";
-const SEARCH_PAGE_SIZE: usize = 20;
+const ROOT: &str = "@local";
 /// Space between a column label and its list.
 const SECTION_GAP: f32 = 6.0;
 
@@ -50,8 +42,6 @@ struct NewEntryDraft {
     space_id: String,
     parent: String,
     is_file: bool,
-    /// A Knowledge page: the name typed is its title.
-    knowledge: bool,
     rename_from: Option<String>,
     input: Entity<InputState>,
     _subscription: Subscription,
@@ -60,20 +50,11 @@ struct NewEntryDraft {
 pub struct SpacesView {
     app_state: Entity<AppState>,
     filter: FileFilter,
-    /// The open Space shows its Knowledge releases instead of its files.
-    releases_open: bool,
     library_search: Entity<InputState>,
-    /// The directory currently shown, scoped to its Space.
-    target_folder: Option<(String, String)>,
+    target_folder: String,
     new_entry: Option<NewEntryDraft>,
-    opening_home: bool,
-    search: Entity<InputState>,
-    search_limit: usize,
-    overview_scroll: gpui::ScrollHandle,
     folder_scroll: gpui::ScrollHandle,
     panel_scroll: gpui::ScrollHandle,
-    /// The side panel lists every Result, not just the newest few.
-    results_expanded: bool,
     folder_limit: usize,
     file_limit: usize,
     focus_handle: FocusHandle,
@@ -82,18 +63,10 @@ pub struct SpacesView {
 
 impl SpacesView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search folders and files"));
-        let library_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Library"));
+        let library_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search My Space"));
         let library_search_sub = cx.subscribe(&library_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.search_limit = SEARCH_PAGE_SIZE;
-                this.overview_scroll.set_offset(Default::default());
                 cx.notify();
             }
         });
@@ -105,21 +78,15 @@ impl SpacesView {
         Self {
             app_state,
             filter: FileFilter::All,
-            releases_open: false,
             library_search,
-            target_folder: None,
+            target_folder: ROOT.into(),
             new_entry: None,
-            opening_home: false,
-            search,
-            search_limit: SEARCH_PAGE_SIZE,
-            overview_scroll: gpui::ScrollHandle::new(),
             folder_scroll: gpui::ScrollHandle::new(),
             panel_scroll: gpui::ScrollHandle::new(),
-            results_expanded: false,
             folder_limit: folder_browser::FOLDER_PAGE,
             file_limit: folder_browser::FILE_PAGE,
             focus_handle: cx.focus_handle(),
-            _subscriptions: vec![state_sub, search_sub, library_search_sub],
+            _subscriptions: vec![state_sub, library_search_sub],
         }
     }
 
@@ -127,97 +94,25 @@ impl SpacesView {
         self.app_state.read(cx).spaces.current_folder().cloned()
     }
 
-    fn open_space(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.new_entry = None;
-        self.filter = FileFilter::All;
-        self.releases_open = false;
-        self.results_expanded = false;
-        self.target_folder = None;
-        self.reset_listing();
-        self.panel_scroll.set_offset(Default::default());
-        self.app_state
-            .update(cx, |state, cx| state.select_space(id, cx));
-        cx.notify();
-    }
-
-    fn show_overview(&mut self, cx: &mut Context<Self>) {
-        self.new_entry = None;
-        self.filter = FileFilter::All;
-        self.releases_open = false;
-        self.target_folder = None;
-        self.reset_listing();
-        self.app_state.update(cx, |state, cx| {
-            state.spaces.selected = None;
-            state.spaces.action_error = None;
-            state.spaces.action_notice = None;
-            cx.notify();
-        });
-    }
-
-    /// The folder New and Add files act in, for the open Space.
-    fn target(&self, space_id: &str) -> String {
-        match &self.target_folder {
-            Some((id, path)) if id == space_id => path.clone(),
-            _ => String::new(),
-        }
-    }
-
     fn target_available(&self, space_id: &str, cx: &gpui::App) -> bool {
-        let target = self.target(space_id);
-        if target != "@local" && !target.starts_with("@local/") {
-            return true;
-        }
         self.app_state
             .read(cx)
             .spaces
             .trees
             .get(space_id)
             .and_then(Load::ready)
-            .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"))
+            .and_then(|tree| tree.entries.iter().find(|entry| entry.path == ROOT))
             .is_some_and(|entry| entry.local_available && !entry.needs_relink)
     }
 
-    fn add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.app_state.read(cx).server_is_remote() {
-            // This computer's picker cannot see the server's disk.
-            server_folders::open_server_folder_picker(self.app_state.clone(), window, cx);
-            return;
-        }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Link folder".into()),
-        });
-        let app_state = self.app_state.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                app_state.update(cx, |state, cx| {
-                    state.add_space(path.to_string_lossy().into_owned(), cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn copy_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(space) = self.selected(cx) else {
             return;
         };
         if !self.target_available(&space.id, cx) {
             return;
         }
-        if self
-            .app_state
-            .read(cx)
-            .spaces
-            .tree_folder_missing(&space.id)
-        {
-            return;
-        }
-        let parent = self.target(&space.id);
+        let parent = self.target_folder.clone();
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: true,
@@ -239,71 +134,22 @@ impl SpacesView {
         .detach();
     }
 
-    fn link_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(space) = self.selected(cx) else {
-            return;
-        };
-        let app_state = self.app_state.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            let picker = cx.update(|_, cx| {
-                cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Link folder on this computer".into()),
-                })
-            });
-            if let Ok(picker) = picker
-                && let Ok(Ok(Some(paths))) = picker.await
-                && let Some(path) = paths.into_iter().next()
-            {
-                app_state.update(cx, |state, cx| state.space_link_local(space.id, path, cx));
-            }
-        })
-        .detach();
-    }
-
     fn start_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_new_entry(false, window, cx);
     }
 
     fn start_new_entry(&mut self, is_file: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_new_entry(is_file, false, window, cx);
-    }
-
-    /// A new Knowledge page: a Markdown file with OKF frontmatter, named by its title.
-    fn start_new_knowledge_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.begin_new_entry(true, true, window, cx);
-    }
-
-    fn begin_new_entry(
-        &mut self,
-        is_file: bool,
-        knowledge: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let Some(space) = self.selected(cx) else {
             return;
         };
         if !self.target_available(&space.id, cx) {
             return;
         }
-        if self
-            .app_state
-            .read(cx)
-            .spaces
-            .tree_folder_missing(&space.id)
-        {
-            return;
-        }
-        let parent = self.target(&space.id);
+        let parent = self.target_folder.clone();
         self.filter = FileFilter::All;
         self.reset_listing();
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(if knowledge {
-                "Page title"
-            } else if is_file {
+            InputState::new(window, cx).placeholder(if is_file {
                 "File name"
             } else {
                 "Folder name"
@@ -323,7 +169,6 @@ impl SpacesView {
             space_id: space.id,
             parent,
             is_file,
-            knowledge,
             rename_from: None,
             input,
             _subscription: sub,
@@ -340,7 +185,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) {
         let parent = crate::models::spaces::parent_path(&path).to_owned();
-        self.target_folder = Some((space_id.clone(), parent.clone()));
+        self.target_folder = parent.clone();
         self.filter = FileFilter::All;
         let name = crate::models::spaces::file_name(&path).to_owned();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
@@ -357,7 +202,7 @@ impl SpacesView {
             space_id,
             parent,
             is_file,
-            knowledge: false,
+
             rename_from: Some(path),
             input,
             _subscription: sub,
@@ -374,19 +219,6 @@ impl SpacesView {
             cx.notify();
             return;
         }
-        if draft.knowledge {
-            // Knowledge lives in the Space on the server, never in a linked local folder.
-            let parent = if draft.parent == "@local" || draft.parent.starts_with("@local/") {
-                String::new()
-            } else {
-                draft.parent
-            };
-            let (title, path) = crate::models::spaces::knowledge_page_path(&parent, &name);
-            self.app_state.update(cx, |state, cx| {
-                state.create_knowledge(draft.space_id, path, title, cx)
-            });
-            return;
-        }
         if valid_entry_name(&name) {
             self.app_state.update(cx, |state, cx| {
                 if let Some(path) = draft.rename_from {
@@ -395,23 +227,9 @@ impl SpacesView {
                         state.space_rename_local(&draft.space_id, path, target, cx);
                     }
                 } else if draft.is_file {
-                    let parent = if draft.parent.is_empty()
-                        && draft.space_id != FolderSpace::PERSONAL_ID
-                        && !standalone_text(&name)
-                    {
-                        if !linked_here(state, &draft.space_id) {
-                            state.spaces.action_error =
-                                Some("Link a folder on this computer to create this file.".into());
-                            cx.notify();
-                            return;
-                        }
-                        "@local".to_owned()
-                    } else {
-                        draft.parent
-                    };
                     state.space_new_named_file(
                         &draft.space_id,
-                        parent,
+                        draft.parent,
                         name,
                         NewFileKind::File,
                         cx,
@@ -433,67 +251,37 @@ impl SpacesView {
         let Some(space) = self.selected(cx) else {
             return;
         };
-        let mut parent = self.target(&space.id);
-        if parent.is_empty()
-            && !space.is_personal()
-            && matches!(
-                kind,
-                NewFileKind::Canvas | NewFileKind::Song | NewFileKind::Video
-            )
-        {
-            let local = self
-                .app_state
-                .read(cx)
-                .spaces
-                .trees
-                .get(&space.id)
-                .and_then(Load::ready)
-                .and_then(|tree| tree.entries.iter().find(|entry| entry.path == "@local"));
-            match local {
-                Some(entry) if entry.local_available && !entry.needs_relink => {
-                    parent = "@local".into()
-                }
-                _ => {
-                    self.app_state.update(cx, |state, cx| {
-                        state.spaces.action_error =
-                            Some("Link a folder on this computer to create this work file.".into());
-                        cx.notify();
-                    });
-                    return;
-                }
-            }
-        }
+        let parent = self.target_folder.clone();
         self.app_state.update(cx, |state, cx| {
             state.space_new_file(&space.id, parent, kind, cx)
         });
     }
 
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.library_search.read(cx).value().trim().is_empty() {
+            return;
+        }
         let ks = &event.keystroke;
-        if ks.modifiers.platform && ks.modifiers.shift && ks.key == "n" {
-            self.create_here(HomeAction::Folder, window, cx);
+        if ks.modifiers.platform
+            && ks.key == "up"
+            && self.new_entry.is_none()
+            && self.target_folder != ROOT
+        {
+            let parent = crate::models::spaces::parent_path(&self.target_folder).to_owned();
+            self.browse(&parent, cx);
+            cx.stop_propagation();
+        } else if ks.modifiers.platform && ks.modifiers.shift && ks.key == "n" {
+            self.start_new_folder(window, cx);
             cx.stop_propagation();
         } else if ks.modifiers.platform && !ks.modifiers.shift && ks.key == "o" {
-            self.create_here(HomeAction::Upload, window, cx);
+            self.copy_files(window, cx);
             cx.stop_propagation();
         }
     }
 
-    fn render_new_menu(&self, space: &FolderSpace, cx: &Context<Self>) -> AnyElement {
+    fn render_new_menu(&self, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
-        let target = self.target(&space.id);
-        let import_label = if target.is_empty() {
-            "Add files…"
-        } else if target == "@local" || target.starts_with("@local/") {
-            "Copy files here…"
-        } else {
-            "Add files to server…"
-        };
-        let header = if target.is_empty() {
-            format!("New in {}", space.name)
-        } else {
-            format!("New in {}/", display_local_path(&target))
-        };
+        let header = format!("New in {}", display_local_path(&self.target_folder));
         let item = |label: &'static str, icon: KitIcon, shortcut: &'static str| {
             PopupMenuItem::element(move |_, cx| {
                 let rush = *cx.rush_theme();
@@ -515,8 +303,6 @@ impl SpacesView {
                     )
             })
         };
-        // One "+ New" button, as on the overview: everything that adds to this folder, creating
-        // or importing, is in its menu.
         primary_button("spaces-new")
             .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
             .label("New")
@@ -555,13 +341,10 @@ impl SpacesView {
                         item("Markdown document", KitIcon::FileText, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Doc, cx))),
                     )
-                    .item(item("Knowledge page", KitIcon::BookOpen, "").on_click(on(
-                        |this, window, cx| this.start_new_knowledge_page(window, cx),
-                    )))
                     .separator()
                     .item(
-                        item(import_label, KitIcon::Upload, "⌘O")
-                            .on_click(on(|this, window, cx| this.upload(window, cx))),
+                        item("Copy files here…", KitIcon::Upload, "⌘O")
+                            .on_click(on(|this, window, cx| this.copy_files(window, cx))),
                     )
             })
             .into_any_element()
@@ -605,66 +388,7 @@ impl SpacesView {
             .into_any_element()
     }
 
-    fn render_missing_folder(
-        &self,
-        space: &FolderSpace,
-        rush: RushTheme,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let retry_id = space.id.clone();
-        let remove_id = space.id.clone();
-        let name = space.name.clone();
-        let app_state = self.app_state.clone();
-        let managed = space.managed;
-        let (title, detail) = if managed {
-            (
-                "Couldn't open this Space",
-                "Its files are unavailable on the server right now.".to_owned(),
-            )
-        } else {
-            (
-                "Folder not found",
-                format!(
-                    "Restore it at {} to open its files again.",
-                    tilde(&space.path)
-                ),
-            )
-        };
-        let actions = h_flex()
-            .gap_2()
-            .child(
-                crate::theme::retry_button("spaces-retry").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.app_state
-                            .update(cx, |state, cx| state.load_space_tree(&retry_id, cx));
-                    },
-                )),
-            )
-            .when(!space.is_personal(), |row| {
-                row.child(
-                    action_icon(
-                        "spaces-remove-missing",
-                        KitIcon::FolderMinus,
-                        "Remove from RushDino",
-                    )
-                    .on_click(move |_, window, cx| {
-                        confirm_remove_space(
-                            app_state.clone(),
-                            remove_id.clone(),
-                            &name,
-                            managed,
-                            window,
-                            cx,
-                        );
-                    }),
-                )
-            });
-        crate::theme::notice(title, detail, Some(actions.into_any_element()), &rush)
-            .py_8()
-            .into_any_element()
-    }
-
-    /// The Library search: matching files and Results of the open Space.
+    /// The Library search: matching files and folders of the open Space.
     fn render_library_search(
         &self,
         space: &FolderSpace,
@@ -675,90 +399,76 @@ impl SpacesView {
         let state = self.app_state.read(cx);
         let query = self.library_search.read(cx).value().trim().to_lowercase();
         let now = chrono::Utc::now();
-        let rows: Vec<_> = match state.spaces.trees.get(&space.id) {
-            Some(Load::Ready(tree)) => tree
-                .entries
-                .iter()
-                .filter(|entry| {
-                    !entry.is_folder()
-                        && format!(
-                            "{} {} {}",
-                            entry.path,
-                            entry.kind.label(),
-                            entry.last_editor.as_deref().unwrap_or_default()
-                        )
-                        .to_lowercase()
-                        .contains(&query)
-                })
-                .take(100)
-                .map(|entry| {
-                    let id = space.id.clone();
-                    let path = entry.path.clone();
-                    let folder = entry.parent();
-                    let when = entry
-                        .modified_at
-                        .as_deref()
-                        .map(|t| crate::models::spaces::ago(t, now))
-                        .unwrap_or_default();
-                    h_flex()
-                        .id(SharedString::from(format!("library-search-{}", entry.path)))
-                        .w_full()
-                        .h(crate::theme::LIST_ROW_HEIGHT)
-                        .px(px(14.0))
-                        .gap_3()
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(|row| row.bg(rush.item_raised))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.app_state
-                                .update(cx, |state, cx| state.open_file_window(&id, &path, cx))
-                        }))
-                        .child(file_icon(kind_icon(entry.kind), false, rush))
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_2()
-                                .items_center()
-                                .child(
+        let matches = state.spaces.search(&query, 100);
+        let rows: Vec<_> = matches
+            .files
+            .into_iter()
+            .filter(|(s, _)| s.id == space.id)
+            .map(|(_, entry)| {
+                let id = space.id.clone();
+                let path = entry.path.clone();
+                let folder = entry.parent();
+                let is_folder = entry.is_folder();
+                let when = entry
+                    .modified_at
+                    .as_deref()
+                    .map(|t| crate::models::spaces::ago(t, now))
+                    .unwrap_or_default();
+                h_flex()
+                    .id(SharedString::from(format!("library-search-{}", entry.path)))
+                    .w_full()
+                    .h(crate::theme::LIST_ROW_HEIGHT)
+                    .px(px(14.0))
+                    .gap_3()
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(|row| row.bg(rush.item_raised))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_folder {
+                            this.library_search
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                            this.browse(&path, cx);
+                            return;
+                        }
+                        this.app_state
+                            .update(cx, |state, cx| state.open_file_window(&id, &path, cx))
+                    }))
+                    .child(file_icon(kind_icon(entry.kind), is_folder, rush))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .type_size(TYPE_BODY)
+                                    .text_color(rush.text)
+                                    .child(entry.name().to_owned()),
+                            )
+                            .when(!folder.is_empty(), |row| {
+                                row.child(
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .type_size(TYPE_BODY)
-                                        .text_color(rush.text)
-                                        .child(entry.name().to_owned()),
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.text_subtle)
+                                        .child(display_local_path(folder)),
                                 )
-                                .when(!folder.is_empty(), |row| {
-                                    row.child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .type_size(TYPE_MICRO)
-                                            .text_color(rush.text_subtle)
-                                            .child(display_local_path(folder)),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(when),
-                        )
-                        .into_any_element()
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        let results = self.render_results(space, &query, rush, cx);
-        let nothing = rows.is_empty() && results.is_none();
-        let section = |label: &'static str, body: AnyElement| {
-            v_flex()
-                .gap(px(SECTION_GAP))
-                .child(crate::theme::section_label(label, &rush).px(px(2.0)))
-                .child(body)
-        };
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .child(when),
+                    )
+                    .into_any_element()
+            })
+            .collect();
         div()
             .id("library-search-results")
             .size_full()
@@ -771,56 +481,62 @@ impl SpacesView {
                     .pt_2()
                     .pb(padding)
                     .gap_6()
-                    .when(nothing, |v| {
+                    .when(matches.partial, |v| {
+                        v.child(note(
+                            "Some files may be missing from these results.",
+                            rush.text_subtle,
+                        ))
+                    })
+                    .when(matches.file_count > rows.len(), |v| {
+                        v.child(note(
+                            &format!("Showing {} of {} matches.", rows.len(), matches.file_count),
+                            rush.text_subtle,
+                        ))
+                    })
+                    .when(rows.is_empty() && !matches.partial, |v| {
                         v.child(note(
                             "Nothing in this Space matches. Try another word.",
                             rush.text_subtle,
                         ))
                     })
                     .when(!rows.is_empty(), |v| {
-                        v.child(section(
-                            "Files",
-                            crate::theme::grouped_list(rows, &rush).into_any_element(),
-                        ))
-                    })
-                    .when_some(results, |v, results| v.child(section("Results", results))),
+                        v.child(
+                            v_flex()
+                                .gap(px(SECTION_GAP))
+                                .child(
+                                    crate::theme::section_label("Files and folders", &rush)
+                                        .px(px(2.0)),
+                                )
+                                .child(crate::theme::grouped_list(rows, &rush)),
+                        )
+                    }),
             )
             .into_any_element()
     }
 }
 
 fn display_local_path(path: &str) -> String {
-    if path == "@local" {
-        "This computer".into()
+    if path == ROOT {
+        MY_SPACE.into()
     } else if let Some(rest) = path.strip_prefix("@local/") {
-        format!("This computer/{rest}")
+        format!("{MY_SPACE}/{rest}")
     } else {
         path.to_owned()
     }
 }
 
-fn linked_here(state: &AppState, id: &str) -> bool {
-    state
-        .spaces
-        .trees
-        .get(id)
-        .and_then(Load::ready)
-        .is_some_and(|t| {
-            t.entries
-                .iter()
-                .any(|e| e.path == "@local" && e.local_available)
-        })
-}
-
-// Apply only to loose documents. A selected directory always travels as a unit.
-fn standalone_text(name: &str) -> bool {
-    let name = crate::models::spaces::file_name(name).to_ascii_lowercase();
-    !name.starts_with('.')
-        && !name.starts_with("readme.")
-        && matches!(
-            name.rsplit_once('.'),
-            Some((_, "txt" | "md" | "markdown" | "mdx"))
-        )
+fn open_in_finder(app: &Entity<AppState>, folder: &str, cx: &mut gpui::App) {
+    app.update(cx, |state, cx| {
+        let Some(api) = state.api.as_ref() else {
+            return;
+        };
+        state.spaces.action_error = api
+            .local_space_path(FolderSpace::PERSONAL_ID, folder)
+            .map_err(|err| err.message)
+            .and_then(|path| open::that(path).map_err(|err| err.to_string()))
+            .err();
+        cx.notify();
+    });
 }
 
 fn confirm_import(
@@ -834,89 +550,33 @@ fn confirm_import(
     if sources.is_empty() {
         return;
     }
-    let linked = linked_here(app_state.read(cx), &id);
-    let in_local = parent == "@local" || parent.starts_with("@local/");
-    let inspect = sources.clone();
-    let summary = cx.background_executor().spawn(async move {
-        let mut bytes = Some(0_u64);
-        let mut text = true;
-        for source in inspect {
-            match std::fs::symlink_metadata(&source) {
-                Ok(meta) if meta.is_file() => {
-                    bytes = bytes.and_then(|n| n.checked_add(meta.len()));
-                    text &= standalone_text(&source);
-                }
-                _ => {
-                    bytes = None;
-                    text = false;
-                }
-            }
-        }
-        (bytes, text)
-    });
-    window.spawn(cx,async move|cx|{
-        let (bytes,text)=summary.await;
-        let prefer_local=in_local || (parent.is_empty() && !text);
-        let count=sources.len();
-        let size=bytes.map(|n|format!(" · {}",crate::models::spaces::human_size(n))).unwrap_or_else(||" · includes folders or unavailable items".into());
-        let title=format!("Add {count} selected item{}{}?",if count==1{""}else{"s"},size);
-        let choice=parent.is_empty() && linked;
-        let buttons:&[&str]=match (choice,prefer_local){
-            (true,true)=>&["Copy to this computer","Upload to server","Cancel"],
-            (true,false)=>&["Upload to server","Copy to this computer","Cancel"],
-            (false,true) if !in_local=>&["Cancel","Upload to server"],
-            (false,true)=>&["Copy to this computer","Cancel"],
-            _=>&["Upload to server","Cancel"]
-        };
-        let message=if in_local{"Only names and metadata are shared with the server."}
-            else if prefer_local && !linked{"Link a folder to keep these files on this computer. Uploading sends their contents to the server."}
-            else{"Uploading sends file contents to the server. Originals stay on this computer."};
-        let Ok(answer)=cx.update(|window,cx|window.prompt(gpui::PromptLevel::Info,&title,Some(message),buttons,cx)) else{return};
-        let Ok(index)=answer.await else{return};
-        let destination=match buttons.get(index).copied(){
-            Some("Copy to this computer") if !in_local=>"@local".to_owned(),
-            Some("Copy to this computer"|"Upload to server")=>parent,
-            _=>return
-        };
-        app_state.update(cx,|state,cx|state.space_import(&id,destination,sources,cx));
-    }).detach();
-}
-
-fn confirm_remove_space(
-    app_state: Entity<AppState>,
-    id: String,
-    name: &str,
-    managed: bool,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    crate::theme::confirm_dialog(
-        crate::theme::Confirm {
-            title: format!("Remove {name} from RushDino?").into(),
-            body: if managed {
-                "Saved Results are removed, bots working in it stop, and its file windows close."
-            } else {
-                "The folder and its files stay on disk. Saved Results are removed, bots working \
-                 in it stop, and its file windows close."
-            }
-            .into(),
-            action: "Remove".into(),
-            destructive: true,
-        },
-        move |_, cx| {
-            let id = id.clone();
-            app_state.update(cx, |state, cx| state.remove_space(id, cx));
-        },
-        window,
+    let count = sources.len();
+    let title = format!(
+        "Copy {count} item{} to {}?",
+        if count == 1 { "" } else { "s" },
+        display_local_path(&parent)
+    );
+    let answer = window.prompt(
+        gpui::PromptLevel::Info,
+        &title,
+        Some("Originals stay in place."),
+        &["Copy", "Cancel"],
         cx,
     );
-}
-
-fn section_heading(text: &'static str, rush: RushTheme) -> AnyElement {
-    crate::theme::section_heading(div())
-        .text_color(rush.text)
-        .child(text)
-        .into_any_element()
+    let api = app_state.read(cx).api.clone();
+    window
+        .spawn(cx, async move |cx| {
+            if answer.await == Ok(0) {
+                app_state.update(cx, |state, cx| {
+                    if let (Some(old), Some(current)) = (&api, &state.api)
+                        && std::sync::Arc::ptr_eq(old, current)
+                    {
+                        state.space_import(&id, parent, sources, cx);
+                    }
+                });
+            }
+        })
+        .detach();
 }
 
 fn note(text: &str, color: gpui::Hsla) -> AnyElement {
@@ -956,48 +616,31 @@ fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
     }
 }
 
-/// `/Users/me/Code/x` as `~/Code/x`.
-fn tilde(path: &str) -> String {
-    match dirs::home_dir().and_then(|home| path.strip_prefix(home.to_str()?).map(str::to_owned)) {
-        Some(rest) => format!("~{rest}"),
-        None => path.to_owned(),
-    }
-}
-
 impl Render for SpacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let padding = crate::theme::page_content_padding(window);
         let state = self.app_state.read(cx);
-        let space = state.spaces.selected_space().cloned();
-        let show_actions = space.is_none();
-        let personal = state
-            .spaces
-            .current_folder()
-            .filter(|s| s.is_personal())
-            .cloned();
-        let searching = !self.search.read(cx).value().trim().is_empty();
-        // The body first: showing a folder can move the location back to a folder that still
-        // exists, and the header's trail names that location.
+        let space = self.selected(cx);
         let work = f32::from(window.viewport_size().width)
-            - f32::from(crate::shell::app_sidebar_width(self.app_state.read(cx)));
-        let layout = folder_browser::SpaceLayout::for_width(work, f32::from(padding));
-        let folder = space.as_ref().or_else(|| {
-            personal
-                .as_ref()
-                .filter(|_| !searching || self.releases_open)
-        });
-        let body = match folder {
-            Some(space) if self.releases_open => {
-                self.render_releases_page(space, padding, rush, cx)
-            }
-            Some(space)
-                if !show_actions && !self.library_search.read(cx).value().trim().is_empty() =>
-            {
+            - f32::from(crate::shell::app_sidebar_width(state));
+        let body = match space.as_ref() {
+            Some(space) if !self.library_search.read(cx).value().trim().is_empty() => {
                 self.render_library_search(space, padding, rush, cx)
             }
-            Some(space) => self.render_folder(space, padding, layout, rush, cx),
-            None => self.render_overview(padding, rush, cx),
+            Some(space) => self.render_folder(space, padding, work, rush, cx),
+            None => match &state.spaces.list_error {
+                Some(err) => crate::theme::notice("Couldn't open My Space", err, None, &rush)
+                    .into_any_element(),
+                None if state.spaces.loaded => crate::theme::notice(
+                    "My Space is unavailable",
+                    "Try refreshing My Space.",
+                    None,
+                    &rush,
+                )
+                .into_any_element(),
+                None => crate::theme::loading_line("Opening My Space…", &rush).into_any_element(),
+            },
         };
         let header = window_drag(h_flex().id("spaces-header"))
             .h(WINDOW_HEADER_HEIGHT)
@@ -1005,58 +648,24 @@ impl Render for SpacesView {
             .items_center()
             .gap_2()
             .pl(row_start(
-                if space.is_some() {
-                    padding - px(folder_browser::TRAIL_PAD_X)
-                } else {
-                    padding
-                },
+                padding - px(folder_browser::TRAIL_PAD_X),
                 self.app_state.read(cx),
                 window,
             ))
             .pr(padding)
-            .map(|row| match space.as_ref() {
-                Some(space) => {
-                    let parent = if self
-                        .app_state
-                        .read(cx)
-                        .spaces
-                        .tree_folder_missing(&space.id)
-                    {
-                        String::new()
-                    } else {
-                        self.target(&space.id)
-                    };
-                    row.child(self.location(space, &parent, rush, cx))
-                }
-                None => row.child(
-                    crate::theme::toolbar_title(div())
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rush.text)
-                        .child(MY_SPACE),
-                ),
-            })
-            .when_some(space.as_ref(), |row, space| {
-                row.when(!self.releases_open, |row| {
-                    row.child(
-                        div().w(px(220.0)).flex_shrink_0().child(
-                            field_control(Input::new(&self.library_search))
-                                .cleanable(true)
-                                .prefix(
-                                    Icon::new(IconName::Search)
-                                        .size(crate::theme::ICON_MD)
-                                        .text_color(rush.icon),
-                                ),
-                        ),
-                    )
-                })
-                .child(self.render_space_menu(space, cx))
-            })
-            .when(show_actions, |row| {
+            .child(self.location(
+                if self.library_search.read(cx).value().trim().is_empty() {
+                    &self.target_folder
+                } else {
+                    ROOT
+                },
+                rush,
+                cx,
+            ))
+            .when(space.is_some(), |row| {
                 row.child(
                     div().w(px(220.0)).flex_shrink_0().child(
-                        field_control(Input::new(&self.search))
+                        field_control(Input::new(&self.library_search))
                             .cleanable(true)
                             .prefix(
                                 Icon::new(IconName::Search)
@@ -1066,25 +675,24 @@ impl Render for SpacesView {
                     ),
                 )
             })
-            .when(show_actions, |row| {
+            .child(
+                header_icon_button("spaces-refresh", KitIcon::RotateCw, "Refresh My Space")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.app_state
+                            .update(cx, |state, cx| state.refresh_spaces(cx));
+                    })),
+            )
+            .when(self.target_available(FolderSpace::PERSONAL_ID, cx), |row| {
                 row.child(
-                    header_icon_button("overview-refresh", KitIcon::RotateCw, "Refresh spaces")
+                    header_icon_button("spaces-finder", KitIcon::FolderOpen, "Open in Finder")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.app_state
-                                .update(cx, |state, cx| state.refresh_spaces(cx));
+                            let path = if this.library_search.read(cx).value().trim().is_empty() {
+                                &this.target_folder
+                            } else {
+                                ROOT
+                            };
+                            open_in_finder(&this.app_state, path, cx);
                         })),
-                )
-                .when_some(personal.as_ref(), |row, space| {
-                    row.child(self.render_space_menu(space, cx))
-                })
-                .child(
-                    self.home_menu(
-                        primary_button("overview-new")
-                            .ml_1()
-                            .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
-                            .label("New"),
-                        cx,
-                    ),
                 )
             });
         let content = v_flex()
@@ -1103,33 +711,5 @@ impl Render for SpacesView {
                 self.app_state.read(cx),
                 window,
             ))
-    }
-}
-
-#[cfg(test)]
-mod placement_tests {
-    #[test]
-    fn loose_text_defaults_to_server_and_project_assets_stay_local() {
-        for name in ["Script.md", "notes.TXT", "brief.markdown"] {
-            assert!(super::standalone_text(name));
-        }
-        for name in [
-            "repo/README.md",
-            "Design.canvas",
-            "Title.svg",
-            "Cut.rdvideo",
-            "Interview.mov",
-            "file.csv",
-            "song.song",
-            "Budget.xlsx",
-            "file.pdf",
-            "project.json",
-            "file.zip",
-            "script.py",
-            ".env",
-            "unknown",
-        ] {
-            assert!(!super::standalone_text(name));
-        }
     }
 }

@@ -115,13 +115,12 @@ async fn main_turns_send_the_basic_tools() {
     assert!(search.contains("exact name") && !search.contains("English"));
     let bash = description("bash");
     assert!(bash.contains("Never run coding CLIs") && bash.contains("through scripts"));
-    assert!(bash.contains("target=client") && bash.contains("approval"));
     let system = system_text(&request);
     assert_eq!(system.matches("search installed skills").count(), 1);
-    assert_eq!(system.matches("look up teammates early").count(), 1);
+    assert_eq!(system.matches("look them up early").count(), 1);
     assert!(!system.contains("target=client"), "{system}");
     assert!(
-        system.contains("Reply in the user's language")
+        system.contains("reply in the user's language")
             && system.contains("Use English for internal work")
     );
     assert!(
@@ -175,11 +174,19 @@ async fn main_uses_the_same_guidance_before_and_after_discovery_in_a_session() {
         .tool_request(chat, "tool_search", json!({"query": "group_chat"}))
         .await;
     let guide = system_text(&first);
-    assert_eq!(guide.matches("look up teammates early").count(), 1);
-    assert_eq!(guide.matches("the main implementation").count(), 1);
+    assert_eq!(guide.matches("look them up early").count(), 1);
+    assert_eq!(
+        guide
+            .matches("Assign distinct decisions and implementation")
+            .count(),
+        1
+    );
     assert!(!guide.contains("team_room"));
     assert!(guide.contains("reuse a suitable group"));
-    assert_eq!(guide.matches("When seeking review").count(), 1);
+    assert_eq!(
+        guide.matches("When asking the operator to approve").count(),
+        1
+    );
     assert_eq!(guide.matches("search installed skills").count(), 1);
     assert_eq!(guide, system_text(&next));
     assert!(tool_names(&first).iter().any(|name| name == "team_tasks"));
@@ -199,7 +206,7 @@ async fn disabled_discovery_does_not_direct_main_to_unavailable_tools() {
         .tool_request("desktop", "tool_search", json!({"query":"*"}))
         .await;
     let guide = system_text(&request);
-    assert!(!guide.contains("look up teammates early"));
+    assert!(!guide.contains("look them up early"));
     assert!(!guide.contains("my_board"));
     assert!(!guide.contains("search installed skills"));
     let search = request["tools"]
@@ -224,10 +231,10 @@ async fn main_can_delegate_without_group_chat() {
         .tool_request("desktop", "tool_search", json!({"query":"team_tasks"}))
         .await;
     let guide = system_text(&request);
-    assert!(guide.contains("the main implementation"));
+    assert!(guide.contains("Assign distinct decisions and implementation"));
     assert!(!guide.contains("team_room"));
     assert!(!guide.contains("reuse a suitable group"));
-    assert!(guide.contains("When seeking review"));
+    assert!(guide.contains("When asking the operator to approve"));
     assert!(tool_names(&request).iter().any(|name| name == "team_tasks"));
     h.stop().await;
 }

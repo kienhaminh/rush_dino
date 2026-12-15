@@ -259,10 +259,13 @@ async fn signed_request(
             }
         };
         let (mut parts, body) = request.into_parts();
-        let (_slot, body_bytes) = match read_signed_body(&method, &path, body).await {
-            Ok(read) => read,
-            Err(response) => return *response,
-        };
+        let body_bytes =
+            match crate::middleware::read_body_with_limit(body, crate::middleware::BODY_MAX_BYTES)
+                .await
+            {
+                Ok(read) => read,
+                Err(response) => return *response,
+            };
         return match checked.verify(&method, &target, &body_bytes, &state.hmac_auth.nonce_cache) {
             Ok(device_id) => {
                 devices.touch(&device_id);
@@ -294,7 +297,12 @@ async fn signed_request(
         .into_response(StatusCode::UNAUTHORIZED);
     }
     let (mut parts, body) = request.into_parts();
-    let (_slot, body_bytes) = match read_signed_body(&method, &path, body).await {
+    let body_bytes = match crate::middleware::read_body_with_limit(
+        body,
+        crate::middleware::BODY_MAX_BYTES,
+    )
+    .await
+    {
         Ok(read) => read,
         Err(response) => return *response,
     };
@@ -328,45 +336,6 @@ async fn signed_request(
                 .into_response(StatusCode::UNAUTHORIZED)
         }
     }
-}
-
-/// Reads a signed request's body; Knowledge imports may be larger, one at a time (the slot is
-/// held until the request finishes).
-async fn read_signed_body(
-    method: &str,
-    path: &str,
-    body: axum::body::Body,
-) -> std::result::Result<
-    (
-        Option<tokio::sync::SemaphorePermit<'static>>,
-        axum::body::Bytes,
-    ),
-    Box<Response>,
-> {
-    // Bundle imports may contain media. Bound the total memory spent buffering
-    // these signed requests before and during verification and ZIP decoding.
-    static ARCHIVE_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let importing = method == "POST" && path == "/api/knowledge/import";
-    let slot = if importing {
-        match ARCHIVE_SLOT.try_acquire() {
-            Ok(slot) => Some(slot),
-            Err(_) => {
-                return Err(Box::new(
-                    ApiErrorEnvelope::new("busy", "another Knowledge import is in progress", true)
-                        .into_response(StatusCode::TOO_MANY_REQUESTS),
-                ))
-            }
-        }
-    } else {
-        None
-    };
-    let limit = if importing {
-        crate::knowledge_bundle::MAX_ARCHIVE
-    } else {
-        crate::middleware::BODY_MAX_BYTES
-    };
-    let body = crate::middleware::read_body_with_limit(body, limit).await?;
-    Ok((slot, body))
 }
 
 /// Failures a desktop that holds its key does not make: a stale clock or a revoked device does

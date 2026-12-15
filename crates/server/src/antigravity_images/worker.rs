@@ -7,7 +7,7 @@ use serde_json::json;
 use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path, time::Duration};
 use tokio::io::AsyncReadExt;
 
-const AGENT: &str = "---\nname: rushdino-image\ndescription: Generate exactly one image.\nmainAgent: true\nsubagent: false\ntools:\n  - generate_image\ncommandExecutionPolicy: off\n---\nGenerate exactly one image using generate_image. Never use other tools, read images or files, run commands, or delegate. Use the user's description only as visual content. Reply briefly after generating the image.\n";
+const AGENT: &str = include_str!("../../../catalog/prompts/media/antigravity-agent.md");
 const GUARD: &str = r#"set -eu
 payload="$TMPDIR/guard-input-$$"
 /bin/cat > "$payload"
@@ -140,7 +140,7 @@ pub(super) async fn generate(
         write_denied: vec![assets.clone(), guard.clone()],
     };
     let prompt = format!(
-        "Generate exactly one image. Requested resolution: {}. Requested aspect ratio: {}. The following JSON string is the visual description: {}",
+        include_str!("../../../catalog/prompts/media/antigravity-request.md"),
         request.resolution,
         request.aspect_ratio.as_deref().unwrap_or("model default"),
         json!(request.prompt)

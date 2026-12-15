@@ -89,19 +89,10 @@ impl TypedTool for GitRemoteTool {
     type Args = GitRemoteArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "git_remote"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::GIT_REMOTE;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("git_remote", ToolCategory::Runtime)
-    }
-
-    fn description(&self) -> &str {
-        "Push, fetch, pull or clone a git repository with the operator's keys, which `bash` does \
-         not hold: `bash` runs every other git command. The repository must be one this turn \
-         may write; a push goes to a configured remote and never force-pushes the default \
-         branch."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Runtime)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -688,18 +679,10 @@ impl TypedTool for GithubTool {
     type Args = GithubArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "github"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::GITHUB;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("github", ToolCategory::Runtime)
-    }
-
-    fn description(&self) -> &str {
-        "Run a GitHub CLI (`gh`) command with the operator's sign-in, which `bash` does not \
-         hold: pull requests, issues, workflow runs, `repo view`, releases, searches and GET \
-         `gh api` calls. Push the branch with `git_remote` before `pr create`."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Runtime)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

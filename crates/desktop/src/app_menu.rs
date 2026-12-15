@@ -84,7 +84,7 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action("Brain", GoBrain),
             MenuItem::action("Board", GoBoard),
             MenuItem::action("Channels", GoChannels),
-            MenuItem::action("Spaces", GoSpaces),
+            MenuItem::action("My Space", GoSpaces),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),

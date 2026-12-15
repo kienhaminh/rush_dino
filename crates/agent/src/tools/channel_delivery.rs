@@ -42,28 +42,18 @@ impl TypedTool for ChannelDeliveryTool {
     type Args = ChannelDeliveryArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "channel_delivery"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::CHANNEL_DELIVERY;
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
         crate::ActionScope::Conversation
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("channel_delivery", ToolCategory::Messaging)
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Messaging)
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
         ctx.channel_group && ctx.channel_receipt_id.is_some()
-    }
-
-    fn description(&self) -> &str {
-        "Choose how your final public message in this Telegram group or topic is delivered. To ask \
-         a seated bot a question or give it the floor, set its next_bot_id from the channel card, \
-         then write your public message as the final answer: it sees your post and can answer or \
-         pass the conversation back. Reply to a specific earlier message only when that is clearer \
-         in a busy discussion. This posts nothing itself; the latest choice replaces the previous one."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {

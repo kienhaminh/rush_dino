@@ -23,8 +23,7 @@ use crate::models::canvas_cursors::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
-use crate::views::chat::avatar::bot_accent;
-use crate::views::chat::presence::{BotPresence, Work, render_presence_avatar};
+use crate::views::chat::avatar::{bot_accent, render_bot_avatar};
 
 const AVATAR: f32 = 20.0;
 const ARROW: f32 = 20.0;
@@ -100,8 +99,6 @@ struct DrawnCursor {
     point: (f32, f32),
     outline: Option<(f32, f32, f32, f32)>,
     opacity: f32,
-    presence: BotPresence,
-    tool: Option<String>,
 }
 
 impl FileWindow {
@@ -239,9 +236,9 @@ impl FileWindow {
                     parked_spot(margin, parked - 1)
                 }
             };
-            let (label, presence, tool) = match status {
-                CursorStatus::Done => ("Done".to_owned(), BotPresence::Done, None),
-                CursorStatus::Thinking => ("Thinking".to_owned(), BotPresence::Thinking, None),
+            let label = match status {
+                CursorStatus::Done => "Done".to_owned(),
+                CursorStatus::Thinking => "Thinking".to_owned(),
                 CursorStatus::Step(step) => {
                     let target = step
                         .path
@@ -254,11 +251,7 @@ impl FileWindow {
                         .filter(|_| resting)
                         .map(|c| (c.verb, named.as_deref()));
                     let to = step.to.as_deref().map(|id| board_agent_name(id, &agents));
-                    (
-                        step_label(step, target.as_deref(), seen, to.as_deref()),
-                        BotPresence::Working,
-                        Some(step.tool.clone()),
-                    )
+                    step_label(step, target.as_deref(), seen, to.as_deref())
                 }
             };
             let Some(shown) = self.cursors.shown.get_mut(&cursor.bot_id) else {
@@ -282,8 +275,6 @@ impl FileWindow {
                 point,
                 outline: spot.outline,
                 opacity,
-                presence,
-                tool,
             });
         }
         if self.cursors.animating(now) {
@@ -291,13 +282,13 @@ impl FileWindow {
         }
         drawn
             .into_iter()
-            .flat_map(|c| cursor_elements(c, rush))
+            .flat_map(|c| cursor_elements(c, rush, cx))
             .collect()
     }
 }
 
 /// One cursor: the box it changes, its arrow, and its avatar with the tag.
-fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
+fn cursor_elements(cursor: DrawnCursor, rush: RushTheme, cx: &gpui::App) -> Vec<AnyElement> {
     let accent = bot_accent(cursor.agent.as_ref(), &cursor.bot_id, rush.is_dark);
     let (x, y) = cursor.point;
     let mut out = Vec::new();
@@ -345,14 +336,11 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme) -> Vec<AnyElement> {
             .gap(px(TAG_GAP))
             .items_center()
             .opacity(cursor.opacity)
-            .child(render_presence_avatar(
-                format!("canvas-cursor-{}", cursor.bot_id),
+            .child(render_bot_avatar(
                 cursor.agent.as_ref(),
                 &cursor.bot_id,
                 AVATAR,
-                cursor.presence,
-                Work::new(cursor.tool.as_deref(), false),
-                false,
+                cx,
             ))
             .child(
                 h_flex()

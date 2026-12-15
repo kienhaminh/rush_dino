@@ -5,7 +5,7 @@ use rushdino_common::{AppConfig, CredentialsConfig};
 use serde_json::json;
 
 #[tokio::test]
-async fn staged_promotions_recover_and_keep_scope_and_rejection() {
+async fn legacy_promotions_cannot_write_files_and_can_still_be_rejected() {
     let home = tempfile::tempdir().unwrap();
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let folders = tempfile::tempdir().unwrap();
@@ -67,10 +67,6 @@ async fn staged_promotions_recover_and_keep_scope_and_rejection() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(server.api.get("/api/spaces/space/knowledge").await["items"]
-        .as_array()
-        .unwrap()
-        .is_empty());
     let (status, applied) = server
         .api
         .call(
@@ -79,27 +75,7 @@ async fn staged_promotions_recover_and_keep_scope_and_rejection() {
             None,
         )
         .await;
-    assert!(status.is_success(), "{status}: {applied}");
-    let revision = applied["revisionId"].as_str().unwrap();
-    let (status, replay) = server
-        .api
-        .call(
-            Method::POST,
-            "/api/knowledge/promotions/proposal/apply",
-            None,
-        )
-        .await;
-    assert!(status.is_success());
-    assert_eq!(replay["revisionId"], revision);
-    let (status, _) = server
-        .api
-        .call(
-            Method::GET,
-            &format!("/api/spaces/other/knowledge/open?path={path}&revision={revision}"),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(status.is_client_error(), "{status}: {applied}");
     let (status, rejected) = server
         .api
         .call(
@@ -118,15 +94,6 @@ async fn staged_promotions_recover_and_keep_scope_and_rejection() {
             .0,
         StatusCode::CONFLICT
     );
-    let (status, undone) = server
-        .api
-        .call(
-            Method::POST,
-            "/api/knowledge/promotions/proposal/undo",
-            Some(json!({"reason":"restore"})),
-        )
-        .await;
-    assert!(status.is_success(), "{status}: {undone}");
     let states: Vec<(String, String)> =
         sqlx::query_as("SELECT id,status FROM derived_records ORDER BY id")
             .fetch_all(&pool)
@@ -140,27 +107,5 @@ async fn staged_promotions_recover_and_keep_scope_and_rejection() {
         ]
     );
     assert_eq!(std::fs::read_to_string(space.join(path)).unwrap(), content);
-    assert_eq!(
-        server
-            .api
-            .call(
-                Method::GET,
-                &format!("/api/spaces/space/knowledge/open?path={path}"),
-                None
-            )
-            .await
-            .0,
-        StatusCode::NOT_FOUND
-    );
-    assert!(server
-        .api
-        .call(
-            Method::GET,
-            &format!("/api/spaces/space/knowledge/open?path={path}&revision={revision}"),
-            None
-        )
-        .await
-        .0
-        .is_success());
     server.kill().await;
 }

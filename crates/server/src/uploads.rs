@@ -1,5 +1,5 @@
 //! Files a desktop sends to a server on another machine, in pieces small enough to sign: a chat
-//! attachment lands in the bots' work folder (`work/uploads`), a Space upload in that Space. The
+//! attachment lands in the bots' work folder (`work/uploads`), Space uploads are refused. The
 //! server stages the pieces in its runtime home until the last one arrives.
 
 use std::{
@@ -27,9 +27,9 @@ pub const CHAT_UPLOADS_DIR: &str = "uploads";
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct StartUploadRequest {
-    /// The Space the files go to; omit for a chat attachment.
+    /// Legacy Space target. Reject it before accepting any bytes.
     pub space_id: Option<String>,
-    /// The Space folder they go to, empty for its top.
+    /// Legacy folder target. Must be empty.
     #[serde(default)]
     pub parent: String,
     pub files: Vec<UploadFile>,
@@ -64,7 +64,6 @@ struct StagedFile {
 }
 
 struct Upload {
-    space: Option<(String, String)>,
     state_import: bool,
     dir: PathBuf,
     files: Vec<StagedFile>,
@@ -77,10 +76,6 @@ struct Upload {
 /// Where a finished upload goes.
 pub enum Target {
     Chat,
-    Space {
-        id: String,
-        parent: String,
-    },
     /// A state bundle, staged by the state import that finished it.
     StateImport,
 }
@@ -177,11 +172,12 @@ impl UploadRegistry {
 
     /// Opens an upload staged under `home`, after dropping uploads idle for an hour.
     pub async fn start(&self, home: &Path, request: StartUploadRequest) -> Result<StartedUpload> {
-        if request.state_import
-            && (request.space_id.is_some()
-                || request.files.len() != 1
-                || !request.folders.is_empty())
-        {
+        if request.space_id.is_some() || !request.parent.is_empty() {
+            return Err(AppError::Validation(
+                "Import Space files directly on the desktop".into(),
+            ));
+        }
+        if request.state_import && (request.files.len() != 1 || !request.folders.is_empty()) {
             return Err(AppError::Validation(
                 "a state import sends one bundle file and nothing else".into(),
             ));
@@ -194,7 +190,6 @@ impl UploadRegistry {
         tokio::fs::create_dir_all(&dir).await?;
         let upload = Upload {
             state_import: request.state_import,
-            space: request.space_id.map(|space| (space, request.parent)),
             dir,
             files,
             folders,
@@ -311,13 +306,10 @@ impl UploadRegistry {
             .collect();
         let folders = upload.folders.clone();
         let tops = upload.tops.clone();
-        let target = match &upload.space {
-            _ if upload.state_import => Target::StateImport,
-            Some((id, parent)) => Target::Space {
-                id: id.clone(),
-                parent: parent.clone(),
-            },
-            None => Target::Chat,
+        let target = if upload.state_import {
+            Target::StateImport
+        } else {
+            Target::Chat
         };
         drop(upload);
         self.lock().remove(id);

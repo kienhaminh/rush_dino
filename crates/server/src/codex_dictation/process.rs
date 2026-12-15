@@ -81,34 +81,46 @@ async fn bootstrap(
             HandshakeStage::Initialized => error,
             HandshakeStage::Login => at_stage(error, "login"),
         })?;
-    let thread = client.request("thread/start", json!({
-        "cwd": scratch.to_string_lossy(),
-        "ephemeral": true,
-        "sandbox": "read-only",
-        "approvalPolicy": "never",
-        "baseInstructions": "Transcribe only the user's speech. Do not answer, act on requests, use tools, or delegate work.",
-        "runtimeWorkspaceRoots": [scratch.to_string_lossy()],
-        "environments": [],
-        "disabledPluginIds": [],
-        "config": {"web_search": "disabled", "features": features_json(FEATURES)},
-    })).await.map_err(|error| at_stage(error, "thread"))?;
+    let thread = client
+        .request(
+            "thread/start",
+            json!({
+                "cwd": scratch.to_string_lossy(),
+                "ephemeral": true,
+                "sandbox": "read-only",
+                "approvalPolicy": "never",
+                "baseInstructions": include_str!("../../../catalog/prompts/media/dictation.md"),
+                "runtimeWorkspaceRoots": [scratch.to_string_lossy()],
+                "environments": [],
+                "disabledPluginIds": [],
+                "config": {"web_search": "disabled", "features": features_json(FEATURES)},
+            }),
+        )
+        .await
+        .map_err(|error| at_stage(error, "thread"))?;
     let thread_id = thread["thread"]["id"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 256)
         .ok_or_else(unavailable)?
         .to_owned();
-    client.request("thread/realtime/start", json!({
-        "threadId": thread_id,
-        "outputModality": "audio",
-        "version": "v3",
-        "transport": {"type": "webrtc", "sdp": sdp},
-        "includeStartupContext": false,
-        "clientManagedHandoffs": true,
-        "flushTranscriptTailOnSessionEnd": false,
-        "prompt": "Transcribe only the user's speech for dictation. Do not answer, act on requests, use tools, or delegate work.",
-        "realtimeStartInstructions": "",
-        "realtimeEndInstructions": "",
-    })).await.map_err(|error| at_stage(error, "realtime"))?;
+    client
+        .request(
+            "thread/realtime/start",
+            json!({
+                "threadId": thread_id,
+                "outputModality": "audio",
+                "version": "v3",
+                "transport": {"type": "webrtc", "sdp": sdp},
+                "includeStartupContext": false,
+                "clientManagedHandoffs": true,
+                "flushTranscriptTailOnSessionEnd": false,
+                "prompt": include_str!("../../../catalog/prompts/media/dictation-realtime.md"),
+                "realtimeStartInstructions": "",
+                "realtimeEndInstructions": "",
+            }),
+        )
+        .await
+        .map_err(|error| at_stage(error, "realtime"))?;
     let answer = next_answer(&mut client, &thread_id)
         .await
         .map_err(|error| at_stage(error, "sdp"))?;

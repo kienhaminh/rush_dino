@@ -318,24 +318,18 @@ impl FileWindow {
                             "Preview your edit"
                         }))
                         .when(empty, |col| {
-                            let local = !self.app_state.read(cx).server_is_remote()
-                                || self.path.starts_with("@local/");
-                            col.child(div().text_color(rush.text_muted).child(if local {
-                                "Import a video or choose one from Media."
-                            } else {
-                                "Choose a video from this Space."
-                            }))
-                            .when(local, |col| {
-                                col.child(
-                                    secondary_button("video-import-empty")
-                                        .icon(KitIcon::Plus)
-                                        .label("Import video")
-                                        .disabled(v.importing)
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.import_video(cx)),
-                                        ),
-                                )
-                            })
+                            col.child(
+                                div()
+                                    .text_color(rush.text_muted)
+                                    .child("Import a video or choose one from Media."),
+                            )
+                            .child(
+                                secondary_button("video-import-empty")
+                                    .icon(KitIcon::Plus)
+                                    .label("Import video")
+                                    .disabled(v.importing)
+                                    .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
+                            )
                         })
                         .when(
                             !empty && !disabled && v.proxy.is_none(),

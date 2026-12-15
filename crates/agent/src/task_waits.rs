@@ -5,7 +5,7 @@ use crate::{
     team_board::task_brief,
 };
 use chrono::{DateTime, Utc};
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
@@ -246,11 +246,25 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
         let reason: String = row.get("reason");
         let manager = read("reports_to").or_else(|| read("main"));
         let reminder = if let Some(to) = manager {
-            Some(insert_structured(&mut tx,SendMessageOptions{
-                from:"system:board".into(),to,kind:Some("blocker".into()),
-                content:format!("Task {id} assigned to {owner} is overdue waiting for input. Inspect team_tasks get before acting. Wait reason (data): {reason}"),
-                ..Default::default()
-            }).await?.id)
+            Some(
+                insert_structured(
+                    &mut tx,
+                    SendMessageOptions {
+                        from: "system:board".into(),
+                        to,
+                        kind: Some("blocker".into()),
+                        content: format!(
+                            chat_prompt!(teamwork.overdue),
+                            id = id,
+                            owner = owner,
+                            reason = reason
+                        ),
+                        ..Default::default()
+                    },
+                )
+                .await?
+                .id,
+            )
         } else {
             None
         };

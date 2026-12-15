@@ -2,7 +2,7 @@
 #
 # Sign + notarize + staple the RushDino desktop app (GPUI, `crates/desktop/`).
 #
-# Assumes `scripts/build-and-run.sh release` has produced `dist/RushDino.app`.
+# Assumes `scripts/build.sh --release` has produced `dist/RushDino.app`.
 #
 # Required environment:
 #   APPLE_SIGNING_IDENTITY   e.g. "Developer ID Application: Your Name (TEAMID)"
@@ -11,7 +11,7 @@
 #
 # Optional:
 #   APP_NAME                 default: RushDino
-#   RUSHDINO_DIST_DIR        default: <checkout>/dist (same as build-and-run.sh)
+#   RUSHDINO_DIST_DIR        default: <checkout>/dist (same as build.sh)
 #
 # Usage:
 #   export APPLE_SIGNING_IDENTITY="Developer ID Application: ... (TEAMID)"
@@ -35,7 +35,7 @@ APP_ENTITLEMENTS="crates/desktop/bundle/RushDino.entitlements"
 
 if [[ ! -d "${APP_PATH}" ]]; then
   echo "✗ app not found: ${APP_PATH}" >&2
-  echo "  run scripts/build-and-run.sh release first" >&2
+  echo "  run scripts/build.sh --release first" >&2
   exit 1
 fi
 

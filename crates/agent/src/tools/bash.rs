@@ -31,9 +31,6 @@ pub struct ShellExecArgs {
     )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
-    /// Defaults to server. Omit cwd, process, async_after_ms and widen for client requests.
-    #[serde(default)]
-    pub target: super::computer::ComputerTarget,
     /// Supervised server process operation. For start, the top-level command and cwd are used.
     pub process: Option<super::background_process::ProcessOptions>,
     /// Start once under supervision and wait this many milliseconds before returning its handle.
@@ -106,27 +103,14 @@ impl TypedTool for ShellExecTool {
     type Args = ShellExecArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "bash"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::BASH;
 
     fn prompt_guide(&self) -> Option<&str> {
-        Some("In a git repository, the first tool result there shows its status and its own instructions for coding agents; follow those instructions. Leave changes you did not make as they are: never run `git reset --hard`, `git clean`, `git checkout -- <path>` or `git stash` over them, never force-push a shared or default branch or rewrite pushed history, and commit or push only when the request calls for it.")
+        Some(include_str!("../../../catalog/prompts/tools/git.md"))
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("bash", ToolCategory::Runtime)
-    }
-
-    fn description(&self) -> &str {
-        "Work on server files directly. Never run coding CLIs on the server, even through scripts. \
-         Inspect files before editing and verify changes. Use git_remote for network Git operations and github for gh. For long jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop. \
-         In direct desktop chat only, use target=client for command=capabilities, then codex exec <plain text task> if available. \
-         Each request needs approval. Codex can only read the pinned Space's verified local folder. Never retry on another host."
-    }
-
-    fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
-        super::computer::is_client(args)
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Runtime)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -139,11 +123,7 @@ impl TypedTool for ShellExecTool {
         if !control && args.command.trim().is_empty() {
             return Err(AppError::Validation("command is required".into()));
         }
-        if args.widen.is_some()
-            && (args.process.is_some()
-                || args.async_after_ms.is_some()
-                || matches!(args.target, super::computer::ComputerTarget::Client))
-        {
+        if args.widen.is_some() && (args.process.is_some() || args.async_after_ms.is_some()) {
             return Err(AppError::Validation(
                 "widen requires a foreground server command".into(),
             ));
@@ -162,21 +142,6 @@ impl TypedTool for ShellExecTool {
                 ));
             }
         };
-        if matches!(args.target, super::computer::ComputerTarget::Client) {
-            if args.process.is_some() || args.async_after_ms.is_some() {
-                return Err(AppError::Validation(
-                    "process options are only available on the server".into(),
-                ));
-            }
-            return super::computer::client_command(
-                self.operator.as_ref(),
-                ctx,
-                &args.command,
-                args.cwd.as_deref(),
-                timeout_secs,
-            )
-            .await;
-        }
         // Explicit process starts share the guard in BackgroundProcessTool.
         if args.process.is_none() {
             crate::shell_runner::check_server_coding_cli(&args.command)?;

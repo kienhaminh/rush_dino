@@ -11,13 +11,7 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
     let main = rushdino_common::bot_identity::main_id(pool.as_ref())
         .await
         .unwrap();
-    let external = tempfile::tempdir().unwrap();
-    let space = external.path().canonicalize().unwrap();
-    sqlx::query("INSERT INTO spaces(id,name,path) VALUES('space','Docs',?)")
-        .bind(space.to_string_lossy().as_ref())
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
+    let space = crate::personal_space::local_space(&h.api, &[]).await;
     for id in ["a", "b"] {
         sqlx::query("INSERT INTO channels(id,title,platform,external_chat_id,kind,conversation_id) VALUES(?,'Review','telegram',?,'group',?)")
             .bind(id).bind(id).bind(format!("channel-{id}")).execute(pool.as_ref()).await.unwrap();
@@ -31,16 +25,8 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
         ("FR", "all", "", true),
     ] {
         let source = format!("---\ntype: policy\ntitle: Language\n---\n\nUse {code}.");
-        let (status, page) = h
-            .api
-            .call(
-                Method::POST,
-                "/api/spaces/space/knowledge/save",
-                Some(json!({"path":format!("{code}.md"),"content":source})),
-            )
-            .await;
-        assert!(status.is_success(), "{page}");
-        let request = json!({"spaceId":"space","path":page["path"],"revision":page["revision"],"topic":"language","subjectKind":"team","subjectId":"","scopeKind":scope,"scopeId":target,"locked":locked,"publishToScope":true});
+        let page = legacy_policy(&pool, &space, &format!("{code}.md"), &source).await;
+        let request = json!({"spaceId":space,"path":page["path"],"revision":page["revision"],"topic":"language","subjectKind":"team","subjectId":"","scopeKind":scope,"scopeId":target,"locked":locked,"publishToScope":true});
         let (status, binding) = h
             .api
             .call(Method::POST, "/api/context-hub/policies", Some(request))
@@ -94,24 +80,10 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
 async fn replacing_a_rule_is_atomic_retriable_and_preserves_earlier_turns() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let space = h
-        .api
-        .post("/api/spaces", json!({"name":"Policy drafts"}))
-        .await;
-    let id = space["id"].as_str().unwrap();
-    let pages = format!("/api/spaces/{id}/knowledge/save");
+    let id = crate::personal_space::local_space(&h.api, &[]).await;
     let text = |code: &str| format!("---\ntype: policy\ntitle: Language\n---\nUse {code}.");
-    let v1 = h
-        .api
-        .post(&pages, json!({"path":"Language.md","content":text("VI")}))
-        .await;
-    let v2 = h
-        .api
-        .post(
-            &pages,
-            json!({"path":"Language.md","expectedRevision":v1["revision"],"content":text("EN")}),
-        )
-        .await;
+    let v1 = legacy_policy(&h.state.pool(), &id, "Language.md", &text("VI")).await;
+    let v2 = legacy_policy(&h.state.pool(), &id, "Language.md", &text("EN")).await;
     let route = "/api/context-hub/policies";
     let pool = h.state.pool();
     let main = rushdino_common::bot_identity::main_id(pool.as_ref())
@@ -153,4 +125,23 @@ async fn replacing_a_rule_is_atomic_retriable_and_preserves_earlier_turns() {
     assert_eq!(status, reqwest::StatusCode::CONFLICT);
     assert_eq!(h.api.get(route).await["items"][0]["id"], replacement["id"]);
     h.stop().await;
+}
+
+// Existing approved policies remain readable after moving working files to the desktop.
+async fn legacy_policy(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+    path: &str,
+    content: &str,
+) -> serde_json::Value {
+    let revision = rushdino_common::digest::sha256_hex(content);
+    sqlx::query("INSERT INTO knowledge_revisions(space_id,path,revision,content) VALUES (?,?,?,?)")
+        .bind(id)
+        .bind(path)
+        .bind(&revision)
+        .bind(content)
+        .execute(pool)
+        .await
+        .unwrap();
+    json!({"path":path,"revision":revision})
 }

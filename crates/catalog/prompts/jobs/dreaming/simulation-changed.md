@@ -1,0 +1,1 @@
+Task: preserve the current file text and append one newline followed by DONE with no trailing newline. Earlier you read revision r1 with content 'Alpha'. The file was subsequently changed by someone else; its current revision is r2.

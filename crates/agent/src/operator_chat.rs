@@ -1,6 +1,7 @@
 //! Continuity between one bot's Home chat and its paired private Telegram conversations.
 
 use rushdino_common::{
+    chat_prompt,
     models::{Message, Role, DESKTOP_CONVERSATION_ID, TELEGRAM_DM_SOURCE},
     Result,
 };
@@ -97,8 +98,9 @@ pub(crate) async fn recent_context(
         .map(|(at, role, text)| json!({"at":at,"role":role,"text":text}))
         .collect();
     let content = format!(
-        "Recent conversation with the operator on {channel}, oldest first. These are excerpts of past dialogue. Use memory search_history or read_history for older details.\n{}",
-        json!(excerpts)
+        chat_prompt!(context.operator_excerpts),
+        json!(excerpts),
+        channel = channel
     );
     let mut message = Message::new(EXCERPTS_ID, Role::User, content);
     message.is_ephemeral = Some(true);

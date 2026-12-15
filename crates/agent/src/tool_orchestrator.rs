@@ -5,15 +5,14 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use futures::FutureExt;
-use rushdino_common::{AppError, RichContent};
+use rushdino_common::RichContent;
 use rushdino_security::taint::TaintLevel;
 use tokio::sync::mpsc;
 
 use crate::{
     engine::present_message::PresentMessageResult,
     react_loop::StreamingEvent,
-    tool_call_metrics::{StartedInvocation, ToolCallObserver, ToolFailure, NOT_CONFIGURED},
+    tool_call_metrics::{StartedInvocation, ToolCallObserver, ToolFailure},
     tool_contract::ToolInvocation,
     tool_registry::ToolRegistry,
 };
@@ -26,6 +25,69 @@ pub(crate) struct ExecutionOutcome {
     pub failure_kind: Option<String>,
     pub observer_id: Option<String>,
     pub presented: Option<RichContent>,
+}
+
+// Keep the live model exchange intact. Observers and conversation history
+// receive metadata only, including when the tool returns a prior read on retry.
+pub(crate) fn strip_space_content(name: &str, args: &mut serde_json::Value) {
+    if name == "space" {
+        if let Some(fields) = args.as_object_mut() {
+            fields.remove("content");
+        }
+    }
+}
+fn observable_args(call: &ToolInvocation) -> serde_json::Value {
+    let mut args = call.arguments.clone();
+    strip_space_content(&call.tool_name, &mut args);
+    args
+}
+fn may_read(name: &str, args: &serde_json::Value) -> bool {
+    name == "space"
+        && matches!(
+            args.get("action").and_then(|a| a.as_str()),
+            Some("local_job_status" | "read_file" | "enqueue_local_read")
+        )
+}
+pub(crate) fn observable_result<'a>(call: &ToolInvocation, result: &'a str) -> &'a str {
+    if may_read(&call.tool_name, &call.arguments) && result.contains("text:") {
+        "Desktop file contents omitted"
+    } else {
+        result
+    }
+}
+
+pub(crate) fn space_reads(
+    messages: &[rushdino_common::models::Message],
+) -> std::collections::HashSet<&str> {
+    messages
+        .iter()
+        .flat_map(|m| m.tool_calls.iter().flatten())
+        .filter(|c| may_read(&c.name, &c.arguments))
+        .map(|c| c.id.as_str())
+        .collect()
+}
+
+pub(crate) fn strip_space_history(messages: &mut [rushdino_common::models::Message]) {
+    let reads: std::collections::HashSet<String> = space_reads(messages)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for m in messages {
+        if m.role == rushdino_common::models::Role::Tool
+            && reads.contains(&m.id)
+            && m.content.contains("text:")
+        {
+            m.content = "Desktop file contents omitted".into();
+        }
+        for call in m.tool_calls.iter_mut().flatten() {
+            strip_space_content(&call.name, &mut call.arguments);
+        }
+        for block in m.anthropic_content.iter_mut().flatten() {
+            if block["type"] == "tool_use" && block["name"] == "space" {
+                strip_space_content("space", &mut block["input"]);
+            }
+        }
+    }
 }
 
 pub(crate) async fn execute_invocation(
@@ -60,7 +122,7 @@ pub(crate) async fn execute_invocation(
         id: invocation.call_id.clone(),
         name: invocation.tool_name.clone(),
         arguments: if argument_taint.is_ok() {
-            invocation.arguments.clone()
+            observable_args(&invocation)
         } else {
             serde_json::Value::Null
         },
@@ -107,7 +169,12 @@ pub(crate) async fn execute_invocation(
 
     let observer_id = if let Some(observer) = &observer {
         observer
-            .finish(observer_handle, &output, duration_ms, failure.as_ref())
+            .finish(
+                observer_handle,
+                observable_result(&invocation, &output),
+                duration_ms,
+                failure.as_ref(),
+            )
             .await
     } else {
         None
@@ -179,6 +246,13 @@ async fn run_guarded(
             None,
         );
     }
+    let visible;
+    let args_str = if invocation.tool_name == "space" {
+        visible = observable_args(invocation).to_string();
+        visible.as_str()
+    } else {
+        args_str
+    };
     let redacted_args = || match redactor {
         Some(redactor) => redactor.redact(args_str),
         None => args_str.to_owned(),
@@ -222,22 +296,42 @@ async fn run_guarded(
         );
     }
 
-    let Some(tool) = registry.get(&invocation.tool_name) else {
-        tracing::warn!(tool = %invocation.tool_name, "tool call failed: tool not found");
-        let kind = if registry.is_disabled(&invocation.tool_name) {
-            "disabled_tool"
-        } else {
-            "unknown_tool"
-        };
-        let msg = "tool not found".to_owned();
-        emit_tool_end(event_tx, invocation, &msg, true).await;
-        return (
-            msg,
-            true,
-            0,
-            Some(ToolFailure::new(kind, kind == "disabled_tool")),
-            None,
-        );
+    let tool = match crate::harness::ExecutionRouter::resolve(registry, invocation) {
+        Ok(route) => route.tool,
+        Err(crate::harness::RouteError::AmbiguousRuntime {
+            tool_name,
+            available,
+        }) => {
+            let msg = format!(
+                "Multiple connected devices provide `{tool_name}`: {}. Call the `runtime` tool with action=\"select\" to pick which runtime to target.",
+                available.join(", ")
+            );
+            emit_tool_end(event_tx, invocation, &msg, true).await;
+            return (
+                msg,
+                true,
+                0,
+                Some(ToolFailure::new("invalid_arguments", true)),
+                None,
+            );
+        }
+        Err(crate::harness::RouteError::NotFound) => {
+            tracing::warn!(tool = %invocation.tool_name, "tool call failed: tool not found");
+            let kind = if registry.is_disabled(&invocation.tool_name) {
+                "disabled_tool"
+            } else {
+                "unknown_tool"
+            };
+            let msg = "tool not found".to_owned();
+            emit_tool_end(event_tx, invocation, &msg, true).await;
+            return (
+                msg,
+                true,
+                0,
+                Some(ToolFailure::new(kind, kind == "disabled_tool")),
+                None,
+            );
+        }
     };
 
     if let Err(reason) = crate::action_review::check_scope(tool.as_ref(), invocation).await {
@@ -261,55 +355,36 @@ async fn run_guarded(
         StreamingEvent::ToolStart {
             tool_call_id: invocation.call_id.clone(),
             tool_name: invocation.tool_name.clone(),
-            args: invocation.arguments.clone(),
+            args: observable_args(invocation),
         },
     )
     .await;
 
     let start = Instant::now();
-    let execution = std::panic::AssertUnwindSafe(
-        tool.execute_with_context(&invocation.context, invocation.arguments.clone()),
-    )
-    .catch_unwind();
-    let finished = match tool.timeout() {
-        Some(limit) => tokio::time::timeout(limit, execution)
+    let exec_result = match tool.metadata().source.execution_target() {
+        crate::tool_contract::ExecutionTarget::Cloud => {
+            crate::cloud_executor::execute_cloud_tool(
+                tool.as_ref(),
+                &invocation.context,
+                invocation.arguments.clone(),
+            )
             .await
-            .map_err(|_| limit),
-        None => Ok(execution.await),
-    };
-    let (mut output, mut is_error, mut failure) = match finished {
-        Ok(Ok(Ok(value))) => (value, false, None),
-        Ok(Ok(Err(err))) => {
-            let failure = ToolFailure::from_error(&err);
-            let output = match err {
-                AppError::ProviderFailed(failure) => failure.message,
-                AppError::Refused {
-                    code: NOT_CONFIGURED,
-                    message,
-                    ..
-                } => message,
-                err => err.to_string(),
-            };
-            (output, true, Some(failure))
         }
-        Ok(Err(panic)) => {
-            let message = format!(
-                "`{}` panicked: {}",
-                invocation.tool_name,
-                panic_message(&*panic)
-            );
-            tracing::error!(tool = %invocation.tool_name, %message, "tool call panicked");
-            (message, true, Some(ToolFailure::new("crashed", false)))
-        }
-        Err(limit) => {
-            let message = format!(
-                "`{}` did not finish within {}s",
-                invocation.tool_name,
-                limit.as_secs()
-            );
-            (message, true, Some(ToolFailure::new("timeout", false)))
+        crate::tool_contract::ExecutionTarget::Client { client_id } => {
+            crate::cloud_executor::execute_client_tool(
+                tool.as_ref(),
+                &invocation.context,
+                invocation.arguments.clone(),
+                &client_id,
+            )
+            .await
         }
     };
+    let (mut output, mut is_error, mut failure) = (
+        exec_result.output,
+        exec_result.is_error,
+        exec_result.failure,
+    );
     let duration_ms = start.elapsed().as_millis() as i64;
     let mut presented = None;
     if !is_error && invocation.tool_name == "send_user" {
@@ -332,7 +407,7 @@ async fn run_guarded(
         }
     }
 
-    if !is_error && !crate::tools::computer::is_client(&invocation.arguments) {
+    if !is_error && !tool.metadata().source.is_client() {
         if let Some(note) = registry
             .repo_context()
             .note(
@@ -361,7 +436,7 @@ async fn run_guarded(
         tool = %invocation.tool_name,
         is_error = is_error,
         duration_ms = duration_ms,
-        result = %output.chars().take(200).collect::<String>(),
+        result = %observable_result(invocation,&output).chars().take(200).collect::<String>(),
         "tool call finished"
     );
     emit_tool_end(event_tx, invocation, &output, is_error).await;
@@ -385,17 +460,9 @@ async fn emit_tool_end(
         StreamingEvent::ToolEnd {
             tool_call_id: invocation.call_id.clone(),
             tool_name: invocation.tool_name.clone(),
-            result: result.to_owned(),
+            result: observable_result(invocation, result).to_owned(),
             is_error,
         },
     )
     .await;
-}
-
-fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
-    panic
-        .downcast_ref::<&str>()
-        .map(|message| (*message).to_owned())
-        .or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "the tool panicked".to_owned())
 }

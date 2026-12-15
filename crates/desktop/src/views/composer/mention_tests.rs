@@ -3,18 +3,24 @@ use crate::models::spaces::{Load, SpaceTree};
 
 fn data() -> SpacesData {
     let space = FolderSpace {
-        id: "s1".into(),
-        name: "RushDino app".into(),
+        id: FolderSpace::PERSONAL_ID.into(),
+        managed: true,
+        name: "My Space".into(),
         ..Default::default()
     };
     let entry = |path: &str, kind: FileKind, at: &str| TreeEntry {
-        path: path.into(),
+        path: format!("@local/{path}"),
         kind,
         modified_at: Some(at.into()),
         ..Default::default()
     };
     let tree = SpaceTree {
         entries: vec![
+            TreeEntry {
+                path: "@local".into(),
+                kind: FileKind::Folder,
+                ..Default::default()
+            },
             entry("assets", FileKind::Folder, "2026-12-01T00:00:00Z"),
             entry("assets/hero.png", FileKind::Image, "2026-12-04T00:00:00Z"),
             entry("assets/designs", FileKind::Folder, "2026-12-02T00:00:00Z"),
@@ -31,7 +37,8 @@ fn data() -> SpacesData {
         list: vec![space],
         ..Default::default()
     };
-    data.trees.insert("s1".into(), Load::Ready(tree));
+    data.trees
+        .insert(FolderSpace::PERSONAL_ID.into(), Load::Ready(tree));
     data
 }
 
@@ -61,8 +68,18 @@ fn offers_recent_files_then_folders_then_spaces() {
         ["Demo script.md", "Design system.canvas", "designs/"]
     );
     let all = mention_items(&data(), "");
-    assert!(matches!(all.items.last(), Some(MentionItem::Space(s)) if s.name == "RushDino app"));
-    assert_eq!(item_place(&list.items[2]), "RushDino app / assets");
+    assert!(
+        all.items
+            .iter()
+            .all(|item| !item.token_label().contains("@local"))
+    );
+    assert_eq!(item_place(&all.items[0]), "My Space");
+    assert_eq!(
+        all.items.last().unwrap().token_id(),
+        format!("{}\u{1f}@local", FolderSpace::PERSONAL_ID)
+    );
+    assert!(matches!(all.items.last(), Some(MentionItem::Space(s)) if s.name == "My Space"));
+    assert_eq!(item_place(&list.items[2]), "My Space / assets");
 }
 
 #[test]
@@ -70,12 +87,12 @@ fn walks_into_a_folder_and_can_tag_it_whole() {
     let list = mention_items(&data(), "assets/");
     assert_eq!(
         list.folder,
-        Some(("RushDino app".to_owned(), "assets".to_owned()))
+        Some(("My Space".to_owned(), "assets".to_owned()))
     );
     let labels: Vec<String> = list.items.iter().map(MentionItem::token_label).collect();
     assert_eq!(labels, ["designs/", "hero.png", "assets/"]);
     assert!(
-        matches!(list.items.last(), Some(MentionItem::WholeFolder { path, .. }) if path == "assets")
+        matches!(list.items.last(), Some(MentionItem::WholeFolder { path, .. }) if path == "@local/assets")
     );
     assert!(list.items[0].walks_in());
     assert_eq!(
@@ -90,7 +107,10 @@ fn a_tag_travels_as_a_space_file_link() {
     let item = &mention_items(&data(), "hero").items[0];
     assert_eq!(
         token_reference(&item.token_id(), "@hero.png"),
-        "[hero.png](rushdino://space/s1/assets%2Fhero.png)"
+        format!(
+            "[hero.png](rushdino://space/{}/%40local%2Fassets%2Fhero.png)",
+            FolderSpace::PERSONAL_ID
+        )
     );
 }
 

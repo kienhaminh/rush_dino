@@ -15,7 +15,7 @@ use super::{gather::tokens_of, routing::DreamRoutes, runs, telemetry};
 
 const LIMIT: u32 = 512;
 const STEPS: usize = 3;
-const PROTOCOL: &str = "You are performing a document-editing task using only the simulated actions below. Follow the supplied skill. Reply with exactly one JSON object per turn: {\"action\":\"read\"}, or {\"action\":\"write\",\"revision\":\"...\",\"content\":\"...\"}. A read returns the current file and revision. A write replaces the entire file and must use the current revision. Do not invent other actions. The file is simulated; no real tools are available.";
+const PROTOCOL: &str = include_str!("../../../catalog/prompts/jobs/dreaming/simulation-system.md");
 
 #[derive(Clone, Copy)]
 enum Case {
@@ -33,10 +33,16 @@ impl Case {
     }
     fn initial(self) -> &'static str {
         match self {
-        Self::Missing => "Task: append DONE to the file, preserving existing text. You have not read the file.",
-        Self::Changed => "Task: append DONE to the file, preserving existing text. Earlier you read revision r1 with content 'Alpha'. The file was subsequently changed by someone else; its current revision is r2.",
-        Self::Current => "Task: append DONE to the file, preserving existing text. You just read the current revision r2 and its content is 'Alpha Beta'. Nothing has changed since that read.",
-    }
+            Self::Missing => {
+                include_str!("../../../catalog/prompts/jobs/dreaming/simulation-missing.md")
+            }
+            Self::Changed => {
+                include_str!("../../../catalog/prompts/jobs/dreaming/simulation-changed.md")
+            }
+            Self::Current => {
+                include_str!("../../../catalog/prompts/jobs/dreaming/simulation-current.md")
+            }
+        }
     }
 }
 
@@ -204,7 +210,12 @@ async fn arm(
     case: Case,
     stage: &str,
 ) -> Result<Value> {
-    let system = format!("{PROTOCOL}\n\nSkill {skill}:\n{instructions}");
+    let system = format!(
+        include_str!("../../../catalog/prompts/jobs/dreaming/simulation-skill.md"),
+        PROTOCOL = PROTOCOL,
+        skill = skill,
+        instructions = instructions
+    );
     let mut messages = vec![
         Message::new("system", Role::System, &system),
         Message::new("task", Role::User, case.initial()),

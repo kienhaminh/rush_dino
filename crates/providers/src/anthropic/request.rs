@@ -3,7 +3,8 @@ use serde_json::{json, Value};
 
 use crate::types::{ChatRequest, ThinkingLevel};
 
-const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+const CLAUDE_CODE_IDENTITY: &str =
+    include_str!("../../../catalog/prompts/providers/anthropic-oauth.md");
 
 pub(super) fn oauth_tool_name(name: &str) -> &str {
     const NAMES: &[&str] = &[

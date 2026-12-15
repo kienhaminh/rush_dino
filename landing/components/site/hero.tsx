@@ -7,7 +7,7 @@ export function Hero() {
   return (
     <section id="top" aria-labelledby="top-title" className="relative overflow-hidden">
       <Backdrop />
-      <div className="relative mx-auto max-w-[1160px] px-5 pt-14 pb-24 text-center sm:px-8 sm:pt-20 sm:pb-28">
+      <div className="relative mx-auto max-w-[1160px] px-5 pt-[120px] pb-24 text-center sm:px-8 sm:pt-[144px] sm:pb-28">
         <a
           href={REPO_URL}
           className="inline-flex items-center gap-2 rounded-full border border-hair2 bg-canvas py-1 pr-3 pl-2.5 text-[13px] font-medium text-fg-muted transition-colors hover:text-fg"

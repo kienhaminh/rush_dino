@@ -1,0 +1,1 @@
+The evidence is too weak to establish a broadly useful practice, or the rule combines unrelated feedback, exposes private or identifying details, describes a single bot or project's preference, turns a one-off correction into team policy, or claims broader authority than its sources.

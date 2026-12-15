@@ -1,0 +1,1 @@
+`text` is a faithful statement of what the sources say.

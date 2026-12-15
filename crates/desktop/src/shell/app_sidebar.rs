@@ -116,7 +116,11 @@ fn header(chat_view: &Entity<ChatView>, window: &Window) -> AnyElement {
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
-        .pl(lights_padding(px(12.0), px(0.0), window.is_fullscreen()))
+        .pl(lights_padding(
+            px(12.0),
+            px(0.0),
+            super::traffic_lights_hidden(window),
+        ))
         .pr_2()
         .gap(px(2.0))
         .items_center()
@@ -145,7 +149,11 @@ fn settings_header(window: &Window) -> AnyElement {
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
-        .pl(lights_padding(px(12.0), px(0.0), window.is_fullscreen()))
+        .pl(lights_padding(
+            px(12.0),
+            px(0.0),
+            super::traffic_lights_hidden(window),
+        ))
         .pr_2()
         .items_center()
         .child(div().flex_1())

@@ -100,20 +100,14 @@ impl TypedTool for UpdatePlanTool {
     type Args = UpdatePlanArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "update_plan"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::UPDATE_PLAN;
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
         crate::ActionScope::Conversation
     }
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("update_plan", ToolCategory::Runtime)
-    }
-
-    fn description(&self) -> &str {
-        "Track meaningful milestones when a plan helps the user follow longer work. Send the full plan on each update. Only the `in_progress` title is visible as status."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Runtime)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

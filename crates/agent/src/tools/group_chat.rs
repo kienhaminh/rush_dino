@@ -99,16 +99,10 @@ impl TypedTool for GroupChatTool {
     type Args = GroupChatArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "group_chat"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::GROUP_CHAT;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("group_chat", ToolCategory::Agents)
-    }
-
-    fn description(&self) -> &str {
-        "Use a group when a shared conversation helps. Reuse a suitable group or create one and send the opening message yourself. Use get for history, members and linked work. Use send_message for the group, @slug to address someone, or parent_id to reply to the author. Share only information appropriate for all members. On a card, omit group_id to use its group. In a group reply, use your final answer to post and @mention teammates. Only a lead can update the group. Use create_task for a Kanban card. Creating a card does not dispatch it."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Agents)
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {

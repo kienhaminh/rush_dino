@@ -1,0 +1,1 @@
+[runtime context — ephemeral] The last response contained no usable tool call. No action from it ran. Send one valid call with a JSON object matching the tool schema, or answer directly. Do not repeat earlier successful actions.

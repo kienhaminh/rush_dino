@@ -1,0 +1,186 @@
+name: manage_bots
+description: >-
+  Manage bots on direct desktop requests. Check team_tasks list_agents before creating. For create,
+  send slug and display_name, with duties in rules. Assign only verified skill names. For a team, infer
+  rules, claim_tags and reports_to for each role. Create managers first. Read get before changing lasting
+  duties. Route one-off work via team_tasks or message_agent. Roles share enabled tools and cannot grant
+  admin rights. Delete clearly requested peers in one call without reconfirming. Clarify ambiguous targets.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      oneOf:
+        - const: get
+          description: Read the editable personality, rules and role before revising them.
+          type: string
+        - const: create
+          description: Add a new bot; it greets the operator first.
+          type: string
+        - const: update
+          description: Change a bot; fields you leave out keep their value.
+          type: string
+        - const: set_reports_to
+          description: Set whom a bot reports to.
+          type: string
+        - const: resume
+          description: Clear a peer's automatic pause only when directly requested.
+          type: string
+        - const: delete
+          description: Remove peers and their private workspaces. Use exact IDs from team_tasks list_agents.
+          type: string
+    agent_id:
+      description: Existing bot UUID from team_tasks list_agents
+      type:
+        - string
+        - 'null'
+    agent_ids:
+      description: >-
+        For a batch delete, supply all exact peer IDs here instead of agent_id. Exclude main and yourself.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    avatar:
+      anyOf:
+        - additionalProperties: false
+          description: Procedural face configuration stored per bot in `bots.avatar_json`.
+          properties:
+            color:
+              type: string
+            expression:
+              type: string
+            shape:
+              type: string
+          required:
+            - shape
+            - expression
+            - color
+          type: object
+        - type: 'null'
+    claim_tags:
+      default: null
+      description: Tags of board work the bot picks up (an empty list clears)
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    color:
+      description: Accent color (empty string clears)
+      type:
+        - string
+        - 'null'
+    description:
+      description: Short team-visible label. Keep private instructions out.
+      type:
+        - string
+        - 'null'
+    display_name:
+      description: Name shown to people
+      type:
+        - string
+        - 'null'
+    effort:
+      anyOf:
+        - description: Reasoning effort.
+          oneOf:
+            - enum:
+                - 'off'
+                - minimal
+                - low
+                - medium
+                - high
+                - xhigh
+                - max
+                - adaptive
+              type: string
+            - const: default
+              description: 'No effort of the bot''s own: the model''s default applies.'
+              type: string
+        - type: 'null'
+    icon:
+      description: Emoji icon
+      type:
+        - string
+        - 'null'
+    inbox_enabled:
+      description: Whether the bot takes work from other bots
+      type:
+        - boolean
+        - 'null'
+    model:
+      description: Pinned model id (empty string clears)
+      type:
+        - string
+        - 'null'
+    model_tier:
+      anyOf:
+        - description: Model capability tier.
+          oneOf:
+            - const: fast
+              description: 'Simple, high-volume work: the cheapest capable model.'
+              type: string
+            - const: balanced
+              description: Ordinary work.
+              type: string
+            - const: deep
+              description: 'Deep reasoning or complex coding: the most capable model.'
+              type: string
+        - type: 'null'
+    profile_id:
+      description: Provider profile id (empty string clears)
+      type:
+        - string
+        - 'null'
+    reports_to:
+      description: Manager UUID from the roster. Use `main` for Main.
+      type:
+        - string
+        - 'null'
+    rules:
+      description: |-
+        Lasting role in English. Cover owned work, relevant sources, independent decisions,
+        handoffs and when to escalate. Keep unrelated rules on update. Empty string clears.
+      type:
+        - string
+        - 'null'
+    skills:
+      default: null
+      description: >-
+        Optional exact installed skill names from skill_search. Omit if unknown. An empty list clears.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    slug:
+      description: Create only. Short address such as `minh-researcher`. The server assigns the UUID.
+      type:
+        - string
+        - 'null'
+    system_prompt:
+      description: Concise personality, omitting the generated name (empty string clears)
+      type:
+        - string
+        - 'null'
+    temperament:
+      description: Optional permanent personality trait at creation
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object
+discovery:
+  summary: Manage team bots, their roles, instructions and reporting relationships.
+  aliases:
+    - manage bots
+    - create bot
+  keywords: >-
+    create delete remove teammate team bot definition reports manager model instructions configure rename
+    main resume role responsibilities inspect
+  examples:
+    - add or delete teammates
+    - resume a bot or inspect and edit its role instructions
+    - read and update this bot's instructions

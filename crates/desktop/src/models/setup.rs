@@ -185,6 +185,13 @@ pub fn effort_label(effort: &str) -> &'static str {
     }
 }
 
+/// Both the Setup summary and the picker fall back to the first available level
+/// when the model does not offer the default.
+pub fn selected_effort_index(options: &[String], saved: Option<&str>) -> usize {
+    let current = saved_effort(saved).unwrap_or(DEFAULT_EFFORT);
+    options.iter().position(|e| e == current).unwrap_or(0)
+}
+
 /// Effort choices for the bot's model: Low, Medium and High, limited to those its catalog
 /// lists (all three when the catalog is silent). A model offering none of them has no choice
 /// (`unsupported`). A saved effort outside the list stays shown so the current state is visible.
@@ -306,6 +313,13 @@ mod tests {
 
     #[test]
     fn unsaved_effort_shows_as_medium() {
+        let (options, _) = effort_options(None, Some("gpt"), None);
+        assert_eq!(options[selected_effort_index(&options, None)], "medium");
+        assert_eq!(
+            options[selected_effort_index(&options, Some("high"))],
+            "high"
+        );
+        assert_eq!(selected_effort_index(&options[2..], None), 0);
         assert_eq!(DEFAULT_EFFORT, "medium");
         assert_eq!(effort_label(DEFAULT_EFFORT), "Medium");
         assert_eq!(saved_effort(Some("default")), None);

@@ -6304,8 +6304,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rushdino-client-rpc"
+version = "0.1.5"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rushdino-desktop"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -6315,6 +6323,7 @@ dependencies = [
  "dirs 5.0.1",
  "ed25519-dalek",
  "futures",
+ "globset",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -6336,8 +6345,11 @@ dependencies = [
  "objc2-web-kit",
  "open",
  "rand 0.9.5",
+ "regex",
  "reqwest",
+ "rushdino-client-rpc",
  "rushdino-dino",
+ "rushdino-local-client",
  "rushdino-video",
  "rustls",
  "rustls-webpki",
@@ -6353,6 +6365,7 @@ dependencies = [
  "toml 0.8.23",
  "usvg 0.46.0",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]
@@ -6364,8 +6377,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "rushdino-local-client"
+version = "0.1.5"
+dependencies = [
+ "async-trait",
+ "dirs 5.0.1",
+ "futures",
+ "globset",
+ "hex",
+ "regex",
+ "rushdino-client-rpc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
 name = "rushdino-video"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",

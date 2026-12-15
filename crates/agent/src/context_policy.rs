@@ -1,5 +1,5 @@
 //! Operator-activated, revision-pinned policy. Scope identifiers come from turn admission.
-use rushdino_common::{AppError, Result};
+use rushdino_common::{chat_prompt, AppError, Result};
 use sqlx::{Row, SqlitePool};
 use std::collections::BTreeMap;
 
@@ -98,7 +98,13 @@ pub async fn for_turn(
             topic,
             Policy {
                 rank,
-                text: format!("Binding {id}, {path} @ {revision}\n{content}"),
+                text: format!(
+                    chat_prompt!(context.policy_binding),
+                    id = id,
+                    path = path,
+                    revision = revision,
+                    content = content
+                ),
                 revision,
                 conflict: false,
             },
@@ -112,7 +118,7 @@ pub async fn for_turn(
             )));
         }
         if rendered.is_empty() {
-            rendered.push_str("\n\nOperator-activated policies for this turn:\n");
+            rendered.push_str(concat!("\n\n", chat_prompt!(context.policies), "\n"));
         }
         rendered.push_str(&rule.text);
         rendered.push('\n');

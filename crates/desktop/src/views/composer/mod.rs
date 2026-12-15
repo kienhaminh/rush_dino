@@ -1201,7 +1201,6 @@ impl Composer {
                     .into_any_element(),
             );
         }
-        let mut shown_spaces_label = false;
         for (ix, item) in mention.list.items.iter().enumerate() {
             if ix > 0
                 && matches!(mention.list.items[ix - 1], MentionItem::Bot { .. })
@@ -1215,22 +1214,6 @@ impl Composer {
                         .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child("Files · recent first")
-                        .into_any_element(),
-                );
-            }
-            if matches!(item, MentionItem::Space(_))
-                && mention.list.folder.is_none()
-                && !shown_spaces_label
-            {
-                shown_spaces_label = true;
-                rows.push(
-                    div()
-                        .px_3()
-                        .pt_2()
-                        .pb_1()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child("Spaces")
                         .into_any_element(),
                 );
             }
@@ -1434,7 +1417,6 @@ pub fn kind_icon(kind: FileKind) -> KitIcon {
         FileKind::Song => KitIcon::Music,
         FileKind::Video | FileKind::Footage => KitIcon::Play,
         FileKind::Doc | FileKind::Text | FileKind::Pdf => KitIcon::FileText,
-        FileKind::Code => KitIcon::FileCode,
         FileKind::Image => KitIcon::Image,
         FileKind::Audio => KitIcon::AudioLines,
         FileKind::Other => KitIcon::File,

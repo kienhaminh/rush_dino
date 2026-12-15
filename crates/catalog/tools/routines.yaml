@@ -1,0 +1,105 @@
+name: routines
+description: >-
+  List, inspect, create, update, or delete recurring scheduled routines (`agent_loops`) and check their
+  run history (`list_runs`).
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      description: Routine operation to execute
+      enum:
+        - list
+        - get
+        - list_runs
+        - create
+        - update
+        - delete
+      type: string
+    agent_id:
+      description: Target bot id (`list`, `create`; peer bots are scoped to themselves)
+      type:
+        - string
+        - 'null'
+    cron_expr:
+      default: null
+      description: 5-field cron expression; pass null to clear on update
+      type:
+        - string
+        - 'null'
+    enabled:
+      description: Whether the recurring schedule is active
+      type:
+        - boolean
+        - 'null'
+    id:
+      description: Routine id (`get`, `list_runs`, `update`, `delete`)
+      type:
+        - string
+        - 'null'
+    interval_secs:
+      default: null
+      description: Interval in seconds between runs; pass null to clear on update
+      format: int64
+      type:
+        - integer
+        - 'null'
+    limit:
+      description: Maximum run history rows to return (`list_runs`, default 20)
+      format: int64
+      type:
+        - integer
+        - 'null'
+    model_tier:
+      anyOf:
+        - description: Model capability tier.
+          oneOf:
+            - const: fast
+              description: 'Simple, high-volume work: the cheapest capable model.'
+              type: string
+            - const: balanced
+              description: Ordinary work.
+              type: string
+            - const: deep
+              description: 'Deep reasoning or complex coding: the most capable model.'
+              type: string
+        - type: 'null'
+      description: Model tier for the routine's runs; null clears on update
+    name:
+      description: Routine display name (`create`, `update`)
+      type:
+        - string
+        - 'null'
+    prompt:
+      description: Prompt dispatched into the bot inbox on each run (`create`, `update`)
+      type:
+        - string
+        - 'null'
+    quiet_if_empty:
+      description: Suppress delivery when reply is `[NO_UPDATE]` or empty
+      type:
+        - boolean
+        - 'null'
+    timezone:
+      anyOf:
+        - oneOf:
+            - enum:
+                - UTC
+              type: string
+            - const: local
+              description: The computer's local time
+              type: string
+        - type: 'null'
+      description: Schedule timezone; null clears on update
+  required:
+    - action
+  type: object
+discovery:
+  summary: Manage recurring scheduled routines and their run history.
+  aliases:
+    - recurring routine
+    - scheduled routine
+  keywords: >-
+    schedule recurring periodic automation cron every weekday weekly daily morning history loops runs
+  examples:
+    - create a recurring routine
+    - schedule a task every morning

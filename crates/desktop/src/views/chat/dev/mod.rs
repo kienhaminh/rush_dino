@@ -1,9 +1,6 @@
-//! Developer-mode chat views (web parity): the message trace browser and Dino's Developer
-//! section (Context, Activity Monitor). Shown only with Developer mode on; rules live in
-//! [`model`].
+//! Message trace browser for Developer mode.
 
 pub mod model;
-mod panel;
 mod trace;
 
 #[cfg(test)]
@@ -21,7 +18,6 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 
-pub use panel::DevPanel;
 pub use trace::open_trace;
 
 pub const SERVER_NOT_READY: &str = "The local server is not ready yet.";
@@ -37,9 +33,7 @@ pub mod snapshot {
         static FIXTURE: RefCell<Option<Value>> = const { RefCell::new(None) };
     }
 
-    /// `{"trace": TraceDetail, "traces": TraceList, "openTrace": "id", "traceFilter": "Failures",
-    /// "expand": ["context","activity"], "host": {...}, "hostError": "...", "contextError": "...",
-    /// "snapshot": {...} | null, "openContext": true, "contextRaw": true}`; `None` clears it.
+    /// Trace data and optional initial selection for the capture example.
     pub fn set(fixture: Option<Value>) {
         FIXTURE.with(|f| *f.borrow_mut() = fixture);
     }
@@ -48,9 +42,8 @@ pub mod snapshot {
         FIXTURE.with(|f| f.borrow().clone())
     }
 
-    /// Reads a key once (so a dialog the fixture opens is opened a single time).
-    pub(super) fn take(key: &str) -> Option<Value> {
-        FIXTURE.with(|f| f.borrow_mut().as_mut()?.as_object_mut()?.remove(key))
+    pub fn initial_trace() -> Option<String> {
+        FIXTURE.with(|f| Some(f.borrow().as_ref()?.get("openTrace")?.as_str()?.to_owned()))
     }
 }
 

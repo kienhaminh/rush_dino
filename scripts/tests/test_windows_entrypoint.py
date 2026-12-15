@@ -26,7 +26,7 @@ class WindowsEntrypointTests(unittest.TestCase):
         self.source = self.root / "checkout spaces ' ; $(touch INJECTED)"
         (self.source / "scripts").mkdir(parents=True)
         (self.source / "Cargo.toml").write_text("[workspace]\n")
-        (self.source / "scripts/dev-build.sh").write_text(
+        (self.source / "scripts/build.sh").write_text(
             'printf "build" > "$TEST_RESULT"\nexit "${TEST_CHILD_EXIT:-0}"\n'
         )
         server = self.source / "target/debug/rushdino"

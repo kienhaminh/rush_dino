@@ -1,4 +1,4 @@
-//! Linked Spaces: Spaces whose folder is outside the runtime home (a project in `~/Code`, say).
+//! Legacy linked Spaces: Spaces whose folder is outside the runtime home (a project in `~/Code`, say).
 //! A move clones a repository that has a remote again on the target, copies any other folder in
 //! the bundle (without what its `.gitignore` ignores), or leaves it out, Space by Space. On the
 //! target the folder lands in the user's home, like a Space cloned there by hand, and the Space
@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 
 use super::export::{tables, Item};
-use crate::spaces::{free_name, git};
+use super::git;
+use crate::spaces::free_name;
 
 /// Inside the bundle: `linked/<space id>/<path in the folder>`.
 pub(super) const PREFIX: &str = "linked";
@@ -67,10 +68,11 @@ async fn rows(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<(String, S
     if !tables(conn).await?.iter().any(|name| name == "spaces") {
         return Ok(Vec::new());
     }
-    let rows: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT id, name, path FROM spaces WHERE managed = 0 ORDER BY name")
-            .fetch_all(&mut *conn)
-            .await?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, name, path FROM spaces WHERE managed = 0 AND path != '@local' ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     Ok(rows
         .into_iter()
@@ -85,9 +87,9 @@ async fn rows(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<(String, S
 }
 
 async fn git_line(folder: &Path, args: &[&str]) -> Option<String> {
-    let mut command = git(folder);
+    let mut command = git::git(folder);
     command.args(args);
-    let output = crate::spaces::git_run(command).await?;
+    let output = git::run(command).await?;
     let text = String::from_utf8_lossy(&output).trim().to_owned();
     (!text.is_empty()).then_some(text)
 }
@@ -98,7 +100,7 @@ async fn remote(folder: &Path) -> Option<String> {
         return None;
     }
     let url = git_line(folder, &["remote", "get-url", "origin"]).await?;
-    crate::spaces::clone_name(&url).map(|_| url)
+    git::clone_name(&url).map(|_| url)
 }
 
 /// The linked Spaces of the database `pool`, with what a clone or a copy would take.
@@ -155,7 +157,7 @@ async fn copy_items(folder: &Path, prefix: &str) -> io::Result<Vec<Item>> {
     let mut names: Vec<String> = Vec::new();
     let in_repo = folder.join(".git").is_dir();
     if in_repo {
-        let mut command = git(folder);
+        let mut command = git::git(folder);
         command.args([
             "ls-files",
             "-z",
@@ -163,7 +165,7 @@ async fn copy_items(folder: &Path, prefix: &str) -> io::Result<Vec<Item>> {
             "--others",
             "--exclude-standard",
         ]);
-        let output = crate::spaces::git_run(command)
+        let output = git::run(command)
             .await
             .ok_or_else(|| io::Error::other("git could not list the repository"))?;
         names.extend(
@@ -360,12 +362,12 @@ pub(super) async fn place(
 }
 
 async fn clone(remote: &str, branch: Option<&str>, dest: &Path) -> std::result::Result<(), String> {
-    crate::spaces::git_clone(remote, dest).await?;
+    git::clone(remote, dest).await?;
     if let Some(branch) = branch.filter(|branch| *branch != "HEAD") {
-        let mut command = git(dest);
+        let mut command = git::git(dest);
         command.args(["checkout", branch]);
         // The default branch stays checked out when the source's is not on the remote.
-        let _ = crate::spaces::git_run(command).await;
+        let _ = git::run(command).await;
     }
     Ok(())
 }

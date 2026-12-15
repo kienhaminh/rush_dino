@@ -57,7 +57,6 @@ pub enum CursorAction {
     Research,
     Reply,
     Ask,
-    Save,
     #[default]
     #[serde(other)]
     Other,
@@ -284,13 +283,12 @@ pub fn step_label(
             None => on("Editing", target, "Editing"),
         },
         CursorAction::Search => "Searching files".to_owned(),
-        CursorAction::Run => "Running a command".to_owned(),
+        CursorAction::Run => on("Rendering", target, "Rendering video"),
         CursorAction::Message => on("Talking to", to, "Talking to the team"),
         CursorAction::Plan => "Planning".to_owned(),
         CursorAction::Research => "Researching".to_owned(),
         CursorAction::Reply => "Writing to you".to_owned(),
         CursorAction::Ask => "Asking you".to_owned(),
-        CursorAction::Save => "Saving a result".to_owned(),
         CursorAction::Other => "Working".to_owned(),
     }
 }

@@ -1,0 +1,1 @@
+The wording describes a transferable practice supported by these sources, preserves material conditions, and can be shown to every bot in public. It needs no private context to understand.

@@ -9,7 +9,10 @@ mod design_inspector;
 use design::Panel;
 mod song;
 mod text;
-pub(crate) use text::{markdown_body, markdown_link};
+pub(crate) use text::{
+    NOTION_PAGE_MAX_WIDTH, frontmatter_meta, markdown_body, markdown_link,
+    render_notion_markdown_body, render_page_header,
+};
 mod vector_paint;
 mod video;
 
@@ -26,8 +29,6 @@ use gpui_component::{Root, TitleBar, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
-use crate::client::ApiError;
-use crate::client::uploads::save_for_viewer;
 use crate::models::canvas::CanvasState;
 use crate::models::canvas_cursors::CursorBoard;
 use crate::models::spaces::{
@@ -36,8 +37,8 @@ use crate::models::spaces::{
 use crate::models::team_thread::{ThreadMessages, timeline, turn_active};
 use crate::models::{AgentSummary, InputRequest};
 use crate::shell::{
-    TRAFFIC_LIGHTS_CLEARANCE, TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, window_drag,
-    window_drag_tracker,
+    TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, lights_padding, traffic_lights_hidden,
+    window_drag, window_drag_tracker,
 };
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
@@ -47,7 +48,7 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
-use crate::views::team_feed::{FeedData, FeedHost, FeedState, render_feed};
+use crate::views::team_feed::{FeedData, FeedHost, FeedState, TEAM_INSET, render_feed};
 
 /// How often an open file rereads its team thread and its contents.
 const POLL: Duration = Duration::from_secs(2);
@@ -272,7 +273,7 @@ impl AppState {
     /// A file no window edits: images, PDFs and audio open in the system's viewer; anything
     /// else (an app, a script, a folder) is only shown in Finder, never run.
     fn open_outside(&mut self, space_id: &str, path: &str, kind: FileKind, cx: &mut Context<Self>) {
-        if path.starts_with("@local/") && self.api.as_ref().is_some_and(|a| a.has_link(space_id)) {
+        if path.starts_with("@local/") {
             let Some(api) = self.api.clone() else { return };
             match api.local_space_path(space_id, path) {
                 Ok(full) if full.is_file() => {
@@ -301,80 +302,8 @@ impl AppState {
             }
             return;
         }
-        if self.server_is_remote() {
-            self.open_from_server(space_id, path, kind, cx);
-            return;
-        }
-        let Some(space) = self.spaces.space(space_id) else {
-            return;
-        };
-        let (Ok(root), Ok(full)) = (
-            std::fs::canonicalize(&space.path),
-            std::fs::canonicalize(std::path::Path::new(&space.path).join(path)),
-        ) else {
-            return;
-        };
-        if !full.starts_with(&root) {
-            return;
-        }
-        let viewable = matches!(
-            kind,
-            FileKind::Image | FileKind::Pdf | FileKind::Audio | FileKind::Footage
-        ) && full.is_file();
-        let target = if viewable {
-            full
-        } else {
-            full.parent().map_or(root, std::path::Path::to_path_buf)
-        };
-        let _ = open::that(target);
-    }
-
-    /// A file on a server elsewhere: images, PDFs and audio come down to a temporary copy that
-    /// opens in this computer's viewer; nothing else is fetched or run.
-    fn open_from_server(
-        &mut self,
-        space_id: &str,
-        path: &str,
-        kind: FileKind,
-        cx: &mut Context<Self>,
-    ) {
-        if !matches!(kind, FileKind::Image | FileKind::Pdf | FileKind::Audio) {
-            self.spaces.action_error = Some(format!(
-                "{} is on the server. Only images, PDFs and audio open on this computer.",
-                file_name(path)
-            ));
-            cx.notify();
-            return;
-        }
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let (space_id, path) = (space_id.to_owned(), path.to_owned());
-        self.spawn_tokio(
-            cx,
-            async move {
-                let bytes = api.download_space_file(&space_id, &path).await?;
-                tokio::task::spawn_blocking(move || save_for_viewer(&space_id, &path, &bytes))
-                    .await
-                    .map_err(|err| ApiError::new(err.to_string(), None, None))?
-                    .map_err(|err| ApiError::new(err.to_string(), None, None))
-            },
-            |state, result, cx| {
-                match result {
-                    Ok(copy) => {
-                        if let Err(err) = open::that(&copy) {
-                            state.spaces.action_error =
-                                Some(format!("Could not open the file: {err}"));
-                        }
-                    }
-                    Err(err) => {
-                        state.spaces.action_error =
-                            Some(format!("Could not download the file: {}", err.message));
-                    }
-                }
-                cx.notify();
-            },
-        );
+        self.spaces.action_error = Some("This file isn't in the local Space.".into());
+        cx.notify();
     }
 
     /// A path's kind as its Space's tree lists it, else by its extension.
@@ -681,7 +610,7 @@ impl FileWindow {
             FileKind::Canvas => self.load_canvas(cx),
             FileKind::Song => self.load_song(cx),
             FileKind::Video => self.load_video(cx),
-            FileKind::Doc | FileKind::Code | FileKind::Text => self.load_text(cx),
+            FileKind::Doc | FileKind::Text => self.load_text(cx),
             _ => {}
         }
     }
@@ -905,10 +834,11 @@ impl FileWindow {
     }
 
     fn reveal(&self, cx: &App) {
-        if let Some(space) = self.app_state.read(cx).spaces.space(&self.space_id) {
-            // The folder holding the file, never the file itself: opening it could run it.
-            let full = std::path::Path::new(&space.path).join(&self.path);
-            let _ = open::that(full.parent().unwrap_or(&full));
+        if let Some(api) = self.api(cx)
+            && let Ok(file) = api.local_space_path(&self.space_id, &self.path)
+            && let Some(parent) = file.parent()
+        {
+            let _ = open::that(parent);
         }
     }
 
@@ -920,6 +850,7 @@ impl FileWindow {
         &self,
         rush: RushTheme,
         team_open: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.app_state.read(cx);
@@ -953,7 +884,11 @@ impl FileWindow {
         window_drag(h_flex().id("file-title-bar"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(TRAFFIC_LIGHTS_CLEARANCE)
+            .pl(lights_padding(
+                px(12.0),
+                px(0.0),
+                traffic_lights_hidden(window),
+            ))
             .pr_3()
             .gap_2()
             .items_center()
@@ -1079,7 +1014,7 @@ impl FileWindow {
                     })),
                 )
             })
-            .when(!self.app_state.read(cx).server_is_remote(), |row| {
+            .when(self.path.starts_with("@local/"), |row| {
                 row.child(
                     action_icon("file-reveal", KitIcon::FolderOpen, "Open in Finder")
                         .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
@@ -1107,7 +1042,16 @@ impl FileWindow {
             .thread
             .state
             .as_ref()
-            .map(|s| s.pending_input_requests.clone())
+            .map(|s| {
+                s.pending_input_requests
+                    .iter()
+                    .filter(|req| {
+                        req.computer.is_none()
+                            || matches_file_client_request(req, &self.thread.conversation_id)
+                    })
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
         self.client_request_state.retain(
             self.app_state.read(cx).connection_generation,
@@ -1161,7 +1105,7 @@ impl FileWindow {
                 h_flex()
                     .h(px(44.0))
                     .flex_shrink_0()
-                    .px(px(14.0))
+                    .px(TEAM_INSET)
                     .gap_1p5()
                     .items_center()
                     .border_b_1()
@@ -1189,7 +1133,7 @@ impl FileWindow {
                 |panel, check| {
                     panel.child(
                         h_flex()
-                            .px_3()
+                            .px(TEAM_INSET)
                             .gap_1()
                             .items_center()
                             .child(
@@ -1232,9 +1176,9 @@ impl FileWindow {
             .child(
                 v_flex()
                     .flex_shrink_0()
-                    .px_3()
+                    .px(TEAM_INSET)
                     .pt_2()
-                    .pb_3()
+                    .pb(TEAM_INSET)
                     .gap_1p5()
                     .when_some(self.error.clone(), |this, error| {
                         this.child(
@@ -1305,7 +1249,7 @@ impl Render for FileWindow {
             FileKind::Canvas => self.design.open.unwrap_or(!narrow),
             _ => true,
         };
-        let title = self.render_title_bar(rush, team_open, cx);
+        let title = self.render_title_bar(rush, team_open, window, cx);
         let window_width: f32 = window.viewport_size().width.into();
         let docked = self.kind == FileKind::Canvas || !narrow;
         let panel_width = if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
@@ -1343,6 +1287,10 @@ impl Render for FileWindow {
             .bg(rush.canvas)
             .text_color(rush.text)
             .font_family(crate::fonts::UI_FONT_FAMILY)
+            .children(crate::shell::window_titlebar(
+                file_name(&self.path).to_owned(),
+                cx,
+            ))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
                 if keys.modifiers.platform && keys.key == "s" {
@@ -1352,6 +1300,11 @@ impl Render for FileWindow {
                         FileKind::Canvas => this.save_canvas(cx),
                         _ => this.save_text(window, cx),
                     }
+                    cx.stop_propagation();
+                } else if this.kind == FileKind::Doc
+                    && ((keys.key.as_str() == "escape" && this.close_doc_overlays(cx))
+                        || this.handle_doc_window_hotkey(keys, cx))
+                {
                     cx.stop_propagation();
                 } else if this.kind == FileKind::Video && this.focus.is_focused(window) {
                     this.video_key(keys, cx);
@@ -1413,7 +1366,7 @@ impl crate::views::chat::client_request::ClientRequestHost for FileWindow {
     }
     fn client_request_present(&self, request: &InputRequest, cx: &App) -> bool {
         !self.orphaned(cx)
-            && matches_file_client_request(request, &self.thread.conversation_id, &self.space_id)
+            && matches_file_client_request(request, &self.thread.conversation_id)
             && self
                 .thread
                 .state
@@ -1425,30 +1378,36 @@ impl crate::views::chat::client_request::ClientRequestHost for FileWindow {
     }
 }
 
-fn matches_file_client_request(request: &InputRequest, conversation: &str, space: &str) -> bool {
+fn matches_file_client_request(request: &InputRequest, conversation: &str) -> bool {
     request.conversation_id.as_deref() == Some(conversation)
-        && match &request.computer {
-            Some(crate::client::computer::ClientTask::Codex {
-                space: Some(id), ..
-            }) => id == space,
-            _ => true,
-        }
+        && matches!(
+            request.computer,
+            Some(crate::client::computer::ClientTask::Read { .. })
+        )
 }
 
 #[cfg(test)]
 mod client_request_tests {
     use super::*;
+    use crate::client::computer::ClientTask;
 
     #[test]
-    fn file_request_requires_its_conversation_and_attached_space() {
-        let request: InputRequest = serde_json::from_value(serde_json::json!({
+    fn file_chat_only_accepts_file_reads_for_its_own_conversation() {
+        let mut request: InputRequest = serde_json::from_value(serde_json::json!({
             "requestId": "request", "conversationId": "thread",
             "payload": {"spec": {"title": "Task", "fields": []}},
-            "computer": {"kind": "codex", "task": "read", "timeout_seconds": 30, "space": "space-a"}
+            "computer": {"kind": "codex", "task": "read", "timeout_seconds": 30}
         }))
         .unwrap();
-        assert!(matches_file_client_request(&request, "thread", "space-a"));
-        assert!(!matches_file_client_request(&request, "other", "space-a"));
-        assert!(!matches_file_client_request(&request, "thread", "space-b"));
+        assert!(!matches_file_client_request(&request, "thread"));
+        request.computer = Some(ClientTask::Capabilities);
+        assert!(!matches_file_client_request(&request, "thread"));
+        request.computer = Some(ClientTask::Read {
+            path: "notes.txt".into(),
+            offset: 0,
+            limit: 1,
+        });
+        assert!(matches_file_client_request(&request, "thread"));
+        assert!(!matches_file_client_request(&request, "other"));
     }
 }

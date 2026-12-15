@@ -154,19 +154,13 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
     assert!(next.contains(EDITOR) && next.contains(TEAM), "{next}");
     assert!(!next.contains(TASK) && !next.contains(PERSONAL), "{next}");
 
-    let space = h
-        .api
-        .post("/api/spaces", json!({"name":"Pin source"}))
-        .await;
-    let route = format!("/api/spaces/{}/files", space["id"].as_str().unwrap());
-    h.api
-        .post(&route, json!({"kind":"file", "name":"chart.txt"}))
-        .await;
+    let space = crate::personal_space::local_space(&h.api, &[("chart.txt", "text")]).await;
+    let route = format!("/api/spaces/{space}/files");
     let sent = h
         .api
         .post(
             &format!("{route}/messages"),
-            json!({"path":"chart.txt", "message":SPACE}),
+            json!({"path":"@local/chart.txt", "message":SPACE}),
         )
         .await;
     let terminal = h

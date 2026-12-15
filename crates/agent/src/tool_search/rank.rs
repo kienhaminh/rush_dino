@@ -114,14 +114,20 @@ impl Index {
         let mut total = 0;
         for (i, tool) in catalog.iter().enumerate() {
             let mut words = terms(&tool.name);
-            if let Some(data) = metadata::lookup(&tool.name) {
-                for alias in data.aliases {
+            if let Some(metadata::Discovery {
+                aliases: names,
+                summary,
+                keywords,
+                examples,
+            }) = metadata::lookup(&tool.name)
+            {
+                for alias in names {
                     aliases.entry(alias.to_lowercase()).or_default().push(i);
                     words.extend(terms(alias));
                 }
-                for part in [data.summary, data.keywords]
+                for part in [summary, keywords]
                     .into_iter()
-                    .chain(data.examples.iter().copied())
+                    .chain(examples.iter().copied())
                 {
                     words.extend(terms(part));
                 }

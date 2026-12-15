@@ -94,8 +94,8 @@ pub const RECIPES: &[CliRecipe] = &[
         id: "opencode",
         name: "OpenCode",
         binary: "opencode",
-        installer: ("https://opencode.ai/install", "bash"),
-        guide: "https://opencode.ai/docs/",
+        installer: ("https://opencode.ai/v2/install", "bash"),
+        guide: "https://opencode.ai/v2/docs",
         sign_in: None,
     },
 ];

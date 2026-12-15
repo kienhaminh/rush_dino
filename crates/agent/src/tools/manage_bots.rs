@@ -78,33 +78,9 @@ pub struct ManageBotsArgs {
 
 /// Peer profile management is scoped to other bots in a direct desktop chat.
 pub(crate) fn peer_actions(def: &mut rushdino_providers::types::ToolDefinition) {
-    def.description = "Manage other teammates on direct desktop requests. Protect Main and yourself. Use exact IDs from team_tasks list_agents. Infer duties, skills and claim_tags for new roles. Read get before editing and preserve unrelated rules. Use message_agent for one-off work. Delete clearly requested peers in one call without reconfirming. Clarify ambiguous targets.".into();
-    let fields = &mut def.parameters["properties"];
-    if let Some(properties) = fields.as_object_mut() {
-        properties.retain(|name, _| {
-            matches!(
-                name.as_str(),
-                "action"
-                    | "slug"
-                    | "agent_id"
-                    | "agent_ids"
-                    | "display_name"
-                    | "description"
-                    | "system_prompt"
-                    | "rules"
-                    | "temperament"
-                    | "skills"
-                    | "claim_tags"
-                    | "icon"
-                    | "color"
-                    | "avatar"
-            )
-        });
-        properties.insert(
-            "action".to_owned(),
-            json!({"type":"string","enum":["get","create","update","delete"]}),
-        );
-    }
+    let peer = &crate::tool_catalog::MANAGE_BOTS_PEER;
+    def.description = peer.description.into();
+    def.parameters = peer.parameters.clone();
 }
 
 pub struct ManageBotsTool {
@@ -122,21 +98,10 @@ impl TypedTool for ManageBotsTool {
     type Args = ManageBotsArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "manage_bots"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::MANAGE_BOTS;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("manage_bots", ToolCategory::Registered)
-    }
-
-    fn description(&self) -> &str {
-        "Manage bots on direct desktop requests. Check team_tasks list_agents before creating. \
-         For create, send slug and display_name, with duties in rules. Assign only verified skill names. \
-         For a team, infer rules, claim_tags and reports_to \
-         for each role. Create managers first. Read get before changing lasting duties. Route one-off \
-         work via team_tasks or message_agent. Roles share enabled tools and cannot grant admin rights. \
-         Delete clearly requested peers in one call without reconfirming. Clarify ambiguous targets."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {

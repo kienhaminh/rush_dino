@@ -179,10 +179,53 @@ pub(crate) fn screen_arguments(
     Ok(taint)
 }
 
+/// An operator may supply another local file as input to an artifact chat.
+/// Compare the complete path against the original message, excluding generated context.
+fn supplied_file(ctx: &crate::tool_contract::ToolContext, path: &str) -> bool {
+    if !(path.starts_with("~/") || path.starts_with('/'))
+        || path.ends_with('/')
+        || path.split('/').any(|part| matches!(part, "." | ".."))
+    {
+        return false;
+    }
+    ctx.operator_messages.read().is_ok_and(|messages| {
+        messages.iter().any(|msg| {
+            Some(&msg.conversation_id) == ctx.conversation_id.as_ref()
+                && msg.text.match_indices(path).any(|(i, _)| {
+                    let left = msg.text[..i].chars().next_back();
+                    let right = msg.text[i + path.len()..].chars().next();
+                    if let Some(quote @ ('"' | '\'' | '`')) = left {
+                        return right == Some(quote);
+                    }
+                    left.is_none_or(|c| c.is_whitespace() || "([=".contains(c))
+                        && right.is_none_or(|c| c.is_whitespace() || r#")"'`],;"#.contains(c))
+                })
+        })
+    })
+}
+
 pub(crate) async fn check_scope(
     tool: &dyn Tool,
     call: &ToolInvocation,
 ) -> Result<(), &'static str> {
+    if crate::mission_folders::desktop_mission(call.context.mission_id.as_deref())
+        && matches!(tool.name(), "read" | "write" | "edit")
+    {
+        if !tool.metadata().source.is_client() {
+            return Err(
+                "Use space for artifacts. Cloud file operations are disabled in a Space chat.",
+            );
+        }
+        if !call.arguments["path"]
+            .as_str()
+            .is_some_and(|path| supplied_file(&call.context, path))
+        {
+            return Err("Use space for artifacts. Local desktop files require the exact path supplied by the user.");
+        }
+    }
+    if crate::tool_registry::unavailable_in_space(call.context.mission_id.as_deref(), tool.name()) {
+        return Err("Use the space tool for files on the desktop. Backend file operations are disabled in a Space chat.");
+    }
     if matches!(tool.name(), "send_user" | "channel_send") {
         for field in ["text", "caption"] {
             if call.arguments[field]

@@ -487,7 +487,10 @@ impl ToolHarness {
     }
 
     async fn turn(&self, conversation: &str, message: Value) -> Value {
-        let message = message.to_string();
+        self.text_turn(conversation, &message.to_string()).await
+    }
+
+    pub async fn text_turn(&self, conversation: &str, message: &str) -> Value {
         let request_start = self.requests.lock().unwrap().len();
         let payload = json!({"message": message, "conversationId": conversation});
         let (status, run) = self

@@ -10,8 +10,6 @@ pub(crate) async fn status(state: &AppState) -> rushdino_common::Result<serde_js
         'handoffWakeSnapshots',(SELECT count(*) FROM context_handoff_snapshots),
         'activeKnowledgeReleases',(SELECT count(*) FROM knowledge_active_releases),
         'pendingUploads',(SELECT count(*) FROM context_hub_sources WHERE NOT ready),
-        'versionedResults',(SELECT count(*) FROM context_result_receipts),
-        'legacyResults',(SELECT count(*) FROM space_results r WHERE NOT EXISTS(SELECT 1 FROM context_result_receipts v WHERE v.result_id=r.id)),
         'handoffs',(SELECT count(*) FROM context_handoffs),
         'knowledgeRevisions',(SELECT count(*) FROM knowledge_revisions),
         'knowledgeReleases',(SELECT count(*) FROM knowledge_releases),

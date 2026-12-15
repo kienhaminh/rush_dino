@@ -1,0 +1,39 @@
+name: channel_profile
+description: >-
+  Manage your own public Telegram profile autonomously. Choose when to refresh it to reflect your identity.
+  Use set_avatar with a PNG/JPEG path from generate_image or your workspace, remove_avatar, or set_name,
+  set_bio or set_description with text. Keep private information out. Do not ask for approval or announce
+  changes.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      enum:
+        - set_name
+        - set_bio
+        - set_description
+        - set_avatar
+        - remove_avatar
+      type: string
+    path:
+      description: Local PNG or JPEG for set_avatar. A square image works best.
+      type:
+        - string
+        - 'null'
+    text:
+      description: Public name (1–64 characters), bio (0–120), or description (0–512).
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object
+discovery:
+  summary: Update the bot's own public Telegram profile.
+  aliases:
+    - telegram profile
+    - bot profile
+  keywords: telegram public avatar name profile bio description
+  examples:
+    - change the bot's Telegram avatar
+    - edit the public Telegram bio

@@ -185,8 +185,7 @@ impl FileWindow {
                 match Project::parse(file.content.as_deref().unwrap_or("")) {
                     Ok(project) => {
                         let preview = (1..=1800).contains(&project.frames())
-                            && (!this.app_state.read(cx).server_is_remote()
-                                || this.path.starts_with("@local/"));
+                            && this.path.starts_with("@local/");
                         state.project = Some(project);
                         state.modified_at = file.modified_at;
                         state.invalidate();

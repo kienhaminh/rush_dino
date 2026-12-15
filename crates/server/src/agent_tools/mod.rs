@@ -92,3 +92,22 @@ pub(crate) fn require_non_empty(value: Option<String>, key: &str) -> Result<Stri
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::Validation(format!("{key} is required")))
 }
+
+#[test]
+fn yaml_matches_tool_arguments() {
+    use rushdino_agent::tool_catalog::check_schema;
+    check_schema::<browser::BrowserTool>();
+    check_schema::<capabilities::CapabilitiesTool>();
+    check_schema::<channel_history::ChannelHistoryTool>();
+    check_schema::<channels::ChannelMemoryTool>();
+    check_schema::<channel_profile::ChannelProfileTool>();
+    check_schema::<channel_react::ChannelReactTool>();
+    check_schema::<channels::ChannelRolesTool>();
+    check_schema::<channel_schedule::ChannelScheduleTool>();
+    check_schema::<channel_send::ChannelSendTool>();
+    check_schema::<context_source::ContextSource>();
+    check_schema::<knowledge::KnowledgeTool>();
+    check_schema::<vision::RenderPreview>();
+    check_schema::<spaces::SpaceTool>();
+    check_schema::<vision::ViewImage>();
+}

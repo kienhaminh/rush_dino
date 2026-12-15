@@ -6,7 +6,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-use super::uploads::UploadTarget;
 use super::{ApiClient, ApiError};
 
 const PIECE: usize = 1024 * 1024;
@@ -220,7 +219,7 @@ impl ApiClient {
                 .map_err(|e| error(e.to_string()))?;
             if metadata.is_dir() {
                 if remote {
-                    refs.extend(self.upload(UploadTarget::Chat, vec![path]).await?);
+                    refs.extend(self.upload_chat_attachments(vec![path]).await?);
                 } else {
                     refs.push(path.to_string_lossy().into_owned());
                 }
@@ -301,6 +300,7 @@ impl ApiClient {
             return Err(error("Source is not ready"));
         }
         let dir = std::env::temp_dir().join(format!("RushDino-source-{}", uuid::Uuid::new_v4()));
+        #[allow(unused_mut)]
         let mut builder = tokio::fs::DirBuilder::new();
         #[cfg(unix)]
         builder.mode(0o700);

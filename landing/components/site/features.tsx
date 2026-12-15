@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
+import { SpaceMoment } from "./space-moment";
 import { BOTS, BotAvatar, Logo, type BotId } from "./team";
 
 type Feature = {
@@ -12,6 +13,7 @@ type Feature = {
   note?: string;
   label: string;
   glow: string;
+  interactive?: boolean;
   moment: ReactNode;
 };
 
@@ -43,8 +45,9 @@ const FEATURES: Feature[] = [
       "Every file gets its own chat with your bots",
       "Bots edit docs, canvases, songs and video projects, and save what they make",
     ],
-    label: "A Space called Launch: its files on the left, and the chat about the open canvas on the right",
+    label: "A Space called Launch: switch between document, canvas, music, and video files on the left, with each file's preview and bot chat on the right",
     glow: "rgb(255 137 110 / 0.14)",
+    interactive: true,
     moment: <SpaceMoment />,
   },
   {
@@ -118,7 +121,7 @@ export function Features() {
               >
                 <figcaption className="sr-only">{f.label}</figcaption>
                 <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_40%,var(--feature-glow),transparent_70%)]" />
-                <div aria-hidden className="relative flex w-full justify-center">
+                <div aria-hidden={f.interactive ? undefined : true} className="relative flex w-full justify-center">
                   {f.moment}
                 </div>
               </figure>
@@ -220,62 +223,6 @@ function BotLine({ bot, text, children }: { bot: BotId; text?: string; children?
         {children}
       </span>
     </p>
-  );
-}
-
-const FILES: { icon: IconName; name: string; open?: boolean }[] = [
-  { icon: "file-text", name: "Launch plan.md" },
-  { icon: "frame", name: "Landing.canvas", open: true },
-  { icon: "music", name: "Jingle.song" },
-  { icon: "clapperboard", name: "Teaser.rdvideo" },
-  { icon: "file", name: "pricing-v3.pdf" },
-  { icon: "image", name: "logo.png" },
-];
-
-/** A Space: its files on one side, and the chat about the open file on the other. */
-function SpaceMoment() {
-  return (
-    <Panel className="max-w-[500px] overflow-hidden text-[13px]">
-      <div className="flex items-center gap-2 border-b border-hair px-4 py-2.5 text-[12.5px]">
-        <Icon name="folder" size={14} className="text-icon" />
-        <span className="font-semibold">Launch</span>
-        <span className="text-fg-subtle">·</span>
-        <span className="text-fg-subtle">Space</span>
-      </div>
-      <div className="grid sm:grid-cols-[168px_1fr]">
-        <div className="border-hair p-3 sm:border-r">
-          <p className="px-1.5 pb-1.5 text-[11.5px] font-semibold text-fg-subtle">Files</p>
-          <ul className="space-y-0.5">
-            {FILES.map((f) => (
-              <li
-                key={f.name}
-                className={`flex items-center gap-2 rounded-[8px] px-1.5 py-1.5 ${f.open ? "bg-accent-surface font-medium text-accent-text" : "text-fg"}`}
-              >
-                <Icon name={f.icon} size={14} className={f.open ? "" : "text-icon"} />
-                <span className="truncate">{f.name}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div className="flex flex-col gap-2.5 border-t border-hair p-3 sm:border-t-0">
-          <p className="flex items-center gap-1.5 text-[11.5px] font-semibold text-fg-subtle">
-            <Icon name="messages-square" size={13} />
-            Chat about Landing.canvas
-          </p>
-          <div className="flex h-[74px] flex-col justify-center rounded-[10px] bg-[linear-gradient(135deg,#4F46E5,#7B61FF_55%,#6584FF)] px-3.5 text-white">
-            <span className="text-[9.5px] font-semibold tracking-[0.08em] text-white/70 uppercase">Hero frame</span>
-            <span className="mt-0.5 text-[15px] leading-tight font-semibold">Launching Friday.</span>
-          </div>
-          <p className="ml-auto w-fit max-w-[92%] rounded-[12px] rounded-br-[4px] bg-user-bubble px-2.5 py-1.5 leading-snug text-on-user-bubble">
-            Make the headline about Friday&apos;s launch.
-          </p>
-          <div className="flex items-end gap-2">
-            <BotAvatar bot="anky" size={22} />
-            <p className="rounded-[12px] rounded-bl-[4px] bg-item px-2.5 py-1.5 leading-snug">Done, the hero frame is updated.</p>
-          </div>
-        </div>
-      </div>
-    </Panel>
   );
 }
 

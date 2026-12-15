@@ -10,8 +10,6 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let v = &self.video;
-        let remote =
-            self.app_state.read(cx).server_is_remote() && !self.path.starts_with("@local/");
         let entries = v.library.as_deref().unwrap_or_default();
         let clip_tab = compact && !p.clips.is_empty() && v.clip_tab;
         let tabs = TabBar::new("video-tabs")
@@ -55,16 +53,13 @@ impl FileWindow {
                         .flex_shrink_0()
                         .p_3()
                         .gap_1()
-                        .when(!remote, |row| {
-                            row.child(
-                                secondary_button("video-import")
-                                    .icon(KitIcon::Plus)
-                                    .label("Import files")
-                                    .disabled(v.importing)
-                                    .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
-                            )
-                        })
-                        .when(remote, |row| row.child("Space files"))
+                        .child(
+                            secondary_button("video-import")
+                                .icon(KitIcon::Plus)
+                                .label("Import files")
+                                .disabled(v.importing)
+                                .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
+                        )
                         .child(div().flex_1())
                         .child(
                             action_icon("video-refresh", KitIcon::RefreshCw, "Refresh Space files")
@@ -84,8 +79,6 @@ impl FileWindow {
                             col.child(div().p_2().text_color(rush.text_muted).child(
                                 if v.refreshing {
                                     "Loading files…"
-                                } else if remote {
-                                    "Add videos to this Space, then refresh."
                                 } else {
                                     "Import video, images or SRT / VTT subtitles."
                                 },

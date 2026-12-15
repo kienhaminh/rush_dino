@@ -8,4 +8,4 @@ script = 'if [ -x scripts/worktree/setup.sh ]; then scripts/worktree/setup.sh .;
 [[actions]]
 name = "Run"
 icon = "run"
-command = "./scripts/build-and-run.sh"
+command = "./scripts/run.sh"

@@ -116,7 +116,10 @@ mod tests {
             window_title(NavSection::Channels, None),
             "RushDino — Channels"
         );
-        assert_eq!(window_title(NavSection::Spaces, None), "RushDino — Spaces");
+        assert_eq!(
+            window_title(NavSection::Spaces, None),
+            "RushDino — My Space"
+        );
         assert_eq!(
             window_title(NavSection::Spaces, Some("Album 2027")),
             "RushDino — Album 2027"

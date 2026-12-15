@@ -28,7 +28,7 @@ pub enum CursorAction {
     Create,
     /// Lists or searches files.
     Search,
-    /// Runs a command.
+    /// Renders a video project on the desktop.
     Run,
     /// Messages a teammate.
     Message,
@@ -40,8 +40,6 @@ pub enum CursorAction {
     Reply,
     /// Asks the operator.
     Ask,
-    /// Lists a Result.
-    Save,
     Other,
 }
 
@@ -148,7 +146,6 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
         "read" => (CursorAction::View, path("path")),
         "write" | "edit" => (CursorAction::Edit, path("path")),
         "glob" | "grep" => (CursorAction::Search, path("path")),
-        "bash" | "background_process" => (CursorAction::Run, None),
         "message_agent" => (CursorAction::Message, None),
         "update_plan" | "team_tasks" => (CursorAction::Plan, None),
         "web_search" | "web_fetch" => (CursorAction::Research, None),
@@ -174,27 +171,25 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
 
 /// A `space` tool call; its paths count only when it names this Space.
 fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<String>) {
-    // These calls are from this file's pinned mission. Omitted IDs default to its Space.
+    // Omitted IDs default to My Space.
     let here = call.arg("space_id").is_none_or(|id| id == space_id);
     let path = |raw: Option<&str>| {
         raw.filter(|_| here)
             .and_then(|raw| relative(Path::new(""), raw))
+            .map(|path| {
+                if path.starts_with("@local/") {
+                    path
+                } else {
+                    format!("@local/{path}")
+                }
+            })
     };
     match call.arg("action").unwrap_or_default() {
-        "read_file" | "read_canvas" | "read_timeline" | "read_transcript" | "compare_takes"
-        | "preview_edit" => (CursorAction::View, path(call.arg("path"))),
-        "write_file" | "apply_edit" => (CursorAction::Edit, path(call.arg("path"))),
-        "import_artifact" => {
-            let target = call
-                .arg("path")
-                .and_then(|source| Path::new(source).file_name())
-                .and_then(|name| name.to_str())
-                .map(|name| Path::new(call.arg("parent").unwrap_or("")).join(name));
-            (
-                CursorAction::Create,
-                path(target.as_deref().and_then(Path::to_str)),
-            )
+        "read_file" | "enqueue_local_read" | "enqueue_local_check" => {
+            (CursorAction::View, path(call.arg("path")))
         }
+        "enqueue_local_render" => (CursorAction::Run, path(call.arg("path"))),
+        "write_file" => (CursorAction::Edit, path(call.arg("path"))),
         "create_folder" => (CursorAction::Create, path(created(call, None).as_deref())),
         "create_file" => {
             let kind = call
@@ -202,8 +197,7 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
                 .and_then(|k| serde_json::from_value::<NewFileKind>(k.into()).ok());
             (CursorAction::Create, path(created(call, kind).as_deref()))
         }
-        "save_result" => (CursorAction::Save, path(call.arg("path"))),
-        "list_files" | "list_spaces" | "list_results" => (CursorAction::Search, None),
+        "list_files" | "list_spaces" => (CursorAction::Search, None),
         _ => (CursorAction::Other, None),
     }
 }

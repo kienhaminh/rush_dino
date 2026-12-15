@@ -51,7 +51,30 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
 }
 
 pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
-    MIGRATOR.run(pool).await?;
+    const HAS_BOTS: &str =
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bots')";
+    if sqlx::query_scalar::<_, bool>(HAS_BOTS)
+        .fetch_one(pool)
+        .await?
+    {
+        MIGRATOR.run(pool).await?;
+        return Ok(());
+    }
+
+    // The immutable baseline inserts the original Dino profile. Install the current
+    // defaults atomically with that insert, never when upgrading an existing team.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Another opener may have initialized the database while we waited for the lock.
+    let has_bots: bool = sqlx::query_scalar(HAS_BOTS).fetch_one(&mut *tx).await?;
+    MIGRATOR.run_direct(&mut *tx).await?;
+    if !has_bots {
+        sqlx::query("UPDATE bots SET system_prompt = ?, rules = ? WHERE is_main = 1")
+            .bind(crate::bot_identity::MAIN_PERSONALITY.trim())
+            .bind(crate::bot_identity::MAIN_RULES.trim())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 

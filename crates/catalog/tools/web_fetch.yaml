@@ -1,0 +1,29 @@
+name: web_fetch
+description: >-
+  Fetch and extract readable content from a URL (HTML, JSON, or plain text). Use for lightweight page
+  access without browser automation.
+parameters:
+  additionalProperties: false
+  properties:
+    max_chars:
+      description: Maximum characters to return (truncates when exceeded).
+      format: uint64
+      minimum: 100
+      type:
+        - integer
+        - 'null'
+    url:
+      description: HTTP or HTTPS URL to fetch.
+      type: string
+  required:
+    - url
+  type: object
+discovery:
+  summary: Fetch and read a public web page by URL.
+  aliases:
+    - fetch url
+    - read web page
+  keywords: read content extract link article text webpage links documentation
+  examples:
+    - read this public URL
+    - extract the contents of a link

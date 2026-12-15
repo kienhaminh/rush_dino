@@ -39,21 +39,14 @@ impl TypedTool for SkillLoadTool {
     type Args = SkillLoadArgs;
     type Output = String;
 
-    fn name(&self) -> &str {
-        "skill_load"
-    }
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::SKILL_LOAD;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin("skill_load", ToolCategory::Skills).with_concurrency_safe(true)
-    }
-
-    fn description(&self) -> &str {
-        "Load the current instructions for an enabled skill by name, including a skill found with skill_search or assigned to a bot in team_tasks. Returns the name, description, instructions, exact file hash, and absolute SKILL.md path; use that path with read for referenced resources."
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Skills).with_concurrency_safe(true)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let skill = self.skills.snapshot(&args.name)?;
-        ctx.source_reads.record_skill(&skill.name, &skill.hash);
         if let Some(pool) = &self.pool {
             crate::dreaming::exposure::record(
                 pool,

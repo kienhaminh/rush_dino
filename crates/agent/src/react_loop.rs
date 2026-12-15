@@ -129,6 +129,9 @@ pub async fn run_react_loop(
         let redactor = trace
             .map(|trace| trace.store.secret_redactor())
             .or_else(|| session_ctx.secret_redactor());
+        if context.desktop_turn {
+            context.desktop_cli_redactor = redactor.clone();
+        }
         if rushdino_security::validation::screen_agent_output(
             request.as_bytes(),
             redactor.as_deref(),
@@ -226,6 +229,11 @@ async fn drive(
             observer.task = tool_assessment_task(&messages);
         }
         let active_tools = tools.definitions();
+        tracing::debug!(
+            iteration,
+            tools = ?active_tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            "model tool menu"
+        );
         if !compaction_stuck
             && needs_compaction_with_tools(
                 &messages,
@@ -313,9 +321,7 @@ async fn drive(
                 let mut reminder = Message::new(
                     Uuid::new_v4().to_string(),
                     Role::User,
-                    "[runtime context — ephemeral] The last response contained no usable tool call. \
-                     No action from it ran. Send one valid call with a JSON object matching the tool schema, \
-                     or answer directly. Do not repeat earlier successful actions.",
+                    include_str!("../../catalog/prompts/recovery/empty-call.md"),
                 );
                 reminder.is_ephemeral = Some(true);
                 continuation_messages.push(reminder);
@@ -382,11 +388,7 @@ async fn drive(
             let mut instruction = Message::new(
                 Uuid::new_v4().to_string(),
                 Role::User,
-                "[runtime context — ephemeral] The previous response reached its output limit. \
-                 Continue from the exact text boundary without repeating earlier text or messages \
-                 already sent through send_user. No tools from the interrupted response executed; \
-                 regenerate any needed calls in full. Earlier completed tools and their results \
-                 remain valid; do not repeat those calls.",
+                include_str!("../../catalog/prompts/recovery/continue.md"),
             );
             instruction.is_ephemeral = Some(true);
             continuation_messages.push(instruction);
@@ -404,11 +406,7 @@ async fn drive(
                 let mut reminder = Message::new(
                     Uuid::new_v4().to_string(),
                     Role::User,
-                    "[runtime context — ephemeral] No memory change was committed this turn. \
-                     Check the original operator request. Only if it explicitly asks for a lasting \
-                     change, use the memory tool with that direct source before confirming. \
-                     Never save a quote or attachment. Otherwise answer without claiming a change. \
-                     Keep the requested output format and do not repeat other actions.",
+                    include_str!("../../catalog/prompts/recovery/memory.md"),
                 );
                 reminder.is_ephemeral = Some(true);
                 messages.push(reminder);
@@ -541,11 +539,6 @@ async fn drive_cli_headless(
     let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
     let active_tools = session_ctx.offered_definitions(exec_ctx);
     let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
-    if crate::channel_turn::channel_of_context(exec_ctx).is_some()
-        || exec_ctx.telegram_card_dm_id.is_some()
-    {
-        request.cli_sandbox = CliSandbox::ChannelRestricted;
-    }
     let allowed_tools = request.tools.take().unwrap_or_default();
     let bridge = if allowed_tools.is_empty() {
         None
@@ -565,9 +558,9 @@ async fn drive_cli_headless(
             .await?,
         )
     };
+    request.cli_sandbox = cli_sandbox(exec_ctx, bridge.is_some());
     if let Some(bridge) = &bridge {
         request.mcp_bridge = Some(bridge.endpoint());
-        request.cli_sandbox = cli_sandbox(exec_ctx);
     }
     let call = crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(0))
         .with_context(&request, turns.trace);
@@ -584,17 +577,17 @@ async fn drive_cli_headless(
     Ok((response, messages, timing))
 }
 
-/// Select the CLI restrictions for a turn with tools (one without tools
-/// keeps the read-only default): its workspace, which is the Space folder on a Space file's
-/// mission or a teammate's own folder. Main outside a Space works in the runtime home, next to
-/// config, credentials and `data.db`, and a background session only reads, so their CLI tools
-/// only read; RushDino's own tools on the bridge stay available for the rest. Outside-channel
-/// turns use the adapter's extra restrictions, including when they have no bridge.
-fn cli_sandbox(exec_ctx: &ToolExecutionContext) -> CliSandbox {
+/// Artifact chats and external channels disable the provider's own shell, even
+/// when no RushDino tools are offered. Other turns require a bridge to write.
+fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
     if crate::channel_turn::channel_of_context(exec_ctx).is_some()
         || exec_ctx.telegram_card_dm_id.is_some()
+        || crate::mission_folders::desktop_mission(exec_ctx.mission_id.as_deref())
     {
         return CliSandbox::ChannelRestricted;
+    }
+    if !bridge {
+        return CliSandbox::ReadOnly;
     }
     match &exec_ctx.workspace_override {
         Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
@@ -627,7 +620,9 @@ async fn inject_steering(
         if let Some(conversation_id) = &context.conversation_id {
             let mut admitted = Vec::new();
             for message in &pending {
-                let text = if context.workspace_fenced {
+                let text = if context.workspace_fenced
+                    || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
+                {
                     sqlx::query_scalar::<_, String>(
                         "SELECT content FROM operator_message_sources WHERE message_id=?",
                     )
@@ -645,6 +640,12 @@ async fn inject_steering(
                         said_at: message.created_at,
                     });
                 }
+            }
+            // Missing raw Space text must not leave an earlier CLI grant active.
+            if context.desktop_turn
+                && pending.last().map(|m| &m.id) != admitted.last().map(|m| &m.id)
+            {
+                let _ = context.desktop_cli_closed.set(());
             }
             context
                 .operator_messages
@@ -689,6 +690,7 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
         .take_while(|message| message.role == Role::System || message.is_ephemeral == Some(true))
         .count();
     messages.splice(prefix..prefix, archived);
+    crate::tool_orchestrator::strip_space_history(&mut messages);
     for message in &mut messages {
         message.tool_image = None;
     }

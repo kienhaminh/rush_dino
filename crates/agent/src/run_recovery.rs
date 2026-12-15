@@ -195,26 +195,22 @@ pub fn build_main_recovery_prompt(
     let bounded_request = truncate_chars(original_request.trim(), 1200);
     let mode_hint = match kind {
         RecoveryKind::TransientProvider => {
-            "The previous run failed due to a transient provider/network interruption."
+            include_str!("../../catalog/prompts/recovery/transient.md")
         }
         RecoveryKind::IterationLimit => {
-            "The previous run stopped because it reached the per-run tool-call iteration limit."
+            include_str!("../../catalog/prompts/recovery/limit.md")
         }
         RecoveryKind::LoopStall => {
-            "The previous run stopped because the same tool call repeated without progress."
+            include_str!("../../catalog/prompts/recovery/stall.md")
         }
-        RecoveryKind::RuntimeStep => "The previous run stopped unexpectedly on a runtime step.",
+        RecoveryKind::RuntimeStep => include_str!("../../catalog/prompts/recovery/runtime.md"),
     };
     format!(
-        "Server recovery wake-up for failed run `{failed_run_id}`.\n\
-         {mode_hint}\n\
-         Failure summary: {error_summary}\n\n\
-         Original operator request:\n\
-         {bounded_request}\n\n\
-         Recovery instructions:\n\
-         1. Never replay risky or mutating shell commands whose prior outcome is uncertain, and never repeat the exact failing command that caused a stall.\n\
-         2. If a safe, simpler alternative approach (or focused delegation to a teammate) can finish the request cleanly, briefly inform the operator via `send_user` and proceed.\n\
-         3. Otherwise, proactively reply to the operator in the same language as their request: summarize what was already checked or completed, clearly explain what blocked completion, and offer concrete next options."
+        include_str!("../../catalog/prompts/recovery/main.md"),
+        failed_run_id = failed_run_id,
+        mode_hint = mode_hint,
+        error_summary = error_summary,
+        bounded_request = bounded_request
     )
 }
 
@@ -230,26 +226,24 @@ pub fn build_teammate_blocker_message(
     let bounded_task = truncate_chars(task_excerpt.trim(), 400);
     if for_main {
         return format!(
-            "Teammate `{agent_name}` failed to finish an inbox task after server-side recovery checks.\n\
-             Error: {error_summary}\n\
-             Task excerpt: {bounded_task}\n\n\
-             Please recover this task (choose a safer/simpler approach or reassign if appropriate), or proactively update the operator in their language with what was tried and what help is needed."
+            include_str!("../../catalog/prompts/recovery/main-blocker.md"),
+            agent_name = agent_name,
+            error_summary = error_summary,
+            bounded_task = bounded_task
         );
     }
     format!(
-        "Teammate `{agent_name}` failed to finish the task you gave it, after server-side recovery checks.\n\
-         Error: {error_summary}\n\
-         Task excerpt: {bounded_task}\n\n\
-         {ASSIGNER_RECOVERY}"
+        include_str!("../../catalog/prompts/recovery/peer-blocker.md"),
+        agent_name = agent_name,
+        error_summary = error_summary,
+        bounded_task = bounded_task,
+        ASSIGNER_RECOVERY = ASSIGNER_RECOVERY
     )
 }
 
 /// What a bot that gave out a failed or interrupted task is asked to do. Its final answer is a
 /// reply to the blocker, so it neither wakes the teammate nor reaches anyone above it.
-const ASSIGNER_RECOVERY: &str = "Recover it: send the teammate a new request with a safer or \
-     simpler approach, give the work to another teammate, or do it yourself. If you cannot, tell \
-     whoever gave you this work what was tried and what help is needed. Your final answer here \
-     does not wake the teammate or reach anyone else.";
+const ASSIGNER_RECOVERY: &str = include_str!("../../catalog/prompts/recovery/assigner.md");
 
 /// Blocker body for teammate tasks of one mission cut off by a server restart, reload or
 /// shutdown, as `(teammate, task)` pairs. The tasks are not replayed (their tool steps may already
@@ -267,18 +261,18 @@ pub fn build_teammate_interrupted_message(tasks: &[(&str, &str)], for_main: bool
         .collect::<Vec<_>>()
         .join("\n");
     let next = if for_main {
-        "Decide how to finish the work: check what was already done, then resume, reassign or \
-         simplify it, and give the operator the final result (or say what help is needed)."
-            .to_owned()
+        include_str!("../../catalog/prompts/recovery/main-interrupted.md").to_owned()
     } else {
-        format!("Check what was already done first. {ASSIGNER_RECOVERY}")
+        format!(
+            include_str!("../../catalog/prompts/recovery/peer-interrupted.md"),
+            ASSIGNER_RECOVERY = ASSIGNER_RECOVERY
+        )
     };
     format!(
-        "Teammate work was interrupted by a server restart before it finished ({names}). \
-         It was not re-run automatically: steps already taken (files, commands, messages) may \
-         have happened.\n\
-         Interrupted tasks:\n{list}\n\n\
-         {next}"
+        include_str!("../../catalog/prompts/recovery/interrupted.md"),
+        names = names,
+        list = list,
+        next = next
     )
 }
 

@@ -64,12 +64,3 @@ fn nothing_to_send_is_an_error() {
     assert!(manifest(&[link]).is_err());
     assert!(manifest(&[]).is_err());
 }
-
-#[test]
-fn a_viewer_copy_keeps_only_a_safe_name() {
-    let saved = save_for_viewer("space-1", "shots/../a b?.png", b"png").unwrap();
-    assert_eq!(saved.file_name().unwrap(), "a b_.png");
-    assert_eq!(std::fs::read(&saved).unwrap(), b"png");
-    assert!(saved.starts_with(std::env::temp_dir().join("RushDino")));
-    assert!(save_for_viewer("space-1", "..", b"x").is_err());
-}

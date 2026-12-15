@@ -2,10 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
-    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, prelude::FluentBuilder as _,
-    px, rgb,
+    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
+    WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_base::{Easing, Spring};
 use gpui_component::{
@@ -874,48 +873,6 @@ fn system_reduces_motion() -> bool {
 #[cfg(not(target_os = "macos"))]
 fn system_reduces_motion() -> bool {
     false
-}
-
-/// The ease-out curve every layer enters on (the dialog's own).
-fn enter_curve() -> impl Fn(f32) -> f32 + 'static {
-    let easing = motion_tokens().easing_enter;
-    move |t| easing.sample(t).clamp(0.0, 1.0)
-}
-
-/// The backdrop of a hand-built modal overlay fades in like a [`dialog_entrance`] dialog's.
-/// GPUI shows the end state under Reduce Motion; screenshot builds skip the motion.
-pub fn backdrop_entrance<E: Styled + IntoElement + 'static>(
-    id: impl Into<ElementId>,
-    backdrop: E,
-) -> AnyElement {
-    if cfg!(feature = "visual-snapshot") {
-        return backdrop.into_any_element();
-    }
-    backdrop
-        .with_animation(
-            id,
-            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
-            |backdrop, delta| backdrop.opacity(delta),
-        )
-        .into_any_element()
-}
-
-/// The surface of a hand-built modal overlay settles [`DIALOG_TRAVEL`] down into place
-/// while its [`backdrop_entrance`] fades it in, matching a [`dialog_entrance`] dialog.
-pub fn surface_entrance<E: Styled + IntoElement + 'static>(
-    id: impl Into<ElementId>,
-    surface: E,
-) -> AnyElement {
-    if cfg!(feature = "visual-snapshot") {
-        return surface.into_any_element();
-    }
-    surface
-        .with_animation(
-            id,
-            gpui::Animation::new(MOTION_PANEL).with_easing(enter_curve()),
-            |surface, delta| surface.relative().top(-DIALOG_TRAVEL * (1.0 - delta)),
-        )
-        .into_any_element()
 }
 
 /// How dialogs enter and leave: a 200ms ease-out fade with a [`DIALOG_TRAVEL`] settle

@@ -1,6 +1,6 @@
 import Image from "next/image";
 import type { CSSProperties } from "react";
-import { DownloadSoon, GitHubButton, LICENSE_URL, RELEASES_URL, REPO_URL } from "./links";
+import { DOCS_URL, DownloadSoon, ExternalArrow, GitHubButton, LICENSE_URL, RELEASES_URL, REPO_URL } from "./links";
 import { BotAvatar, type BotId } from "./team";
 
 /** The team circling Dino on the closing band: two rings turning opposite ways. */
@@ -84,6 +84,10 @@ export function Footer() {
           <Image src="/app-icon.png" alt="" width={20} height={20} className="size-5" />
           RushDino
         </span>
+        <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 transition-colors hover:text-fg">
+          Docs
+          <ExternalArrow className="opacity-70" />
+        </a>
         <a href={REPO_URL} className="transition-colors hover:text-fg">
           GitHub
         </a>

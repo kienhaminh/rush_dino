@@ -1,0 +1,61 @@
+name: edit
+description: >-
+  Read the file before replacing text. Edits apply in order, all or nothing. Each old_text must
+  match exactly once unless replace_all is set. Add surrounding lines to disambiguate. Work inside the
+  workspace. Server edits preserve line endings and return a unified diff. Re-read changed files and
+  verify the result.
+parameters:
+  additionalProperties: false
+  properties:
+    edits:
+      description: Replacements applied in order; if one fails none is written
+      items:
+        additionalProperties: false
+        properties:
+          new_text:
+            description: Replacement text
+            type: string
+          old_text:
+            description: Exact text to replace, including whitespace
+            type: string
+          replace_all:
+            default: false
+            description: Replace every match instead of requiring exactly one (default false)
+            type: boolean
+        required:
+          - old_text
+          - new_text
+        type: object
+      type:
+        - array
+        - 'null'
+    new_text:
+      description: 'Single-edit form: replacement text'
+      type:
+        - string
+        - 'null'
+    old_text:
+      description: 'Single-edit form: exact text to replace (use `edits` for several)'
+      type:
+        - string
+        - 'null'
+    path:
+      description: File to edit, inside the server workspace
+      type: string
+    replace_all:
+      description: 'Single-edit form: replace every match'
+      type:
+        - boolean
+        - 'null'
+  required:
+    - path
+  type: object
+discovery:
+  summary: Replace exact text in a workspace file.
+  aliases:
+    - edit file
+    - replace text
+  keywords: edit modify change replace exact text existing file patch
+  examples:
+    - replace a passage in an existing file
+    - edit specific lines of a file

@@ -1,0 +1,77 @@
+name: channel_memory
+description: >-
+  The memory this chat's bots share, so what matters holds across the whole conversation. You get all
+  of it at the start of every turn here. If your seat is lead or member, keep it current yourself as
+  the chat goes on: add what the chat is about (`about`), what was agreed (`decided`), standing instructions
+  the operator or staff gave (`instruction`), what is still open (`open`) and what you learned about
+  working here (`lesson`). Write each item as one short fact in your own words, not a copy of a message;
+  update an item when it changes, remove it once it no longer holds or is done, and merge items before
+  the memory fills (30 items). Only the operator's or staff's own messages can add, change or remove
+  an instruction. The operator sees this memory on the Channels page.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      oneOf:
+        - const: read
+          description: The memory as it is now.
+          type: string
+        - const: add
+          description: A new item of `kind` with `text`.
+          type: string
+        - const: update
+          description: Rewrite item `item_id` as `text`.
+          type: string
+        - const: remove
+          description: Drop item `item_id`.
+          type: string
+        - const: headline
+          description: Set the chat's one-line headline to `text`.
+          type: string
+    item_id:
+      default: null
+      description: The item's id, as the memory lists it (`update`, `remove`)
+      type:
+        - string
+        - 'null'
+    kind:
+      anyOf:
+        - description: What an item records.
+          oneOf:
+            - const: about
+              description: 'What the chat is about: who is here, what they want, where things stand.'
+              type: string
+            - const: decided
+              description: Something agreed or settled.
+              type: string
+            - const: instruction
+              description: A standing instruction the operator or staff gave in the chat.
+              type: string
+            - const: open
+              description: A question or task still open.
+              type: string
+            - const: lesson
+              description: Something the bots learned about working in this chat.
+              type: string
+        - type: 'null'
+      default: null
+      description: What the new item records (`add`)
+    source_message_id:
+      default: null
+      description: |-
+        The message id in this chat the change comes from; leave it out when it is the message
+        that started this turn
+      type:
+        - string
+        - 'null'
+    text:
+      default: null
+      description: |-
+        One short plain-text item in your own words (`add`, `update`, at most 300 characters), or
+        the headline (`headline`, at most 80)
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object

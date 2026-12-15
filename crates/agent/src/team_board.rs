@@ -3,7 +3,7 @@ use std::{collections::HashSet, fmt::Write as _, sync::Arc};
 
 use sqlx::SqlitePool;
 
-use rushdino_common::Result;
+use rushdino_common::{chat_prompt, Result};
 
 use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
@@ -117,7 +117,7 @@ pub async fn board_context(
     }
     let org = HierarchyStore::new(pool).org().await?;
     let manager = org.manager_of(agent).unwrap_or(org.main_id());
-    let mut out = format!("You report to {manager}.");
+    let mut out = format!(chat_prompt!(teamwork.manager), manager = manager);
     for note in tasks.take_unseen_notes(agent, &current.id).await? {
         let _ = write!(out, "\n- {}: {}", note.author, note.body);
     }

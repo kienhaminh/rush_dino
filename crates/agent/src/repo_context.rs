@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use rushdino_common::chat_prompt;
 use serde_json::Value;
 
 use crate::runtime_context::ToolExecutionContext;
@@ -297,7 +298,7 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
                 note.push_str("\ngit status --short --branch:\n");
                 note.push_str(status);
             }
-            _ => note.push_str("\n(git status unavailable; run it yourself before changing files)"),
+            _ => note.push_str(concat!("\n", chat_prompt!(repository.status_unavailable))),
         }
     }
     let mut budget = MAX_NOTE_CHARS;
@@ -312,16 +313,13 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
         }
         if budget == 0 {
             note.push_str(&format!(
-                "\n(more instructions in {}; read it before changing files there)",
+                concat!("\n", chat_prompt!(repository.more)),
                 file.display()
             ));
             continue;
         }
         if !wrote_heading {
-            note.push_str(
-                "\nThis repository's instructions for coding agents (the repository's own files; \
-                 follow them for work in it unless the user or your rules say otherwise):",
-            );
+            note.push_str(concat!("\n", chat_prompt!(repository.instructions)));
             wrote_heading = true;
         }
         let name = file
@@ -336,7 +334,7 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
         note.push_str(&format!("\n--- {name} ---\n{kept}"));
         if total > limit {
             note.push_str(&format!(
-                "\n[… {} more characters; read {} for the rest]",
+                concat!("\n", chat_prompt!(repository.truncated)),
                 total - limit,
                 file.display()
             ));

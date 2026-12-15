@@ -1,0 +1,116 @@
+name: group_chat
+description: >-
+  Use a group when a shared conversation helps. Reuse a suitable group or create one and send the opening
+  message yourself. Use get for history, members and linked work. Use send_message for the group, @slug
+  to address someone, or parent_id to reply to the author. Share only information appropriate for all
+  members. On a card, omit group_id to use its group. In a group reply, use your final answer to post
+  and @mention teammates. Only a lead can update the group. Use create_task for a Kanban card. Creating
+  a card does not dispatch it.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      oneOf:
+        - enum:
+            - list
+            - get
+            - create
+            - update
+            - send_message
+            - create_task
+          type: string
+        - const: complete_task
+          description: Record the outcome of the currently dispatched group card only.
+          type: string
+    add:
+      description: Members to invite on update.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    assignee:
+      description: A member's bot ID or slug, subject to normal board permissions.
+      type:
+        - string
+        - 'null'
+    before:
+      description: Read messages older than this sequence number.
+      format: int64
+      type:
+        - integer
+        - 'null'
+    body:
+      description: Message to send, or a one-line result for complete_task.
+      type:
+        - string
+        - 'null'
+    description:
+      description: Task details.
+      type:
+        - string
+        - 'null'
+    group_id:
+      description: Required except when creating, listing or working inside the current group.
+      type:
+        - string
+        - 'null'
+    lead:
+      description: Bot managing membership and group settings. Defaults to the creator.
+      type:
+        - string
+        - 'null'
+    limit:
+      format: int64
+      type:
+        - integer
+        - 'null'
+    members:
+      description: Initial members, by bot ID or slug.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    parent_id:
+      description: Message ID when posting a reply.
+      type:
+        - string
+        - 'null'
+    remove:
+      description: Members to remove on update. Transfer leadership before removing the lead.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    space_id:
+      description: Shared Space ID. An empty string unlinks it on update.
+      type:
+        - string
+        - 'null'
+    status:
+      description: 'Required for complete_task: done, review or blocked.'
+      type:
+        - string
+        - 'null'
+    title:
+      description: Group or task title.
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object
+discovery:
+  summary: Manage group chats and send messages to teammates.
+  aliases:
+    - group chat
+    - group messages
+  keywords: >-
+    group chat member invite remove mention thread reply lead history shared space kanban discuss
+  examples:
+    - create a group chat
+    - invite a bot to a group
+    - read a group thread
+    - start a group discussion

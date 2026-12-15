@@ -1,0 +1,1 @@
+You reword the assistant's learned Guidance items so that the agent applies each exactly when its condition holds.

@@ -3,7 +3,7 @@
 //! followed by matching conversations while searching.
 //!
 //! The roster reads and drives [`ChatView`] (search input, bot and conversation selection,
-//! the New bot editor, presence animation), so the shell renders it through
+//! the New bot editor, attention states), so the shell renders it through
 //! `chat_view.update(cx, |view, cx| roster::render(view, window, cx))`; the shell observes
 //! the chat view so a change repaints the sidebar.
 
@@ -27,9 +27,7 @@ use crate::theme::{
     section_label,
 };
 use crate::views::chat::helpers::filter_conversations;
-use crate::views::chat::presence::{
-    BotPresence, Work, render_presence_avatar, repaint_after, settle_presence,
-};
+use crate::views::chat::presence::{BotPresence, static_presence_avatar};
 use crate::views::chat::view::ChatView;
 
 /// The presence avatar's size in a roster row.
@@ -92,7 +90,7 @@ fn quota_clock_badge(
 }
 
 // Bots and conversation hits share one scroll owner. The list creates
-// elements (and hence animation clocks) only for the visible range.
+// elements only for the visible range.
 enum RosterRow {
     Bot { id: String, presence: BotPresence },
     Message(&'static str),
@@ -112,19 +110,6 @@ impl RosterRow {
 
 /// The whole Bots section: it fills the height it is given, and only the list scrolls.
 pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) -> AnyElement {
-    let hover = window.use_keyed_state("roster-hovered-bot", cx, |_, _| None::<SharedString>);
-    let hovered = hover.read(cx).clone();
-    let track_hover = move |bot_id: SharedString| {
-        let hover = hover.clone();
-        move |inside: &bool, _: &mut Window, cx: &mut gpui::App| {
-            let current = hover.read(cx).as_ref();
-            if *inside && current != Some(&bot_id) {
-                hover.write(cx, Some(bot_id.clone()));
-            } else if !*inside && current == Some(&bot_id) {
-                hover.write(cx, None);
-            }
-        }
-    };
     let rush = *cx.rush_theme();
     let scroll = window.use_keyed_state("roster-scroll", cx, |_, _| VirtualListScrollHandle::new());
     let scroll = scroll.read(cx).clone();
@@ -167,26 +152,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
         peers
     };
 
-    // Presence per bot: Main from its live run, peers from messages they are working on.
-    let main_raw = BotPresence::of_main(app_state, main_agent);
-    let working_peers: std::collections::HashSet<String> = app_state
-        .team_activity
-        .iter()
-        .chain(app_state.direct_bot_messages.iter())
-        .filter(|m| matches!(m.state.as_str(), "pending" | "processing"))
-        .map(|m| m.to_agent.clone())
-        .collect();
-    let mut wake: Option<std::time::Duration> = None;
-    let mut settle = |bot_id: &str, raw: BotPresence| {
-        let (shown, w) = settle_presence(&format!("roster:{bot_id}"), raw);
-        wake = match (wake, w) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        shown
-    };
-    // Settle presence even for bots outside the viewport. Scrolling back to a finished bot
-    // must not start a new six-second completion interval.
+    // Only waiting and blocked states affect a roster row.
     let mut rows = Vec::with_capacity(ordered.len() + 1);
     // Main is the first row (it shows when it matches a search).
     let main_listed = match main_agent {
@@ -196,14 +162,13 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
     if main_listed {
         rows.push(RosterRow::Bot {
             id: "main".to_owned(),
-            presence: settle("main", main_raw),
+            presence: BotPresence::of_main(app_state, main_agent),
         });
     }
     for agent in ordered {
-        let raw = BotPresence::of_peer(agent, working_peers.contains(&agent.id));
         rows.push(RosterRow::Bot {
             id: agent.id.clone(),
-            presence: settle(&agent.id, raw),
+            presence: BotPresence::of_peer(agent, false),
         });
     }
     if rows.is_empty() {
@@ -224,7 +189,6 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
         .iter()
         .map(|row| size(px(0.), px(row.height())))
         .collect();
-    let list_hovered = hovered;
     let list = v_virtual_list(
         cx.entity(),
         "app-sidebar-bots-scroll",
@@ -274,15 +238,8 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         } else {
                             "Peer bot".to_owned()
                         };
-                        let work = if is_main {
-                            Work::main(state)
-                        } else {
-                            Work::default()
-                        };
-
                         let id = id.clone();
                         let row_group = SharedString::from(format!("bot-row-{id}"));
-                        let avatar_id = SharedString::from(format!("roster-avatar-{id}"));
                         let name_label = div()
                             .min_w_0()
                             .truncate()
@@ -292,7 +249,6 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .child(name);
                         h_flex()
                             .id(row_group)
-                            .on_hover(track_hover(id.clone().into()))
                             .w_full()
                             .items_center()
                             .gap(px(8.0))
@@ -317,14 +273,12 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                     .relative()
                                     .size(px(ROW_AVATAR_SIZE))
                                     .flex_shrink_0()
-                                    .child(render_presence_avatar(
-                                        avatar_id,
+                                    .child(static_presence_avatar(
                                         agent,
                                         &id,
                                         ROW_AVATAR_SIZE,
                                         *presence,
-                                        work,
-                                        list_hovered.as_deref() == Some(id.as_str()),
+                                        cx,
                                     ))
                                     .when_some(
                                         bot_exhausted_quota(agent, default_profile, &exhausted),
@@ -340,16 +294,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             .min_w_0()
                                             .items_center()
                                             .gap(px(6.0))
-                                            .child(if is_main {
-                                                super::main_name::editable_name(
-                                                    "roster-rename-main",
-                                                    name_label,
-                                                    view.app_state().clone(),
-                                                )
-                                                .into_any_element()
-                                            } else {
-                                                name_label.into_any_element()
-                                            })
+                                            .child(name_label)
                                             .when(is_main, |this| {
                                                 this.child(crate::theme::tag(
                                                     "Main",
@@ -419,7 +364,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
     .track_scroll(&scroll)
     .size_full();
 
-    let section = v_flex()
+    v_flex()
         .w_full()
         .flex_1()
         .min_h_0()
@@ -468,7 +413,5 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                 .child(list)
                 .vertical_scrollbar(&scroll),
         )
-        .into_any_element();
-    repaint_after(wake, cx);
-    section
+        .into_any_element()
 }

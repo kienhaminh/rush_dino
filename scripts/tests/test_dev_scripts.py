@@ -1,6 +1,6 @@
 """Behaviour of the development build, test measurement and database inspection scripts.
 
-Run with `python3 -m unittest discover -s scripts/tests`. dev-build.sh runs
+Run with `python3 -m unittest discover -s scripts/tests`. build.sh runs
 against stub `git`, `cargo`, `sccache` and `uname`; inspect.sh runs
 against a disposable database built from the real migrations.
 """
@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEV_BUILD = ROOT / "scripts" / "dev-build.sh"
+DEV_BUILD = ROOT / "scripts" / "build.sh"
 INSPECT = ROOT / "scripts" / "sanity" / "inspect.sh"
 MIGRATIONS = ROOT / "crates" / "common" / "migrations"
 

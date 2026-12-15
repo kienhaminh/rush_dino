@@ -136,7 +136,6 @@ impl ServerServices {
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = chrono::Utc::now().to_rfc3339();
         runtime_bg.reconcile_incomplete_runs(&booted_at).await?;
-        crate::spaces::delivery_recovery::run(runtime_state.pool().as_ref()).await?;
         let reconciled_inbox = rushdino_agent::AgentMessageStore::new(runtime_state.pool())
             .reconcile_interrupted_processing("server restarted before inbox message finished")
             .await?;
@@ -157,11 +156,6 @@ impl ServerServices {
         // The HTTP client is created on first reconcile, which happens after
         // the user configures MCP servers — not unconditionally at startup.
         let servers_bg = config.mcp_servers.clone();
-
-        // Data of the old Space packages moves into folder Spaces once (users' databases are
-        // migrated, never reset).
-        crate::spaces::import_legacy_spaces(runtime_state.pool().as_ref(), &config.data_dir)
-            .await?;
 
         // Publish provider status before serving; building an engine does not activate
         // its background workers.
@@ -218,6 +212,7 @@ impl ServerServices {
             devices,
             egress,
             remote,
+            client_gateway: runtime_state.client_gateway().clone(),
         });
 
         // Spawn non-critical startup work under the app worker supervisor.

@@ -1,8 +1,5 @@
-//! Files between this desktop and a server on another machine: local files sent in signed pieces
-//! (chat attachments, files added to a Space), and Space files brought back to open in this
-//! computer's own viewer.
+//! Signed, chunked chat attachments. Space imports stay on disk.
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt as _;
@@ -11,19 +8,9 @@ use super::api::{ApiClient, ApiError};
 
 /// Caps checked before anything is sent; the server checks them again.
 const MAX_FILES: usize = 10_000;
-pub(super) const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
 const MAX_CHUNK: usize = 1024 * 1024;
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-
-/// Where an upload's files go on the server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UploadTarget {
-    /// The bots' work folder (`work/uploads`), for a chat attachment.
-    Chat,
-    /// A folder of a Space, empty for its top.
-    Space { id: String, parent: String },
-}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Manifest {
@@ -115,18 +102,16 @@ fn local_error(message: impl Into<String>) -> ApiError {
 }
 
 impl ApiClient {
-    /// Sends local files and folders to the server and returns where they landed: paths on the
-    /// server for a chat, paths inside the Space for a Space.
-    pub async fn upload(
+    /// Send chat attachments to the server.
+    pub async fn upload_chat_attachments(
         &self,
-        target: UploadTarget,
         paths: Vec<PathBuf>,
     ) -> Result<Vec<String>, ApiError> {
         let manifest = tokio::task::spawn_blocking(move || manifest(&paths))
             .await
             .map_err(|e| local_error(e.to_string()))?
             .map_err(local_error)?;
-        let mut body = json!({
+        let body = json!({
             "files": manifest
                 .files
                 .iter()
@@ -134,10 +119,6 @@ impl ApiClient {
                 .collect::<Vec<_>>(),
             "folders": manifest.folders,
         });
-        if let UploadTarget::Space { id, parent } = &target {
-            body["spaceId"] = json!(id);
-            body["parent"] = json!(parent);
-        }
         let started: Value = self.post_json("/api/uploads", Some(&body)).await?;
         let id = started["id"]
             .as_str()
@@ -218,46 +199,6 @@ impl ApiClient {
         }
         Ok(())
     }
-
-    /// One Space file as it is, to open in this computer's own viewer.
-    pub async fn download_space_file(
-        &self,
-        space_id: &str,
-        path: &str,
-    ) -> Result<Vec<u8>, ApiError> {
-        let route = format!(
-            "/api/spaces/{}/download?path={}",
-            Self::path_segment(space_id),
-            Self::path_segment(path)
-        );
-        self.get_bytes(&route, DOWNLOAD_TIMEOUT).await
-    }
-}
-
-/// Saves a downloaded Space file under the system's temporary folder, by its own name, for the
-/// system viewer to open; a later download of the same file replaces it.
-pub fn save_for_viewer(space_id: &str, path: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let safe = |part: &str| {
-        part.chars()
-            .map(|c| {
-                if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>()
-    };
-    let name = safe(name);
-    if name.is_empty() || name.chars().all(|c| c == '.') {
-        return Err(std::io::Error::other("the file has no usable name"));
-    }
-    let dir = std::env::temp_dir().join("RushDino").join(safe(space_id));
-    std::fs::create_dir_all(&dir)?;
-    let target = dir.join(name);
-    std::fs::write(&target, bytes)?;
-    Ok(target)
 }
 
 #[cfg(test)]

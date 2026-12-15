@@ -14,6 +14,7 @@ use sqlx::{Row, SqlitePool};
 use rushdino_common::Result;
 
 pub(crate) use bot_access::{BotRoutines, NewRoutine};
+pub(crate) use dispatch::routine_input;
 #[allow(unused_imports)]
 pub use schedule::{is_quiet_reply, CronSchedule};
 

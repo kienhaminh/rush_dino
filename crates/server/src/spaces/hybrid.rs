@@ -1,6 +1,5 @@
 //! A metadata-only snapshot of one desktop-owned subtree per Space.
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use rushdino_common::{AppError, Result};
 use serde::Deserialize;
@@ -121,24 +120,13 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
     if !matches!(req.action.as_str(), "link" | "sync" | "unlink" | "check") {
         return Err(invalid());
     }
-    let path: Option<String> = sqlx::query_scalar("SELECT path FROM spaces WHERE id = ?")
+    super::require_personal(space_id)?;
+    if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?)")
         .bind(space_id)
-        .fetch_optional(pool)
-        .await?;
-    let path = path.ok_or_else(|| AppError::NotFound("Space".into()))?;
-    // Inspect the actual directory, including case variants and dangling symlinks.
-    if req.action == "link" {
-        for entry in std::fs::read_dir(Path::new(&path))? {
-            if entry?
-                .file_name()
-                .to_string_lossy()
-                .eq_ignore_ascii_case("@local")
-            {
-                return Err(AppError::Conflict(
-                    "the Space already has a server @local entry".into(),
-                ));
-            }
-        }
+        .fetch_one(pool)
+        .await?
+    {
+        return Err(AppError::NotFound("Space".into()));
     }
     let hash = rushdino_common::digest::sha256_hex(req.token.as_bytes());
     let mut tx = pool.begin().await?;
@@ -199,7 +187,6 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
     // Load historical names once, even for a folder with thousands of assets.
     let history: HashSet<String> = sqlx::query_scalar::<_, String>(
         "SELECT path FROM space_files WHERE space_id=?1 AND path LIKE '@local/%'
-         UNION SELECT path FROM space_results WHERE space_id=?1 AND path LIKE '@local/%'
          UNION SELECT path FROM space_edits WHERE space_id=?1 AND path LIKE '@local/%'",
     )
     .bind(space_id)
@@ -234,7 +221,7 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
     for e in &req.entries {
         if let Some(old_path) = old_by_id.get(&e.id).filter(|p| *p != &e.path) {
             let temporary = format!("@local/.rushdino-rename-{}", uuid::Uuid::new_v4());
-            for table in ["space_files", "space_results", "space_edits"] {
+            for table in ["space_files", "space_edits"] {
                 sqlx::query(&format!(
                     "UPDATE {table} SET path=? WHERE space_id=? AND path=?"
                 ))
@@ -248,7 +235,7 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
         }
     }
     for (temporary, new_path) in renamed {
-        for table in ["space_files", "space_results", "space_edits"] {
+        for table in ["space_files", "space_edits"] {
             sqlx::query(&format!(
                 "UPDATE {table} SET path=? WHERE space_id=? AND path=?"
             ))
@@ -318,18 +305,6 @@ pub(crate) async fn append_tree(
     let Some(catalog) = catalog else {
         return Ok(());
     };
-    // A server-side entry created externally after linking must not shadow the
-    // local catalog (including on case-insensitive filesystems).
-    entries.retain(|entry| {
-        !entry
-            .get("path")
-            .and_then(Value::as_str)
-            .is_some_and(|path| {
-                path.split('/')
-                    .next()
-                    .is_some_and(|part| part.eq_ignore_ascii_case("@local"))
-            })
-    });
     let device: String = catalog.get("device_name");
     let last_seen: String = catalog.get("last_seen");
     let needs_relink: bool = catalog.get("needs_relink");
@@ -339,7 +314,9 @@ pub(crate) async fn append_tree(
         super::local_jobs::pending(pool, id, None).await?
     };
     entries.push(json!({"path":"@local","pendingCheck":pending, "kind":"folder", "deviceName":device, "needsRelink":needs_relink, "lastSeen":last_seen}));
-    let rows = sqlx::query("SELECT local_id,path,kind,size,modified_at FROM space_local_entries WHERE space_id=? AND active=1 ORDER BY path")
+    // Catalogs synced by earlier desktops may still contain the former code kind.
+    let rows = sqlx::query("SELECT local_id,path,CASE kind WHEN 'code' THEN 'text' ELSE kind END AS kind,size,modified_at
+         FROM space_local_entries WHERE space_id=? AND active=1 ORDER BY path")
         .bind(id).fetch_all(pool).await?;
     for row in rows {
         entries.push(json!({"path":row.get::<String,_>("path"),"kind":row.get::<String,_>("kind"),"size":row.get::<Option<i64>,_>("size"),"modifiedAt":row.get::<Option<String>,_>("modified_at"),"localId":row.get::<String,_>("local_id"),"deviceName":device,"needsRelink":needs_relink,"lastSeen":last_seen}));
@@ -351,6 +328,7 @@ pub(crate) async fn append_tree(
 mod tests {
     use super::super::kinds::FileKind;
     use super::*;
+    use crate::spaces::PERSONAL_SPACE_ID as ID;
 
     fn request(action: &str, token: &str, entries: Vec<LocalEntry>) -> LocalRequest {
         LocalRequest {
@@ -375,13 +353,41 @@ mod tests {
         let pool = rushdino_common::db::open_and_migrate(&dir.path().join("data.db"))
             .await
             .unwrap();
-        sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('s','Test',?)")
+        sqlx::query("INSERT INTO spaces(id,name,path) VALUES (?,'Test',?)")
+            .bind(ID)
             .bind(dir.path().to_str().unwrap())
             .execute(&pool)
             .await
             .unwrap();
         (dir, pool)
     }
+    #[tokio::test]
+    async fn legacy_code_entries_are_text_before_and_after_sync() {
+        let (_dir, pool) = setup().await;
+        let token = uuid::Uuid::new_v4().to_string();
+        let mut file = entry(&uuid::Uuid::new_v4().to_string(), "@local/main.rs");
+        file.kind = serde_json::from_value(json!("code")).unwrap();
+        apply(&pool, ID, request("link", &token, vec![file]))
+            .await
+            .unwrap();
+        let stored: String =
+            sqlx::query_scalar("SELECT kind FROM space_local_entries WHERE space_id=?")
+                .bind(ID)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored, "text");
+
+        sqlx::query("UPDATE space_local_entries SET kind='code' WHERE space_id=?")
+            .bind(ID)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut tree = Vec::new();
+        append_tree(&pool, ID, &mut tree).await.unwrap();
+        assert_eq!(tree[1]["kind"], "text");
+    }
+
     #[tokio::test]
     async fn sync_is_authenticated_atomic_and_keeps_history_on_rename() {
         let (_dir, pool) = setup().await;
@@ -390,53 +396,51 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         apply(
             &pool,
-            "s",
+            ID,
             request("link", &token, vec![entry(&id, "@local/a.md")]),
         )
         .await
         .unwrap();
-        sqlx::raw_sql(
+        sqlx::raw_sql(&format!(
             "INSERT INTO space_files(id,space_id,path,conversation_id,mission_id)
-                VALUES ('file','s','@local/a.md','desktop','mission');
-             INSERT INTO space_results(id,space_id,path,title)
-                VALUES ('result','s','@local/a.md','Report');
+                VALUES ('file','{ID}','@local/a.md','desktop','mission');
              INSERT INTO space_edits(space_id,path,editor,edited_at)
-                VALUES ('s','@local/a.md','operator','2026-01-01');",
-        )
+                VALUES ('{ID}','@local/a.md','operator','2026-01-01');",
+        ))
         .execute(&pool)
         .await
         .unwrap();
-        apply(&pool, "s", request("check", &token, vec![]))
+        apply(&pool, ID, request("check", &token, vec![]))
             .await
             .unwrap();
-        assert!(apply(&pool, "s", request("check", &wrong, vec![]))
+        assert!(apply(&pool, ID, request("check", &wrong, vec![]))
             .await
             .is_err());
-        assert!(apply(&pool, "s", request("sync", &wrong, vec![]))
+        assert!(apply(&pool, ID, request("sync", &wrong, vec![]))
             .await
             .is_err());
-        assert!(exists(&pool, "s", "@local/a.md").await.unwrap());
+        assert!(exists(&pool, ID, "@local/a.md").await.unwrap());
         apply(
             &pool,
-            "s",
+            ID,
             request("sync", &token, vec![entry(&id, "@local/b.md")]),
         )
         .await
         .unwrap();
-        for table in ["space_files", "space_results", "space_edits"] {
+        for table in ["space_files", "space_edits"] {
             let path: String = sqlx::query_scalar(&format!("SELECT path FROM {table}"))
                 .fetch_one(&pool)
                 .await
                 .unwrap();
             assert_eq!(path, "@local/b.md");
         }
-        apply(&pool, "s", request("sync", &token, vec![]))
+        apply(&pool, ID, request("sync", &token, vec![]))
             .await
             .unwrap();
-        assert!(!exists(&pool, "s", "@local/b.md").await.unwrap());
+        assert!(!exists(&pool, ID, "@local/b.md").await.unwrap());
         assert!(apply(
             &pool,
-            "s",
+            ID,
             request(
                 "sync",
                 &token,
@@ -445,22 +449,22 @@ mod tests {
         )
         .await
         .is_err());
-        apply(&pool, "s", request("unlink", &token, vec![]))
+        apply(&pool, ID, request("unlink", &token, vec![]))
             .await
             .unwrap();
         let mut tree = vec![];
-        append_tree(&pool, "s", &mut tree).await.unwrap();
+        append_tree(&pool, ID, &mut tree).await.unwrap();
         assert_eq!(tree[0]["needsRelink"], true);
-        assert!(apply(&pool, "s", request("sync", &token, vec![]))
+        assert!(apply(&pool, ID, request("sync", &token, vec![]))
             .await
             .is_err());
-        assert!(apply(&pool, "s", request("check", &token, vec![]))
+        assert!(apply(&pool, ID, request("check", &token, vec![]))
             .await
             .is_err());
     }
     #[tokio::test]
-    async fn rejects_unsafe_metadata_and_existing_server_subtree() {
-        let (dir, pool) = setup().await;
+    async fn rejects_unsafe_metadata_and_non_personal_spaces() {
+        let (_dir, pool) = setup().await;
         let token = uuid::Uuid::new_v4().to_string();
         let id = uuid::Uuid::new_v4().to_string();
         for path in [
@@ -471,15 +475,14 @@ mod tests {
             "@local/missing/child",
         ] {
             assert!(
-                apply(&pool, "s", request("link", &token, vec![entry(&id, path)]))
+                apply(&pool, ID, request("link", &token, vec![entry(&id, path)]))
                     .await
                     .is_err()
             );
         }
-        std::fs::create_dir(dir.path().join("@LOCAL")).unwrap();
-        assert!(apply(&pool, "s", request("link", &token, vec![]))
+        assert!(apply(&pool, "other", request("link", &token, vec![]))
             .await
             .is_err());
-        assert!(!linked(&pool, "s").await.unwrap());
+        assert!(!linked(&pool, ID).await.unwrap());
     }
 }

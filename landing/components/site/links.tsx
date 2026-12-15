@@ -1,6 +1,28 @@
 export const REPO_URL = "https://github.com/kienhaminh/rush_dino";
 export const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
+export const DOCS_URL = "https://docs.rushdino.app";
+
+/** Small external-link arrow (Lucide arrow-up-right). */
+export function ExternalArrow({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={13}
+      height={13}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      className={className}
+    >
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </svg>
+  );
+}
 
 /** GitHub's mark (Primer Octicons mark-github-24, MIT). */
 export function GitHubMark({ className }: { className?: string }) {

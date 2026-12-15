@@ -1,0 +1,1 @@
+Does `candidates[{index}]` contain information useful for answering `query`?

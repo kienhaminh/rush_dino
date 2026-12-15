@@ -221,7 +221,7 @@ async fn run_protocol(
                 "ephemeral": true,
                 "sandbox": "read-only",
                 "approvalPolicy": "never",
-                "baseInstructions": "You only generate images with the built-in image generation tool. Do not call shell, exec, file editing, network, browser or any other tools. Generate exactly one actual image and stop. Do not return a description or a prompt instead of the image.",
+                "baseInstructions": include_str!("../../../catalog/prompts/media/codex-system.md"),
                 "runtimeWorkspaceRoots": [cwd],
                 "environments": [],
                 "disabledPluginIds": [],
@@ -236,12 +236,18 @@ async fn run_protocol(
         .to_owned();
 
     let mut request = format!(
-        "Use your built-in image generation tool to create exactly one actual image now. Requested resolution: {resolution}."
+        include_str!("../../../catalog/prompts/media/codex-request.md"),
+        resolution = resolution
     );
     if let Some(aspect_ratio) = aspect_ratio {
-        request.push_str(&format!(" Requested aspect ratio: {aspect_ratio}."));
+        request.push_str(&format!(
+            include_str!("../../../catalog/prompts/media/codex-ratio.md"),
+            aspect_ratio = aspect_ratio
+        ));
     }
-    request.push_str("\n\nImage prompt:\n");
+    request.push_str(include_str!(
+        "../../../catalog/prompts/media/codex-input.md"
+    ));
     request.push_str(prompt);
     if let Some(trace) = rushdino_agent::tracing::scope::current() {
         trace.record_bot_service("provider:openai").await;

@@ -582,9 +582,20 @@ impl Render for ServerConnectView {
                                     .items_center()
                                     .justify_between()
                                     .child(
-                                        crate::theme::page_title(div())
-                                            .text_color(rush.text)
-                                            .child("Connect to RushDino"),
+                                        h_flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                gpui::img(crate::assets::APP_ICON)
+                                                    .size(px(28.0))
+                                                    .rounded(crate::theme::RADIUS_SM)
+                                                    .flex_shrink_0(),
+                                            )
+                                            .child(
+                                                crate::theme::page_title(div())
+                                                    .text_color(rush.text)
+                                                    .child("Connect to RushDino"),
+                                            ),
                                     )
                                     .when(can_close, |this| {
                                         this.child(

@@ -64,7 +64,7 @@ case "$1" in
     ;;
   build|dev)
     IFS= read -r -d '' source_path < <(printf '%s' "$2" | base64 -d; printf '\0') || true
-    if [ ! -f "$source_path/Cargo.toml" ] || [ ! -f "$source_path/scripts/dev-build.sh" ]; then
+    if [ ! -f "$source_path/Cargo.toml" ] || [ ! -f "$source_path/scripts/build.sh" ]; then
       echo 'LinuxSourcePath must point to an existing RushDino checkout inside WSL.' >&2
       exit 1
     fi
@@ -84,9 +84,9 @@ case "$1" in
     done
     cd -- "$source_path"
     if [ "$1" = build ]; then
-      exec bash scripts/dev-build.sh
+      exec bash scripts/build.sh
     fi
-    bash scripts/dev-build.sh
+    bash scripts/build.sh
     exec "${CARGO_TARGET_DIR:-target}/debug/rushdino" start --foreground
     ;;
 esac

@@ -1,0 +1,23 @@
+name: send_user
+description: >-
+  Send text directly to the user in the active conversation: a brief acknowledgement, a meaningful progress
+  update or blocker, or your answer. For Telegram photos and videos, use channel_send. Set `final: true`
+  on a text answer to end your turn after it is sent. Give your answer either this way or as your closing
+  text, never both; plain text alongside tool calls stays internal.
+parameters:
+  additionalProperties: false
+  properties:
+    final:
+      default: false
+      description: |-
+        `true` when this message is your final answer: your turn ends right after it is sent.
+        Leave it out for an acknowledgement or progress update and keep working.
+      type: boolean
+    text:
+      description: Progress or answer message sent directly to the user.
+      maxLength: 20000
+      minLength: 1
+      type: string
+  required:
+    - text
+  type: object

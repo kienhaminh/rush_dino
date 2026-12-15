@@ -83,32 +83,15 @@ impl TypedTool for ChannelSendTool {
     type Args = ChannelSendArgs;
     type Output = Value;
 
-    fn name(&self) -> &str {
-        "channel_send"
-    }
+    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
+        &rushdino_agent::tool_catalog::CHANNEL_SEND;
 
     fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core("channel_send", ToolCategory::Messaging)
+        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Messaging)
     }
 
     fn action_scope(&self, _args: &Value) -> ActionScope {
         ActionScope::PublicOrCurrentChat
-    }
-
-    fn description(&self) -> &str {
-        "Send a message, a card of buttons or one native media item from your own Telegram \
-         account, into a channel where you hold a speaking seat or into your operator's paired DM. \
-         When you need someone to choose, state a preference or review a proposal, offer concrete \
-         options as one clearly labeled button each in the same post, with a short reason for your \
-         recommendation when useful; each choice comes back to you as a new message, while link \
-         buttons only open their URL. Keep conversation, explanations and open questions in plain \
-         text. A turn from an outside channel posts only into that channel. For progress, set \
-         deliver_now to send one text message immediately and receive its Telegram message_id; \
-         edit_message_id updates that message. reply_to_message_id replies to a visible message \
-         in the current chat. Immediate delivery, replies and edits are limited to the current \
-         Telegram chat or topic and plain text. In a live group or topic turn, poll_options \
-         sends an anonymous poll using text as the question. A direct paired operator group \
-         request can pin or unpin a visible message with pin_message_id or unpin_message_id alone."
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

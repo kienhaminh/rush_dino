@@ -390,32 +390,10 @@ impl RenderOnce for PresenceAvatar {
             props,
             scale,
         ));
-        let badge = (self.size * 0.29).clamp(14.0, 22.0);
-        let inset = px((self.size * 0.09 - badge * 0.5 - 3.).clamp(-5.5, 0.0));
-        // Pull the triangle's wide base off the horn on compact portraits.
-        // Keep its outer corner fixed so it stays clear of the adjacent label.
-        let alert = if self.size <= 84.0 {
-            (badge - 2.0).max(14.0)
-        } else {
-            badge
-        };
         for layer in &state.layers {
-            let (icon, color, side) = match layer.look.presence {
-                BotPresence::Waiting => (CIRCLE_QUESTION_FILL, theme.attention, badge),
-                BotPresence::Blocked => (TRIANGLE_ALERT_FILL, theme.danger, alert),
-                _ => continue,
-            };
             let alpha = layer.weight(state.target, progress);
             if alpha > 0.0 {
-                body = body.child(
-                    gpui::svg()
-                        .path(icon)
-                        .absolute()
-                        .right(inset)
-                        .top(inset)
-                        .size(px(side))
-                        .text_color(color.opacity(alpha)),
-                );
+                body = body.children(attention_badge(layer.look.presence, self.size, alpha, cx));
             }
         }
         if animating {
@@ -442,6 +420,56 @@ impl RenderOnce for PresenceAvatar {
         });
         body
     }
+}
+
+fn attention_badge(presence: BotPresence, size: f32, alpha: f32, cx: &App) -> Option<AnyElement> {
+    let theme = cx.rush_theme();
+    let badge = (size * 0.29).clamp(14.0, 22.0);
+    let inset = px((size * 0.09 - badge * 0.5 - 3.).clamp(-5.5, 0.0));
+    // Keep the triangle clear of the horn on compact portraits.
+    let (icon, color, side) = match presence {
+        BotPresence::Waiting => (CIRCLE_QUESTION_FILL, theme.attention, badge),
+        BotPresence::Blocked => (
+            TRIANGLE_ALERT_FILL,
+            theme.danger,
+            if size <= 84.0 {
+                (badge - 2.0).max(14.0)
+            } else {
+                badge
+            },
+        ),
+        _ => return None,
+    };
+    Some(
+        gpui::svg()
+            .path(icon)
+            .absolute()
+            .right(inset)
+            .top(inset)
+            .size(px(side))
+            .text_color(color.opacity(alpha))
+            .into_any_element(),
+    )
+}
+
+pub(in crate::views::chat) fn static_presence_avatar(
+    agent: Option<&AgentSummary>,
+    id_hint: &str,
+    size: f32,
+    presence: BotPresence,
+    cx: &App,
+) -> AnyElement {
+    let avatar = crate::views::chat::avatar::render_bot_avatar(agent, id_hint, size, cx);
+    let Some(badge) = attention_badge(presence, size, 1.0, cx) else {
+        return avatar;
+    };
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(avatar)
+        .child(badge)
+        .into_any_element()
 }
 
 pub fn render_presence_avatar(

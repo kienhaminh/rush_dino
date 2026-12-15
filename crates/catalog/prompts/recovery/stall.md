@@ -1,0 +1,1 @@
+The previous run stopped because the same tool call repeated without progress.

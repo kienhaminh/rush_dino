@@ -1,0 +1,1 @@
+ To create a requested teammate, load manage_bots.

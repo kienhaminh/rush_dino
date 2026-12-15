@@ -71,7 +71,7 @@ async fn freshly_initialized_home_discovers_embedded_skills() {
         skill.name == "cli-delegation" && skill.description.contains("coding agent")
     }));
     let loaded = skill_manager.load("cli-delegation").unwrap();
-    assert!(loaded.instructions.contains("capabilities"));
+    assert!(loaded.instructions.contains("verify claims"));
 }
 
 #[tokio::test]

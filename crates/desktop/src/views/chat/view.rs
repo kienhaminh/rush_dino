@@ -65,8 +65,6 @@ pub struct ChatView {
     search_open: bool,
     /// Inspector Setup model picker (popover body).
     model_picker: Entity<ModelPicker>,
-    /// Dino's Developer section (Context, Activity Monitor), shown with Developer mode on.
-    dev_panel: Entity<crate::views::chat::dev::DevPanel>,
     inspector_open: bool,
     /// Work rows shown in the inspector; grows by [`WORK_PAGE_SIZE`] with "Show more".
     work_visible: usize,
@@ -118,7 +116,6 @@ impl ChatView {
         });
 
         let model_picker = cx.new(|cx| ModelPicker::new(app_state.clone(), window, cx));
-        let dev_panel = cx.new(|cx| crate::views::chat::dev::DevPanel::new(app_state.clone(), cx));
         let mut last_picker_open = model_picker.read(cx).is_open();
         let picker_sub = cx.observe(&model_picker, move |_, picker, cx| {
             let open = picker.read(cx).is_open();
@@ -171,7 +168,6 @@ impl ChatView {
             markdown_style: None,
             search_open: false,
             model_picker,
-            dev_panel,
             inspector_open: true,
             work_visible: WORK_PAGE_SIZE,
             suggested_hidden: false,
@@ -220,10 +216,6 @@ impl ChatView {
 
     pub(crate) fn model_picker(&self) -> &Entity<ModelPicker> {
         &self.model_picker
-    }
-
-    pub(crate) fn dev_panel(&self) -> &Entity<crate::views::chat::dev::DevPanel> {
-        &self.dev_panel
     }
 
     pub(crate) fn work_visible(&self) -> usize {
@@ -283,13 +275,10 @@ impl ChatView {
 
     pub(crate) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
         self.inspector_open = !self.inspector_open;
-        let open = self.inspector_open;
-        if open {
+        if self.inspector_open {
             self.app_state
                 .update(cx, |state, cx| state.refresh_work(cx));
         }
-        self.dev_panel
-            .update(cx, |p, cx| p.set_inspector_open(open, cx));
         cx.notify();
     }
 
@@ -546,6 +535,17 @@ impl ChatView {
 
     /// Upload attachments before sending the message that references them.
     fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
+        let state = self.app_state.read(cx);
+        let scope = state
+            .active_bot_id
+            .as_deref()
+            .filter(|id| *id != "main")
+            .map_or_else(
+                || state.active_conversation_id.clone(),
+                |id| format!("desktop-peer:{id}"),
+            );
+        self.client_request_state
+            .record_message(state.connection_generation, scope, &message.text);
         if message.attachments.is_empty() {
             self.send_text(message.into_text(), cx);
             return;
@@ -712,7 +712,12 @@ impl ChatView {
                 self.pending_scroll_to_bottom = true;
             }
         }
-        if state.active_section == NavSection::Chat {
+        let visible = state.active_section == NavSection::Chat;
+        if !requests.is_empty() {
+            let pending = requests.to_vec();
+            super::client_request::ClientRequestHost::dispatch_cli(self, &pending, cx);
+        }
+        if visible {
             cx.notify();
         }
     }
@@ -776,7 +781,7 @@ impl Render for ChatView {
                         self.composer.clone().into_any_element()
                     }),
             );
-        let inspector = render_inspector(self, window, cx);
+        let inspector = render_inspector(self, cx);
         self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
 

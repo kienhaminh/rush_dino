@@ -1,0 +1,27 @@
+name: write
+description: >-
+  Create a file or replace a whole text file after reading it. Prefer edit for partial changes.
+  Server paths must be inside the workspace. Server overwrites reject stale reads, preserve line
+  endings and final newline, and return a unified diff. Re-read after changes.
+parameters:
+  additionalProperties: false
+  properties:
+    content:
+      description: The whole new content of the file
+      type: string
+    path:
+      description: File to create or overwrite, inside the server workspace
+      type: string
+  required:
+    - path
+    - content
+  type: object
+discovery:
+  summary: Create or replace a workspace text file.
+  aliases:
+    - write file
+    - create file
+  keywords: create write overwrite save whole text content workspace file
+  examples:
+    - create a new file with this content
+    - write the complete text to a file

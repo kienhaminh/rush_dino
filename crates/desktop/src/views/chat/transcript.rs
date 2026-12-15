@@ -32,9 +32,7 @@ use crate::views::chat::helpers::{
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::motion::{EnterMotion, animate_enter};
-use crate::views::chat::presence::{
-    BotPresence, render_presence_avatar, repaint_after, settle_presence,
-};
+use crate::views::chat::presence::{BotPresence, static_presence_avatar};
 use crate::views::chat::turn_cards::{
     render_agent_message_note, render_agent_turn, render_direct_bot_reply,
     render_direct_operator_message, render_failed_run_notice, render_live_stream_bubble,
@@ -1328,29 +1326,12 @@ fn render_transcript_header(
                 }))
                 .child({
                     let app = view.app_state().read(cx);
-                    let (raw, work) = if bot_id == "main" {
-                        (
-                            BotPresence::of_main(app, agent),
-                            super::presence::Work::main(app),
-                        )
+                    let presence = if bot_id == "main" {
+                        BotPresence::of_main(app, agent)
                     } else {
-                        (
-                            agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false)),
-                            Default::default(),
-                        )
+                        agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
                     };
-                    let (presence, wake) = settle_presence(&format!("header:{bot_id}"), raw);
-                    let avatar = render_presence_avatar(
-                        "chat-header-avatar",
-                        agent,
-                        bot_id,
-                        36.0,
-                        presence,
-                        work,
-                        false,
-                    );
-                    repaint_after(wake, cx);
-                    avatar
+                    static_presence_avatar(agent, bot_id, 36.0, presence, cx)
                 })
                 .child({
                     let label = crate::theme::toolbar_title(div())

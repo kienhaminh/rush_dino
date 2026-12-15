@@ -273,6 +273,11 @@ impl AgentEngine {
             hop_count: messages.iter().map(|m| m.hop_count).max().unwrap_or(0),
             ..Default::default()
         };
+        let provisional = if message.loop_id.is_some() {
+            crate::agent_loops::quiet_for_message(self.pool.as_ref(), &message.id).await?
+        } else {
+            false
+        };
         let body = if messages.len() > 1 {
             let mut sections = Vec::with_capacity(messages.len());
             for item in messages {
@@ -340,8 +345,9 @@ impl AgentEngine {
                 )
             } else if crate::process_wake::is_process_sender(&message.from_agent) {
                 crate::process_wake::turn_input(&message.content)
-            } else if message.from_agent == "loop" {
-                format!("Scheduled routine for Dino.\n\n{}", message.content)
+            } else if message.loop_id.is_some() {
+                // Main publishes to the desktop when no origin is recorded.
+                crate::agent_loops::routine_input(&message.content, true, provisional)
             } else {
                 format!(
                     "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n\
@@ -428,11 +434,6 @@ impl AgentEngine {
                 overrides.profile_id = Some(profile_id.to_owned());
             }
         }
-        let provisional = if message.loop_id.is_some() {
-            crate::agent_loops::quiet_for_message(self.pool.as_ref(), &message.id).await?
-        } else {
-            false
-        };
         let origin = if message.loop_id.is_some() {
             AdmissionOrigin::Routine(provisional)
         } else if messages.len() == 1

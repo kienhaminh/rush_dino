@@ -73,6 +73,7 @@ impl RequestContext {
                 );
             }
         }
+        let reads = crate::tool_orchestrator::space_reads(&request.messages);
         for message in &request.messages {
             if message.role == Role::System {
                 if request.system_layers.is_none() {
@@ -88,10 +89,18 @@ impl RequestContext {
                 4
             };
             add(index, &format!("{:?}", message.role));
-            add(index, &message.content);
+            if !reads.contains(message.id.as_str()) {
+                add(index, &message.content);
+            }
             for call in message.tool_calls.iter().flatten() {
                 add(index, &format!("Tool call: {}", call.name));
-                add(index, &call.arguments.to_string());
+                if call.name == "space" {
+                    let mut args = call.arguments.clone();
+                    crate::tool_orchestrator::strip_space_content(&call.name, &mut args);
+                    add(index, &args.to_string());
+                } else {
+                    add(index, &call.arguments.to_string());
+                }
             }
         }
         for tool in request.tools.iter().flatten() {
