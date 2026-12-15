@@ -257,8 +257,9 @@ impl Render for RootShell {
                     cx,
                 ))
         });
-        let notch_el = (!is_unconfigured && super::notch_shows(shown, window.is_fullscreen()))
-            .then(|| notch::show_sidebar_notch(window));
+        let notch_el = (!is_unconfigured
+            && super::notch_shows(shown, super::traffic_lights_hidden(window)))
+        .then(|| notch::show_sidebar_notch(window));
         let active_view = if show_connect {
             let app_state = self.app_state.clone();
             self.connect_view
@@ -306,10 +307,12 @@ impl Render for RootShell {
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .type_size(TYPE_BODY)
-            // No window header row: pages run to the top and their own header rows (which
-            // drag the window) share the traffic lights' centre line.
+            .children(super::window_titlebar(window_title, cx))
+            // On macOS there is no window header row: pages run to the top and their own header
+            // rows (which drag the window) share the traffic lights' centre line.
             .child(
                 h_flex()
+                    .relative()
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -336,9 +339,9 @@ impl Render for RootShell {
                                     .overflow_hidden()
                                     .child(active_view),
                             ),
-                    ),
+                    )
+                    .children(notch_el),
             )
-            .children(notch_el)
             .child(window_drag_tracker())
             // The status card floats over the bottom-left of the work area.
             .relative()

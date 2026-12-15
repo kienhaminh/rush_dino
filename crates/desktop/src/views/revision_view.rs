@@ -130,6 +130,7 @@ impl Render for RevisionView {
             .size_full()
             .bg(rush.canvas)
             .text_color(rush.text)
+            .children(crate::shell::window_titlebar(self.title.clone(), cx))
             .child(
                 h_flex()
                     .h(px(40.0))

@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs,
-    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
@@ -47,15 +46,22 @@ pub(super) fn save(path: &Path, data: &impl Serialize) -> Result<(), ApiError> {
     Ok(())
 }
 
+fn create_private_dir(path: &Path, recursive: bool) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
 fn temporary(path: &Path, data: &impl Serialize) -> Result<tempfile::NamedTempFile, ApiError> {
     let dir = path
         .parent()
         .ok_or_else(|| error("Missing storage directory"))?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(error)?;
+    create_private_dir(dir, true).map_err(error)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(error)?;
     serde_json::to_writer(tmp.as_file_mut(), data).map_err(error)?;
     tmp.as_file().sync_all().map_err(error)?;
@@ -69,15 +75,20 @@ impl Binding {
             return Err(error("Choose a project folder on this computer"));
         }
         let root = root.canonicalize().map_err(error)?;
+        let (device, inode) = local_disk::dir_identity(&root).map_err(error)?;
         let meta = root.metadata().map_err(error)?;
         let home = dirs::home_dir().ok_or_else(|| error("Missing home directory"))?;
+        let home = home.canonicalize().unwrap_or(home);
         let private = std::env::var_os("RUSHDINO_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".rushdino"));
+        let private = private.canonicalize().unwrap_or(private);
+        let local_dir = directory();
+        let local_dir = local_dir.canonicalize().unwrap_or(local_dir);
         if !meta.is_dir()
             || home.starts_with(&root)
             || root.starts_with(home.join("Library"))
-            || [private, directory()]
+            || [private, local_dir]
                 .iter()
                 .any(|p| p.starts_with(&root) || root.starts_with(p))
             || root
@@ -103,8 +114,8 @@ impl Binding {
         }
         Ok(Self {
             root,
-            device: meta.dev(),
-            inode: meta.ino(),
+            device,
+            inode,
             pending_revocation: false,
             pending_link: false,
             token: uuid::Uuid::new_v4().to_string(),
@@ -119,8 +130,7 @@ impl Binding {
             .symlink_metadata()
             .map_err(|_| error("Reconnect the linked folder"))?;
         if !meta.is_dir()
-            || meta.dev() != self.device
-            || meta.ino() != self.inode
+            || local_disk::dir_identity(&self.root).ok() != Some((self.device, self.inode))
             || self.root.canonicalize().map_err(error)? != self.root
         {
             return Err(error("The linked folder changed. Link it again."));
@@ -240,13 +250,9 @@ impl ApiClient {
             if !home.is_absolute() || home.is_symlink() {
                 return Err(error("My Space requires a real RushDino home directory"));
             }
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&home)
-                .map_err(error)?;
+            create_private_dir(&home, true).map_err(error)?;
             let root = home.canonicalize().map_err(error)?.join("space");
-            match fs::DirBuilder::new().mode(0o700).create(&root) {
+            match create_private_dir(&root, false) {
                 Ok(()) => (),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
                 Err(e) => return Err(error(e)),
@@ -255,10 +261,11 @@ impl ApiClient {
             if !meta.is_dir() || root.canonicalize().map_err(error)? != root {
                 return Err(error("My Space must be a real directory"));
             }
+            let (device, inode) = local_disk::dir_identity(&root).map_err(error)?;
             let binding = Binding {
                 root,
-                device: meta.dev(),
-                inode: meta.ino(),
+                device,
+                inode,
                 pending_revocation: false,
                 pending_link: true,
                 token: uuid::Uuid::new_v4().to_string(),
@@ -663,9 +670,32 @@ mod tests {
         let home = api.personal_home().unwrap();
         fs::create_dir_all(&home).unwrap();
         let other = tempfile::Builder::new().prefix("prior").tempdir().unwrap();
-        std::os::unix::fs::symlink(other.path(), home.join("space")).unwrap();
+        let space_link = home.join("space");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(other.path(), &space_link).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let link_s = space_link.to_string_lossy();
+            let target_s = other.path().to_string_lossy();
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    link_s.strip_prefix(r"\\?\").unwrap_or(&link_s),
+                    target_s.strip_prefix(r"\\?\").unwrap_or(&target_s),
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+        }
         assert!(api.ensure_personal().is_err());
-        fs::remove_file(home.join("space")).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(&space_link).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(&space_link).unwrap();
         let path = api.binding_path(FolderSpace::PERSONAL_ID);
         let old = Binding::new(other.path()).unwrap();
         save(&path, &old).unwrap();

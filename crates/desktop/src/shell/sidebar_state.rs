@@ -141,7 +141,10 @@ pub fn app_sidebar_width(state: &AppState) -> Pixels {
 /// [`header_inset_for`] for the current state and window: add it to the row's own padding, or
 /// use [`row_start`].
 pub fn header_inset(state: &AppState, window: &gpui::Window) -> Pixels {
-    header_inset_for(state.sidebar.shown(Instant::now()), window.is_fullscreen())
+    header_inset_for(
+        state.sidebar.shown(Instant::now()),
+        super::traffic_lights_hidden(window),
+    )
 }
 
 /// Left padding for a header row at the window's top-left edge (the first row of whatever is

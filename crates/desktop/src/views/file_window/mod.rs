@@ -37,8 +37,8 @@ use crate::models::spaces::{
 use crate::models::team_thread::{ThreadMessages, timeline, turn_active};
 use crate::models::{AgentSummary, InputRequest};
 use crate::shell::{
-    TRAFFIC_LIGHTS_CLEARANCE, TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, window_drag,
-    window_drag_tracker,
+    TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, lights_padding, traffic_lights_hidden,
+    window_drag, window_drag_tracker,
 };
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
@@ -850,6 +850,7 @@ impl FileWindow {
         &self,
         rush: RushTheme,
         team_open: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.app_state.read(cx);
@@ -883,7 +884,11 @@ impl FileWindow {
         window_drag(h_flex().id("file-title-bar"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(TRAFFIC_LIGHTS_CLEARANCE)
+            .pl(lights_padding(
+                px(12.0),
+                px(0.0),
+                traffic_lights_hidden(window),
+            ))
             .pr_3()
             .gap_2()
             .items_center()
@@ -1244,7 +1249,7 @@ impl Render for FileWindow {
             FileKind::Canvas => self.design.open.unwrap_or(!narrow),
             _ => true,
         };
-        let title = self.render_title_bar(rush, team_open, cx);
+        let title = self.render_title_bar(rush, team_open, window, cx);
         let window_width: f32 = window.viewport_size().width.into();
         let docked = self.kind == FileKind::Canvas || !narrow;
         let panel_width = if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
@@ -1282,6 +1287,10 @@ impl Render for FileWindow {
             .bg(rush.canvas)
             .text_color(rush.text)
             .font_family(crate::fonts::UI_FONT_FAMILY)
+            .children(crate::shell::window_titlebar(
+                file_name(&self.path).to_owned(),
+                cx,
+            ))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
                 if keys.modifiers.platform && keys.key == "s" {

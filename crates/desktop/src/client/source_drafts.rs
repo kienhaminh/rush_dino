@@ -325,6 +325,7 @@ pub(super) fn private_dir_all(path: &Path) -> io::Result<()> {
     Ok(())
 }
 pub(super) fn private_dir(path: &Path) -> io::Result<()> {
+    #[allow(unused_mut)]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
