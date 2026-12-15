@@ -1,29 +1,24 @@
 use crate::support::tool_llm::ToolHarness;
 use reqwest::Method;
 use serde_json::json;
-use std::{fs, path::Path};
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for e in fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dest = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_tree(&e.path(), &dest);
-        } else {
-            fs::copy(e.path(), dest).unwrap();
-        }
-    }
-}
+use std::fs;
 
 #[tokio::test]
 async fn legacy_folders_cannot_be_published_or_reimported() {
     let home = tempfile::tempdir().unwrap();
     let external = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let sample =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/research/examples/okf-context-hub");
-    copy_tree(&sample, external.path());
+    // A legacy OKF folder must remain read-only even with a valid linked report.
+    fs::write(
+        external.path().join("index.md"),
+        "---\nokf_version: \"0.3\"\ntitle: Budget\ndescription: Test reports\n---\n[Report](report.md)\n",
+    )
+    .unwrap();
+    fs::write(
+        external.path().join("report.md"),
+        "---\ntype: Report\ntitle: Estimate\ndescription: Test budget\n---\nBudget is 12.\n",
+    )
+    .unwrap();
     let root = external.path().canonicalize().unwrap();
     let pool = h.state.pool();
     sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('sample','Test',?)")
