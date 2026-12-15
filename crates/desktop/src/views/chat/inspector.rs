@@ -193,10 +193,11 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                     .child(
                         v_flex()
                             .w_full()
+                            .flex_shrink_0()
                             .items_center()
-                            .gap_2()
-                            .pt_1()
-                            .pb_1()
+                            .gap_4()
+                            .pt(px(72.0))
+                            .pb(px(56.0))
                             .child(avatar_picker(
                                 view.app_state().clone(),
                                 agent.as_ref(),
@@ -295,7 +296,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
 /// (the header's top room plus half of the 46px row, less half the button).
 const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
 
-const INSPECTOR_AVATAR_SIZE: f32 = 72.0;
+const INSPECTOR_AVATAR_SIZE: f32 = 144.0;
 
 /// "Suggested" shortcuts with a Hide/Show toggle (mock `.sg`): the bot's routines dialog.
 fn suggested_section(
