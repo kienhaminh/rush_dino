@@ -1,5 +1,5 @@
 //! Native Canvas workspace fixture and interaction checks.
-use super::super::{apply_base_fixture, settle};
+use super::super::{apply_base_fixture, click, settle};
 use gpui::{
     AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
 };
@@ -504,13 +504,5 @@ fn drag(cx: &mut VisualTestAppContext, window: AnyWindowHandle, from: (f32, f32)
         Modifiers::default(),
     );
     cx.simulate_mouse_up(window, to, gpui::MouseButton::Left, Modifiers::default());
-    settle(cx);
-}
-
-#[allow(dead_code)]
-fn click(cx: &mut VisualTestAppContext, window: AnyWindowHandle, x: f32, y: f32) {
-    let at = point(px(x), px(y));
-    cx.simulate_mouse_move(window, at, None, Modifiers::default());
-    cx.simulate_click(window, at, Modifiers::default());
     settle(cx);
 }

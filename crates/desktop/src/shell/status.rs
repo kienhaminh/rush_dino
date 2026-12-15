@@ -9,8 +9,7 @@ use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, icon_button_xs,
-    secondary_button,
+    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, icon_button_xs, secondary_button,
 };
 
 use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};

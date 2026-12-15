@@ -1,9 +1,7 @@
 //! A real file-window fixture for reviewing and exercising the song studio.
 use std::{cell::RefCell, path::Path, rc::Rc};
 
-use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
-};
+use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, px, size};
 use gpui_component::Root;
 use rushdino_desktop::{
     models::{
@@ -16,7 +14,7 @@ use rushdino_desktop::{
 };
 use serde_json::json;
 
-use super::{apply_base_fixture, settle};
+use super::{apply_base_fixture, click, settle};
 
 pub const SCENE: &str = "file_song_studio";
 const SPACE: &str = "space-song";
@@ -214,11 +212,4 @@ pub fn capture(
         cx.run_until_parked();
     }
     files
-}
-
-fn click(cx: &mut VisualTestAppContext, window: AnyWindowHandle, x: f32, y: f32) {
-    let at = point(px(x), px(y));
-    cx.simulate_mouse_move(window, at, None, Modifiers::default());
-    cx.simulate_click(window, at, Modifiers::default());
-    settle(cx);
 }

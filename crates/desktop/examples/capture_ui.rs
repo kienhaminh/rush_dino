@@ -1648,6 +1648,13 @@ fn capture_scene(
     effective
 }
 
+fn click(cx: &mut VisualTestAppContext, window: AnyWindowHandle, x: f32, y: f32) {
+    let at = point(px(x), px(y));
+    cx.simulate_mouse_move(window, at, None, Modifiers::default());
+    cx.simulate_click(window, at, Modifiers::default());
+    settle(cx);
+}
+
 /// Presses each key down then up, as a keyboard does: GPUI clicks a focused control on the
 /// Enter or Space key-up, which `simulate_keystrokes` never sends.
 fn press_keys(cx: &mut VisualTestAppContext, window: AnyWindowHandle, keys: &'static str) {
