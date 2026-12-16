@@ -1,5 +1,6 @@
-//! Board page: a five-column view of the bots' tasks, a view picker (all tasks, any
-//! checked bots) and a search filter in the header row, and a live task drawer.
+//! Board page: a three-column view (To do, In progress, Needs you) of the bots' tasks, a
+//! view picker (all tasks, any checked bots) and a search filter in the header row, and a live
+//! task drawer.
 //! The rules live in `crate::models::board`; this module only renders them.
 
 use gpui::{
@@ -32,8 +33,8 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
-/// Keep five equal lanes visible beside the sidebar at 1240px. Below this
-/// minimum, scroll horizontally to preserve readable titles and assignees.
+/// Keep three equal lanes visible beside the sidebar. Below this minimum on narrow windows,
+/// scroll horizontally to preserve readable titles and assignees.
 const COLUMN_MIN_WIDTH: f32 = 172.0;
 const COLUMN_GAP: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
@@ -326,7 +327,7 @@ impl BoardView {
                                 .px_2()
                                 .gap_1p5()
                                 .items_center()
-                                .child(board_dot(board_status_tone(column.status), rush))
+                                .child(board_dot(column.tone, rush))
                                 .child(theme::detail_heading(column.label, &rush).flex_1())
                                 .child(
                                     div()
@@ -550,6 +551,9 @@ impl BoardView {
             .map(|this| match tone {
                 BoardDotTone::Done => this.bg(rush.success_surface).text_color(rush.success),
                 BoardDotTone::Running => this.bg(rush.accent_surface).text_color(rush.accent_text),
+                BoardDotTone::NeedsYou => {
+                    this.bg(rush.attention_surface).text_color(rush.attention)
+                }
                 BoardDotTone::Queued | BoardDotTone::Idle => {
                     this.bg(rush.fill).text_color(rush.text_muted)
                 }
@@ -977,12 +981,13 @@ fn agent_label(
 }
 
 /// A task state as the theme's status dot: a ring for queued work, `accent` running,
-/// `successFill` done, a filled `icon` dot otherwise.
+/// `attention` for needs you, `successFill` done, a filled `icon` dot otherwise.
 pub(crate) fn board_dot(tone: BoardDotTone, rush: RushTheme) -> AnyElement {
     crate::theme::status_dot(
         match tone {
             BoardDotTone::Queued => DotTone::Idle,
             BoardDotTone::Running => DotTone::Live,
+            BoardDotTone::NeedsYou => DotTone::Attention,
             BoardDotTone::Done => DotTone::Ok,
             BoardDotTone::Idle => DotTone::Stopped,
         },

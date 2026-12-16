@@ -19,7 +19,7 @@ flowchart LR
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
 - **Group chats:** Bring multiple bots into a shared thread — see [Groups](groups.md).
 
-Dino and teammates keep their own voices and group related thoughts into short paragraphs. When you ask for a rewrite, they lead with the revised text. You can ask for a specific format or an explanation of the changes.
+Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render in dedicated message bubbles. When a bot needs a concrete choice or structured details from you on Desktop, it sends an interactive single-select, multi-select, or form card instead of a plain-text list.
 
 ## Bot details
 
@@ -31,16 +31,16 @@ A thought bubble means the bot is thinking. A magnifying glass means it's search
 
 Only the portrait in this panel animates. With **Reduce Motion** enabled, the portrait shows a still pose for each activity. The bot list keeps still portraits and shows a badge when a bot needs your attention.
 
-The sidebar ends with **Setup** when a model provider is connected. With **Developer mode** enabled, open a message's trace directly from the chat.
+The sidebar ends with **Configuration** (Personality, Telegram, and Model when a model provider is connected). With **Developer mode** enabled, open a message's trace directly from the chat.
 
 ## Creating a teammate
 
 Each bot in your roster has four core settings:
 
 1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*.
-2. **Instructions** — plain-language rules describing what the bot owns and how it should respond.
+2. **Instructions** — plain-language rules describing what the bot owns and how it should respond. Teammates can also maintain persistent self-rules learned from recurring lessons across turns.
 3. **Model tier** — assign a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
-4. **Tool permissions** — choose which tools and folders the bot is allowed to access.
+4. **Tool permissions & assigned skills** — choose which tools and folders the bot can access, plus assigned skills it loads on demand when relevant.
 
 ## Connecting tools
 
@@ -50,17 +50,17 @@ Connected tools are available to every bot. Use the menu beside a connection to 
 
 ## Task handoffs & Board cards
 
+Teammates collaborate across **Inbox**, **Kanban board cards**, and [Groups](groups.md) with awareness of the live team roster. Inbox messages carry explicit intent — such as requests, handoffs, questions, review requests, deliverables, or blockers — so bots verify evidence, flag *Must-fix* vs *Optional* issues in reviews, and report back without duplicate acknowledgements.
+
 You can ask Dino to hand work off between bots:
 
 > Read the notes from this week's interviews. Draft a short brief, link each finding to its source, and ask the reviewer to flag anything the notes don't support. Save the draft for me to read.
 
-For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes.
+For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. Active tasks appear on the Board across **To do**, **In progress**, and **Needs you**, while finished (**Done**) tasks leave the board.
 
-When a bot marks its assigned task **Done**, its direct manager receives a request to check the result. The manager can inspect the notes and expected proof, ask for corrections or confirm the result. A confirmed task stays visible for at least seven days after confirmation. The server checks at startup and hourly, then permanently removes eligible tasks and their notes.
+When a bot marks its assigned task **Done**, its direct manager receives a request to check the result. The manager can inspect the notes and expected proof, ask for corrections or confirm the result. A confirmed task is retained on the server for at least seven days after confirmation before automated hourly/startup cleanup permanently removes eligible tasks and their notes.
 
-Reopening a task or changing its assignee, title, description or expected proof clears the confirmation. Unconfirmed tasks, including older Done cards and tasks without a manager, stay on the board. Cleanup also preserves cards linked to document reviews, child tasks, active waits or outstanding assignment messages.
-
-To remove a finished task manually, open its card in **Board → Done**, select the trash icon and confirm **Delete task**. This permanently removes the task from the server for everyone. Closing the details panel keeps the task on the board. If the task has been reopened, the server rejects the deletion.
+Reopening a task or changing its assignee, title, description or expected proof clears the confirmation. Unconfirmed tasks and tasks without a manager are not expired automatically, and cleanup also preserves cards linked to document reviews, child tasks, active waits or outstanding assignment messages.
 
 ## Deleting a teammate
 

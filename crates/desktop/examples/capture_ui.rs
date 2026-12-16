@@ -182,6 +182,14 @@ fn scenes() -> Vec<Scene> {
     vec![
         // Home (chat): bot list, transcript, inspector, composer.
         scene("home", setup_home, true),
+        Scene {
+            final_hover: Some(CREATE_ROUTINE),
+            ..scene("home_routine_hover", setup_home, false)
+        },
+        Scene {
+            final_hover: Some(|w, _| (w - 195.0, 325.0)),
+            ..scene("home_routine_label", setup_home, false)
+        },
         // Keep all 16 peers visible even on displays that cap offscreen window height.
         scene("avatar_roster", setup_avatar_roster::<0>, false),
         scene("avatar_roster_more", setup_avatar_roster::<8>, false),
@@ -245,13 +253,10 @@ fn scenes() -> Vec<Scene> {
         scene("home_form_long_choice", setup_home_form_long_choice, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
-            (w - 70.0, 510.0)
+            (w - 30.0, 475.0)
         }),
         click_scene("home_bot_edit_name", setup_home_bot, |w, _| {
             (w - 170.0, 133.0)
-        }),
-        click_scene("home_bot_edit_label", setup_home_bot, |w, _| {
-            (w - 170.0, 164.0)
         }),
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
@@ -430,10 +435,10 @@ fn scenes() -> Vec<Scene> {
         ),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
-        // Inspector Work row opens that task's drawer on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 245.0)),
+        // Inspector Work button opens that task's drawer on the Board.
+        click_scene("home_work_board", setup_home, |w, _| (w - 30.0, 221.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 466.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 431.0)),
         // Board: view picker, columns, drawer, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
@@ -1292,12 +1297,13 @@ fn scenes() -> Vec<Scene> {
             setup_metrics_refresh_error,
             false,
         ),
+        click_scene("settings_usage_click_30d", setup_metrics, METRICS_RANGE_30D),
         steps_scene(
             "settings_usage_keyboard_24h",
             setup_metrics,
-            Some(METRICS_RANGE_7D),
+            Some(METRICS_RANGE_30D),
             &[],
-            Some("left"),
+            Some("left left"),
         ),
         scene("settings_usage_tools", setup_metrics_tools, true),
         scene(
@@ -1326,9 +1332,9 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|w, _| (349.0 + shift(w) / 2.0, 122.0)),
+            Some(|w, _| (446.0 + shift(w) / 2.0, 122.0)),
             &[],
-            Some("right enter"),
+            Some("left"),
         ),
         Scene {
             final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 251.0)),
@@ -3054,12 +3060,12 @@ fn setup_settings_add_account(state: &mut AppState) {
     }));
 }
 
-/// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 592.0);
+/// The Bot Info panel's Telegram and "Create a routine" buttons (right-anchored).
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 30.0, 555.0);
 const NEW_GROUP: ClickAt = |_, _| (236., 244.);
 /// The + beside "Bots" in the app sidebar.
 const NEW_BOT: ClickAt = |_, _| (236.0, 280.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 357.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 30.0, 325.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -4318,10 +4324,10 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 const CONNECTORS_GMAIL_MORE: ClickAt =
     |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 13.0, 181.0);
 
-// 7d segment: 169 px left of the 688 px page column's right padding edge.
-const METRICS_RANGE_7D: ClickAt = |w, _| {
+// 30d segment: 57 px left of the 688 px page column's right padding edge.
+const METRICS_RANGE_30D: ClickAt = |w, _| {
     (
-        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 169.0,
+        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 57.0,
         67.0,
     )
 };

@@ -33,9 +33,17 @@ use crate::theme::{
 
 /// Compact width: the 48px rail plus the list column.
 const PICKER_WIDTH: f32 = 340.0;
-const PICKER_MAX_HEIGHT: f32 = 408.0;
+const PICKER_MAX_HEIGHT: f32 = 384.0;
 const MODEL_ROW_HEIGHT: f32 = 36.0;
 const MODEL_ROW_GAP: f32 = 2.0;
+
+fn picker_height(has_profile: bool, has_effort: bool) -> f32 {
+    if has_profile {
+        PICKER_MAX_HEIGHT
+    } else {
+        16.0 + if has_effort { 112.0 } else { 36.0 }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IndexedModel {
@@ -256,15 +264,9 @@ impl Render for ModelPicker {
             self.sync_model_cache(&p.id, raw_models, conn_gen, &query_lower);
         }
 
-        // Size from the full catalog so filtering never moves the search field.
-        // Reserve one row for loading, empty and error messages.
-        let rows = profile
-            .as_ref()
-            .map_or(0, |_| self.cached_models.len().max(1));
-        let list_height = rows as f32 * (MODEL_ROW_HEIGHT + MODEL_ROW_GAP);
-        let header_height = if profile.is_some() { 58.0 } else { 0.0 };
-        let footer_height = if effort_row.is_some() { 112.0 } else { 36.0 };
-        let height = (16.0 + header_height + list_height + footer_height).min(PICKER_MAX_HEIGHT);
+        // Keep the picker height fixed when a provider is active so switching providers or
+        // toggling effort never shifts or pushes the popover upward.
+        let height = picker_height(profile.is_some(), effort_row.is_some());
 
         // Left rail (mock `.mp-rail`): one logo tab per provider profile.
         let mut rail = v_flex()
@@ -460,7 +462,7 @@ impl Render for ModelPicker {
             .with_animation(
                 ("model-picker-enter", self.open_generation),
                 Animation::new(crate::theme::MOTION_FAST).with_easing(gpui::ease_out_quint()),
-                |panel, t| panel.relative().top(px(-6.0 * (1.0 - t))).opacity(t),
+                |panel, t| panel.relative().top(px(6.0 * (1.0 - t))).opacity(t),
             )
             .into_any_element()
     }
@@ -643,5 +645,12 @@ mod tests {
         assert_eq!(filter_indexed_models(&indexed, "anthropic/"), vec![0]);
         assert_eq!(filter_indexed_models(&indexed, "deepseek"), vec![1]);
         assert!(filter_indexed_models(&indexed, "nonexistent").is_empty());
+    }
+
+    #[test]
+    fn picker_height_stays_fixed_across_provider_catalogs() {
+        assert_eq!(picker_height(true, false), 384.0);
+        assert_eq!(picker_height(true, true), 384.0);
+        assert_eq!(picker_height(false, false), 52.0);
     }
 }

@@ -159,8 +159,7 @@ pub fn task_status_label(status: &str) -> &'static str {
     match status {
         "backlog" => "To do",
         "in_progress" => "In progress",
-        "review" => "Review",
-        "blocked" => "Blocked",
+        "review" | "blocked" => "Needs you",
         "done" => "Done",
         _ => "Unknown",
     }
@@ -178,7 +177,7 @@ pub fn telegram_summary(status: Option<&BotTelegramStatus>) -> String {
         (Some("connected"), None) => "Connected".to_owned(),
         (Some("pairing"), None) => "Waiting to pair".to_owned(),
         (Some("error"), _) => "Connection error".to_owned(),
-        _ => "Connect".to_owned(),
+        _ => "Chat with this bot".to_owned(),
     }
 }
 
@@ -186,40 +185,40 @@ pub fn telegram_summary(status: Option<&BotTelegramStatus>) -> String {
 // Board page: read-only columns, sidebar views, the search filter, card meta and the drawer.
 // ---------------------------------------------------------------------------------------------
 
-/// One Board column: the status it holds, its label, and the hint shown while it is empty.
+/// One Board column: the statuses it holds, its label, empty-state hint, and dot tone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoardColumn {
-    pub status: &'static str,
+    pub statuses: &'static [&'static str],
     pub label: &'static str,
     pub hint: &'static str,
+    pub tone: BoardDotTone,
 }
 
-/// The five Board columns, left to right.
-pub const BOARD_COLUMNS: [BoardColumn; 5] = [
+impl BoardColumn {
+    pub fn matches(&self, status: &str) -> bool {
+        self.statuses.contains(&status)
+    }
+}
+
+/// The three Board columns, left to right. Completed (`done`) tasks are omitted from the board.
+pub const BOARD_COLUMNS: [BoardColumn; 3] = [
     BoardColumn {
-        status: "backlog",
+        statuses: &["backlog"],
         label: "To do",
         hint: "Queued for a bot",
+        tone: BoardDotTone::Queued,
     },
     BoardColumn {
-        status: "in_progress",
+        statuses: &["in_progress"],
         label: "In progress",
         hint: "Active bot work",
+        tone: BoardDotTone::Running,
     },
     BoardColumn {
-        status: "review",
-        label: "Review",
-        hint: "Awaiting verification",
-    },
-    BoardColumn {
-        status: "blocked",
-        label: "Blocked",
-        hint: "Needs operator input",
-    },
-    BoardColumn {
-        status: "done",
-        label: "Done",
-        hint: "Completed",
+        statuses: &["review", "blocked"],
+        label: "Needs you",
+        hint: "Awaiting your review or input",
+        tone: BoardDotTone::NeedsYou,
     },
 ];
 
@@ -261,20 +260,22 @@ impl BoardPriority {
     }
 }
 
-/// A status dot's tone. Work not yet started or awaiting a check is a hollow ring; blocked
-/// stays idle, since failed tasks sync to it too, so it is not "needs you".
+/// A status dot's tone. Work not yet started is a hollow ring, active work uses accent,
+/// review/blocked tasks needing the operator use amber attention, and done uses success.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardDotTone {
     Queued,
     Idle,
     Running,
+    NeedsYou,
     Done,
 }
 
 pub fn board_status_tone(status: &str) -> BoardDotTone {
     match status {
-        "backlog" | "review" => BoardDotTone::Queued,
+        "backlog" => BoardDotTone::Queued,
         "in_progress" => BoardDotTone::Running,
+        "review" | "blocked" => BoardDotTone::NeedsYou,
         "done" => BoardDotTone::Done,
         _ => BoardDotTone::Idle,
     }
@@ -408,11 +409,14 @@ impl BoardFilter {
 }
 
 /// Filtered tasks per [`BOARD_COLUMNS`] entry, each column in board (`position`) order. Tasks
-/// with an unknown status are left out.
-pub fn board_columns<'a>(tasks: &'a [BotTask], filter: &BoardFilter) -> [Vec<&'a BotTask>; 5] {
-    let mut columns: [Vec<&BotTask>; 5] = Default::default();
+/// not mapped to a board column (such as `done` or unknown statuses) are left out.
+pub fn board_columns<'a>(
+    tasks: &'a [BotTask],
+    filter: &BoardFilter,
+) -> [Vec<&'a BotTask>; BOARD_COLUMNS.len()] {
+    let mut columns: [Vec<&BotTask>; BOARD_COLUMNS.len()] = Default::default();
     for task in tasks.iter().filter(|t| filter.matches(t)) {
-        if let Some(index) = BOARD_COLUMNS.iter().position(|c| c.status == task.status) {
+        if let Some(index) = BOARD_COLUMNS.iter().position(|c| c.matches(&task.status)) {
             columns[index].push(task);
         }
     }
@@ -438,7 +442,7 @@ pub fn board_sidebar(
 ) -> BoardSidebar {
     let on_board: Vec<&BotTask> = tasks
         .iter()
-        .filter(|t| BOARD_COLUMNS.iter().any(|c| c.status == t.status))
+        .filter(|t| BOARD_COLUMNS.iter().any(|c| c.matches(&t.status)))
         .collect();
     let count = |scope: &BoardScope| {
         let filter = BoardFilter {
@@ -704,7 +708,7 @@ mod tests {
             telegram_summary(Some(&status("disconnected", Some("dino_bot")))),
             "Off · @dino_bot"
         );
-        assert_eq!(telegram_summary(None), "Connect");
+        assert_eq!(telegram_summary(None), "Chat with this bot");
     }
 
     fn board_task(id: &str, status: &str, position: i64) -> BotTask {
@@ -895,7 +899,7 @@ mod tests {
             labelled("6", "archived", Some("builder"), &["design:d"]),
         ];
         let sidebar = board_sidebar(&tasks, &agents, &BoardScope::All);
-        assert_eq!(sidebar.all, 5);
+        assert_eq!(sidebar.all, 4);
         let rows = |rows: &[(String, usize)]| {
             rows.iter()
                 .map(|(id, n)| format!("{id} {n}"))
@@ -906,7 +910,7 @@ mod tests {
             [
                 "main 1",
                 "architect 0",
-                "builder 2",
+                "builder 1",
                 "reviewer 0",
                 "ghost 1"
             ]
@@ -944,6 +948,7 @@ mod tests {
         let tasks = vec![
             board_task("b2", "backlog", 2),
             board_task("r", "review", 0),
+            board_task("blk", "blocked", 1),
             board_task("b0", "backlog", 0),
             board_task("odd", "archived", 0),
             board_task("d", "done", 5),
@@ -953,35 +958,51 @@ mod tests {
         let ids = |i: usize| columns[i].iter().map(|t| t.id.as_str()).collect::<Vec<_>>();
         assert_eq!(ids(0), ["b0", "b1", "b2"]);
         assert!(ids(1).is_empty());
-        assert_eq!(ids(2), ["r"]);
-        assert!(ids(3).is_empty());
-        assert_eq!(ids(4), ["d"]);
+        assert_eq!(ids(2), ["r", "blk"]);
         assert_eq!(tasks[0].id, "b2");
 
         let statuses: Vec<_> = BOARD_COLUMNS
             .iter()
-            .map(|c| (c.status, c.label, c.hint))
+            .map(|c| (c.statuses, c.label, c.hint, c.tone))
             .collect();
         assert_eq!(
             statuses,
             [
-                ("backlog", "To do", "Queued for a bot"),
-                ("in_progress", "In progress", "Active bot work"),
-                ("review", "Review", "Awaiting verification"),
-                ("blocked", "Blocked", "Needs operator input"),
-                ("done", "Done", "Completed"),
+                (
+                    &["backlog"][..],
+                    "To do",
+                    "Queued for a bot",
+                    BoardDotTone::Queued
+                ),
+                (
+                    &["in_progress"][..],
+                    "In progress",
+                    "Active bot work",
+                    BoardDotTone::Running
+                ),
+                (
+                    &["review", "blocked"][..],
+                    "Needs you",
+                    "Awaiting your review or input",
+                    BoardDotTone::NeedsYou
+                ),
             ]
         );
         assert_eq!(task_status_label("backlog"), "To do");
+        assert_eq!(task_status_label("in_progress"), "In progress");
+        assert_eq!(task_status_label("review"), "Needs you");
+        assert_eq!(task_status_label("blocked"), "Needs you");
+        assert_eq!(task_status_label("done"), "Done");
     }
 
     #[test]
     fn dot_tone_rings_queued_work_and_marks_running_and_done() {
         assert_eq!(board_status_tone("backlog"), BoardDotTone::Queued);
-        assert_eq!(board_status_tone("review"), BoardDotTone::Queued);
         assert_eq!(board_status_tone("in_progress"), BoardDotTone::Running);
+        assert_eq!(board_status_tone("review"), BoardDotTone::NeedsYou);
+        assert_eq!(board_status_tone("blocked"), BoardDotTone::NeedsYou);
         assert_eq!(board_status_tone("done"), BoardDotTone::Done);
-        assert_eq!(board_status_tone("blocked"), BoardDotTone::Idle);
+        assert_eq!(board_status_tone("other"), BoardDotTone::Idle);
     }
 
     #[test]

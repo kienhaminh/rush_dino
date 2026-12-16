@@ -14,9 +14,9 @@ use crate::models::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothDiv,
-    SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading,
-    ghost_button, icon_button,
+    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
+    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button,
+    icon_button, secondary_button,
 };
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
@@ -69,12 +69,17 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                 task_status_label(&item.status).to_owned()
             };
             let task_id = Some(item.id.clone());
-            work_row(index, item.mark, item.title, meta, rush)
+            let open = secondary_button(("inspector-work", index))
+                .icon(KitIcon::Columns3)
+                .label("Open")
+                .accessibility_label(format!("Open task: {}", item.title))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let task_id = task_id.clone();
                     this.app_state()
                         .update(cx, |s, cx| s.open_board_task(task_id, cx));
-                }))
+                }));
+            work_row(item.mark, item.title, meta, rush)
+                .child(open)
                 .into_any_element()
         })
         .collect();
@@ -87,20 +92,15 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
     } else {
         Some("Loading work…".to_owned())
     };
-    let telegram_line = telegram_summary(app_state.telegram_status.get(&active_bot_id));
+    let telegram = app_state.telegram_status.get(&active_bot_id);
+    let telegram_line = telegram_summary(telegram);
+    let (telegram_icon, telegram_action) = match telegram.map(|s| s.state.as_str()) {
+        Some("connected" | "pairing" | "error") => (KitIcon::Settings, "Manage"),
+        _ => (KitIcon::Link, "Connect"),
+    };
 
     let needs_provider = view.app_state().read(cx).needs_model_provider();
-    let mut settings = if needs_provider {
-        Vec::new()
-    } else {
-        setup_rows(
-            view.app_state().clone(),
-            view.model_picker().clone(),
-            agent.as_ref(),
-            &active_bot_id,
-            cx,
-        )
-    };
+    let mut settings = Vec::new();
     if let Some(agent) = agent.clone() {
         let app = view.app_state().clone();
         let summary = if agent.system_prompt.trim().is_empty() {
@@ -116,18 +116,14 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
         };
         settings.push(
             property_row("Personality", summary, rush)
-                .id("inspector-personality")
-                .cursor_pointer()
-                .smooth()
-                .hover_bg(rush.fill)
-                .active_bg(rush.selection)
-                .on_click(move |_, window, cx| {
-                    super::personality::open(app.clone(), agent.clone(), window, cx);
-                })
                 .child(
-                    Icon::new(KitIcon::Pencil)
-                        .size(crate::theme::ICON_MD)
-                        .text_color(rush.icon),
+                    secondary_button("inspector-personality")
+                        .icon(KitIcon::Pencil)
+                        .label("Edit")
+                        .accessibility_label("Edit personality")
+                        .on_click(move |_, window, cx| {
+                            super::personality::open(app.clone(), agent.clone(), window, cx);
+                        }),
                 )
                 .into_any_element(),
         );
@@ -136,35 +132,33 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
         let bot_id = active_bot_id.clone();
         let bot_name = bot_name.clone();
         settings.push(
-            property_row("Telegram", "Chat with this bot", rush)
-                .id("inspector-telegram")
-                .cursor_pointer()
-                .smooth()
-                .hover_bg(rush.fill)
-                .active_bg(rush.selection)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    open_telegram_dialog(
-                        this.app_state().clone(),
-                        bot_id.clone(),
-                        bot_name.clone(),
-                        window,
-                        cx,
-                    );
-                }))
-                .tooltip({
-                    let status = telegram_line.clone();
-                    move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(status.clone()).build(window, cx)
-                    }
-                })
-                .child(property_value(telegram_line, rush))
+            property_row("Telegram", telegram_line, rush)
                 .child(
-                    Icon::new(KitIcon::ChevronRight)
-                        .size(crate::theme::ICON_MD)
-                        .text_color(rush.icon),
+                    secondary_button("inspector-telegram")
+                        .icon(telegram_icon)
+                        .label(telegram_action)
+                        .accessibility_label(format!("{telegram_action} Telegram"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            open_telegram_dialog(
+                                this.app_state().clone(),
+                                bot_id.clone(),
+                                bot_name.clone(),
+                                window,
+                                cx,
+                            );
+                        })),
                 )
                 .into_any_element(),
         );
+    }
+    if !needs_provider {
+        settings.extend(setup_rows(
+            view.app_state().clone(),
+            view.model_picker().clone(),
+            agent.as_ref(),
+            &active_bot_id,
+            cx,
+        ));
     }
 
     Some(
@@ -237,21 +231,15 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                                 }))
                                 .chain(has_more_work.then(|| {
                                     h_flex()
-                                        .id("inspector-work-more")
                                         .w_full()
-                                        .h(px(36.0))
                                         .justify_center()
-                                        .items_center()
-                                        .cursor_pointer()
-                                        .type_size(TYPE_SECONDARY)
-                                        .text_color(rush.text_muted)
-                                        .smooth()
-                                        .hover_bg(rush.fill)
-                                        .active_bg(rush.selection)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.show_more_work(cx);
-                                        }))
-                                        .child("Show more")
+                                        .child(
+                                            ghost_button("inspector-work-more")
+                                                .label("Show more")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.show_more_work(cx);
+                                                })),
+                                        )
                                         .into_any_element()
                                 })),
                         ),
@@ -265,7 +253,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                         cx,
                     ))
                     .child(inspector_section(
-                        "Setup",
+                        "Configuration",
                         v_flex().w_full().children(settings),
                         rush,
                     )),
@@ -324,28 +312,22 @@ fn suggested_section(
         .child(if hidden { "Show" } else { "Hide" });
     let bot_id = bot_id.to_owned();
     let bot_name = bot_name.to_owned();
-    let row = property_row("Create a routine", "Schedule recurring work", rush)
-        .id("inspector-suggest-routine")
-        .rounded(crate::theme::RADIUS_SM)
-        .cursor_pointer()
-        .smooth()
-        .hover_bg(rush.fill)
-        .active_bg(rush.selection)
-        .on_click(cx.listener(move |this, _, window, cx| {
-            open_routines_dialog(
-                this.app_state().clone(),
-                bot_id.clone(),
-                bot_name.clone(),
-                true,
-                window,
-                cx,
-            );
-        }))
-        .child(
-            Icon::new(KitIcon::Plus)
-                .size(crate::theme::ICON_LG)
-                .text_color(rush.icon),
-        );
+    let row = property_row("Routine", "Schedule recurring work", rush).child(
+        secondary_button("inspector-suggest-routine")
+            .icon(KitIcon::Plus)
+            .label("Create")
+            .accessibility_label("Create a routine")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                open_routines_dialog(
+                    this.app_state().clone(),
+                    bot_id.clone(),
+                    bot_name.clone(),
+                    true,
+                    window,
+                    cx,
+                );
+            })),
+    );
     v_flex()
         .w_full()
         .gap_2()
@@ -422,7 +404,7 @@ fn setup_rows(
         let picker = picker.clone();
         let open = picker.read(cx).is_open() && !locked;
         Popover::new("inspector-setup-model-popover")
-            .anchor(Anchor::TopRight)
+            .anchor(Anchor::BottomRight)
             .appearance(false)
             .open(open)
             .on_open_change({
@@ -512,35 +494,14 @@ fn property_row(label: &'static str, hint: impl Into<gpui::SharedString>, rush: 
         )
 }
 
-fn property_value(value: String, rush: RushTheme) -> Div {
-    div()
-        .max_w(px(144.))
-        .min_w_0()
-        .truncate()
-        .type_size(TYPE_SECONDARY)
-        .text_color(rush.text_muted)
-        .child(value)
-}
-
-/// Work row (mock `.wk`): status mark, title over `textSubtle` meta, trailing chevron.
-fn work_row(
-    index: usize,
-    mark: WorkMark,
-    title: String,
-    meta: String,
-    rush: RushTheme,
-) -> SmoothDiv {
-    let row = h_flex()
-        .id(("inspector-work", index))
+/// Task status, title and metadata beside the Open button.
+fn work_row(mark: WorkMark, title: String, meta: String, rush: RushTheme) -> Div {
+    h_flex()
         .w_full()
         .gap(px(10.0))
         .py_3()
         .px(px(INSPECTOR_ROW_PAD_X))
-        .items_center();
-    row.cursor_pointer()
-        .smooth()
-        .hover_bg(rush.fill)
-        .active_bg(rush.selection)
+        .items_center()
         .child(
             div()
                 .size(px(16.0))
@@ -570,11 +531,6 @@ fn work_row(
                         .text_color(rush.text_subtle)
                         .child(meta),
                 ),
-        )
-        .child(
-            Icon::new(KitIcon::ChevronRight)
-                .size(crate::theme::ICON_LG)
-                .text_color(rush.icon),
         )
 }
 
