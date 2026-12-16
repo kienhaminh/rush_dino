@@ -205,7 +205,6 @@ impl Motion {
             blocked_time: self.blocked_time,
             writing_time: (self.elapsed - self.writing_started) as f32,
             still,
-            ..Frame::default()
         }
     }
 }

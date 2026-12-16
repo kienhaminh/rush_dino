@@ -1,12 +1,14 @@
 use gpui::{
     Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     Disableable as _, Icon,
     button::{ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     popover::Popover,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -68,11 +70,6 @@ pub(super) fn avatar_picker(
         .h(px(size))
         .px_0()
         .rounded(RADIUS_PILL)
-        .tooltip(if presence == BotPresence::Idle && !cx.reduce_motion() {
-            "Edit avatar · Hover to see a full turn"
-        } else {
-            "Edit avatar"
-        })
         .child(hover_scope("avatar-edit", move |progress, _, cx| {
             div()
                 .id("avatar-edit")
@@ -81,6 +78,7 @@ pub(super) fn avatar_picker(
                 .child(avatar)
                 .child(
                     div()
+                        .id("avatar-edit-pencil")
                         .absolute()
                         .bottom_0()
                         .right_0()
@@ -92,6 +90,7 @@ pub(super) fn avatar_picker(
                         .when(progress <= 0.01, |s| s.invisible())
                         .rounded(RADIUS_PILL)
                         .bg(cx.rush_theme().item)
+                        .tooltip(|window, cx| Tooltip::new("Edit avatar").build(window, cx))
                         .child(
                             Icon::new(KitIcon::Pencil)
                                 .size(crate::theme::ICON_MD)

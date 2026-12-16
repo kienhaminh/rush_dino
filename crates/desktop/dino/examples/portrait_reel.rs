@@ -4,7 +4,7 @@
 //! Run from crates/desktop. See assets/mascot/README.md for the FFmpeg pipeline.
 use rushdino_dino::{
     Species,
-    portrait::{self, Motion, State},
+    portrait::{self, Appearance, Motion, State},
 };
 use std::io::{self, Write};
 use std::time::Instant;
@@ -66,15 +66,21 @@ fn main() -> io::Result<()> {
         _ => panic!("Expected --turn, --live or --angles"),
     };
     for &(state, count) in timeline {
-        for i in 0..count {
-            let mut frame = motion.advance(state, 1. / 60., false);
-            if turns {
-                frame = frame.with_turn(i as f32 / 60., 1.);
-            }
+        for step in 0..count {
+            let frame = motion.advance(state, 1. / 60., false);
             for (i, species) in Species::ALL.into_iter().enumerate() {
                 let start = Instant::now();
                 cell.fill(0);
-                portrait::draw(species, &frame, arg.is_none(), &mut cell, SIDE as u32);
+                if turns {
+                    portrait::turn::draw(
+                        Appearance::new(species),
+                        step as f32 / 60.,
+                        &mut cell,
+                        SIDE as u32,
+                    );
+                } else {
+                    portrait::draw(species, &frame, arg.is_none(), &mut cell, SIDE as u32);
+                }
                 timings.push(start.elapsed().as_micros());
                 for (j, row) in cell.as_chunks::<{ SIDE * 4 }>().0.iter().enumerate() {
                     let offset = ((i / 4 * SIDE + j) * WIDTH + (i % 4) * SIDE) * 3;

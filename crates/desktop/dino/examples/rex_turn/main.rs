@@ -1,4 +1,4 @@
-//! Export the same Rex turn shown in the desktop inspector.
+//! Export the standalone Rex turnaround study.
 //! From crates/desktop, pass a yaw angle for a transparent SVG or --reel
 //! for a ten-second sequence of SVGs, one per line at 60 fps.
 //!

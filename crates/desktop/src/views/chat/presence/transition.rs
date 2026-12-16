@@ -18,18 +18,7 @@ struct Playback {
     live: Option<LiveAvatar>,
     sampled: Option<Instant>,
     hovered: bool,
-    hover_seconds: f32,
-    looking: Option<LookAround>,
     wake: Option<Subscription>,
-}
-
-// One performance per deliberate hover. Leaving after the first beat
-// lets the turn finish. Real work always takes priority over the gesture.
-#[derive(Default)]
-struct LookAround {
-    seconds: f32,
-    mix: f32,
-    interrupted: bool,
 }
 
 impl Playback {
@@ -41,8 +30,6 @@ impl Playback {
         };
         if reduced {
             self.sampled = None;
-            self.looking = None;
-            self.hover_seconds = 0.;
             self.motion.advance(target, 0., true);
             return Frame::still(target);
         }
@@ -52,34 +39,7 @@ impl Playback {
             .replace(now)
             .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
         let dt = dt.as_secs_f32().min(0.08);
-        let frame = self.motion.advance(target, dt, false);
-        const GREETING: f32 = 1.35;
-        const END: f32 = rushdino_dino::portrait::turn::SECONDS as f32;
-        if target == State::Hello {
-            let before = self.hover_seconds;
-            self.hover_seconds += dt;
-            if before < GREETING && self.hover_seconds >= GREETING && self.looking.is_none() {
-                self.looking = Some(LookAround::default());
-            }
-        } else {
-            self.hover_seconds = 0.;
-        }
-        let Some(look) = &mut self.looking else {
-            return frame;
-        };
-        look.seconds += dt;
-        look.interrupted |= !matches!(target, State::Rest | State::Hello);
-        look.mix = if look.interrupted {
-            (look.mix - dt / 0.16).max(0.)
-        } else {
-            (look.seconds.min(END - look.seconds) / 0.28).clamp(0., 1.)
-        };
-        if look.mix == 0. {
-            self.looking = None;
-            return frame;
-        }
-        let t = look.mix;
-        frame.with_turn(look.seconds, t * t * (3. - 2. * t))
+        self.motion.advance(target, dt, false)
     }
 }
 
@@ -272,42 +232,28 @@ mod tests {
     }
 
     #[test]
-    fn sustained_hover_plays_once_and_work_interrupts_it() {
-        let mut player = Playback {
-            hovered: true,
-            ..Default::default()
-        };
-        let now = Instant::now();
-        let tick = |i, state, player: &mut Playback| {
-            player.sample(state, now + Duration::from_millis(i * 20_u64), false)
-        };
-        for i in 0..=60 {
-            tick(i, State::Rest, &mut player);
+    fn long_hover_stays_in_the_greeting_and_yields_to_work() {
+        let mut player = Playback::default();
+        let mut expected = Motion::default();
+        let mut now = Instant::now();
+        let step = Duration::from_millis(50);
+        player.sample(State::Rest, now, false);
+        expected.advance(State::Rest, 0., false);
+        // A full 12 seconds of hover must match the greeting alone, frame for frame.
+        for (hovered, activity, gesture, ticks) in [
+            (true, State::Rest, State::Hello, 240),
+            (true, State::Writing, State::Writing, 10),
+            (false, State::Rest, State::Rest, 10),
+        ] {
+            player.hovered = hovered;
+            for _ in 0..ticks {
+                now += step;
+                assert_eq!(
+                    player.sample(activity, now, false),
+                    expected.advance(gesture, step.as_secs_f32(), false)
+                );
+            }
         }
-        assert!(player.looking.is_none());
-        for i in 61..=120 {
-            tick(i, State::Rest, &mut player);
-        }
-        assert!(player.looking.is_some());
-        player.hovered = false;
-        tick(121, State::Rest, &mut player);
-        assert!(player.looking.is_some());
-        for i in 122..=132 {
-            tick(i, State::Reading, &mut player);
-        }
-        assert!(player.looking.is_none());
-        player.hovered = true;
-        for i in 133..=225 {
-            tick(i, State::Rest, &mut player);
-        }
-        assert!(player.looking.is_some());
-        for i in 226..=790 {
-            tick(i, State::Rest, &mut player);
-        }
-        assert!(player.looking.is_none());
-        player.sample(State::Rest, now + Duration::from_secs(16), true);
-        assert!(player.looking.is_none());
-        assert_eq!(player.hover_seconds, 0.);
     }
 
     #[test]

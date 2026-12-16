@@ -76,18 +76,19 @@ fn vector(appearance: Appearance, pose: Pose) -> String {
     art.end()
 }
 
-pub(super) fn paint(appearance: Appearance, seconds: f32, canvas: &mut PixmapMut<'_>) {
+/// Rasterize a model study for the offline reel.
+pub fn draw(appearance: Appearance, seconds: f32, pixels: &mut [u8], side: u32) {
+    let mut canvas = PixmapMut::from_bytes(pixels, side, side).expect("square RGBA canvas");
     let pose = performance(appearance.species, f64::from(seconds));
     let svg = vector(appearance, pose);
     let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).expect("valid turnaround");
     let scale = canvas.width() as f32 / tree.size().width();
-    resvg::render(&tree, Transform::from_scale(scale, scale), canvas);
+    resvg::render(&tree, Transform::from_scale(scale, scale), &mut canvas);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::portrait::{Frame, State};
 
     #[test]
     fn each_species_completes_a_continuous_full_turn() {
@@ -110,9 +111,12 @@ mod tests {
     }
 
     #[test]
-    fn desktop_turns_preserve_color_bounds_and_reduced_motion() {
-        let still = Frame::still(State::Rest);
-        assert_eq!(still, still.with_turn(4., 1.));
+    fn study_frames_preserve_color_and_bounds() {
+        let render = |appearance, seconds| {
+            let mut pixels = vec![0; 80 * 80 * 4];
+            draw(appearance, seconds, &mut pixels, 80);
+            pixels
+        };
         for species in Species::ALL {
             let base = Appearance::new(species);
             let custom = Appearance {
@@ -121,8 +125,8 @@ mod tests {
             };
             let mut views = std::collections::HashSet::new();
             for i in 0..24 {
-                let frame = Frame::default().with_turn(i as f32 * 0.4, 1.);
-                let rgba = base.render(&frame, 80, None);
+                let seconds = i as f32 * 0.4;
+                let rgba = render(base, seconds);
                 let pixels = rgba.as_chunks::<4>().0;
                 assert!(
                     pixels.iter().filter(|p| p[3] > 128).count() > 1250,
@@ -135,7 +139,7 @@ mod tests {
                 );
                 if i % 4 == 0 {
                     assert!(
-                        rgba != custom.render(&frame, 80, None),
+                        rgba != render(custom, seconds),
                         "{species:?} lost its tint at {i}"
                     );
                 }

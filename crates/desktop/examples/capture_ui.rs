@@ -186,7 +186,7 @@ fn scenes() -> Vec<Scene> {
         scene("avatar_roster", setup_avatar_roster::<0>, false),
         scene("avatar_roster_more", setup_avatar_roster::<8>, false),
         scene(
-            "avatar_turn",
+            "avatar_hover",
             |state| {
                 setup_avatar_roster::<0>(state);
                 state.agents[0].avatar =
@@ -1642,8 +1642,7 @@ fn capture_scene(
         effective &= before.as_raw() != after.as_raw();
     }
 
-    // Let the notice open, or the dialog the click closed finish fading out.
-    if scene.name == "avatar_turn" {
+    if scene.name == "avatar_hover" {
         cx.simulate_mouse_move(
             window,
             point(px(width - 200.), px(155.)),
@@ -1651,17 +1650,15 @@ fn capture_scene(
             Modifiers::default(),
         );
         settle(cx);
-        // Drive the real hover gesture through the greeting into a profile.
-        for i in 0..64 {
-            if i == 30 {
-                cx.simulate_mouse_move(window, point(px(5.), px(5.)), None, Modifiers::default());
-            }
+        // Capture the greeting after the pointer has rested on the portrait.
+        for _ in 0..32 {
             cx.advance_clock(std::time::Duration::from_millis(75));
             cx.update_window(window, |_, w, app| w.simulate_next_frame(app))
                 .expect("advance the avatar");
             cx.run_until_parked();
         }
     }
+    // Let the notice open, or the dialog the click closed finish fading out.
     if matches!(
         scene.name,
         "settings_move_data_notice_open" | "settings_move_data_background"

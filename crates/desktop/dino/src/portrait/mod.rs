@@ -4,6 +4,7 @@ mod acting;
 mod artwork;
 mod overlays;
 mod raster;
+/// Offline artwork studies used by the export examples.
 pub mod turn;
 mod writing;
 
@@ -32,7 +33,6 @@ pub enum State {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
     weights: [f32; 11],
-    turn: Option<(f32, f32)>,
     elapsed: f32,
     gesture_time: f32,
     blocked_time: f32,
@@ -43,14 +43,6 @@ pub struct Frame {
 impl Frame {
     pub fn still(state: State) -> Self {
         Motion::default().advance(state, 0., true)
-    }
-
-    /// Blend a one-shot turn into the live frame, including interruption by work.
-    pub fn with_turn(mut self, seconds: f32, amount: f32) -> Self {
-        if !self.still && seconds.is_finite() && amount > 0. {
-            self.turn = Some((seconds.max(0.), amount.min(1.)));
-        }
-        self
     }
 
     pub fn is_still(&self) -> bool {
@@ -104,32 +96,6 @@ impl Appearance {
     }
 
     fn draw(self, frame: &Frame, gallery: bool, pixels: &mut [u8], side: u32) {
-        let Some((seconds, amount)) = frame.turn else {
-            return self.draw_activity(frame, gallery, pixels, side);
-        };
-        if amount == 1. {
-            turn::paint(
-                self,
-                seconds,
-                &mut PixmapMut::from_bytes(pixels, side, side).unwrap(),
-            );
-            return;
-        }
-        self.draw_activity(frame, gallery, pixels, side);
-        let mut layer = vec![0; pixels.len()];
-        turn::paint(
-            self,
-            seconds,
-            &mut PixmapMut::from_bytes(&mut layer, side, side).unwrap(),
-        );
-        // Premultiplied pixels avoid a dark fringe along the transparent silhouette.
-        let w = (255. * amount).round() as u16;
-        for (dst, src) in pixels.iter_mut().zip(layer) {
-            *dst = ((u16::from(*dst) * (255 - w) + u16::from(src) * w + 127) / 255) as u8;
-        }
-    }
-
-    fn draw_activity(self, frame: &Frame, gallery: bool, pixels: &mut [u8], side: u32) {
         let species = self.species;
         let mut canvas = PixmapMut::from_bytes(pixels, side, side).expect("square RGBA canvas");
         let base = Transform::from_scale(side as f32 / 384., side as f32 / 384.);

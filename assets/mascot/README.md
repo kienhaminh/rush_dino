@@ -44,18 +44,18 @@ The gallery completes whole idle cycles over 16 seconds. Each character uses its
 
 ## Desktop
 
-The desktop [Rust renderer](../../crates/desktop/dino/src/portrait/) embeds the 16 SVGs. It parses each frontal rig on first use. The nine Rive state indices are stable. Desktop adds Searching (9) and Collaborating (10), species-specific gestures, and a one-shot turn. These additions live in Rust. The app ships without a Rive player. Keep the Rive projects, reference images and review videos outside the desktop bundle.
+The desktop [Rust renderer](../../crates/desktop/dino/src/portrait/) embeds the 16 SVGs. It parses each frontal rig on first use. The nine Rive state indices are stable. Desktop adds Searching (9), Collaborating (10) and species-specific gestures. These additions live in Rust. The app ships without a Rive player. Keep the Rive projects, reference images and review videos outside the desktop bundle.
 
 The original palette and Happy expression reproduce the reference. Saved colors tint skin materials and saved expressions blend out as the bot starts work. During reading, Rust draws both sides of the page turn. In the CLI preview, the page disappears after crossing the book spine. Desktop [handwriting](../../crates/desktop/dino/src/portrait/writing.rs) uses the same path for the eyes and the pencil tip. Only the sections drawn with the tip down leave ink. The completed line fades as the pencil returns.
 
 Only the inspector advances a clock. It draws the first frame synchronously and keeps at most one background render in flight. Badges follow the frame actually displayed. Roster and picker images share a 20 MiB pixel cache. Reducing motion or hiding the window suspends animation requests.
 
-Hovering for 1.35 seconds on an idle portrait starts a ten-second [turn](../../crates/desktop/dino/src/portrait/turn/). It finishes once even if the pointer leaves. A new activity interrupts the turn. The renderer projects the near and far features independently and rasterizes a temporary SVG for the visible frame. The other 15 species use the first two rows of their sheets as landmarks. Rex uses the revised [single-row crest](turnarounds/rex.png). The face turns with its performance expression, then returns to the saved expression.
+Hovering over an idle portrait triggers a greeting. The head stays facing forward. A new activity takes priority over the greeting.
 
-To review the desktop renderer from `crates/desktop`, run the command below. Use `--live` in place of `--turn` to review all 11 activities, or omit both trailing arguments to reproduce the Rive gallery timing. The example writes raw RGB video to stdout and timing measurements to stderr. With `--angles`, it instead writes one transparent SVG per line in species order at 15-degree intervals.
+To review all 11 desktop activities from `crates/desktop`, run the command below. Omit the trailing `-- --live` to reproduce the Rive gallery timing. The `--turn` and `--angles` options are for [offline artwork studies](../../crates/desktop/dino/src/portrait/turn/) only. The example writes raw RGB video to stdout and timing measurements to stderr. With `--angles`, it instead writes one transparent SVG per line in species order at 15-degree intervals.
 
 ```sh
-cargo run --release --locked -p rushdino-dino --example portrait_reel -- --turn | \
+cargo run --release --locked -p rushdino-dino --example portrait_reel -- --live | \
   ffmpeg -f rawvideo -pixel_format rgb24 -video_size 960x960 -framerate 60 -i - \
     -c:v libx264 -crf 14 -pix_fmt yuv420p -movflags +faststart /tmp/RushDino-Rust.mp4
 ```
