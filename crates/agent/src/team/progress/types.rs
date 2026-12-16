@@ -18,6 +18,7 @@ pub enum AgentMood {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActivity {
+    Searching,
     Reading,
     Writing,
     Running,
@@ -28,13 +29,17 @@ pub enum AgentActivity {
 impl AgentActivity {
     pub fn from_tool(tool: Option<&str>) -> Self {
         match tool {
+            Some("glob" | "grep" | "web_search" | "skill_search") => Self::Searching,
             Some(
-                "read" | "glob" | "grep" | "web_search" | "web_fetch" | "skill_search"
-                | "skill_load",
+                "read" | "web_fetch" | "skill_load" | "view_image" | "context_source"
+                | "channel_history",
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
             Some("bash" | "background_process") => Self::Running,
-            Some("message_agent" | "agent_inbox" | "send_user" | "channel_send") => Self::Talking,
+            Some(
+                "message_agent" | "agent_inbox" | "send_user" | "channel_send" | "group_chat"
+                | "context_handoff" | "channel_react",
+            ) => Self::Talking,
             _ => Self::Thinking,
         }
     }

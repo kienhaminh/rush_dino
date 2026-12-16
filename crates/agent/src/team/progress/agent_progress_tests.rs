@@ -273,7 +273,10 @@ fn a_working_run_reports_what_the_bot_is_doing() {
         )
         .activity
     };
-    assert_eq!(activity(Some("grep")), Some(AgentActivity::Reading));
+    for tool in ["grep", "web_search", "glob", "skill_search"] {
+        assert_eq!(activity(Some(tool)), Some(AgentActivity::Searching));
+    }
+    assert_eq!(activity(Some("read")), Some(AgentActivity::Reading));
     assert_eq!(activity(Some("web_fetch")), Some(AgentActivity::Reading));
     assert_eq!(activity(Some("edit")), Some(AgentActivity::Writing));
     assert_eq!(activity(Some("write")), Some(AgentActivity::Writing));
