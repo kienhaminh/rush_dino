@@ -251,7 +251,7 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
                 );
             }
             let hints = instructions
-                .matches(rushdino_agent::reply_surface::WIDE_CHAT_HINT)
+                .matches(rushdino_agent::reply_surface::GROUP_CHAT_HINT)
                 .count();
             assert_eq!(hints, 1, "each group turn gets one chat delivery hint");
         }

@@ -5,14 +5,14 @@ Edit the topic that owns the instruction, then rebuild the server. Keep instruct
 | File | When it applies |
 | --- | --- |
 | [Core](core.md) | Shared bot rules and chat writing style. Reply and delivery failure guidance wrap the instructions for supported chat surfaces. |
-| [Desktop](desktop.md) | Direct work, skill discovery, wide chat delivery and background UI actions. |
-| [Teamwork](teamwork.md) | Delegation and board guidance for bots with team tasks, plus role, assignment and handoff templates. |
-| [Group](group.md) | Group tool guidance, member turns and group cards. |
+| [Desktop](desktop.md) | Direct work, evidence-first checks, skill discovery, wide chat delivery and background UI actions. |
+| [Teamwork](teamwork.md) | Delegation, channel selection and board guidance for bots with team tasks, plus role, roster, assigned skills, self rules, mission siblings, assignment and handoff templates. |
+| [Group](group.md) | Group tool guidance, lead/member turns and group cards. |
 | [Telegram](telegram.md) | Direct message delivery, selections and cards. |
 | [Space](space.md) | Project folder scope and file chat messages. |
 | [Routines](routines.md) | Scheduled runs select the original chat or a private destination at admission. Quiet mode adds its own instruction. |
 
-The [identity](templates/identity.md) templates supply bot introductions, Main defaults, greetings and onboarding. Existing profiles keep their own settings. [Context](templates/context.md) covers operator excerpts, pins, policies and selected skills. [Inbox](templates/inbox.md) and [channel](templates/channel.md) templates keep teammate handoffs and outside messages distinct. [Repository](templates/repository.md) instructions accompany relevant tool results.
+The [identity](templates/identity.md) templates supply bot introductions, Main defaults, greetings and onboarding. Existing profiles keep their own settings. [Context](templates/context.md) covers operator excerpts, pins, policies and selected skills. [Inbox](templates/inbox.md) and [channel](templates/channel.md) templates keep teammate handoffs, message kinds and outside messages distinct. [Repository](templates/repository.md) instructions accompany relevant tool results.
 
 ## How sections reach the model
 

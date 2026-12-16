@@ -52,6 +52,17 @@ async fn direct_peer_desktop(
         .bind(home).fetch_one(pool).await?)
 }
 
+fn kind_guidance(kind: &str) -> &'static str {
+    match kind {
+        "handoff" => chat_prompt!(inbox.kind_handoff),
+        "review_request" => chat_prompt!(inbox.kind_review_request),
+        "question" => chat_prompt!(inbox.kind_question),
+        "blocker" => chat_prompt!(inbox.kind_blocker),
+        "deliverable" => chat_prompt!(inbox.kind_deliverable),
+        _ => chat_prompt!(inbox.kind_request),
+    }
+}
+
 // A channel lane restricts the audience even when the sender is a teammate.
 // Only the channel's own receipt posts the final answer publicly.
 fn peer_turn_input(message: &AgentMessage, channel: Option<&str>, provisional: bool) -> String {
@@ -64,10 +75,15 @@ fn peer_turn_input(message: &AgentMessage, channel: Option<&str>, provisional: b
     } else if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
         crate::channel_turn::channel_turn_input(message.channel_card.as_deref(), &message.content)
     } else {
-        let reply_hint = if message.reply_to_message_id.is_some() {
+        let reply_hint = if channel.is_some() {
+            if message.reply_to_message_id.is_some() {
+                let follow_up = format!(chat_prompt!(inbox.follow_up), message.from_agent);
+                format!("{}\n{}", chat_prompt!(channel.relay), follow_up)
+            } else {
+                chat_prompt!(channel.relay).to_owned()
+            }
+        } else if message.reply_to_message_id.is_some() {
             format!(chat_prompt!(inbox.follow_up), message.from_agent)
-        } else if channel.is_some() {
-            chat_prompt!(channel.relay).to_owned()
         } else {
             format!(chat_prompt!(inbox.reply), message.from_agent)
         };
@@ -117,6 +133,7 @@ fn peer_turn_input(message: &AgentMessage, channel: Option<&str>, provisional: b
                 message.from_agent, sources
             )
         };
+        let action_hint = format!("{}\n{}", kind_guidance(&message.kind), reply_hint);
         format!(
             chat_prompt!(inbox.message),
             message.from_agent,
@@ -127,7 +144,7 @@ fn peer_turn_input(message: &AgentMessage, channel: Option<&str>, provisional: b
             outside_note,
             message.content,
             extra_suffix,
-            reply_hint
+            action_hint
         )
     }
 }
@@ -1120,5 +1137,90 @@ mod direct_desktop_tests {
         assert!(!direct_peer_desktop(&pool, "peer", &message, home)
             .await
             .unwrap());
+    }
+
+    #[test]
+    fn peer_turn_input_includes_kind_guidance_and_structured_sections() {
+        let mut message: AgentMessage = serde_json::from_value(serde_json::json!({
+            "id": "m1",
+            "from_agent": "main",
+            "to_agent": "dev",
+            "content": "Review the PR",
+            "read": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "state": "pending",
+            "kind": "review_request",
+            "expected_proof": "test output",
+            "boundaries": "crates/agent only",
+            "artifact_refs": ["notes/pr.md"],
+            "hop_count": 0,
+            "outside_sources": []
+        }))
+        .unwrap();
+
+        let prompt = peer_turn_input(&message, None, false);
+        assert!(prompt.contains(chat_prompt!(inbox.kind_review_request)));
+        assert!(prompt.contains("## Expected Proof\n\ntest output"));
+        assert!(prompt.contains("## Task Boundaries\n\ncrates/agent only"));
+        assert!(prompt.contains("## Attached Artifacts\n\n- notes/pr.md"));
+        assert!(prompt.contains("delivered back to main"));
+
+        message.kind = "blocker".to_owned();
+        assert_eq!(
+            kind_guidance(&message.kind),
+            chat_prompt!(inbox.kind_blocker)
+        );
+        message.kind = "handoff".to_owned();
+        assert_eq!(
+            kind_guidance(&message.kind),
+            chat_prompt!(inbox.kind_handoff)
+        );
+        message.kind = "question".to_owned();
+        assert_eq!(
+            kind_guidance(&message.kind),
+            chat_prompt!(inbox.kind_question)
+        );
+        message.kind = "deliverable".to_owned();
+        assert_eq!(
+            kind_guidance(&message.kind),
+            chat_prompt!(inbox.kind_deliverable)
+        );
+        message.kind = "unknown_kind".to_owned();
+        assert_eq!(
+            kind_guidance(&message.kind),
+            chat_prompt!(inbox.kind_request)
+        );
+    }
+
+    #[test]
+    fn peer_turn_input_preserves_channel_relay_on_follow_up() {
+        let mut message: AgentMessage = serde_json::from_value(serde_json::json!({
+            "id": "m2",
+            "from_agent": "main",
+            "to_agent": "dev",
+            "content": "Follow up on channel question",
+            "read": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "state": "pending",
+            "kind": "question",
+            "reply_to_message_id": "m1",
+            "artifact_refs": [],
+            "hop_count": 1,
+            "outside_sources": []
+        }))
+        .unwrap();
+
+        let follow_up_relay = peer_turn_input(&message, Some("slack:c1"), false);
+        assert!(follow_up_relay.contains(chat_prompt!(channel.relay)));
+        assert!(follow_up_relay.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
+
+        let non_channel_follow_up = peer_turn_input(&message, None, false);
+        assert!(!non_channel_follow_up.contains(chat_prompt!(channel.relay)));
+        assert!(non_channel_follow_up.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
+
+        message.reply_to_message_id = None;
+        let initial_relay = peer_turn_input(&message, Some("slack:c1"), false);
+        assert!(initial_relay.contains(chat_prompt!(channel.relay)));
+        assert!(!initial_relay.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
     }
 }

@@ -36,6 +36,12 @@ pub(crate) async fn completion_review(
 
 /// The message a board task is handed to its bot with.
 pub fn task_brief(task: &BotTask) -> String {
+    task_brief_for_card(task, false)
+}
+
+/// The message a board task is handed to its bot with, omitting the `team_tasks complete`
+/// footer for group cards (which carry `group_chat complete_task` instructions instead).
+pub fn task_brief_for_card(task: &BotTask, is_group_card: bool) -> String {
     let mut prompt = format!("[Board task: {}]\nTask ID: {}", task.title, task.id);
     if !task.areas.is_empty() {
         let _ = write!(prompt, "\nAreas: {}", task.areas.join(", "));
@@ -52,10 +58,12 @@ pub fn task_brief(task: &BotTask) -> String {
         prompt.push_str("\n\nExpected proof: ");
         prompt.push_str(proof);
     }
-    prompt.push_str(
-        "\n\nWhen you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
-         (status `done`, or `review` / `blocked` with a short reason) and a one-line result note.",
-    );
+    if !is_group_card {
+        prompt.push_str(
+            "\n\nWhen you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
+             (status `done`, or `review` / `blocked` with a short reason) and a one-line result note.",
+        );
+    }
     prompt
 }
 
@@ -362,3 +370,39 @@ pub async fn settle_and_pull(
 #[cfg(test)]
 #[path = "board_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod group_card_brief_tests {
+    use super::*;
+    use crate::bot_tasks::{BotTaskPriority, BotTaskStatus};
+
+    #[test]
+    fn task_brief_for_card_omits_team_tasks_complete_footer_on_group_cards() {
+        let task = BotTask {
+            id: "t-1".into(),
+            title: "Ship feature".into(),
+            description: "Details".into(),
+            status: BotTaskStatus::Backlog,
+            priority: BotTaskPriority::Medium,
+            assigned_agent: Some("dev".into()),
+            position: 0,
+            last_message_id: None,
+            expected_proof: Some("cargo test".into()),
+            labels: vec![],
+            created_by: "operator".into(),
+            created_at: "now".into(),
+            updated_at: "now".into(),
+            completed_at: None,
+            parent_id: None,
+            areas: vec![],
+        };
+        let normal = task_brief_for_card(&task, false);
+        assert!(normal.contains("`team_tasks` action `complete`"));
+        assert_eq!(normal, task_brief(&task));
+
+        let group = task_brief_for_card(&task, true);
+        assert!(group.contains("[Board task: Ship feature]\nTask ID: t-1"));
+        assert!(group.contains("Expected proof: cargo test"));
+        assert!(!group.contains("`team_tasks` action `complete`"));
+    }
+}

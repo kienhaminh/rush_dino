@@ -78,6 +78,26 @@ impl TurnTools {
                 "render_preview",
                 include_str!("../../catalog/prompts/tools/find-render-preview.md"),
             ),
+            (
+                "message_agent",
+                include_str!("../../catalog/prompts/tools/find-message-agent.md"),
+            ),
+            (
+                "context_handoff",
+                include_str!("../../catalog/prompts/tools/find-context-handoff.md"),
+            ),
+            (
+                "routines",
+                include_str!("../../catalog/prompts/tools/find-routines.md"),
+            ),
+            (
+                "follow_up",
+                include_str!("../../catalog/prompts/tools/find-follow-up.md"),
+            ),
+            (
+                "request_user_input",
+                include_str!("../../catalog/prompts/tools/find-request-user-input.md"),
+            ),
         ] {
             if search.catalog.iter().any(|tool| tool.name == name) {
                 definition.description.push_str(hint);

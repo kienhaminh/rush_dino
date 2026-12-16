@@ -43,8 +43,13 @@ pub(super) async fn recipients(
     parent: Option<&str>,
 ) -> Result<Vec<String>> {
     let rows = sqlx::query(
-        "SELECT b.id,b.slug,b.description,b.claim_tags,b.is_main OR b.inbox_enabled AS available
-        FROM group_members m JOIN bots b ON b.id=m.bot_id WHERE m.group_id=? ORDER BY b.slug",
+        "SELECT b.id, b.slug, COALESCE(b.display_name, '') AS display_name, b.description, b.claim_tags, COALESCE(b.rules, '') AS rules, \
+                g.lead, b.is_main OR b.inbox_enabled AS available \
+         FROM group_members m \
+         JOIN group_chats g ON g.id = m.group_id \
+         JOIN bots b ON b.id = m.bot_id \
+         WHERE m.group_id = ? \
+         ORDER BY b.slug",
     )
     .bind(group)
     .fetch_all(&mut *conn)
@@ -91,22 +96,46 @@ pub(super) async fn recipients(
     }
     members.retain(|(_, _, row)| row.get::<bool, _>("available"));
     if members.len() > OPEN_INVITES {
-        let seq: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(seq),0) FROM group_messages WHERE group_id=?")
-                .bind(group)
-                .fetch_one(&mut *conn)
-                .await?;
-        let offset = seq as usize % members.len();
-        members.rotate_left(offset);
-        let query = terms(body);
-        members.sort_by_cached_key(|(_, slug, row)| {
-            let description: String = row.get("description");
-            let tags = row
-                .get::<Option<String>, _>("claim_tags")
-                .unwrap_or_default();
-            let profile = terms(&format!("{slug} {description} {tags}"));
-            std::cmp::Reverse(query.intersection(&profile).count())
+        let lead_pos = members.iter().position(|(id, _, row)| {
+            let lead_id: String = row.get("lead");
+            *id == lead_id && row.get::<bool, _>("available")
         });
+        let lead = lead_pos.map(|pos| members.remove(pos).0);
+        let mut out = Vec::with_capacity(OPEN_INVITES);
+        if let Some(lead_id) = lead {
+            out.push(lead_id);
+        }
+        if !members.is_empty() {
+            let seq: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(MAX(seq),0) FROM group_messages WHERE group_id=?",
+            )
+            .bind(group)
+            .fetch_one(&mut *conn)
+            .await?;
+            let offset = seq as usize % members.len();
+            members.rotate_left(offset);
+            let query = terms(body);
+            members.sort_by_cached_key(|(_, slug, row)| {
+                let display_name: String = row.get("display_name");
+                let description: String = row.get("description");
+                let tags = row
+                    .get::<Option<String>, _>("claim_tags")
+                    .unwrap_or_default();
+                let rules: String = row.get("rules");
+                let profile = terms(&format!(
+                    "{slug} {display_name} {description} {tags} {rules}"
+                ));
+                std::cmp::Reverse(query.intersection(&profile).count())
+            });
+        }
+        let remaining_slots = OPEN_INVITES - out.len();
+        out.extend(
+            members
+                .into_iter()
+                .take(remaining_slots)
+                .map(|(id, _, _)| id),
+        );
+        return Ok(out);
     }
     Ok(members
         .into_iter()
@@ -177,14 +206,36 @@ pub(super) async fn enqueue(
 
 /// None means the bot was removed or the wake no longer exists and must be skipped.
 pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(String, String)>> {
-    let row = sqlx::query("SELECT w.group_id,w.bot_id,b.description,g.title,g.space_id,s.name AS space_name,p.author,p.body,p.parent_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id JOIN bots b ON b.id=w.bot_id JOIN group_chats g ON g.id=w.group_id JOIN group_messages p ON p.id=w.group_message_id JOIN group_members m ON m.group_id=w.group_id AND m.bot_id=w.bot_id LEFT JOIN spaces s ON s.id=g.space_id WHERE w.message_id=? AND w.cancelled=0 AND a.state IN ('pending','processing')")
-        .bind(message).fetch_optional(pool).await?;
+    let row = sqlx::query(
+        "SELECT w.group_id,w.bot_id,b.description,g.title,g.space_id,s.name AS space_name,p.author,p.body,p.parent_id,g.lead AS lead_id,lb.slug AS lead_slug \
+         FROM group_wakes w \
+         JOIN agent_messages a ON a.id=w.message_id \
+         JOIN bots b ON b.id=w.bot_id \
+         JOIN group_chats g ON g.id=w.group_id \
+         LEFT JOIN bots lb ON lb.id=g.lead \
+         JOIN group_messages p ON p.id=w.group_message_id \
+         JOIN group_members m ON m.group_id=w.group_id AND m.bot_id=w.bot_id \
+         LEFT JOIN spaces s ON s.id=g.space_id \
+         WHERE w.message_id=? AND w.cancelled=0 AND a.state IN ('pending','processing')",
+    )
+    .bind(message)
+    .fetch_optional(pool)
+    .await?;
     let Some(row) = row else {
         return Ok(None);
     };
     let group: String = row.get("group_id");
     let bot: String = row.get("bot_id");
     let title: String = row.get("title");
+    let lead_id: String = row.get("lead_id");
+    let lead_slug: String = row
+        .try_get::<Option<String>, _>("lead_slug")?
+        .unwrap_or_else(|| lead_id.clone());
+    let lead = if bot == lead_id {
+        format!("@{lead_slug} (you are the lead)")
+    } else {
+        format!("@{lead_slug}")
+    };
     let role = clip(&row.get::<String, _>("description"), 500);
     let target = format!(
         "{}: {}",
@@ -233,6 +284,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
     let input = format!(
         chat_prompt!(group.message),
         title = title,
+        lead = lead,
         members = members,
         bot = bot,
         role = role,
@@ -413,5 +465,113 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn turn_input_names_group_lead_and_large_group_recipients_always_include_lead() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let lead = Uuid::new_v4().to_string();
+        let bots: Vec<(String, String, &str, &str, &str)> = vec![
+            (
+                lead.clone(),
+                "leader".into(),
+                "Coordinator",
+                "Coordinates",
+                "coordinate",
+            ),
+            (
+                Uuid::new_v4().to_string(),
+                "alpha".into(),
+                "Alpha Bot",
+                "Backend",
+                "rust,sql",
+            ),
+            (
+                Uuid::new_v4().to_string(),
+                "beta".into(),
+                "Beta Bot",
+                "Frontend",
+                "css,react",
+            ),
+            (
+                Uuid::new_v4().to_string(),
+                "gamma".into(),
+                "Gamma Bot",
+                "Security",
+                "auth,audit",
+            ),
+            (
+                Uuid::new_v4().to_string(),
+                "delta".into(),
+                "Delta Bot",
+                "Docs",
+                "write,markdown",
+            ),
+            (
+                Uuid::new_v4().to_string(),
+                "epsilon".into(),
+                "Epsilon Bot",
+                "QA",
+                "test,verify",
+            ),
+        ];
+        for (id, slug, display_name, desc, rules) in &bots {
+            sqlx::query(
+                "INSERT INTO bots(id,slug,display_name,description,rules,inbox_enabled) VALUES(?,?,?,?,?,1)",
+            )
+            .bind(id)
+            .bind(slug)
+            .bind(display_name)
+            .bind(desc)
+            .bind(rules)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        }
+        let store = Arc::new(AgentMessageStore::new(pool.clone()));
+        let groups = Groups::new(store);
+        let group = groups
+            .create(
+                "operator",
+                CreateGroup {
+                    title: "Large Team".into(),
+                    lead: lead.clone(),
+                    members: bots.iter().map(|(id, ..)| id.clone()).collect(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let post = groups
+            .post(
+                "operator",
+                &group.id,
+                PostMessage {
+                    body: "We need rust sql and test verify".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let woken: Vec<(String, String)> =
+            sqlx::query_as("SELECT bot_id, message_id FROM group_wakes WHERE group_message_id=?")
+                .bind(&post.id)
+                .fetch_all(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(woken.len(), OPEN_INVITES);
+        assert!(
+            woken.iter().any(|(bot_id, _)| bot_id == &lead),
+            "available group lead must be invited in large groups"
+        );
+        let lead_wake = &woken.iter().find(|(bot_id, _)| bot_id == &lead).unwrap().1;
+        let (_, lead_input) = turn_input(&pool, lead_wake).await.unwrap().unwrap();
+        assert!(lead_input.contains("Group lead: @leader (you are the lead)"));
+
+        let peer_wake = &woken.iter().find(|(bot_id, _)| bot_id != &lead).unwrap().1;
+        let (_, peer_input) = turn_input(&pool, peer_wake).await.unwrap().unwrap();
+        assert!(peer_input.contains("Group lead: @leader."));
     }
 }

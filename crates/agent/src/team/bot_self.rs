@@ -14,6 +14,29 @@ use crate::{
 
 const SELF_NOTES_MAX_CHARS: usize = 8000;
 const SELF_RULES_MAX_CHARS: usize = 4000;
+const INJECTED_SELF_RULES_MAX_CHARS: usize = 1200;
+
+pub(crate) async fn injected_self_rules(pool: &SqlitePool, bot_id: &str) -> Result<Option<String>> {
+    let raw = sqlx::query_scalar::<_, String>("SELECT text FROM bot_self_rules WHERE bot_id = ?1")
+        .bind(bot_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() <= INJECTED_SELF_RULES_MAX_CHARS {
+        return Ok(Some(trimmed.to_owned()));
+    }
+    let clipped: String = trimmed
+        .chars()
+        .take(INJECTED_SELF_RULES_MAX_CHARS)
+        .collect();
+    Ok(Some(format!("{clipped}…")))
+}
 
 pub(crate) struct BotSelf {
     pool: Arc<SqlitePool>,

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 
 #[test]
@@ -47,6 +49,37 @@ fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
 }
 
 #[test]
+fn default_main_and_peer_runtime_prompts_stay_under_200_tokens() {
+    let main = crate::agent_manager::default_main_template();
+    let main_prompt = runtime_prompt(&main);
+    assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_PERSONALITY.trim()));
+    assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_RULES.trim()));
+    assert!(main_prompt.contains(chat_prompt!(core.rules).trim()));
+    assert!(
+        rushdino_providers::estimate_tokens(&main_prompt) < 200,
+        "default main runtime prompt exceeded 200 tokens: {main_prompt}"
+    );
+
+    let peer = AgentTemplate {
+        id: "peer-reviewer".into(),
+        slug: "reviewer".into(),
+        is_main: false,
+        display_name: Some("Reviewer".into()),
+        description: "Independent code reviewer".into(),
+        system_prompt: "Review deliverables critically against requirements and proof.".into(),
+        rules: Some("Lead with Must-fix vs Optional findings.".into()),
+        ..crate::agent_manager::default_main_template()
+    };
+    let peer_prompt = runtime_prompt(&peer);
+    assert!(peer_prompt.starts_with("You are Reviewer."));
+    assert!(peer_prompt.contains(chat_prompt!(core.rules).trim()));
+    assert!(
+        rushdino_providers::estimate_tokens(&peer_prompt) < 200,
+        "peer runtime prompt exceeded 200 tokens: {peer_prompt}"
+    );
+}
+
+#[test]
 fn empty_personality_keeps_the_live_name_and_assigned_skills_stay_out_of_the_prefix() {
     let mut bot = crate::agent_manager::default_main_template();
     bot.system_prompt.clear();
@@ -57,7 +90,6 @@ fn empty_personality_keeps_the_live_name_and_assigned_skills_stay_out_of_the_pre
     bot.skills = Some("long-skill,".repeat(500));
     bot.description = "Internal directory description".into();
     assert_eq!(expected, runtime_prompt(&bot));
-    assert!(rushdino_providers::estimate_tokens(&expected) < 200);
 }
 
 #[tokio::test]
@@ -101,4 +133,293 @@ async fn current_work_is_ephemeral_and_tracks_only_the_bots_open_assignments() {
         .await
         .unwrap();
     assert!(current_work(&pool, "a").await.unwrap().is_none());
+}
+
+struct StubBuiltinTool(&'static str);
+
+#[async_trait::async_trait]
+impl crate::tool_contract::Tool for StubBuiltinTool {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn description(&self) -> &str {
+        "stub builtin tool"
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({})
+    }
+
+    async fn execute_with_context(
+        &self,
+        _: &crate::tool_contract::ToolContext,
+        _: serde_json::Value,
+    ) -> Result<String> {
+        Ok(String::new())
+    }
+}
+
+async fn seed_peer_bot(pool: &SqlitePool, id: &str, slug: &str, description: &str) {
+    sqlx::query(
+        "INSERT INTO bots (id, slug, display_name, description, inbox_enabled, is_main) \
+         VALUES (?1, ?2, ?2, ?3, 1, 0)",
+    )
+    .bind(id)
+    .bind(slug)
+    .bind(description)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn workspace_tools(names: &[&'static str]) -> SessionToolContext {
+    let tools: Vec<Arc<dyn crate::tool_contract::Tool>> = names
+        .iter()
+        .map(|&name| Arc::new(StubBuiltinTool(name)) as Arc<dyn crate::tool_contract::Tool>)
+        .collect();
+    SessionToolContext::new(tools).workspace()
+}
+
+#[tokio::test]
+async fn prepare_places_roster_and_self_rules_before_history_and_current_work_at_tail() {
+    const DEV_ID: &str = "00000000-0000-0000-0000-000000000001";
+    const QA_ID: &str = "00000000-0000-0000-0000-000000000002";
+
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    seed_peer_bot(&pool, DEV_ID, "dev", "Backend developer").await;
+    seed_peer_bot(&pool, QA_ID, "qa", "QA reviewer").await;
+    sqlx::query(
+        "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
+         VALUES (?1, 'Verify line numbers before replying.', '2026-01-01T00:00:00Z')",
+    )
+    .bind(DEV_ID)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bot_tasks (id, title, assigned_agent, status, created_at, updated_at) \
+         VALUES ('task-1', 'Fix auth race', ?1, 'in_progress', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(DEV_ID)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let bot = AgentTemplate {
+        id: DEV_ID.into(),
+        slug: "dev".into(),
+        is_main: false,
+        display_name: Some("Dev".into()),
+        description: "Backend developer".into(),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = workspace_tools(&["team_tasks"]);
+    let scope = |event: &'static str| TurnScope {
+        event,
+        policy_key: event,
+        chat: "inbox:dev",
+        mission: None,
+        receipt: None,
+        audience: Audience::Team,
+    };
+
+    let mut turn1_history = vec![Message::new("u1", Role::User, "Turn 1 prompt")];
+    let sys1 = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: scope("event-1"),
+        source: None,
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut turn1_history,
+    )
+    .await
+    .unwrap();
+
+    let roster_id = format!("roster:{DEV_ID}");
+    let rules_id = format!("self-rules:{DEV_ID}");
+    let board_id = format!("board:{DEV_ID}");
+    let ids1: Vec<&str> = turn1_history.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids1,
+        [
+            roster_id.as_str(),
+            rules_id.as_str(),
+            "u1",
+            board_id.as_str()
+        ]
+    );
+    assert_eq!(turn1_history[0].is_ephemeral, Some(true));
+    assert_eq!(turn1_history[1].is_ephemeral, Some(true));
+    assert_eq!(turn1_history[3].is_ephemeral, Some(true));
+    assert!(turn1_history[0].content.contains(QA_ID));
+    assert!(turn1_history[1]
+        .content
+        .contains("Verify line numbers before replying."));
+    assert!(turn1_history[3].content.contains("Fix auth race"));
+
+    let mut turn2_history = vec![
+        Message::new("u1", Role::User, "Turn 1 prompt"),
+        Message::new("a1", Role::Assistant, "Turn 1 answer"),
+    ];
+    let sys2 = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: scope("event-2"),
+        source: None,
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut turn2_history,
+    )
+    .await
+    .unwrap();
+
+    let ids2: Vec<&str> = turn2_history.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids2,
+        [
+            roster_id.as_str(),
+            rules_id.as_str(),
+            "u1",
+            "a1",
+            board_id.as_str()
+        ]
+    );
+    // KV-cache prefix stability: system prompt + prefix ephemeral + turn 1 user message match across turns.
+    assert_eq!(sys1.content, sys2.content);
+    for idx in 0..3 {
+        assert_eq!(turn1_history[idx].content, turn2_history[idx].content);
+    }
+}
+
+#[tokio::test]
+async fn prepare_gates_internal_work_sections_by_audience_and_source() {
+    const DEV_ID: &str = "00000000-0000-0000-0000-000000000001";
+    const QA_ID: &str = "00000000-0000-0000-0000-000000000002";
+
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    seed_peer_bot(&pool, DEV_ID, "dev", "Backend developer").await;
+    seed_peer_bot(&pool, QA_ID, "qa", "QA reviewer").await;
+    sqlx::query(
+        "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
+         VALUES (?1, 'Prefer minimal diffs.', '2026-01-01T00:00:00Z')",
+    )
+    .bind(DEV_ID)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let bot = AgentTemplate {
+        id: DEV_ID.into(),
+        slug: "dev".into(),
+        is_main: false,
+        display_name: Some("Dev".into()),
+        description: "Backend developer".into(),
+        skills: Some("rust-review, sql-tuning".into()),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = workspace_tools(&["skill_search", "skill_load", "team_tasks", "group_chat"]);
+
+    // 1. Internal peer turn (Audience::Team, source: None) receives all internal work sections and omits desktop.work.
+    let mut internal_history = Vec::new();
+    let internal_sys = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: "internal-1",
+            policy_key: "internal-1",
+            chat: "inbox:dev",
+            mission: None,
+            receipt: None,
+            audience: Audience::Team,
+        },
+        source: None,
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut internal_history,
+    )
+    .await
+    .unwrap();
+
+    assert!(internal_sys
+        .content
+        .contains(chat_prompt!(teamwork.coordination).trim()));
+    assert!(internal_sys
+        .content
+        .contains(&format!(chat_prompt!(teamwork.role), "Backend developer")));
+    assert!(internal_sys.content.contains("rust-review, sql-tuning"));
+    assert!(internal_sys
+        .content
+        .contains(chat_prompt!(desktop.skill_search).trim()));
+    assert!(internal_sys
+        .content
+        .contains(chat_prompt!(group.guidance).trim()));
+    assert!(!internal_sys
+        .content
+        .contains(chat_prompt!(desktop.work).trim()));
+    let roster_id = format!("roster:{DEV_ID}");
+    let rules_id = format!("self-rules:{DEV_ID}");
+    let internal_ids: Vec<&str> = internal_history.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(internal_ids, [roster_id.as_str(), rules_id.as_str()]);
+
+    // 2. Audience::Outside and source: Some("group") omit all internal work sections, roster, and self-rules.
+    for (event, audience, source) in [
+        ("outside-1", Audience::Outside, None),
+        ("group-1", Audience::Team, Some("group")),
+    ] {
+        let mut history = Vec::new();
+        let sys = TurnContext {
+            bot: &bot,
+            tools: &tools,
+            scope: TurnScope {
+                event,
+                policy_key: event,
+                chat: "channel:1",
+                mission: None,
+                receipt: None,
+                audience,
+            },
+            source,
+            selected: &[],
+            project: None,
+        }
+        .prepare(
+            &pool,
+            PinnedInstructions::new(pool.clone(), 1000),
+            &mut history,
+        )
+        .await
+        .unwrap();
+
+        for forbidden in [
+            chat_prompt!(teamwork.coordination).trim(),
+            chat_prompt!(desktop.skill_search).trim(),
+            chat_prompt!(group.guidance).trim(),
+            chat_prompt!(desktop.work).trim(),
+            "Backend developer",
+            "rust-review",
+        ] {
+            assert!(
+                !sys.content.contains(forbidden),
+                "unexpected section for {event}: {forbidden}"
+            );
+        }
+        assert!(
+            history.is_empty(),
+            "unexpected ephemeral context for {event}: {history:?}"
+        );
+    }
 }

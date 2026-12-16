@@ -1,7 +1,9 @@
 name: request_user_input
 description: >-
-  Ask the workspace user for informational input through a question or form, pause the current run,
-  and resume when they respond. Forms collect data only and do not grant permissions.
+  Prefer this over plain-text A/B/C lists whenever asking the desktop user to choose among concrete
+  options (`kind=question`, `type=select|radio|multiselect`) or fill structured fields (`kind=form`).
+  Shows a dedicated interactive choice/form bubble, pauses the run, and resumes on response. Forms
+  collect data only and do not grant permissions.
 parameters:
   additionalProperties: false
   properties:

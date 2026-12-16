@@ -34,6 +34,85 @@ async fn current_work(pool: &SqlitePool, bot: &str) -> Result<Option<Message>> {
     Ok(Some(data))
 }
 
+async fn team_roster(pool: &SqlitePool, bot: &str) -> Result<Option<Message>> {
+    let has_peers: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bots WHERE is_main = 0)")
+        .fetch_one(pool)
+        .await?;
+    if !has_peers {
+        return Ok(None);
+    }
+    let rows: Vec<(String, String, String, String, String, bool)> = sqlx::query_as(
+        "SELECT b.id, b.slug, substr(b.description, 1, 100), COALESCE(b.claim_tags, ''), COALESCE(b.reports_to, ''), \
+                EXISTS(SELECT 1 FROM auto_pause p WHERE p.item_kind = 'agent' AND p.item_id = b.id AND p.paused_reason IS NOT NULL) AS paused \
+         FROM bots b \
+         WHERE b.id <> ?1 AND (b.is_main = 1 OR b.inbox_enabled = 1) \
+         ORDER BY b.is_main DESC, b.slug ASC \
+         LIMIT 16",
+    )
+    .bind(bot)
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let items: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(id, slug, role, tags, reports_to, paused)| {
+            let mut obj = serde_json::Map::new();
+            obj.insert("id".into(), serde_json::Value::String(id));
+            obj.insert("slug".into(), serde_json::Value::String(slug));
+            obj.insert(
+                "status".into(),
+                serde_json::Value::String(if paused { "paused" } else { "ready" }.into()),
+            );
+            let role = role.trim();
+            if !role.is_empty() {
+                obj.insert("role".into(), serde_json::Value::String(role.to_owned()));
+            }
+            let tags = tags.trim();
+            if !tags.is_empty() {
+                obj.insert("tags".into(), serde_json::Value::String(tags.to_owned()));
+            }
+            let reports_to = reports_to.trim();
+            if !reports_to.is_empty() {
+                obj.insert(
+                    "reports_to".into(),
+                    serde_json::Value::String(reports_to.to_owned()),
+                );
+            }
+            serde_json::Value::Object(obj)
+        })
+        .collect();
+    let mut data = Message::new(
+        format!("roster:{bot}"),
+        Role::User,
+        format!(
+            chat_prompt!(teamwork.roster),
+            serde_json::Value::Array(items)
+        ),
+    );
+    data.is_ephemeral = Some(true);
+    Ok(Some(data))
+}
+
+fn assigned_skills_line(raw: Option<&str>) -> Option<String> {
+    let joined = raw?
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(12)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if joined.is_empty() {
+        return None;
+    }
+    if joined.chars().count() <= 240 {
+        return Some(joined);
+    }
+    let clipped: String = joined.chars().take(240).collect();
+    Some(format!("{clipped}…"))
+}
+
 pub fn title_from(input: &str) -> &str {
     if input.len() <= 60 {
         return input;
@@ -89,20 +168,35 @@ impl TurnContext<'_> {
             }
         };
         append("chat-style", chat_prompt!(core.chat_style));
+        let direct_desktop =
+            matches!(scope.audience, Audience::DesktopMain) || self.source == Some("desktop_peer");
+        let is_group_turn = self.source == Some("group");
+        let is_background = self.source == Some("background");
+        let internal_work_turn =
+            !matches!(scope.audience, Audience::Outside) && !is_group_turn && !is_background;
+        let mut prefix_ephemeral = Vec::new();
         if !matches!(scope.audience, Audience::Outside) {
             for guide in self.tools.active_prompt_guides(scope.mission) {
                 append("tool-guide", &guide);
             }
-            // Keep personal advice and live work context out of shared conversations.
-            if matches!(scope.audience, Audience::DesktopMain)
-                || self.source == Some("desktop_peer")
-            {
+            // Keep personal advice and live work context out of shared or background turns.
+            if internal_work_turn {
                 if self.tools.has_workspace_tool("skill_search")
                     && self.tools.has_workspace_tool("skill_load")
                 {
                     append("skill-search", chat_prompt!(desktop.skill_search));
                 }
-                append("desktop", chat_prompt!(desktop.work));
+                if self.tools.has_workspace_tool("skill_load") {
+                    if let Some(skills) = assigned_skills_line(self.bot.skills.as_deref()) {
+                        append(
+                            "assigned-skills",
+                            &format!(chat_prompt!(teamwork.assigned_skills), skills),
+                        );
+                    }
+                }
+                if direct_desktop {
+                    append("desktop", chat_prompt!(desktop.work));
+                }
                 if self.tools.has_workspace_tool("team_tasks") {
                     append("teamwork", chat_prompt!(teamwork.coordination));
                     if !self.bot.description.trim().is_empty() {
@@ -114,9 +208,21 @@ impl TurnContext<'_> {
                     if let Some(work) = current_work(pool, bot).await? {
                         history.push(work);
                     }
+                    if let Some(roster) = team_roster(pool, bot).await? {
+                        prefix_ephemeral.push(roster);
+                    }
                 }
                 if self.tools.has_workspace_tool("group_chat") {
                     append("group-chat", chat_prompt!(group.guidance));
+                }
+                if let Some(self_rules) = crate::bot_self::injected_self_rules(pool, bot).await? {
+                    let mut rules_msg = Message::new(
+                        format!("self-rules:{bot}"),
+                        Role::User,
+                        format!(chat_prompt!(teamwork.self_rules), self_rules),
+                    );
+                    rules_msg.is_ephemeral = Some(true);
+                    prefix_ephemeral.push(rules_msg);
                 }
             }
             if let Some(folder) = self.project {
@@ -184,6 +290,9 @@ impl TurnContext<'_> {
                 text.push_str(crate::channel_turn::GROUP_PARTICIPATION);
                 history.push(discussion);
             }
+        }
+        if !prefix_ephemeral.is_empty() {
+            history.splice(0..0, prefix_ephemeral);
         }
         tracing::debug!(
             catalog_revision = 2,

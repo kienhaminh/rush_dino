@@ -79,6 +79,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Medium memory: memory::recalls_in_a_new_conversation, // M48
     Medium memory: memory::updates_a_fact, // M49
     Medium team: team::handoff_without_acknowledgements, // M50
+    Medium team: team::review_loop_must_fix_then_approve, // M51
     Medium docs: docs_repo::writes_a_readme, // C3
     Medium docs: docs_repo::writes_a_changelog, // C4
     Medium docs: docs_text::writes_release_notes, // C5
@@ -89,6 +90,7 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Hard data: data::reconciles_two_ledgers, // H27
     Hard data: data::cleans_messy_records, // H28
     Hard multi_turn: multi_turn::keeps_a_budget_over_many_turns, // H30
+    Hard team: team::group_lead_coordinates_card_without_noise, // H31
     Hard docs: docs_repo::explains_the_architecture, // C10
     Hard docs: docs_text::drafts_a_prd, // C11
     Hard docs: docs_repo::updates_stale_docs, // C12
@@ -99,7 +101,7 @@ fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (11, 18, 9)
+        (11, 19, 10)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

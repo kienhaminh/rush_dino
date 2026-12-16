@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use reqwest::Method;
 use rushdino_agent::team_inbox::MAX_MISSION_HOPS;
+use rushdino_common::chat_prompt;
 use serde_json::{json, Value};
 
 use crate::support::{text_of, tool_llm::ToolHarness};
@@ -365,4 +366,188 @@ async fn a_new_bot_greets_the_operator_first_and_an_update_does_not() {
     .await
     .unwrap();
     assert_eq!(greetings, 1);
+}
+
+#[tokio::test]
+async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered() {
+    let home = tempfile::tempdir().expect("temp home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+
+    let analyst = h
+        .api
+        .post(
+            "/api/agents",
+            json!({
+                "name": "analyst",
+                "greet": false,
+                "description": "Log analyst",
+                "systemPrompt": "You are analyst, an autonomous teammate.",
+                "tools": "read, message_agent",
+                "inboxEnabled": true,
+                "create": true,
+            }),
+        )
+        .await;
+    assert!(analyst["id"].is_string(), "{analyst}");
+
+    let reviewer = h
+        .api
+        .post(
+            "/api/agents",
+            json!({
+                "name": "reviewer",
+                "greet": false,
+                "description": "Security reviewer",
+                "systemPrompt": "You are reviewer, an autonomous teammate.",
+                "skills": "visual-critique",
+                "tools": "read, message_agent, team_tasks, memory, skill_load",
+                "inboxEnabled": true,
+                "create": true,
+            }),
+        )
+        .await;
+    let reviewer_id = reviewer["id"].as_str().expect("reviewer bot id").to_owned();
+
+    sqlx::query(
+        "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
+         VALUES (?1, 'Always cite exact signatures.', '2026-01-01T00:00:00Z')",
+    )
+    .bind(&reviewer_id)
+    .execute(h.state.pool().as_ref())
+    .await
+    .unwrap();
+
+    // Hold analyst at the provider so analyst remains active on the mission when reviewer replies.
+    let analyst_barrier = h
+        .llm
+        .pause_request_containing("You are analyst, an autonomous teammate.");
+
+    let cmd = json!({
+        "calls": [
+            {
+                "tool": "message_agent",
+                "args": {
+                    "to": "analyst",
+                    "kind": "request",
+                    "content": "Analyze auth logs"
+                }
+            },
+            {
+                "tool": "message_agent",
+                "args": {
+                    "to": "reviewer",
+                    "kind": "review_request",
+                    "content": "Review token rotation"
+                }
+            }
+        ]
+    });
+    h.api.turn("desktop", &cmd.to_string()).await;
+
+    // Wait for analyst to hit the barrier and for reviewer's reply to wake Main.
+    analyst_barrier.wait_for_request().await;
+
+    let expected_sender = format!("Incoming team message from `{reviewer_id}`");
+    let main_wake_req = wait_for_request_matching(&h, "Main wake with active sibling", |req| {
+        req["messages"]
+            .as_array()
+            .is_some_and(|msgs| msgs.iter().any(|m| text_of(m).contains(&expected_sender)))
+    })
+    .await;
+    let wake_text = text_of(
+        main_wake_req["messages"]
+            .as_array()
+            .and_then(|msgs| msgs.last())
+            .expect("wake message"),
+    );
+    assert!(
+        wake_text.contains("Mission status: other teammates are still working on this mission"),
+        "{wake_text}"
+    );
+    assert!(
+        wake_text.contains("@analyst (processing)") || wake_text.contains("@analyst (pending)"),
+        "{wake_text}"
+    );
+    assert!(
+        wake_text.contains("avoid synthesizing a premature final answer yet"),
+        "{wake_text}"
+    );
+
+    let reviewer_req = wait_for_request_matching(&h, "reviewer inbox turn", |req| {
+        req["messages"].as_array().is_some_and(|msgs| {
+            msgs.first()
+                .map(text_of)
+                .is_some_and(|s| s.contains("You are reviewer, an autonomous teammate."))
+                && msgs
+                    .last()
+                    .map(text_of)
+                    .is_some_and(|s| s.contains("Review token rotation"))
+        })
+    })
+    .await;
+    let reviewer_system = text_of(&reviewer_req["messages"][0]);
+    assert!(
+        reviewer_system.contains(chat_prompt!(teamwork.coordination).trim()),
+        "{reviewer_system}"
+    );
+    assert!(
+        reviewer_system.contains(&format!(chat_prompt!(teamwork.role), "Security reviewer")),
+        "{reviewer_system}"
+    );
+    assert!(
+        reviewer_system.contains("visual-critique"),
+        "{reviewer_system}"
+    );
+    let reviewer_all = reviewer_req["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(text_of)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        reviewer_all.contains("Always cite exact signatures."),
+        "{reviewer_all}"
+    );
+    let reviewer_user = text_of(reviewer_req["messages"].as_array().unwrap().last().unwrap());
+    assert!(
+        reviewer_user.contains(chat_prompt!(inbox.kind_review_request)),
+        "{reviewer_user}"
+    );
+
+    let analyst_req = wait_for_request_matching(&h, "analyst inbox turn", |req| {
+        req["messages"].as_array().is_some_and(|msgs| {
+            msgs.first()
+                .map(text_of)
+                .is_some_and(|s| s.contains("You are analyst, an autonomous teammate."))
+                && msgs
+                    .last()
+                    .map(text_of)
+                    .is_some_and(|s| s.contains("Analyze auth logs"))
+        })
+    })
+    .await;
+    let analyst_user = text_of(analyst_req["messages"].as_array().unwrap().last().unwrap());
+    assert!(
+        analyst_user.contains(chat_prompt!(inbox.kind_request)),
+        "{analyst_user}"
+    );
+
+    analyst_barrier.release();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let active: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_messages WHERE state IN ('pending', 'processing')",
+        )
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .unwrap();
+        if active == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "mission did not settle");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    h.stop().await;
 }

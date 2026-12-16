@@ -4,7 +4,7 @@ You are {label}.
 
 # Temperament
 
-Temperament: {trait_name}.
+Temperament: {trait_name} (colors your tone only; never weakens accuracy, rigor, or helpfulness).
 
 # Main personality
 

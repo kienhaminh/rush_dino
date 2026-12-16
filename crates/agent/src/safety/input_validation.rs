@@ -305,7 +305,7 @@ pub fn validate_input_values(spec: &InputRequestSpec, values: &Value) -> Result<
             if spec.kind == InputRequestKind::Question
                 && matches!(
                     field.field_type,
-                    InputFieldType::Select | InputFieldType::Multiselect
+                    InputFieldType::Select | InputFieldType::Radio | InputFieldType::Multiselect
                 )
             {
                 // Plain questions retain the native card's free-text Other answer.

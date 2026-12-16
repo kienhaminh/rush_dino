@@ -335,7 +335,7 @@ pub fn choice_field_for_request(spec: &InputRequestSpec) -> Option<&InputFieldSp
     if field.visible_when.is_some()
         || !matches!(
             field.field_type,
-            InputFieldType::Select | InputFieldType::Multiselect
+            InputFieldType::Select | InputFieldType::Radio | InputFieldType::Multiselect
         )
         || field.options.len() < 2
     {
@@ -611,4 +611,65 @@ pub fn group_agent_notes_by_turn_index(
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{InputFieldOption, InputRequestPayload};
+
+    #[test]
+    fn choice_field_for_request_classifies_radio_as_question() {
+        let req = InputRequest {
+            request_id: "req-radio".to_owned(),
+            computer: None,
+            agent_id: None,
+            session_id: None,
+            conversation_id: Some("desktop".to_owned()),
+            run_id: None,
+            payload: InputRequestPayload {
+                spec: InputRequestSpec {
+                    kind: "question".to_owned(),
+                    version: 1,
+                    columns: 1,
+                    sections: Vec::new(),
+                    title: "Pick one".to_owned(),
+                    description: None,
+                    submit_label: None,
+                    cancel_label: None,
+                    fields: vec![InputFieldSpec {
+                        name: "mode".to_owned(),
+                        label: "Mode".to_owned(),
+                        description: None,
+                        field_type: InputFieldType::Radio,
+                        required: true,
+                        placeholder: None,
+                        default_value: None,
+                        options: vec![
+                            InputFieldOption {
+                                label: "Fast".to_owned(),
+                                value: "fast".to_owned(),
+                            },
+                            InputFieldOption {
+                                label: "Safe".to_owned(),
+                                value: "safe".to_owned(),
+                            },
+                        ],
+                        section: None,
+                        visible_when: None,
+                        min: None,
+                        max: None,
+                        min_length: None,
+                        max_length: None,
+                    }],
+                },
+            },
+            created_at: None,
+        };
+
+        assert!(matches!(
+            classify_input_request(&req),
+            InputRequestCategory::Question(field) if field.field_type == InputFieldType::Radio
+        ));
+    }
 }

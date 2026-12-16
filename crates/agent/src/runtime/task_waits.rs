@@ -2,7 +2,7 @@
 use crate::{
     agent_message_store::{insert_structured, AgentMessageStore, SendMessageOptions},
     bot_tasks::BotTaskStore,
-    team_board::task_brief,
+    team_board::task_brief_for_card,
 };
 use chrono::{DateTime, Utc};
 use rushdino_common::{chat_prompt, AppError, Result};
@@ -217,6 +217,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
             return Ok(());
         }
         let old = previous.as_ref().filter(|msg| msg.to_agent == owner);
+        let is_group = read("origin_group_id").is_some();
         let root = read("origin_group_id")
             .map(|g| crate::groups::wakes::conversation_id(&g, &owner))
             .or_else(|| old.and_then(|m| m.root_chat_conversation_id.clone()));
@@ -229,7 +230,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
             root_run_id:old.and_then(|m|m.root_run_id.clone()),
             outside_sources:old.map(|m|m.outside_sources.clone()).unwrap_or_default(),
             artifact_refs:old.map(|m|m.artifact_refs.clone()).unwrap_or_default(),
-            content:format!("{}\n{outcome} Inspect this card's wait details and notes with team_tasks get before continuing. Verify evidence and handle only the remaining work.",task_brief(&task)),
+            content:format!("{}\n{outcome} Inspect this card's wait details and notes with team_tasks get before continuing. Verify evidence and handle only the remaining work.",task_brief_for_card(&task, is_group)),
             ..Default::default()
         }).await?;
         sqlx::query("UPDATE task_waits SET state='resumed',outcome=?,wake_id=? WHERE task_id=?")

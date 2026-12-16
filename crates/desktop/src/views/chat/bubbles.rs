@@ -1219,6 +1219,8 @@ fn render_image_bubble(
     alt: Option<String>,
     rush: RushTheme,
 ) -> AnyElement {
+    let openable = is_openable_message_link(&source);
+    let show_caption = alt.is_some();
     let resolved = resolve_image_target(&source);
     let fallback_source = source.clone();
     let element = match resolved {
@@ -1228,11 +1230,10 @@ fn render_image_bubble(
     let media = element
         .max_w_full()
         .max_h(px(360.0))
+        .when(show_caption, |el| el.rounded_t(RADIUS_LG))
+        .when(!show_caption, |el| el.rounded(RADIUS_LG))
         .object_fit(ObjectFit::Contain)
         .with_fallback(move || render_image_fallback(&fallback_source, rush));
-
-    let openable = is_openable_message_link(&source);
-    let show_caption = alt.is_some();
     let caption_label = alt.unwrap_or_else(|| source.clone());
     let link_href = source;
     let card_id = SharedString::from(format!("{element_id}-card"));

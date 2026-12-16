@@ -211,6 +211,16 @@ impl BotTaskStore {
         row.map(row_to_task).transpose()
     }
 
+    pub async fn is_group_task(&self, id: &str) -> Result<bool> {
+        let is_group: bool =
+            sqlx::query_scalar("SELECT origin_group_id IS NOT NULL FROM bot_tasks WHERE id = ?1")
+                .bind(id)
+                .fetch_optional(self.pool.as_ref())
+                .await?
+                .unwrap_or(false);
+        Ok(is_group)
+    }
+
     pub async fn create(&self, input: CreateBotTaskInput) -> Result<BotTask> {
         self.create_in_group(input, None).await
     }
@@ -936,3 +946,57 @@ fn row_to_task(row: SqliteRow) -> Result<BotTask> {
 #[cfg(test)]
 #[path = "bot_tasks_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod group_task_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn is_group_task_reflects_origin_group_id() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let alice = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO bots (id, slug, display_name) VALUES (?1, 'alice', 'Alice')")
+            .bind(&alice)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        let group = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO group_chats (id, title, lead, created_at, updated_at) VALUES (?1, 'G', ?2, 'now', 'now')")
+            .bind(&group)
+            .bind(&alice)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO group_members (group_id, bot_id) VALUES (?1, ?2)")
+            .bind(&group)
+            .bind(&alice)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+
+        let store = BotTaskStore::new(pool);
+        let board_task = store
+            .create(CreateBotTaskInput {
+                title: "Normal task".into(),
+                assigned_agent: Some(alice.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let group_task = store
+            .create_in_group(
+                CreateBotTaskInput {
+                    title: "Group task".into(),
+                    assigned_agent: Some(alice),
+                    ..Default::default()
+                },
+                Some(&group),
+            )
+            .await
+            .unwrap();
+
+        assert!(!store.is_group_task(&board_task.id).await.unwrap());
+        assert!(store.is_group_task(&group_task.id).await.unwrap());
+        assert!(!store.is_group_task("missing-id").await.unwrap());
+    }
+}

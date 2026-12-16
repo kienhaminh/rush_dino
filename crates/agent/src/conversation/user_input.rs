@@ -162,14 +162,7 @@ impl ChoiceInput {
     }
 }
 
-/// A question for the user of the chat `ctx` serves, asked as `ctx`'s bot: a teammate's turn
-/// asks in its root chat. Fails when the turn has no chat and run to ask in.
-pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
-    if crate::agent_loops::is_provisional_context(ctx) {
-        return Err(AppError::Agent(
-            "user input is unavailable during a routine run".into(),
-        ));
-    }
+fn resolve_target(ctx: &ToolContext) -> (bool, Option<String>, Option<String>) {
     let peer_home = crate::operator_chat::home_id(&ctx.actor_id);
     let direct_peer = ctx.desktop_turn
         && ctx.turn == crate::caller::Turn::Agent
@@ -181,6 +174,43 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
         None if direct_peer => (Some(peer_home.clone()), Some(peer_home)),
         None => (ctx.session_id.clone(), ctx.conversation_id.clone()),
     };
+    (direct_peer, session_id, conversation_id)
+}
+
+/// Returns whether structured interactive input cards are supported for `ctx`.
+pub fn supports_user_input(ctx: &ToolContext) -> bool {
+    if crate::agent_loops::is_provisional_context(ctx) {
+        return false;
+    }
+    if ctx.channel_group || ctx.channel_receipt_id.is_some() {
+        return false;
+    }
+    let (_, _, conversation_id) = resolve_target(ctx);
+    let Some(conv_id) = conversation_id.as_deref() else {
+        return true;
+    };
+    !(conv_id.starts_with("telegram-dm:")
+        || conv_id.starts_with("channel-")
+        || conv_id.starts_with("routine:")
+        || conv_id.starts_with("group:")
+        || conv_id.starts_with("group-")
+        || crate::groups::wakes::group_of_conversation(conv_id).is_some())
+}
+
+/// A question for the user of the chat `ctx` serves, asked as `ctx`'s bot: a teammate's turn
+/// asks in its root chat. Fails when the turn has no chat and run to ask in.
+pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
+    if crate::agent_loops::is_provisional_context(ctx) {
+        return Err(AppError::Agent(
+            "user input is unavailable during a routine run".into(),
+        ));
+    }
+    if !supports_user_input(ctx) {
+        return Err(AppError::Agent(
+            "request_user_input is only available in desktop conversations".into(),
+        ));
+    }
+    let (direct_peer, session_id, conversation_id) = resolve_target(ctx);
     let session_id = session_id.ok_or_else(|| {
         AppError::Agent("request_user_input requires a websocket session".to_owned())
     })?;

@@ -4,6 +4,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use rushdino_common::{
+    chat_prompt,
     models::{DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
     timing::{self, Stage},
     AppError, Result,
@@ -278,6 +279,32 @@ impl AgentEngine {
         } else {
             false
         };
+        let is_team_update = group_input.is_none()
+            && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
+            && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
+            && crate::event_triggers::trigger_of_sender(&message.from_agent).is_none()
+            && !crate::process_wake::is_process_sender(&message.from_agent)
+            && message.loop_id.is_none();
+        let active_siblings_summary = if is_team_update {
+            if let Some(mission_id) = message.mission_id.as_deref() {
+                let siblings =
+                    crate::agent_message_store::AgentMessageStore::new(self.pool.clone())
+                        .active_siblings_for_mission(mission_id)
+                        .await?;
+                (!siblings.is_empty()).then(|| {
+                    siblings
+                        .iter()
+                        .map(|(slug, state, _)| format!("@{slug} ({state})"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let has_active_siblings = active_siblings_summary.is_some();
         let body = if messages.len() > 1 {
             let mut sections = Vec::with_capacity(messages.len());
             for item in messages {
@@ -307,13 +334,10 @@ impl AgentEngine {
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "Incoming team updates ({} deliverables).\n\n{}\n\n\
-                 Verify any required proof against concrete evidence and synthesize one concise response \
-                 for the operator (or continue coordinating if more work remains). Do not forward raw logs \
-                 unless asked, and do not re-message {} just to acknowledge.",
+                "Incoming team updates ({} deliverables).\n\n{}\n\n{}",
                 messages.len(),
                 sections.join("\n\n"),
-                senders
+                team_wake_synthesis_instruction(&senders, has_active_siblings)
             )
         } else {
             let mut details = vec![
@@ -349,19 +373,21 @@ impl AgentEngine {
                 // Main publishes to the desktop when no origin is recorded.
                 crate::agent_loops::routine_input(&message.content, true, provisional)
             } else {
+                let target = format!("`{}`", message.from_agent);
                 format!(
-                    "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n\
-                     Verify any required proof against concrete evidence and synthesize one concise response \
-                     for the operator (or continue coordinating if more work remains). Do not forward raw logs \
-                     unless asked, and do not re-message `{}` just to acknowledge.",
+                    "Incoming team message from `{}`.\n{}\n\nMessage:\n{}\n\n{}",
                     message.from_agent,
                     details.join("\n"),
                     message.content,
-                    message.from_agent
+                    team_wake_synthesis_instruction(&target, has_active_siblings)
                 )
             }
         };
         let mut body = body;
+        if let Some(summary) = active_siblings_summary {
+            body.push_str("\n\n");
+            body.push_str(&format!(chat_prompt!(teamwork.mission_siblings), summary));
+        }
         let group_task = messages.len() == 1
             && group_input.is_none()
             && crate::group_work::attach_discussion(&self.pool, message, &mut body).await?;
@@ -765,6 +791,26 @@ impl AgentEngine {
     }
 }
 
+/// Closing synthesis guidance for Main's team wake, avoiding premature final synthesis while
+/// sibling teammates still have active work on the same mission.
+fn team_wake_synthesis_instruction(targets: &str, has_active_siblings: bool) -> String {
+    if has_active_siblings {
+        format!(
+            "Verify any required proof against concrete evidence and continue coordinating if needed. \
+             Other teammates are still working on this mission, so avoid synthesizing a premature final \
+             answer yet (give only a brief progress check-in or wait cleanly unless an urgent blocker \
+             requires operator input). Do not forward raw logs unless asked, and do not re-message {targets} \
+             just to acknowledge."
+        )
+    } else {
+        format!(
+            "Verify any required proof against concrete evidence and synthesize one concise response \
+             for the operator (or continue coordinating if more work remains). Do not forward raw logs \
+             unless asked, and do not re-message {targets} just to acknowledge."
+        )
+    }
+}
+
 /// The line that tells Main a teammate's message carries content written outside the workspace.
 fn outside_note(message: &crate::agent_message_store::AgentMessage) -> Option<String> {
     (!message.outside_sources.is_empty()).then(|| {
@@ -776,4 +822,22 @@ fn outside_note(message: &crate::agent_message_store::AgentMessage) -> Option<St
             message.outside_sources.join(", ")
         )
     })
+}
+
+#[cfg(test)]
+mod team_wake_tests {
+    use super::team_wake_synthesis_instruction;
+
+    #[test]
+    fn synthesis_instruction_avoids_premature_synthesis_when_siblings_active() {
+        let with_siblings = team_wake_synthesis_instruction("`alice`, `bob`", true);
+        assert!(with_siblings.contains("avoid synthesizing a premature final answer yet"));
+        assert!(!with_siblings.contains("synthesize one concise response for the operator"));
+        assert!(with_siblings.contains("do not re-message `alice`, `bob` just to acknowledge"));
+
+        let without_siblings = team_wake_synthesis_instruction("`alice`", false);
+        assert!(without_siblings.contains("synthesize one concise response for the operator"));
+        assert!(!without_siblings.contains("avoid synthesizing a premature final answer yet"));
+        assert!(without_siblings.contains("do not re-message `alice` just to acknowledge"));
+    }
 }

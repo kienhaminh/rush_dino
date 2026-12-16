@@ -255,7 +255,11 @@ fn unknown_fields_and_non_object_values_are_rejected() {
 
 #[test]
 fn plain_questions_keep_other_answers_while_forms_enforce_choices() {
-    for kind in [InputFieldType::Select, InputFieldType::Multiselect] {
+    for kind in [
+        InputFieldType::Select,
+        InputFieldType::Radio,
+        InputFieldType::Multiselect,
+    ] {
         let mut choice = field("answer", kind.clone(), true);
         choice.options = vec![InputFieldOption {
             label: "Listed".into(),
@@ -263,6 +267,13 @@ fn plain_questions_keep_other_answers_while_forms_enforce_choices() {
         }];
         let mut question = spec(vec![choice]);
         question.kind = InputRequestKind::Question;
+        let preset = if kind == InputFieldType::Multiselect {
+            json!(["listed"])
+        } else {
+            json!("listed")
+        };
+        validate_input_values(&question, &json!({"answer": preset}))
+            .expect("preset choice answers remain supported");
         let answer = if kind == InputFieldType::Multiselect {
             json!(["A typed alternative"])
         } else {

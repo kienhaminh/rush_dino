@@ -1,8 +1,9 @@
 name: message_agent
 description: >-
-  Send a structured message to a teammate (or `main`) in their inbox. Teammates wake up automatically,
-  execute in their own workspace, and reply back when finished. Give clear scope and expected proof,
-  then combine the replies into one answer.
+  Send a structured message to a teammate (or `main`) in their inbox. This call is asynchronous: it
+  queues the message and returns immediately with a queued status. The teammate executes in its own
+  workspace and replies in a later turn; end your turn or continue independent work instead of polling.
+  Give clear scope and expected proof, then combine the replies into one answer.
 parameters:
   additionalProperties: false
   properties:

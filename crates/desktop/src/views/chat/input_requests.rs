@@ -2,19 +2,20 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, h_flex,
-    input::{Input, InputState, TextareaState},
+    Disableable as _, Icon, IconName, Sizable as _, h_flex,
+    input::{Input, InputEvent, InputState, TextareaState},
     v_flex,
 };
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    EmbeddedField, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY,
-    TYPE_SECONDARY, ThemeButton, field_control, ghost_button, primary_button, secondary_button,
+    ACTION_HEIGHT, EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
+    SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
+    field_control, ghost_button, primary_action,
 };
 use crate::views::chat::form_card::render_form_card;
 use crate::views::chat::helpers::{
@@ -26,12 +27,17 @@ use crate::views::chat::view::ChatView;
 pub const CALLOUT_MAX_WIDTH: gpui::Pixels = px(560.0);
 
 /// Main action of a pending request: Primary only on the first pending request, so a
-/// transcript never shows two Primary buttons; later requests use Secondary.
+/// transcript never shows two Primary buttons; later requests use matching 32px Secondary.
 pub fn request_action_button(id: impl Into<gpui::ElementId>, primary: bool) -> ThemeButton {
     if primary {
-        primary_button(id)
+        primary_action(id)
     } else {
-        secondary_button(id)
+        ThemeButton::secondary(id)
+            .small()
+            .h(ACTION_HEIGHT)
+            .px_4()
+            .rounded(RADIUS_MD)
+            .type_size(TYPE_SECONDARY)
     }
 }
 
@@ -43,6 +49,70 @@ pub struct RequestDraft {
     pub form_values: HashMap<String, Value>,
     pub form_inputs: HashMap<String, Entity<InputState>>,
     pub form_textareas: HashMap<String, Entity<TextareaState>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+struct SeededQuestionState {
+    selected_options: HashSet<String>,
+    other_on: bool,
+    other_text: Option<String>,
+}
+
+fn seed_question_defaults(field: &InputFieldSpec) -> SeededQuestionState {
+    let mut selected_options = HashSet::new();
+    let mut other_on = false;
+    let mut other_text = None;
+
+    let multi = field.field_type == InputFieldType::Multiselect;
+    let option_values: HashSet<&str> = field.options.iter().map(|opt| opt.value.as_str()).collect();
+
+    match &field.default_value {
+        Some(Value::String(s)) => {
+            if option_values.contains(s.as_str()) {
+                selected_options.insert(s.clone());
+            } else if !s.trim().is_empty() {
+                other_on = true;
+                other_text = Some(s.clone());
+            }
+        }
+        Some(Value::Array(items)) if multi => {
+            for item in items {
+                let Some(s) = item.as_str() else {
+                    continue;
+                };
+                if option_values.contains(s) {
+                    selected_options.insert(s.to_owned());
+                } else if !s.trim().is_empty() && other_text.is_none() {
+                    other_on = true;
+                    other_text = Some(s.to_owned());
+                }
+            }
+        }
+        _ => {}
+    }
+
+    SeededQuestionState {
+        selected_options,
+        other_on,
+        other_text,
+    }
+}
+
+fn question_submission_state<'a>(
+    multi: bool,
+    selected: &HashSet<String>,
+    other_on: bool,
+    other_trimmed: &'a str,
+) -> (bool, Option<&'a str>) {
+    let effective_other = (other_on && !other_trimmed.is_empty()).then_some(other_trimmed);
+    let can_submit = if multi {
+        !selected.is_empty() || effective_other.is_some()
+    } else if other_on {
+        !other_trimmed.is_empty()
+    } else {
+        !selected.is_empty()
+    };
+    (can_submit, effective_other)
 }
 
 impl RequestDraft {
@@ -109,22 +179,52 @@ impl RequestDraft {
             }
         }
 
-        let other_input = if matches!(
-            classify_input_request(request),
-            InputRequestCategory::Question(_)
-        ) {
-            Some(cx.new(|cx| InputState::new(window, cx).placeholder("Other…")))
-        } else {
-            None
-        };
+        let mut selected_options = HashSet::new();
+        let mut other_on = false;
+        let mut subscriptions = Vec::new();
+        let other_input =
+            if let InputRequestCategory::Question(field) = classify_input_request(request) {
+                let multi = field.field_type == InputFieldType::Multiselect;
+                let seeded = seed_question_defaults(field);
+                selected_options = seeded.selected_options;
+                other_on = seeded.other_on;
+                let seeded_other = seeded.other_text;
+                let input = cx.new(|cx| {
+                    let mut state = InputState::new(window, cx).placeholder("Other…");
+                    if let Some(initial) = seeded_other
+                        && !initial.is_empty()
+                    {
+                        state.set_value(initial, window, cx);
+                    }
+                    state
+                });
+                let req_id_sub = request.request_id.clone();
+                subscriptions.push(cx.subscribe(
+                    &input,
+                    move |view, input_entity, event: &InputEvent, cx| match event {
+                        InputEvent::Focus => {
+                            view.on_question_other_focused(&req_id_sub, multi, cx);
+                        }
+                        InputEvent::Change => {
+                            let has_text = !input_entity.read(cx).value().trim().is_empty();
+                            view.on_question_other_changed(&req_id_sub, multi, has_text, cx);
+                        }
+                        _ => {}
+                    },
+                ));
+                Some(input)
+            } else {
+                None
+            };
 
         Self {
-            selected_options: HashSet::new(),
-            other_on: false,
+            selected_options,
+            other_on,
             other_input,
             form_values,
             form_inputs,
             form_textareas,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -218,19 +318,16 @@ fn render_question_card(
         .map(|input| input.read(cx).value().to_string())
         .unwrap_or_default();
     let other_trimmed = other_text.trim().to_owned();
-    let other_active = other_on || !other_trimmed.is_empty();
-    let can_submit =
-        (!selected.is_empty() || other_active) && (!other_active || !other_trimmed.is_empty());
+    let (can_submit, effective_other) =
+        question_submission_state(multi, &selected, other_on, &other_trimmed);
 
     let req_id_skip = req.request_id.clone();
     let req_id_submit = req.request_id.clone();
     let req_id_other = req.request_id.clone();
     let field_clone = field.clone();
-    let submit_val = question_answer_value(
-        field,
-        &selected,
-        other_active.then_some(other_trimmed.as_str()),
-    );
+    let submit_val = question_answer_value(field, &selected, effective_other);
+
+    let mode_label = if multi { "Choose any" } else { "Choose one" };
 
     v_flex()
         .id(SharedString::from(format!(
@@ -239,9 +336,12 @@ fn render_question_card(
         )))
         .w_full()
         .max_w(CALLOUT_MAX_WIDTH)
-        .px_2()
-        .pt_3()
-        .pb_2()
+        .p_3()
+        .gap_1()
+        .rounded(RADIUS_LG)
+        .bg(rush.item)
+        .border_1()
+        .border_color(rush.border)
         .child(
             v_flex()
                 .w_full()
@@ -249,16 +349,34 @@ fn render_question_card(
                 .pb_1p5()
                 .gap_1()
                 .child(
-                    div()
-                        .prose_size(TYPE_BODY)
-                        .text_color(rush.text_muted)
-                        .child(req.payload.spec.title.clone()),
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .prose_size(TYPE_BODY)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(req.payload.spec.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .type_size(TYPE_MICRO)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text_subtle)
+                                .child(mode_label),
+                        ),
                 )
                 .when_some(req.payload.spec.description.as_ref(), |this, desc| {
                     this.child(
                         div()
                             .type_size(TYPE_SECONDARY)
-                            .text_color(rush.text_subtle)
+                            .text_color(rush.text_muted)
                             .child(desc.clone()),
                     )
                 }),
@@ -289,20 +407,28 @@ fn render_question_card(
             this.child(
                 option_row(
                     SharedString::from(format!("question-other-{}", req.request_id)),
-                    other_active,
+                    other_on,
                     rush,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_question_other(&req_id_other, multi, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select_question_other(&req_id_other, multi, window, cx);
                 }))
-                .child(render_choice_indicator(other_active, multi, rush))
+                .child(render_choice_indicator(other_on, multi, rush))
                 .child(
-                    div().flex_1().min_w_0().child(EmbeddedField::new(
-                        field_control(Input::new(input))
-                            .appearance(false)
-                            .rounded(RADIUS_SM),
-                        input.clone(),
-                    )),
+                    div()
+                        .id(SharedString::from(format!(
+                            "question-other-field-{}",
+                            req.request_id
+                        )))
+                        .flex_1()
+                        .min_w_0()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(EmbeddedField::new(
+                            field_control(Input::new(input))
+                                .appearance(false)
+                                .rounded(RADIUS_SM),
+                            input.clone(),
+                        )),
                 ),
             )
         })
@@ -360,6 +486,7 @@ fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> SmoothDiv {
         .px_2()
         .gap_2()
         .items_center()
+        .rounded(RADIUS_MD)
         .cursor_pointer()
         .bg(if selected {
             rush.selection
@@ -407,4 +534,98 @@ fn render_choice_indicator(selected: bool, multi: bool, rush: RushTheme) -> AnyE
             })
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::InputFieldOption;
+    use serde_json::json;
+
+    fn sample_question_field(
+        field_type: InputFieldType,
+        default_value: Option<Value>,
+    ) -> InputFieldSpec {
+        InputFieldSpec {
+            name: "choice".to_owned(),
+            label: "Choice".to_owned(),
+            description: None,
+            field_type,
+            required: true,
+            placeholder: None,
+            default_value,
+            options: vec![
+                InputFieldOption {
+                    label: "Alpha".to_owned(),
+                    value: "alpha".to_owned(),
+                },
+                InputFieldOption {
+                    label: "Beta".to_owned(),
+                    value: "beta".to_owned(),
+                },
+            ],
+            section: None,
+            visible_when: None,
+            min: None,
+            max: None,
+            min_length: None,
+            max_length: None,
+        }
+    }
+
+    #[test]
+    fn seed_question_defaults_handles_preset_custom_and_multiselect_arrays() {
+        let single_preset = sample_question_field(InputFieldType::Radio, Some(json!("beta")));
+        let seeded = seed_question_defaults(&single_preset);
+        assert_eq!(seeded.selected_options, HashSet::from(["beta".to_owned()]));
+        assert!(!seeded.other_on);
+        assert_eq!(seeded.other_text, None);
+
+        let single_custom =
+            sample_question_field(InputFieldType::Select, Some(json!("custom val")));
+        let seeded = seed_question_defaults(&single_custom);
+        assert!(seeded.selected_options.is_empty());
+        assert!(seeded.other_on);
+        assert_eq!(seeded.other_text.as_deref(), Some("custom val"));
+
+        let multi = sample_question_field(
+            InputFieldType::Multiselect,
+            Some(json!(["alpha", "custom multi"])),
+        );
+        let seeded = seed_question_defaults(&multi);
+        assert_eq!(seeded.selected_options, HashSet::from(["alpha".to_owned()]));
+        assert!(seeded.other_on);
+        assert_eq!(seeded.other_text.as_deref(), Some("custom multi"));
+    }
+
+    #[test]
+    fn question_submission_state_allows_preset_with_empty_other_in_multiselect_and_isolates_single()
+    {
+        let selected = HashSet::from(["alpha".to_owned()]);
+
+        // Multiselect: preset selected + Other checked but empty -> still submittable, omits Other.
+        let (can_submit, other) = question_submission_state(true, &selected, true, "");
+        assert!(can_submit);
+        assert_eq!(other, None);
+
+        // Multiselect: preset selected + Other unchecked even with leftover text -> omits Other.
+        let (can_submit, other) = question_submission_state(true, &selected, false, "stale");
+        assert!(can_submit);
+        assert_eq!(other, None);
+
+        // Multiselect: no preset + Other checked with text -> submittable with Other.
+        let (can_submit, other) = question_submission_state(true, &HashSet::new(), true, "custom");
+        assert!(can_submit);
+        assert_eq!(other, Some("custom"));
+
+        // Single-select: preset selected (other_on = false) ignores stale text in Other input.
+        let (can_submit, other) = question_submission_state(false, &selected, false, "stale");
+        assert!(can_submit);
+        assert_eq!(other, None);
+
+        // Single-select: Other active (other_on = true) requires non-empty text.
+        let (can_submit, other) = question_submission_state(false, &HashSet::new(), true, "");
+        assert!(!can_submit);
+        assert_eq!(other, None);
+    }
 }

@@ -6,7 +6,7 @@ use rushdino_common::Result;
 use crate::{
     system_broker::SharedUserInputBroker,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
-    user_input::{input_request_for, prepare_spec, UserInputAsk},
+    user_input::{input_request_for, prepare_spec, supports_user_input, UserInputAsk},
 };
 
 pub struct RequestUserInputTool {
@@ -30,6 +30,10 @@ impl TypedTool for RequestUserInputTool {
 
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
+    }
+
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        supports_user_input(ctx)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {

@@ -17,8 +17,8 @@ use serde_json::Value;
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control, ghost_button,
-    segmented_control,
+    RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control,
+    ghost_button, segmented_control,
 };
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, RequestDraft, request_action_button};
@@ -52,16 +52,37 @@ pub fn render_form_card(
         .max_w(CALLOUT_MAX_WIDTH)
         .p_4()
         .gap_3()
+        .rounded(RADIUS_LG)
+        .bg(rush.item)
+        .border_1()
+        .border_color(rush.border)
         .child(
             v_flex()
                 .w_full()
                 .gap_1()
                 .child(
-                    div()
-                        .type_size(TYPE_HEADLINE)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(req.payload.spec.title.clone()),
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .type_size(TYPE_HEADLINE)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(req.payload.spec.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .type_size(TYPE_MICRO)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text_subtle)
+                                .child("Form"),
+                        ),
                 )
                 .when_some(req.payload.spec.description.as_ref(), |this, desc| {
                     this.child(

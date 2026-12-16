@@ -197,6 +197,36 @@ impl AgentMessageStore {
         Ok(active)
     }
 
+    /// Returns `(slug, state, kind)` for non-main teammates that still have pending or processing
+    /// work for `mission_id`.
+    pub(crate) async fn active_siblings_for_mission(
+        &self,
+        mission_id: &str,
+    ) -> Result<Vec<(String, String, String)>> {
+        let rows = sqlx::query(
+            "SELECT b.slug, m.state, m.kind \
+             FROM agent_messages m \
+             JOIN bots b ON b.id = m.to_agent \
+             WHERE m.mission_id = ?1 \
+               AND b.is_main = 0 \
+               AND m.state IN ('pending', 'processing') \
+             ORDER BY m.created_at ASC, m.id ASC \
+             LIMIT 12",
+        )
+        .bind(mission_id)
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("slug")?,
+                    row.try_get("state")?,
+                    row.try_get("kind")?,
+                ))
+            })
+            .collect()
+    }
+
     /// Atomically claims all currently pending deliverables for `(queue_key, mission_id)` so
     /// parallel teammate replies coalesce into one synthesis turn on `main`.
     pub(crate) async fn claim_pending_mission_deliverables(
@@ -667,5 +697,111 @@ fn blocker_options(
         mission_id: message.mission_id.clone(),
         hop_count: Some(message.hop_count.saturating_add(1)),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod mission_sibling_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn active_siblings_for_mission_lists_non_main_pending_and_processing() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+        let bot_a = uuid::Uuid::new_v4().to_string();
+        let bot_b = uuid::Uuid::new_v4().to_string();
+        let bot_c = uuid::Uuid::new_v4().to_string();
+        for (id, slug) in [(&bot_a, "alice"), (&bot_b, "bob"), (&bot_c, "carol")] {
+            sqlx::query(
+                "INSERT INTO bots (id, slug, display_name, is_main) VALUES (?1, ?2, ?2, 0)",
+            )
+            .bind(id)
+            .bind(slug)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        }
+        let store = AgentMessageStore::new(pool.clone());
+        {
+            let mut conn = pool.acquire().await.unwrap();
+            // Pending non-main sibling
+            super::super::insert_structured(
+                &mut conn,
+                SendMessageOptions {
+                    from: main_id.clone(),
+                    to: bot_a.clone(),
+                    content: "work a".into(),
+                    state: AgentMessageState::Pending,
+                    mission_id: Some("m1".into()),
+                    kind: Some("request".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            // Processing non-main sibling
+            super::super::insert_structured(
+                &mut conn,
+                SendMessageOptions {
+                    from: main_id.clone(),
+                    to: bot_b.clone(),
+                    content: "work b".into(),
+                    state: AgentMessageState::Processing,
+                    mission_id: Some("m1".into()),
+                    kind: Some("handoff".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            // Processed non-main sibling (should be excluded)
+            super::super::insert_structured(
+                &mut conn,
+                SendMessageOptions {
+                    from: main_id.clone(),
+                    to: bot_c.clone(),
+                    content: "work c".into(),
+                    state: AgentMessageState::Processed,
+                    mission_id: Some("m1".into()),
+                    kind: Some("request".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            // Pending message to main (should be excluded)
+            super::super::insert_structured(
+                &mut conn,
+                SendMessageOptions {
+                    from: bot_c,
+                    to: main_id,
+                    content: "deliverable".into(),
+                    state: AgentMessageState::Pending,
+                    mission_id: Some("m1".into()),
+                    kind: Some("deliverable".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let siblings = store.active_siblings_for_mission("m1").await.unwrap();
+        assert_eq!(
+            siblings,
+            vec![
+                (
+                    "alice".to_owned(),
+                    "pending".to_owned(),
+                    "request".to_owned()
+                ),
+                (
+                    "bob".to_owned(),
+                    "processing".to_owned(),
+                    "handoff".to_owned()
+                ),
+            ]
+        );
     }
 }

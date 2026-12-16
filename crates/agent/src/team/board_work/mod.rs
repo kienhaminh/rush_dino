@@ -392,6 +392,7 @@ impl BoardTurn<'_> {
         if open_brief {
             return Ok(Dispatch::AlreadyDispatched { task });
         }
+        let is_group = self.work.tasks.is_group_task(&id).await?;
         let delivered = self
             .work
             .inbox
@@ -399,7 +400,7 @@ impl BoardTurn<'_> {
                 self.ctx,
                 SendAgentMessageInput {
                     to: target_agent.clone(),
-                    content: team_board::task_brief(&task),
+                    content: team_board::task_brief_for_card(&task, is_group),
                     kind: Some("request".to_owned()),
                     expected_proof: task.expected_proof.clone(),
                     ..SendAgentMessageInput::default()
