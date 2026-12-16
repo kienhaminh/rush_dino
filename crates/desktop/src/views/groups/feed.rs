@@ -2,13 +2,13 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, h_flex,
+    Disableable, Icon, h_flex,
     input::{InputEvent, TextareaState},
     v_flex,
 };
@@ -100,6 +100,9 @@ pub struct GroupFeed {
     board: bool,
     details_open: bool,
     scroll: ScrollHandle,
+    drag_over: bool,
+    drag_icon: gpui_kit_assets::IconName,
+    drag_label: String,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -167,6 +170,9 @@ impl GroupFeed {
             board: false,
             details_open: false,
             scroll: ScrollHandle::new(),
+            drag_over: false,
+            drag_icon: gpui_kit_assets::IconName::Upload,
+            drag_label: String::new(),
             _tasks: Vec::new(),
             _subscriptions: vec![sub, task_sub],
         };
@@ -614,7 +620,7 @@ impl GroupFeed {
                 let rows = self
                     .tasks
                     .iter()
-                    .filter(|t| t.status == column.status)
+                    .filter(|t| column.matches(&t.status))
                     .map(|task| {
                         v_flex()
                             .p_3()
@@ -639,15 +645,21 @@ impl GroupFeed {
                     })
                     .collect::<Vec<_>>();
                 v_flex()
-                    .w(px(180.0))
-                    .flex_shrink_0()
+                    .flex_1()
+                    .min_w(px(180.0))
                     .gap_2()
                     .child(
-                        div()
-                            .type_size(TYPE_SECONDARY)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child(format!("{}  {}", column.label, rows.len())),
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(crate::views::board::board_dot(column.tone, rush))
+                            .child(
+                                div()
+                                    .type_size(TYPE_SECONDARY)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rush.text)
+                                    .child(format!("{}  {}", column.label, rows.len())),
+                            ),
                     )
                     .children(rows)
                     .into_any_element()
@@ -679,7 +691,7 @@ impl GroupFeed {
                     .child(
                         v_flex()
                             .gap_4()
-                            .child(h_flex().items_start().gap_3().children(columns)),
+                            .child(h_flex().w_full().items_start().gap_3().children(columns)),
                     ),
             )
             .into_any_element()
@@ -753,10 +765,56 @@ impl Render for GroupFeed {
                 .map(|m| format!("Replying to {}", self.name(&m.author, cx)))
                 .unwrap_or_else(|| "Replying to a message".into())
         });
+        if self.drag_over && !cx.has_active_drag() {
+            self.drag_over = false;
+            self.drag_icon = gpui_kit_assets::IconName::Upload;
+            self.drag_label.clear();
+        }
+        let show_drop_overlay = !self.board && self.drag_over && cx.has_active_drag();
+        let drop_icon = self.drag_icon;
+        let drop_label = self.drag_label.clone();
         v_flex()
+            .id("group-feed-pane")
+            .relative()
             .size_full()
             .min_h_0()
             .bg(rush.surface)
+            .when(!self.board, |pane| {
+                pane.on_drag_move::<ExternalPaths>(cx.listener(
+                    |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+                        let over = event.bounds.contains(&event.event.position);
+                        let (icon, label) =
+                            crate::views::composer::drop_overlay_copy(event.drag(cx).paths());
+                        if over != this.drag_over
+                            || icon != this.drag_icon
+                            || label != this.drag_label
+                        {
+                            this.drag_over = over;
+                            this.drag_icon = icon;
+                            this.drag_label = label;
+                            cx.notify();
+                        }
+                    },
+                ))
+                .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                    if this.drag_over {
+                        this.drag_over = false;
+                        this.drag_icon = gpui_kit_assets::IconName::Upload;
+                        this.drag_label.clear();
+                        cx.notify();
+                    }
+                }))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    this.drag_over = false;
+                    this.drag_icon = gpui_kit_assets::IconName::Upload;
+                    this.drag_label.clear();
+                    let items: Vec<_> = paths.paths().to_vec();
+                    this.composer.update(cx, |composer, cx| {
+                        composer.add_attachments(items, cx);
+                    });
+                    cx.notify();
+                }))
+            })
             .when_some(self.error.clone(), |v, error| {
                 v.child(
                     h_flex()
@@ -858,6 +916,24 @@ impl Render for GroupFeed {
                         })
                         .flex_shrink_0()
                         .child(self.composer.clone()),
+                )
+            })
+            .when(show_drop_overlay, |pane| {
+                pane.child(
+                    h_flex()
+                        .absolute()
+                        .inset_3()
+                        .rounded(RADIUS_LG)
+                        .border_1()
+                        .border_color(rush.accent)
+                        .bg(rush.accent_surface.opacity(0.92))
+                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .type_size(TYPE_SECONDARY)
+                        .text_color(rush.accent_text)
+                        .child(Icon::new(drop_icon).size(crate::theme::ICON_LG))
+                        .child(drop_label),
                 )
             })
     }

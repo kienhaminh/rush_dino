@@ -6,10 +6,10 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement,
     ListAlignment, ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription,
-    Window, div, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    h_flex,
+    Icon, h_flex,
     input::{InputEvent, InputState},
     text::TextViewStyle,
     v_flex,
@@ -85,6 +85,10 @@ pub struct ChatView {
 
     request_drafts: HashMap<String, RequestDraft>,
     client_request_state: super::client_request::ClientRequestState,
+
+    drag_over: bool,
+    drag_icon: gpui_kit_assets::IconName,
+    drag_label: String,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -183,6 +187,9 @@ impl ChatView {
             last_composer_placeholder: "Message Dino…".to_owned(),
             request_drafts: HashMap::new(),
             client_request_state: Default::default(),
+            drag_over: false,
+            drag_icon: gpui_kit_assets::IconName::Upload,
+            drag_label: String::new(),
             _subscriptions: vec![state_sub, search_sub, composer_sub, picker_sub],
         }
     }
@@ -624,6 +631,7 @@ impl ChatView {
         &mut self,
         request_id: &str,
         multi: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(draft) = self.request_drafts.get_mut(request_id) {
@@ -632,6 +640,55 @@ impl ChatView {
             } else {
                 draft.other_on = true;
                 draft.selected_options.clear();
+            }
+            if draft.other_on
+                && let Some(input) = draft.other_input.as_ref()
+            {
+                input.update(cx, |state, cx| state.focus(window, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn on_question_other_focused(
+        &mut self,
+        request_id: &str,
+        multi: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(draft) = self.request_drafts.get_mut(request_id) {
+            let mut changed = false;
+            if !multi {
+                if !draft.other_on || !draft.selected_options.is_empty() {
+                    draft.other_on = true;
+                    draft.selected_options.clear();
+                    changed = true;
+                }
+            } else if !draft.other_on {
+                draft.other_on = true;
+                changed = true;
+            }
+            if changed {
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn on_question_other_changed(
+        &mut self,
+        request_id: &str,
+        multi: bool,
+        has_text: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(draft) = self.request_drafts.get_mut(request_id) {
+            if !multi {
+                if has_text {
+                    draft.other_on = true;
+                    draft.selected_options.clear();
+                }
+            } else if has_text {
+                draft.other_on = true;
             }
             cx.notify();
         }
@@ -793,16 +850,82 @@ impl Render for ChatView {
         let inspector = render_inspector(self, cx);
         self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
+        if self.drag_over && !cx.has_active_drag() {
+            self.drag_over = false;
+            self.drag_icon = gpui_kit_assets::IconName::Upload;
+            self.drag_label.clear();
+        }
+        let show_drop_overlay = !needs_provider && self.drag_over && cx.has_active_drag();
+        let drop_icon = self.drag_icon;
+        let drop_label = self.drag_label.clone();
 
         div().size_full().relative().child(
             h_flex()
                 .size_full()
                 .child(crate::shell::work_area(
                     v_flex()
+                        .id("chat-drop-zone")
                         .relative()
                         .size_full()
+                        .when(!needs_provider, |pane| {
+                            pane.on_drag_move::<gpui::ExternalPaths>(cx.listener(
+                                |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                                    let over = event.bounds.contains(&event.event.position);
+                                    let (icon, label) = crate::views::composer::drop_overlay_copy(
+                                        event.drag(cx).paths(),
+                                    );
+                                    if over != this.drag_over
+                                        || icon != this.drag_icon
+                                        || label != this.drag_label
+                                    {
+                                        this.drag_over = over;
+                                        this.drag_icon = icon;
+                                        this.drag_label = label;
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                                if this.drag_over {
+                                    this.drag_over = false;
+                                    this.drag_icon = gpui_kit_assets::IconName::Upload;
+                                    this.drag_label.clear();
+                                    cx.notify();
+                                }
+                            }))
+                            .on_drop(cx.listener(
+                                |this, paths: &gpui::ExternalPaths, _, cx| {
+                                    this.drag_over = false;
+                                    this.drag_icon = gpui_kit_assets::IconName::Upload;
+                                    this.drag_label.clear();
+                                    let items: Vec<_> = paths.paths().to_vec();
+                                    this.composer.update(cx, |composer, cx| {
+                                        composer.add_attachments(items, cx);
+                                    });
+                                    cx.notify();
+                                },
+                            ))
+                        })
                         .child(transcript)
                         .children(composer)
+                        .when(show_drop_overlay, |pane| {
+                            pane.child(
+                                h_flex()
+                                    .absolute()
+                                    .inset_3()
+                                    .rounded(crate::theme::RADIUS_LG)
+                                    .border_1()
+                                    .border_color(rush.accent)
+                                    .bg(rush.accent_surface.opacity(0.92))
+                                    .gap_2()
+                                    .items_center()
+                                    .justify_center()
+                                    .type_size(crate::theme::TYPE_SECONDARY)
+                                    .text_color(rush.accent_text)
+                                    .child(Icon::new(drop_icon).size(crate::theme::ICON_LG))
+                                    .child(drop_label),
+                            )
+                        })
                         .into_any_element(),
                     rush,
                     self.app_state.read(cx),

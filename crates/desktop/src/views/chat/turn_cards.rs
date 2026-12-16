@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, App, Context, HighlightStyle, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, HighlightStyle, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
+    Styled as _, StyledImage as _, div, img, prelude::FluentBuilder as _, px, relative, rems,
 };
 use gpui_component::{
     Icon, IconName, h_flex, highlighter::HighlightTheme, text::TextViewStyle, tooltip::Tooltip,
@@ -12,8 +12,8 @@ use crate::fonts::{MONO_FONT_FAMILY, mono_font};
 use crate::models::{AgentSummary, ConversationRun};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, ghost_button,
+    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
 };
 use crate::views::chat::avatar::{
     STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
@@ -24,17 +24,351 @@ use crate::views::chat::view::ChatView;
 
 const VISIBLE_NOTE_BOTS: usize = 3;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OperatorAttachment {
+    Source {
+        name: String,
+        id: String,
+        href: String,
+        is_image: bool,
+    },
+    LocalPath {
+        path: String,
+        name: String,
+        is_image: bool,
+    },
+}
+
+impl OperatorAttachment {
+    fn is_image(&self) -> bool {
+        match self {
+            Self::Source { is_image, .. } | Self::LocalPath { is_image, .. } => *is_image,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Source { name, .. } | Self::LocalPath { name, .. } => name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedOperatorMessage {
+    pub(crate) text: String,
+    pub(crate) attachments: Vec<OperatorAttachment>,
+}
+
+fn valid_source_hex(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn display_name_for_path(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| path.to_owned())
+}
+
+/// Split an operator message into prose text and structured image/file attachments when an
+/// `Attached:` trailer (or leading `Attached:` block with empty text) is present.
+pub(crate) fn parse_operator_message(content: &str) -> ParsedOperatorMessage {
+    let split = content.rsplit_once("\n\nAttached:\n").or_else(|| {
+        let trimmed = content.trim_start_matches('\n');
+        trimmed.strip_prefix("Attached:\n").map(|rest| ("", rest))
+    });
+    let Some((raw_text, block)) = split else {
+        return ParsedOperatorMessage {
+            text: content.to_owned(),
+            attachments: Vec::new(),
+        };
+    };
+
+    let mut attachments = Vec::new();
+    let lines: Vec<&str> = block
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if let Some(id) = line
+            .strip_prefix("rushdino://source/")
+            .filter(|id| valid_source_hex(id))
+        {
+            attachments.push(OperatorAttachment::Source {
+                name: "Attachment".to_owned(),
+                id: id.to_owned(),
+                href: line.to_owned(),
+                is_image: false,
+            });
+            i += 1;
+            continue;
+        }
+        if let Some(next) = lines.get(i + 1)
+            && let Some(id) = next
+                .strip_prefix("rushdino://source/")
+                .filter(|id| valid_source_hex(id))
+        {
+            let name = line.strip_prefix("- ").unwrap_or(line).to_owned();
+            let is_image = crate::views::composer::is_image_attachment_path(&name);
+            attachments.push(OperatorAttachment::Source {
+                name,
+                id: id.to_owned(),
+                href: (*next).to_owned(),
+                is_image,
+            });
+            i += 2;
+            continue;
+        }
+        let path = line.strip_prefix("- ").unwrap_or(line).trim();
+        if !path.is_empty() {
+            let name = display_name_for_path(path);
+            let is_image = crate::views::composer::is_image_attachment_path(path);
+            attachments.push(OperatorAttachment::LocalPath {
+                path: path.to_owned(),
+                name,
+                is_image,
+            });
+        }
+        i += 1;
+    }
+
+    if attachments.is_empty() {
+        return ParsedOperatorMessage {
+            text: content.to_owned(),
+            attachments,
+        };
+    }
+
+    ParsedOperatorMessage {
+        text: raw_text.trim().to_owned(),
+        attachments,
+    }
+}
+
+fn render_operator_image(
+    key: String,
+    item: &OperatorAttachment,
+    multi_tile: bool,
+    rush: RushTheme,
+) -> AnyElement {
+    match item {
+        OperatorAttachment::Source { name, id, href, .. } => {
+            crate::views::links::SourceImagePreview {
+                element_id: SharedString::from(key),
+                source_id: id.clone(),
+                href: href.clone(),
+                name: name.clone(),
+                rush,
+                multi_tile,
+            }
+            .into_any_element()
+        }
+        OperatorAttachment::LocalPath { path, name, .. } => {
+            let fallback_name = name.clone();
+            let tip_name = name.clone();
+            let placeholder = move || {
+                v_flex()
+                    .when(multi_tile, |el| el.size(px(120.0)).p_2())
+                    .when(!multi_tile, |el| el.w(px(200.0)).h(px(120.0)).p_3())
+                    .gap_1p5()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new(gpui_kit_assets::IconName::Image)
+                            .size(crate::theme::ICON_LG)
+                            .text_color(rush.icon),
+                    )
+                    .child(
+                        div()
+                            .max_w_full()
+                            .truncate()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(fallback_name.clone()),
+                    )
+                    .into_any_element()
+            };
+            let path_buf = std::path::PathBuf::from(path);
+            let radius = if multi_tile { RADIUS_MD } else { RADIUS_LG };
+            let media = if multi_tile {
+                img(path_buf)
+                    .size(px(120.0))
+                    .rounded(radius)
+                    .object_fit(ObjectFit::Cover)
+                    .with_fallback(placeholder)
+            } else {
+                img(path_buf)
+                    .max_w(px(280.0))
+                    .max_h(px(220.0))
+                    .rounded(radius)
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(placeholder)
+            };
+            div()
+                .id(SharedString::from(key))
+                .rounded(if multi_tile { RADIUS_MD } else { RADIUS_LG })
+                .bg(rush.sunken)
+                .border_1()
+                .border_color(rush.hair)
+                .overflow_hidden()
+                .tooltip(move |window, cx| Tooltip::new(tip_name.clone()).build(window, cx))
+                .child(media)
+                .into_any_element()
+        }
+    }
+}
+
+fn render_operator_file_chip(
+    key: String,
+    item: &OperatorAttachment,
+    rush: RushTheme,
+) -> AnyElement {
+    let category = crate::views::composer::attachment_category(item.name(), false);
+    let (badge_fg, badge_bg) = category.colors(rush);
+    let display_name = item.name().to_owned();
+    let tooltip_name = display_name.clone();
+    let subtitle = category.kind_description(item.name());
+    let chip = h_flex()
+        .id(SharedString::from(key))
+        .h(px(56.0))
+        .min_w(px(196.0))
+        .max_w(px(280.0))
+        .px_2p5()
+        .gap_2p5()
+        .items_center()
+        .rounded(RADIUS_MD)
+        .bg(rush.item)
+        .border_1()
+        .border_color(rush.hair)
+        .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
+        .child(
+            div()
+                .size(px(36.0))
+                .flex_shrink_0()
+                .rounded(RADIUS_SM)
+                .bg(badge_bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(category.icon())
+                        .size(crate::theme::ICON_LG)
+                        .text_color(badge_fg),
+                ),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text)
+                        .child(display_name),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(subtitle),
+                ),
+        );
+    match item {
+        OperatorAttachment::Source { href, .. } => {
+            let href = href.clone();
+            chip.cursor_pointer()
+                .smooth()
+                .hover_bg(rush.fill)
+                .on_click(move |_, _, cx| crate::views::links::open_message_link(&href, cx))
+                .into_any_element()
+        }
+        OperatorAttachment::LocalPath { .. } => chip.into_any_element(),
+    }
+}
+
 pub fn render_direct_operator_message(
     content: SharedString,
     add_top_gap: bool,
     rush: RushTheme,
 ) -> AnyElement {
-    v_flex()
+    let plain = crate::models::spaces::tags_as_text(&content);
+    let parsed = parse_operator_message(&plain);
+    let mut column = v_flex()
         .w_full()
         .items_end()
-        .gap_1()
-        .when(add_top_gap, |this| this.pt_1p5())
-        .child(
+        .gap_1p5()
+        .when(add_top_gap, |this| this.pt_1p5());
+
+    if parsed.attachments.is_empty() {
+        return column
+            .child(
+                div()
+                    .max_w(relative(BUBBLE_MAX_SHARE))
+                    .px_4()
+                    .py_2()
+                    .rounded(RADIUS_LG)
+                    .bg(rush.user_bubble)
+                    .text_color(rush.on_user_bubble)
+                    .prose_size(TYPE_BODY)
+                    .child(crate::views::links::operator_source_text(&plain)),
+            )
+            .into_any_element();
+    }
+
+    let images: Vec<(usize, &OperatorAttachment)> = parsed
+        .attachments
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.is_image())
+        .collect();
+    let files: Vec<(usize, &OperatorAttachment)> = parsed
+        .attachments
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| !a.is_image())
+        .collect();
+
+    if !images.is_empty() {
+        let multi = images.len() > 1;
+        column = column.child(
+            h_flex()
+                .max_w(relative(BUBBLE_MAX_SHARE))
+                .flex_wrap()
+                .justify_end()
+                .gap_1p5()
+                .children(images.into_iter().map(|(ix, item)| {
+                    render_operator_image(format!("op-img-{ix}"), item, multi, rush)
+                })),
+        );
+    }
+
+    if !files.is_empty() {
+        column = column.child(
+            h_flex()
+                .max_w(relative(BUBBLE_MAX_SHARE))
+                .flex_wrap()
+                .justify_end()
+                .gap_1p5()
+                .children(files.into_iter().map(|(ix, item)| {
+                    render_operator_file_chip(format!("op-file-{ix}"), item, rush)
+                })),
+        );
+    }
+
+    if !parsed.text.is_empty() {
+        column = column.child(
             div()
                 .max_w(relative(BUBBLE_MAX_SHARE))
                 .px_4()
@@ -43,11 +377,11 @@ pub fn render_direct_operator_message(
                 .bg(rush.user_bubble)
                 .text_color(rush.on_user_bubble)
                 .prose_size(TYPE_BODY)
-                .child(crate::views::links::operator_source_text(
-                    &crate::models::spaces::tags_as_text(&content),
-                )),
-        )
-        .into_any_element()
+                .child(parsed.text),
+        );
+    }
+
+    column.into_any_element()
 }
 
 pub(super) fn render_assistant_markdown_bubble(
@@ -442,4 +776,72 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
         HighlightTheme::default_light()
     };
     style
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_operator_message_separates_source_and_local_images_from_text() {
+        let hex = "a".repeat(64);
+        let msg = format!(
+            "Check this\n\nAttached:\nshot.png\nrushdino://source/{hex}\nspec.pdf\nrushdino://source/{hex}"
+        );
+        let parsed = parse_operator_message(&msg);
+        assert_eq!(parsed.text, "Check this");
+        assert_eq!(parsed.attachments.len(), 2);
+        assert!(parsed.attachments[0].is_image());
+        assert_eq!(parsed.attachments[0].name(), "shot.png");
+        assert!(!parsed.attachments[1].is_image());
+        assert_eq!(parsed.attachments[1].name(), "spec.pdf");
+
+        let img_only = format!("\n\nAttached:\ncover.webp\nrushdino://source/{hex}");
+        let parsed_only = parse_operator_message(&img_only);
+        assert_eq!(parsed_only.text, "");
+        assert_eq!(parsed_only.attachments.len(), 1);
+        assert!(parsed_only.attachments[0].is_image());
+
+        let local = parse_operator_message("Look\n\nAttached:\n- /tmp/mock.png");
+        assert_eq!(local.text, "Look");
+        assert_eq!(
+            local.attachments,
+            vec![OperatorAttachment::LocalPath {
+                path: "/tmp/mock.png".into(),
+                name: "mock.png".into(),
+                is_image: true,
+            }]
+        );
+
+        let plain = parse_operator_message("Just plain text");
+        assert_eq!(plain.text, "Just plain text");
+        assert!(plain.attachments.is_empty());
+    }
+
+    #[test]
+    fn parse_operator_message_preserves_rich_document_types() {
+        let hex = "b".repeat(64);
+        let msg = format!(
+            "Attached docs\n\nAttached:\nreport.pdf\nrushdino://source/{hex}\nnotes.txt\nrushdino://source/{hex}\nbudget.csv\nrushdino://source/{hex}"
+        );
+        let parsed = parse_operator_message(&msg);
+        assert_eq!(parsed.text, "Attached docs");
+        assert_eq!(parsed.attachments.len(), 3);
+        assert!(parsed.attachments.iter().all(|a| !a.is_image()));
+        assert_eq!(
+            crate::views::composer::attachment_category(parsed.attachments[0].name(), false)
+                .kind_description(parsed.attachments[0].name()),
+            "PDF Document"
+        );
+        assert_eq!(
+            crate::views::composer::attachment_category(parsed.attachments[1].name(), false)
+                .kind_description(parsed.attachments[1].name()),
+            "Text Document"
+        );
+        assert_eq!(
+            crate::views::composer::attachment_category(parsed.attachments[2].name(), false)
+                .kind_description(parsed.attachments[2].name()),
+            "Spreadsheet"
+        );
+    }
 }
