@@ -920,7 +920,7 @@ fn render_data_table_bubble(
                                 .px_2p5()
                                 .py_1p5()
                                 .type_size(TYPE_SECONDARY)
-                                .text_color(rush.text_muted)
+                                .text_color(rush.text)
                                 .child(render_table_cell_content(
                                     cell_id,
                                     cell_value,

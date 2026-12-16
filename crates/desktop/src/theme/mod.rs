@@ -592,7 +592,13 @@ impl RushTheme {
         c.background = self.canvas;
         c.foreground = self.text;
         c.muted = self.fill;
-        c.muted_foreground = self.text_muted;
+        // Soften light-mode input placeholders and muted component chrome while keeping >= 4.5:1
+        // contrast on both `canvas` (#FFFFFF, 5.07:1) and `item` (#F5F5F7, 4.66:1).
+        c.muted_foreground = if self.is_dark {
+            self.text_muted
+        } else {
+            hex(0x6E6E73)
+        };
         c.border = self.border;
         // Field ring is `hairStrong` (web `border-hair-strong`).
         c.input = self.hair2;

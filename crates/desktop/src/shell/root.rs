@@ -11,7 +11,7 @@ use crate::app_menu::{
 };
 use crate::dev_state::{self, SavedWindowBounds};
 
-use crate::fonts::UI_FONT_FAMILY;
+use crate::fonts::{UI_BODY_WEIGHT, UI_FONT_FAMILY};
 use crate::shell::{
     TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, window_drag_tracker,
 };
@@ -314,6 +314,7 @@ impl Render for RootShell {
             .bg(rush.chrome_frame())
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
+            .font_weight(UI_BODY_WEIGHT)
             .type_size(TYPE_BODY)
             .children(super::window_titlebar(window_title, cx))
             // On macOS there is no window header row: pages run to the top and their own header

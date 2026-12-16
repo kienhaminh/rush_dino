@@ -1,7 +1,7 @@
 //! Interactive component review, isolated from saved accounts, preferences and server state.
 //! Run with `cargo run --example component_gallery`.
 mod gallery;
-use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{AppContext as _, Bounds, Styled as _, WindowBounds, WindowOptions, px, size};
 use gpui_component::Root;
 use rushdino_desktop::{app_menu, assets::RushAssets, fonts, theme};
 
@@ -23,7 +23,7 @@ fn main() {
                 |window, cx| {
                     window.set_window_title("RushDino · Component gallery");
                     let page = cx.new(|cx| gallery::Gallery::new(0, window, cx));
-                    cx.new(|cx| Root::new(page, window, cx))
+                    cx.new(|cx| Root::new(page, window, cx).font_weight(fonts::UI_BODY_WEIGHT))
                 },
             )
             .expect("open gallery");

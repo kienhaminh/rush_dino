@@ -964,16 +964,42 @@ fn embedded_fonts_register_layout_and_rasterize_nonzero_glyphs() {
         .add_fonts(rushdino_desktop::fonts::embedded_font_bytes())
         .expect("embedded RushDino fonts should register");
 
-    for descriptor in [
-        rushdino_desktop::fonts::ui_font(gpui::FontWeight::NORMAL),
-        rushdino_desktop::fonts::ui_font(gpui::FontWeight::MEDIUM),
-        rushdino_desktop::fonts::ui_font(gpui::FontWeight::SEMIBOLD),
-        rushdino_desktop::fonts::mono_font(gpui::FontWeight::NORMAL),
-        rushdino_desktop::fonts::mono_font(gpui::FontWeight::MEDIUM),
+    let mut ui_font_ids = std::collections::HashSet::new();
+    for (is_ui, descriptor) in [
+        (
+            true,
+            rushdino_desktop::fonts::ui_font(gpui::FontWeight::LIGHT),
+        ),
+        (
+            true,
+            rushdino_desktop::fonts::ui_font(gpui::FontWeight::NORMAL),
+        ),
+        (
+            true,
+            rushdino_desktop::fonts::ui_font(gpui::FontWeight::MEDIUM),
+        ),
+        (
+            true,
+            rushdino_desktop::fonts::ui_font(gpui::FontWeight::SEMIBOLD),
+        ),
+        (
+            false,
+            rushdino_desktop::fonts::mono_font(gpui::FontWeight::NORMAL),
+        ),
+        (
+            false,
+            rushdino_desktop::fonts::mono_font(gpui::FontWeight::MEDIUM),
+        ),
     ] {
         let font_id = text_system
             .font_id(&descriptor)
             .expect("embedded font family should resolve");
+        if is_ui {
+            assert!(
+                ui_font_ids.insert(font_id),
+                "each UI font weight (Light/Regular/Medium/SemiBold) must resolve to a distinct face"
+            );
+        }
         let glyph_id = text_system
             .glyph_for_char(font_id, 'R')
             .expect("font should contain glyph for 'R'");

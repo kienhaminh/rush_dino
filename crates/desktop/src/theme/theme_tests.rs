@@ -574,6 +574,14 @@ fn interactive_states_keep_labels_legible_and_focus_distinct() {
     for t in [RushTheme::light(), RushTheme::dark()] {
         let mut c = gpui_component::ThemeColor::default();
         t.apply_to_component_colors(&mut c);
+        assert!(contrast_ratio(c.muted_foreground, t.canvas) >= 4.5);
+        assert!(contrast_ratio(c.muted_foreground, t.item) >= 4.5);
+        if !t.is_dark {
+            assert!(
+                contrast_ratio(c.muted_foreground, t.canvas)
+                    < contrast_ratio(t.text_muted, t.canvas)
+            );
+        }
         for background in [t.canvas, t.raised, t.item, t.raised.blend(t.field_face())] {
             assert!(contrast_ratio(c.ring, background) >= 3.0);
         }

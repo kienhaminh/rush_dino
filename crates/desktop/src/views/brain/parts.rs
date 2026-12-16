@@ -40,7 +40,7 @@ fn heading(title: impl Into<SharedString>, count: Option<usize>, rush: RushTheme
         .when_some(count, |this, count| {
             this.child(
                 div()
-                    .font_weight(FontWeight::NORMAL)
+                    .font_weight(crate::fonts::UI_BODY_WEIGHT)
                     .type_size(TYPE_MICRO)
                     .child(count.to_string()),
             )

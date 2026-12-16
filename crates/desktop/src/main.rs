@@ -97,7 +97,11 @@ fn main() {
                 let shell = cx.new(|cx| RootShell::new(app_state.clone(), window, cx));
                 // `Root` paints the theme background; the shell paints every pixel itself, so
                 // the window frame can show the vibrancy behind it.
-                cx.new(|cx| Root::new(shell, window, cx).bg(gpui::transparent_black()))
+                cx.new(|cx| {
+                    Root::new(shell, window, cx)
+                        .bg(gpui::transparent_black())
+                        .font_weight(fonts::UI_BODY_WEIGHT)
+                })
             })
             .expect("failed to open RushDino desktop window");
         });
