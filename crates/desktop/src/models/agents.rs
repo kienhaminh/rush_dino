@@ -25,7 +25,7 @@ pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a st
         .unwrap_or_else(|| fallback_bot_label(id))
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMood {
     #[default]
@@ -38,7 +38,7 @@ pub enum AgentMood {
 }
 
 /// Work activities with portrait cues. Unknown server values stay neutral.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActivity {
     Searching,

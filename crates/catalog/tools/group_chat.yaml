@@ -5,7 +5,9 @@ description: >-
   to address someone, or parent_id to reply to the author. Share only information appropriate for all
   members. On a card, omit group_id to use its group. In a group reply, use your final answer to post
   and @mention teammates. Only a lead can update the group. Use create_task for a Kanban card. Creating
-  a card does not dispatch it.
+  a card does not dispatch it. Group messages natively render ```ui compact YAML cards, ```mermaid
+  diagrams, and structured data fences (`csv`/`json`/`yaml`/`toml`); load the `interactive-ui`
+  skill for full YAML UI node specs.
 parameters:
   additionalProperties: false
   properties:
@@ -41,7 +43,9 @@ parameters:
         - integer
         - 'null'
     body:
-      description: Message to send, or a one-line result for complete_task.
+      description: >-
+        Message to send (supports ```ui YAML cards, ```mermaid diagrams, and `csv`/`json`/`yaml`/`toml`
+        fences; load skill `interactive-ui` for full UI specs), or a one-line result for complete_task.
       type:
         - string
         - 'null'

@@ -280,6 +280,36 @@ impl AgentMessageStore {
         let is_telegram_card = reply.to == super::TELEGRAM_CARD_SENDER;
         let pending = reply.state == AgentMessageState::Pending;
         reply.reply_to_message_id = Some(request_id.to_owned());
+        if reply.to == crate::team_ops::OPERATOR_ID {
+            if let (Some(op_chat), Some(root_run_id)) = (
+                reply
+                    .root_chat_conversation_id
+                    .as_deref()
+                    .filter(|chat| chat.starts_with("desktop-peer:")),
+                reply.root_run_id.as_deref(),
+            ) {
+                let latest_progress: Option<(String, String)> = sqlx::query_as(
+                    "SELECT id, content FROM agent_messages \
+                     WHERE from_agent = ?1 AND to_agent = ?2 AND root_chat_conversation_id = ?3 \
+                     AND root_run_id = ?4 AND kind = 'progress' \
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                )
+                .bind(&reply.from)
+                .bind(&reply.to)
+                .bind(op_chat)
+                .bind(root_run_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if let Some((prog_id, prog_content)) = latest_progress {
+                    if prog_content.trim() == reply.content.trim() {
+                        sqlx::query("DELETE FROM agent_messages WHERE id = ?1")
+                            .bind(prog_id)
+                            .execute(&mut *tx)
+                            .await?;
+                    }
+                }
+            }
+        }
         insert_structured(&mut tx, reply).await?;
         sqlx::query(
             "UPDATE agent_messages SET state = 'processed', failure_reason = NULL WHERE id = ?1",

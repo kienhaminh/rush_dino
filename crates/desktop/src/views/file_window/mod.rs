@@ -263,7 +263,11 @@ impl AppState {
             let state = app_state.clone();
             let opened = cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| FileWindow::new(state, space_id, path, kind, window, cx));
-                cx.new(|cx| Root::new(view, window, cx).font_weight(crate::fonts::UI_BODY_WEIGHT))
+                cx.new(|cx| {
+                    Root::new(view, window, cx)
+                        .font_weight(crate::fonts::UI_BODY_WEIGHT)
+                        .font_features(crate::fonts::ui_font_features())
+                })
             });
             app_state.update(cx, |state, cx| {
                 match opened {
@@ -1297,6 +1301,7 @@ impl Render for FileWindow {
             .text_color(rush.text)
             .font_family(crate::fonts::UI_FONT_FAMILY)
             .font_weight(crate::fonts::UI_BODY_WEIGHT)
+            .font_features(crate::fonts::ui_font_features())
             .children(crate::shell::window_titlebar(
                 file_name(&self.path).to_owned(),
                 cx,

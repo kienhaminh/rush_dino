@@ -4,23 +4,38 @@ description: >-
   `final: true`) right away on multi-step, slow, or delegated tasks to acknowledge and say what
   you're checking or doing next, and again for meaningful progress updates or blockers. Skip
   acknowledgements for quick one-step answers. Plain text alongside tool calls stays internal and
-  is never shown to the user. For Telegram photos and videos, use channel_send. Set `final: true`
-  only for your final text answer (ends your turn immediately). Give your final answer either via
-  `send_user` (`final: true`) or as closing text, never both.
+  is never shown to the user. Optionally attach a compact YAML `ui` block list (like Slack Block Kit)
+  to render interactive native cards, KPIs, sliders, toggles, tabs, charts, tables, diagrams, or
+  action buttons inside the same message bubble. For Telegram photos and videos, use channel_send.
+  Set `final: true` only for your final text answer (ends your turn immediately). Give your final
+  answer either via `send_user` (`final: true`) or as closing text, never both.
 parameters:
   additionalProperties: false
   properties:
     final:
       default: false
       description: |-
-        `true` when this message is your final answer: your turn ends right after it is sent.
-        Leave it out for an acknowledgement or progress update and keep working.
+        `true` when this message (with or without `ui`) is your final answer: your turn ends right
+        after it is sent. Leave it out for an acknowledgement or progress update and keep working.
       type: boolean
     text:
       description: Progress or answer message sent directly to the user.
       maxLength: 20000
       minLength: 1
       type: string
+    ui:
+      default: null
+      description: >-
+        Optional compact YAML string describing a native UI card attached to this message (optional
+        `title`, `summary`, `state`, plus `blocks` array of native nodes). Quick example:
+        `title: Status\nblocks:\n  - {type: kpi, label: Active, value: 12}`.
+        For multi-widget layouts, interactive controls, live formulas, charts, diagrams, and full
+        node specs, load the `interactive-ui` skill.
+      maxLength: 65536
+      minLength: 1
+      type:
+        - string
+        - 'null'
   required:
     - text
   type: object

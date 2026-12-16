@@ -22,7 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 12] = [
+const BUNDLED_SKILLS: [&str; 13] = [
     "art-direction",
     "cli-delegation",
     "design-handoff",
@@ -30,6 +30,7 @@ const BUNDLED_SKILLS: [&str; 12] = [
     "emil-design-eng",
     "frontend-design",
     "git-worktrees",
+    "interactive-ui",
     "modern-web-guidance",
     "product-marketing",
     "visual-critique",

@@ -503,6 +503,7 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
         }
     }
     assert!(chat_prompt!(core.chat_style).contains("diagrams"));
+    assert!(chat_prompt!(core.chat_style).contains("middle dots (`·`)"));
     assert!(chat_prompt!(desktop.work).contains("diagram bubble"));
 
     let mut group_history = Vec::new();

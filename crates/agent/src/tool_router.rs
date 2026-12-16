@@ -217,6 +217,11 @@ pub(crate) async fn dispatch_tool_calls(
         let kind = outcome.failure_kind.filter(|_| outcome.is_error);
         if !outcome.is_error && tool_name == "send_user" {
             if let Some(rich_content) = outcome.presented {
+                for block in &rich_content.blocks {
+                    if matches!(block, RichContentBlock::UiWidget { .. }) {
+                        ui_widgets.push(block.clone());
+                    }
+                }
                 presented_content = Some(rich_content);
             }
         } else if !outcome.is_error && tool_name == "render_ui" {

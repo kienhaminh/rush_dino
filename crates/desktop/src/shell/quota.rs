@@ -428,6 +428,7 @@ fn quota_card(
                         div()
                             .flex_shrink_0()
                             .font_weight(gpui::FontWeight::MEDIUM)
+                            .tabular_nums()
                             .when(balance.is_none(), |value| value.text_color(rush.text_muted))
                             .child(balance.unwrap_or_else(|| "Balance unavailable".to_owned())),
                     ),
@@ -526,6 +527,7 @@ fn quota_window_row(
                     div()
                         .flex_shrink_0()
                         .font_weight(gpui::FontWeight::MEDIUM)
+                        .tabular_nums()
                         .text_color(match tone {
                             QuotaTone::Attention => rush.attention,
                             QuotaTone::Danger => rush.danger,
@@ -553,6 +555,7 @@ fn quota_window_row(
             this.child(
                 div()
                     .type_size(TYPE_MICRO)
+                    .tabular_nums()
                     .text_color(rush.attention)
                     .child(format!(
                         "At this pace, runs out around {}",
@@ -566,6 +569,7 @@ fn quota_window_row(
                 this.child(
                     div()
                         .type_size(TYPE_MICRO)
+                        .tabular_nums()
                         .text_color(rush.text_subtle)
                         .child(reset),
                 )

@@ -46,6 +46,10 @@
       "sha256": "c3ecadca6c07df9d03fcad15cede120af94aac08f48d9ba47397e73aa8171303"
     },
     {
+      "path": "interactive-ui/SKILL.md",
+      "sha256": "9be42b5b37609ba8328931ffc0b58da73142e09d2d352bf0b51acd1a4e27cbfd"
+    },
+    {
       "path": "modern-web-guidance/LICENSE.txt",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     },

@@ -155,17 +155,29 @@ impl ModelTurns<'_> {
             }
             _ => RichContent::from_markdown(response.content.clone()),
         };
-        if !ui_widgets.is_empty() {
-            let widget_summary = render_blocks_as_plain_text(&ui_widgets);
+        let extra_widgets: Vec<RichContentBlock> = ui_widgets
+            .into_iter()
+            .filter(|widget| {
+                let Some(id) = widget_id(widget) else {
+                    return true;
+                };
+                !rich_content
+                    .blocks
+                    .iter()
+                    .any(|existing| widget_id(existing) == Some(id))
+            })
+            .collect();
+        if !extra_widgets.is_empty() {
+            let widget_summary = render_blocks_as_plain_text(&extra_widgets);
             if rich_content.fallback_text.trim().is_empty() {
                 rich_content.fallback_text = widget_summary;
-                rich_content.blocks = ui_widgets;
+                rich_content.blocks = extra_widgets;
             } else {
                 if !widget_summary.is_empty() {
                     rich_content.fallback_text.push_str("\n\n");
                     rich_content.fallback_text.push_str(&widget_summary);
                 }
-                rich_content.blocks.extend(ui_widgets);
+                rich_content.blocks.extend(extra_widgets);
             }
         }
         self.exec_ctx.source_reads.cite(&mut rich_content);
@@ -322,6 +334,13 @@ async fn collect_and_stream_chunks(
     Err(AppError::ProviderFailed(ProviderFailure::stream(
         "stream ended before the response finished",
     )))
+}
+
+fn widget_id(block: &RichContentBlock) -> Option<&str> {
+    match block {
+        RichContentBlock::UiWidget { id, .. } => Some(id.as_str()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

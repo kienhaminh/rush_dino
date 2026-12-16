@@ -3,8 +3,8 @@
 //! drawing their own, so one state looks the same everywhere.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
+    SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
 
@@ -55,6 +55,8 @@ impl DotTone {
 pub enum TagTone {
     /// A plain fact: Shared, Main, a linked computer's name (`fill`, `textMuted`).
     Neutral,
+    /// Highlighted identity badge (`accent_surface`, `accent_text`).
+    Accent,
     /// Needs a look (`attention_surface`, `attention`).
     Attention,
     /// Good news: Free (`success_surface`, `success`).
@@ -65,6 +67,7 @@ pub enum TagTone {
 pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
     let (face, ink) = match tone {
         TagTone::Neutral => (rush.fill, rush.text_muted),
+        TagTone::Accent => (rush.accent_surface, rush.accent_text),
         TagTone::Attention => (rush.attention_surface, rush.attention),
         TagTone::Success => (rush.success_surface, rush.success),
     };
@@ -81,12 +84,26 @@ pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> D
         .child(label.into())
 }
 
-/// Like [`tag`], but shrinks inside tight flex rows and truncates overflowing labels with an ellipsis.
+/// Like [`tag`], but shrinks inside tight flex rows, elevates with a crisp border so it stands
+/// out from sidebar/row backgrounds, and truncates overflowing labels with an ellipsis.
 pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
-    let (face, ink) = match tone {
-        TagTone::Neutral => (rush.fill, rush.text_muted),
-        TagTone::Attention => (rush.attention_surface, rush.attention),
-        TagTone::Success => (rush.success_surface, rush.success),
+    let (face, ink, edge) = match tone {
+        TagTone::Neutral => (rush.raised, rush.text_muted, rush.hair2),
+        TagTone::Accent => (
+            rush.accent_surface,
+            rush.accent_text,
+            rush.accent.opacity(0.28),
+        ),
+        TagTone::Attention => (
+            rush.attention_surface,
+            rush.attention,
+            rush.attention.opacity(0.28),
+        ),
+        TagTone::Success => (
+            rush.success_surface,
+            rush.success,
+            rush.success.opacity(0.28),
+        ),
     };
     div()
         .min_w_0()
@@ -97,7 +114,10 @@ pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &Rush
         .items_center()
         .rounded(RADIUS_SM)
         .bg(face)
+        .border_1()
+        .border_color(edge)
         .text_color(ink)
+        .font_weight(FontWeight::MEDIUM)
         .type_size(TYPE_MICRO)
         .child(div().min_w_0().truncate().child(label.into()))
 }

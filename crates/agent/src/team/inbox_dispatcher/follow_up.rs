@@ -133,7 +133,7 @@ impl InboxDispatcher {
             (_, None) => "Unassigned".to_owned(),
         };
         let notice = format!(
-            "Board {} · {assignment} · {}",
+            "Board {} ({assignment}, {})",
             task.id,
             observed.format("%Y-%m-%d %H:%M UTC")
         );

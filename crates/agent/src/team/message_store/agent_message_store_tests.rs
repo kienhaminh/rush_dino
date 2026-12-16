@@ -1058,3 +1058,73 @@ async fn agent_messages_persist_rich_content_ui_widgets() {
     let stored = store.get(&sent.id).await.unwrap().unwrap();
     assert_eq!(stored.rich_content.as_ref(), Some(&rich));
 }
+
+#[tokio::test]
+async fn complete_request_deduplicates_matching_trailing_peer_progress() {
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let store = super::AgentMessageStore::new(pool.clone());
+
+    let request = store
+        .send_structured(super::SendMessageOptions {
+            from: crate::team_ops::OPERATOR_ID.to_owned(),
+            to: "writer".to_owned(),
+            content: "Build an estimator".to_owned(),
+            state: super::AgentMessageState::Pending,
+            root_chat_conversation_id: Some("desktop-peer:writer".to_owned()),
+            root_run_id: Some("root-run-9".to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO agent_messages(id, from_agent, to_agent, content, read, state, created_at, root_chat_conversation_id, root_run_id, kind) \
+         VALUES ('prog-1', 'writer', 'operator', 'Checking files now', 1, 'processed', '2026-12-16T00:00:01Z', 'desktop-peer:writer', 'root-run-9', 'progress'), \
+                ('prog-2', 'writer', 'operator', 'Adjust the slider.', 1, 'processed', '2026-12-16T00:00:02Z', 'desktop-peer:writer', 'root-run-9', 'progress')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let mut rich = rushdino_common::RichContent::from_markdown("Adjust the slider.");
+    rich.blocks
+        .push(rushdino_common::rich_content::RichContentBlock::UiWidget {
+            id: "ui:peer-1".into(),
+            title: "Estimator".into(),
+            spec: serde_json::json!({"blocks": [{"type": "divider"}]}),
+            summary: "Interactive estimator".into(),
+        });
+
+    store
+        .complete_request(
+            &request.id,
+            super::SendMessageOptions {
+                from: "writer".to_owned(),
+                to: crate::team_ops::OPERATOR_ID.to_owned(),
+                content: "Adjust the slider.".to_owned(),
+                state: super::AgentMessageState::Processed,
+                root_chat_conversation_id: Some("desktop-peer:writer".to_owned()),
+                root_run_id: Some("root-run-9".to_owned()),
+                kind: Some("deliverable".to_owned()),
+                rich_content: Some(rich.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT content, kind, rich_content FROM agent_messages \
+         WHERE from_agent = 'writer' AND to_agent = 'operator' AND root_run_id = 'root-run-9' \
+         ORDER BY created_at ASC, rowid ASC",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, "Checking files now");
+    assert_eq!(rows[0].1.as_deref(), Some("progress"));
+    assert_eq!(rows[1].0, "Adjust the slider.");
+    assert_eq!(rows[1].1.as_deref(), Some("deliverable"));
+    assert!(rows[1].2.is_some());
+}

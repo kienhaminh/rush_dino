@@ -174,7 +174,11 @@ fn open(title: String, subtitle: &'static str, contents: Contents, cx: &mut gpui
             contents,
             properties_collapsed: false,
         });
-        cx.new(|cx| Root::new(view, window, cx).font_weight(crate::fonts::UI_BODY_WEIGHT))
+        cx.new(|cx| {
+            Root::new(view, window, cx)
+                .font_weight(crate::fonts::UI_BODY_WEIGHT)
+                .font_features(crate::fonts::ui_font_features())
+        })
     });
 }
 
@@ -219,5 +223,9 @@ pub fn preview(content: &str, window: &mut Window, cx: &mut gpui::App) -> gpui::
         },
         properties_collapsed: false,
     });
-    cx.new(|cx| Root::new(page, window, cx).font_weight(crate::fonts::UI_BODY_WEIGHT))
+    cx.new(|cx| {
+        Root::new(page, window, cx)
+            .font_weight(crate::fonts::UI_BODY_WEIGHT)
+            .font_features(crate::fonts::ui_font_features())
+    })
 }

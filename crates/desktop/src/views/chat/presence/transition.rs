@@ -1,4 +1,4 @@
-//! Only the visible inspector owns an animation clock. Roster rows are static.
+//! The visible inspector and any active bot row in the sidebar own animation clocks.
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
@@ -45,7 +45,7 @@ impl Playback {
 
 #[derive(IntoElement)]
 struct PresenceAvatar {
-    bot_id: SharedString,
+    state_key: SharedString,
     resolved: ResolvedBotAvatar,
     size: f32,
     target: State,
@@ -57,7 +57,8 @@ impl RenderOnce for PresenceAvatar {
         let reduced = cx.reduce_motion();
         // Offscreen Metal fixtures advance the clock explicitly.
         let visible = window.is_visible() || cfg!(feature = "visual-snapshot");
-        let handle = window.use_keyed_state(self.bot_id, cx, |window, cx| {
+        let state_key = self.state_key.clone();
+        let handle = window.use_keyed_state(state_key.clone(), cx, |window, cx| {
             cx.on_release_in(window, |state: &mut Playback, window, cx| {
                 if let Some(live) = state.live.take() {
                     live.release(window, cx);
@@ -87,7 +88,7 @@ impl RenderOnce for PresenceAvatar {
             LiveAvatar::show(&mut state.live, self.resolved, self.size, frame, window, cx)
         });
         let mut body = div()
-            .id("portrait")
+            .id(SharedString::from(format!("portrait-{state_key}")))
             .relative()
             .size_full()
             .on_hover(move |hovered, _, cx| {
@@ -175,16 +176,18 @@ pub fn render_presence_avatar(
     presence: BotPresence,
     work: super::Work<'_>,
 ) -> AnyElement {
+    let element_id: SharedString = element_id.into();
     let target = presence.portrait_state(work, agent);
     let bot_id = agent.map_or(id_hint, |a| a.id.as_str());
+    let state_key = SharedString::from(format!("{element_id}:{bot_id}"));
     let resolved = resolve_shown_avatar(agent, id_hint);
     div()
-        .id(element_id.into())
+        .id(element_id)
         .relative()
         .size(px(size))
         .flex_shrink_0()
         .child(PresenceAvatar {
-            bot_id: SharedString::from(bot_id.to_owned()),
+            state_key,
             resolved,
             size,
             target,

@@ -21,9 +21,21 @@ fn sha256_bytes(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn loaded_skill_names(turn: &Turn, skills_root: &Path) -> Vec<String> {
+fn loaded_skill_names_from_calls(calls: &[serde_json::Value], skills_root: &Path) -> Vec<String> {
     let mut loaded = Vec::new();
-    for call in &turn.calls {
+    let mut record = |name: &str| {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() && !loaded.iter().any(|item| item == trimmed) {
+            loaded.push(trimmed.to_owned());
+        }
+    };
+    for call in calls {
+        if call["name"] == "skill_load" {
+            if let Some(name) = call["arguments"]["name"].as_str() {
+                record(name);
+            }
+            continue;
+        }
         if call["name"] != "read" {
             continue;
         }
@@ -36,13 +48,15 @@ fn loaded_skill_names(turn: &Turn, skills_root: &Path) -> Vec<String> {
         }
         if let Ok(rel) = path.strip_prefix(skills_root) {
             if let Some(name) = rel.iter().next().and_then(|s| s.to_str()) {
-                if !loaded.iter().any(|item| item == name) {
-                    loaded.push(name.to_owned());
-                }
+                record(name);
             }
         }
     }
     loaded
+}
+
+fn loaded_skill_names(turn: &Turn, skills_root: &Path) -> Vec<String> {
+    loaded_skill_names_from_calls(&turn.calls, skills_root)
 }
 
 fn read_workspace_files(folder: &Path, paths: &[&String]) -> BTreeMap<String, String> {
@@ -203,4 +217,39 @@ async fn golden_skill_suite() {
     std::fs::write(&json_path, json_text).expect("write golden json");
     std::fs::write(&md_path, md_text).expect("write golden markdown");
     println!("Golden Eval scorecard: {}", md_path.display());
+}
+
+#[cfg(test)]
+mod tests {
+    use rushdino_dreaming::golden_eval::{CaseKind, GoldenSuite};
+    use serde_json::json;
+
+    use super::loaded_skill_names_from_calls;
+
+    #[test]
+    fn interactive_ui_golden_suite_toml_is_valid() {
+        let raw = include_str!("golden_suites/interactive_ui.toml");
+        let suite = GoldenSuite::from_toml(raw).expect("interactive_ui.toml parses");
+        assert_eq!(suite.suite.skill, "interactive-ui");
+        assert_eq!(suite.cases.len(), 4);
+        assert_eq!(suite.cases[0].kind, CaseKind::Core);
+        assert_eq!(suite.cases[1].kind, CaseKind::Holdout);
+        assert_eq!(suite.cases[2].kind, CaseKind::NearMiss);
+        assert_eq!(suite.cases[3].kind, CaseKind::Invariant);
+    }
+
+    #[test]
+    fn loaded_skill_names_detects_skill_load_and_read_calls() {
+        let skills_root = std::path::Path::new("/tmp/home/skills");
+        let calls = vec![
+            json!({"name": "skill_load", "arguments": {"name": "interactive-ui"}}),
+            json!({"name": "read", "arguments": {"path": "/tmp/home/skills/art-direction/SKILL.md"}}),
+            json!({"name": "read", "arguments": {"path": "/tmp/home/skills/interactive-ui/SKILL.md"}}),
+            json!({"name": "read", "arguments": {"path": "/tmp/other/README.md"}}),
+        ];
+        assert_eq!(
+            loaded_skill_names_from_calls(&calls, skills_root),
+            vec!["interactive-ui".to_owned(), "art-direction".to_owned()]
+        );
+    }
 }

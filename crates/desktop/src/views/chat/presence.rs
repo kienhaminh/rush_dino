@@ -1,5 +1,5 @@
-//! Bot status and activity. Only the inspector animates the bot's work.
-//! Other views show a still portrait and retain attention badges.
+//! Bot status and activity. The inspector and any working bot row in the sidebar animate
+//! live mascots; other resting views show a still portrait and retain attention badges.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -130,6 +130,44 @@ impl BotPresence {
         }
     }
 
+    /// Status line used above the input box while working: prefers the bot's explicit step
+    /// (`update_status` / `update_plan`), and falls back to the active tool, live streaming
+    /// reply, or peer activity when no step is set.
+    pub fn status_line_with_work(
+        self,
+        step: Option<&str>,
+        work: Work<'_>,
+        agent: Option<&AgentSummary>,
+    ) -> String {
+        let step = step.map(str::trim).filter(|s| !s.is_empty());
+        if matches!(self, Self::Thinking | Self::Working)
+            && let Some(step) = step
+        {
+            return step.to_owned();
+        }
+        if self == Self::Working {
+            if let Some(tool) = work.tool.map(str::trim).filter(|t| !t.is_empty())
+                && !matches!(tool, "update_status" | "update_plan" | "tool_search")
+            {
+                return tool_status_label(tool);
+            }
+            if work.replying {
+                return "Writing reply".to_owned();
+            }
+            if let Some(activity) = agent.and_then(|a| a.activity) {
+                return match activity {
+                    AgentActivity::Searching => "Searching".to_owned(),
+                    AgentActivity::Reading => "Reading".to_owned(),
+                    AgentActivity::Writing => "Writing".to_owned(),
+                    AgentActivity::Talking => "Coordinating".to_owned(),
+                    AgentActivity::Other => "Working".to_owned(),
+                };
+            }
+            return "Working".to_owned();
+        }
+        self.status_line(step)
+    }
+
     /// One line for the hover: what the bot is doing right now.
     pub fn describe(self, bot_name: &str, active_tool: Option<&str>) -> String {
         match self {
@@ -143,6 +181,22 @@ impl BotPresence {
             Self::Blocked => format!("{bot_name} needs you to continue"),
             Self::Done => format!("{bot_name} is done"),
         }
+    }
+}
+
+fn tool_status_label(tool: &str) -> String {
+    match tool.trim() {
+        "web_search" => "Searching the web".to_owned(),
+        "web_fetch" | "browser" => "Checking a web page".to_owned(),
+        "read" | "glob" | "grep" | "view_image" | "skill_load" | "context_source"
+        | "channel_history" => "Reading files".to_owned(),
+        "edit" | "write" => "Editing files".to_owned(),
+        "bash" | "background_process" => "Running a command".to_owned(),
+        "render_ui" | "render_preview" | "generate_image" => "Building visual".to_owned(),
+        "message_agent" | "group_chat" | "context_handoff" => "Coordinating with team".to_owned(),
+        "memory" | "knowledge" => "Checking memory".to_owned(),
+        "team_tasks" => "Updating tasks".to_owned(),
+        other => format!("Using {}", humanize_tool(other)),
     }
 }
 
@@ -355,7 +409,7 @@ pub fn render_presence_row(
     let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
     let (presence, _) = settle_presence(&element_id, presence);
     let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
-    let status = SharedString::from(presence.status_line(step));
+    let status = SharedString::from(presence.status_line_with_work(step, work, agent));
     let avatar = static_presence_avatar(agent, id_hint, 36.0, presence, cx);
     let line = div()
         .type_size(TYPE_SECONDARY)
@@ -774,6 +828,67 @@ mod tests {
         assert_eq!(
             memory.settle("a", BotPresence::Thinking, t0).0,
             BotPresence::Thinking
+        );
+    }
+
+    #[test]
+    fn status_line_with_work_prefers_explicit_step_then_falls_back_to_work() {
+        let peer: AgentSummary = serde_json::from_value(serde_json::json!({
+            "id": "peer", "name": "Peer", "mood": "focused", "activity": "searching"
+        }))
+        .unwrap();
+
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(
+                Some("  Đang kiểm tra cấu hình "),
+                Work::new(Some("read"), true),
+                Some(&peer),
+            ),
+            "Đang kiểm tra cấu hình"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(
+                None,
+                Work::new(Some("web_search"), false),
+                Some(&peer),
+            ),
+            "Searching the web"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(
+                None,
+                Work::new(Some("update_status"), false),
+                Some(&peer),
+            ),
+            "Searching"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(None, Work::new(None, true), Some(&peer)),
+            "Writing reply"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(None, Work::default(), Some(&peer)),
+            "Searching"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(None, Work::default(), None),
+            "Working"
+        );
+        assert_eq!(
+            BotPresence::Thinking.status_line_with_work(
+                Some("Chuẩn bị phân tích"),
+                Work::default(),
+                None,
+            ),
+            "Chuẩn bị phân tích"
+        );
+        assert_eq!(
+            BotPresence::Waiting.status_line_with_work(
+                Some("Ignored while waiting"),
+                Work::default(),
+                None,
+            ),
+            "Waiting for your answer"
         );
     }
 }

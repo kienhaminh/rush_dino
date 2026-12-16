@@ -131,6 +131,11 @@ pub trait TypeScale: Styled + Sized {
     fn prose_size(self, size: Pixels) -> Self {
         self.text_size(size).line_height(prose_line_height(size))
     }
+
+    /// Tabular figures (`tnum`) alongside RushDino's UI OpenType features, for aligned numbers.
+    fn tabular_nums(self) -> Self {
+        self.font_features(crate::fonts::ui_tabular_features())
+    }
 }
 
 impl<T: Styled> TypeScale for T {}
@@ -1017,6 +1022,7 @@ pub fn toolbar_title<T: Styled>(element: T) -> T {
 /// Standalone page titles above a reading or settings column.
 pub fn page_title<T: Styled>(element: T) -> T {
     element
+        .font_family(crate::fonts::DISPLAY_FONT_FAMILY)
         .type_size(TYPE_TITLE)
         .font_weight(gpui::FontWeight::SEMIBOLD)
 }

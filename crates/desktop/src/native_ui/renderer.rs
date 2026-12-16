@@ -443,6 +443,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                     div()
                         .type_size(TYPE_TITLE)
                         .font_weight(FontWeight::SEMIBOLD)
+                        .tabular_nums()
                         .text_color(rush.text)
                         .child(formatted),
                 )
@@ -984,6 +985,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                                                     .py_1p5()
                                                     .truncate()
                                                     .type_size(TYPE_MICRO)
+                                                    .tabular_nums()
                                                     .text_color(rush.text)
                                                     .child(cell)
                                             }))

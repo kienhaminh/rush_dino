@@ -7,7 +7,11 @@ use chrono::Utc;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use rushdino_common::{error::RefusalKind, AppError, Result, RichContent};
+use rushdino_common::{
+    error::RefusalKind,
+    rich_content::{render_blocks_as_plain_text, RichContentBlock},
+    AppError, Result, RichContent,
+};
 
 use crate::{caller::Turn, tool_contract::ToolContext};
 
@@ -29,6 +33,7 @@ pub(crate) async fn send(
     pool: &SqlitePool,
     ctx: &ToolContext,
     text: &str,
+    ui_widget: Option<RichContentBlock>,
     is_final: bool,
 ) -> Result<SentMessage> {
     if crate::agent_loops::is_provisional_context(ctx) {
@@ -81,6 +86,15 @@ pub(crate) async fn send(
             content = RichContent::from_markdown(notification.as_ref());
         }
     }
+    if let Some(widget) = ui_widget {
+        let summary = render_blocks_as_plain_text(std::slice::from_ref(&widget));
+        if content.fallback_text.trim().is_empty() {
+            content.fallback_text = summary;
+        } else if !summary.is_empty() && !is_final {
+            // Keep channel outbox plain-text notifications matched cleanly; desktop reads `blocks`.
+        }
+        content.blocks.push(widget);
+    }
     // The channel outbox matches a notification against the run's plain-text final reply.
     let published = if crate::channel_turn::channel_of_conversation(conversation_id).is_some() {
         content.fallback_text.as_str()
@@ -118,16 +132,23 @@ pub(crate) async fn send(
             .as_deref()
             .filter(|chat_id| chat_id.starts_with("desktop-peer:"))
         {
+            let serialized_rich = content
+                .blocks
+                .iter()
+                .any(|b| matches!(b, RichContentBlock::UiWidget { .. }))
+                .then(|| serde_json::to_string(&content).ok())
+                .flatten();
             sqlx::query(
                 "INSERT OR IGNORE INTO agent_messages(\
-                    id, from_agent, to_agent, content, read, state, created_at, \
+                    id, from_agent, to_agent, content, rich_content, read, state, created_at, \
                     mission_id, root_chat_conversation_id, root_run_id, kind\
-                ) VALUES (?, ?, ?, ?, 1, 'processed', ?, ?, ?, ?, 'progress')",
+                ) VALUES (?, ?, ?, ?, ?, 1, 'processed', ?, ?, ?, ?, 'progress')",
             )
             .bind(&id)
             .bind(&ctx.actor_id)
             .bind(crate::team_ops::OPERATOR_ID)
             .bind(published)
+            .bind(serialized_rich)
             .bind(&now)
             .bind(ctx.mission_id.as_deref())
             .bind(op_chat)

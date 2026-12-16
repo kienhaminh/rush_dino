@@ -101,6 +101,7 @@ fn main() {
                     Root::new(shell, window, cx)
                         .bg(gpui::transparent_black())
                         .font_weight(fonts::UI_BODY_WEIGHT)
+                        .font_features(fonts::ui_font_features())
                 })
             })
             .expect("failed to open RushDino desktop window");

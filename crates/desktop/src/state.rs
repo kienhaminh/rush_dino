@@ -626,6 +626,7 @@ impl AppState {
         cx.set_global(crate::operator_avatar::OperatorAvatarGlobal(
             state.operator_avatar_path.clone(),
         ));
+        state.sync_roster_agents_global(cx);
         state.saved_servers = load_saved_servers();
         state.saved_servers.remember_pins();
         #[cfg(not(target_os = "macos"))]
@@ -979,7 +980,7 @@ impl AppState {
                     #[cfg(target_os = "macos")]
                     if restoring_local {
                         // The CLI may have stopped or moved ports since this profile was approved.
-                        state.reset_server_session_state();
+                        state.reset_server_session_state(cx);
                         state.active_server = None;
                         state.server_status = ServerStatus::Unconfigured;
                         state.last_error = Some(msg);
@@ -1208,7 +1209,7 @@ impl AppState {
                     match result {
                         Ok((process, api, health)) => {
                             let previous = state.server_identity();
-                            state.reset_server_session_state();
+                            state.reset_server_session_state(cx);
                             state.env_server_released = true;
                             let profile =
                                 state.saved_servers.ensure_local_at(Some(local_url.clone()));
@@ -1236,7 +1237,7 @@ impl AppState {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            self.reset_server_session_state();
+            self.reset_server_session_state(cx);
             self.env_server_released = false;
             self.saved_servers.ensure_local_at(None);
             if let Err(err) = save_saved_servers(&self.saved_servers) {
@@ -1279,7 +1280,7 @@ impl AppState {
             }
             return;
         }
-        self.reset_server_session_state();
+        self.reset_server_session_state(cx);
         // Picking a remote server leaves a dev `RUSHDINO_URL` behind; picking Local goes back to
         // it rather than starting a second server on the same home.
         self.env_server_released = cfg!(target_os = "macos") || kind == ServerKind::Remote;
@@ -1332,7 +1333,7 @@ impl AppState {
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
         let paired = (profile.id.clone(), credential.clone());
-        self.reset_server_session_state();
+        self.reset_server_session_state(cx);
         self.env_server_released = true;
         self.saved_servers = next;
         self.show_server_connect = false;
@@ -1351,13 +1352,19 @@ impl AppState {
             self.last_error = Some(format!("Failed to update saved servers: {err}"));
         }
         if was_active {
-            self.reset_server_session_state();
+            self.reset_server_session_state(cx);
             self.boot(cx);
         }
         cx.notify();
     }
 
-    fn reset_server_session_state(&mut self) {
+    fn sync_roster_agents_global(&self, cx: &mut gpui::App) {
+        cx.set_global(crate::content_render::tree::RosterAgentsGlobal(Arc::new(
+            self.agents.clone(),
+        )));
+    }
+
+    fn reset_server_session_state(&mut self, cx: &mut Context<Self>) {
         self.stop_feed();
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
@@ -1372,6 +1379,7 @@ impl AppState {
         self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
         self.active_bot_id = Some("main".to_owned());
         self.agents.clear();
+        self.sync_roster_agents_global(cx);
         self.spaces = Default::default();
         self.subscriptions.clear();
         self.capabilities = None;
@@ -1820,6 +1828,7 @@ impl AppState {
         if let Some(agent) = self.agents.iter_mut().find(|a| a.id == patch.name) {
             patch.apply_to(agent);
             self.agents_version = self.agents_version.wrapping_add(1);
+            self.sync_roster_agents_global(cx);
         }
         cx.notify();
         self.spawn_tokio(
@@ -1844,6 +1853,7 @@ impl AppState {
             self.agents.push(updated);
         }
         self.agents_version = self.agents_version.wrapping_add(1);
+        self.sync_roster_agents_global(cx);
         self.refresh_agents(cx);
         cx.notify();
     }
@@ -1857,6 +1867,7 @@ impl AppState {
             self.agents.push(updated);
         }
         self.agents_version = self.agents_version.wrapping_add(1);
+        self.sync_roster_agents_global(cx);
         self.refresh_agents(cx);
         cx.notify();
     }
@@ -1898,6 +1909,7 @@ impl AppState {
                         {
                             agent.avatar = updated.avatar;
                             state.agents_version = state.agents_version.wrapping_add(1);
+                            state.sync_roster_agents_global(cx);
                         }
                     }
                     Ok(_) => {
@@ -2150,7 +2162,7 @@ impl AppState {
                 sort_agents_list(&mut agents);
                 Ok::<_, crate::client::ApiError>(agents)
             },
-            move |state, result, _| {
+            move |state, result, cx| {
                 if state.connection_generation != conn_gen
                     || state.roster_edit_generation != edit_generation
                 {
@@ -2161,6 +2173,7 @@ impl AppState {
                         if state.agents != agents {
                             state.agents = agents;
                             state.agents_version = state.agents_version.wrapping_add(1);
+                            state.sync_roster_agents_global(cx);
                         }
                     }
                     Err(err) => {

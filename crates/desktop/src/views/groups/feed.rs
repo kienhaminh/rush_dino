@@ -773,7 +773,7 @@ impl Render for GroupFeed {
                     bot,
                     &delivery.bot_id,
                     BotPresence::Working,
-                    None,
+                    bot.and_then(|a| a.current_step.as_deref()),
                     Default::default(),
                     cx,
                 ));

@@ -63,24 +63,34 @@ pub(crate) fn operator_avatar(rush: RushTheme, cx: &App) -> AnyElement {
 pub(crate) fn operator_avatar_sized(size: f32, rush: RushTheme, cx: &App) -> AnyElement {
     let icon_size = if size <= 28.0 { ICON_MD } else { ICON_LG };
     let radius = if size <= 28.0 { RADIUS_SM } else { RADIUS_MD };
-    let frame = div()
-        .size(px(size))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(radius)
-        .overflow_hidden()
-        .bg(rush.accent_surface)
-        .border_1()
-        .border_color(rush.hair);
     match crate::operator_avatar::current_operator_avatar(cx).and_then(|path| {
         crate::operator_avatar::render_operator_avatar_image(&path, size, &cx.svg_renderer())
     }) {
-        Some(rendered) => frame
-            .child(img(ImageSource::Render(rendered)).size(px(size)))
+        Some(rendered) => div()
+            .size(px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(radius)
+            .border_1()
+            .border_color(rush.hair)
+            .child(
+                img(ImageSource::Render(rendered))
+                    .size_full()
+                    .rounded(radius),
+            )
             .into_any_element(),
-        None => frame
+        None => div()
+            .size(px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(radius)
+            .bg(rush.accent_surface)
+            .border_1()
+            .border_color(rush.hair)
             .child(
                 Icon::new(KitIcon::User)
                     .size(icon_size)

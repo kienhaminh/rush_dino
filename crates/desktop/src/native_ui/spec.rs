@@ -342,23 +342,114 @@ pub enum UiNode {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UiSpec {
     #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
     pub state: BTreeMap<String, StateVal>,
     #[serde(default)]
     pub body: Option<UiNode>,
+    #[serde(default)]
+    pub blocks: Vec<UiNode>,
     #[serde(default)]
     pub children: Vec<UiNode>,
 }
 
 impl UiSpec {
     pub fn from_value(value: &Value) -> Result<Self, serde_json::Error> {
-        serde_json::from_value(value.clone())
+        let mut normalized = value.clone();
+        if let Some(obj) = normalized.as_object_mut()
+            && let Some(Value::Array(arr)) = obj.get("body").cloned()
+        {
+            obj.remove("body");
+            if !obj.contains_key("blocks") {
+                obj.insert("blocks".to_owned(), Value::Array(arr));
+            } else if !obj.contains_key("children") {
+                obj.insert("children".to_owned(), Value::Array(arr));
+            }
+        }
+        serde_json::from_value(normalized)
+    }
+
+    pub fn from_yaml_str(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("Empty UI specification".to_owned());
+        }
+        let value: Value =
+            serde_yaml::from_str(trimmed).map_err(|err| format!("Invalid YAML UI spec: {err}"))?;
+        if !value.is_object() {
+            return Err("UI spec must be a YAML mapping".to_owned());
+        }
+        Self::from_value(&value).map_err(|err| format!("Invalid UI spec structure: {err}"))
     }
 
     pub fn root_nodes(&self) -> Vec<UiNode> {
         if let Some(body) = &self.body {
             vec![body.clone()]
+        } else if !self.blocks.is_empty() {
+            self.blocks.clone()
         } else {
             self.children.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_yaml_with_blocks_body_list_and_children() {
+        let yaml_blocks = r#"
+title: Weekly KPI
+state:
+  users: 10
+blocks:
+  - type: kpi
+    label: Revenue
+    expr: users * 25
+    prefix: "$"
+"#;
+        let spec = UiSpec::from_yaml_str(yaml_blocks).expect("YAML with blocks");
+        assert_eq!(spec.title.as_deref(), Some("Weekly KPI"));
+        assert_eq!(spec.state.get("users").map(StateVal::as_f64), Some(10.0));
+        assert_eq!(spec.root_nodes().len(), 1);
+
+        let yaml_body_list = "body:\n  - type: text\n    text: Hello\n";
+        let spec_body = UiSpec::from_yaml_str(yaml_body_list).expect("YAML with body array");
+        assert_eq!(spec_body.root_nodes().len(), 1);
+
+        let yaml_children = "children:\n  - type: divider\n";
+        let spec_children = UiSpec::from_yaml_str(yaml_children).expect("YAML with children");
+        assert_eq!(spec_children.root_nodes().len(), 1);
+    }
+
+    #[test]
+    fn interactive_ui_skill_recipes_deserialize_into_native_ui_spec() {
+        let doc = include_str!("../../../catalog/skills/interactive-ui/SKILL.md");
+        let mut recipes = Vec::new();
+        let mut rest = doc;
+        while let Some(start) = rest.find("```yaml\n") {
+            let after = &rest[start + "```yaml\n".len()..];
+            let end = after.find("\n```").expect("closing yaml fence");
+            recipes.push(after[..end].to_owned());
+            rest = &after[end + "\n```".len()..];
+        }
+
+        assert!(
+            recipes.len() >= 4,
+            "expected at least 4 YAML recipes in interactive-ui/SKILL.md, found {}",
+            recipes.len()
+        );
+
+        for (idx, yaml) in recipes.iter().enumerate() {
+            let spec = UiSpec::from_yaml_str(yaml)
+                .unwrap_or_else(|err| panic!("recipe #{idx} failed UiSpec decode: {err}\n{yaml}"));
+            assert!(
+                !spec.blocks.is_empty() || !spec.children.is_empty() || spec.body.is_some(),
+                "recipe #{idx} decoded with no root nodes"
+            );
         }
     }
 }

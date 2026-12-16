@@ -17,7 +17,7 @@ mod rank;
 #[cfg(test)]
 mod eval;
 
-const CORE: &[&str] = &["bash", "memory", "read", "send_user"];
+const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_status"];
 
 pub(crate) struct TurnTools {
     initial: Vec<ToolDefinition>,

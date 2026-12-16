@@ -206,3 +206,71 @@ async fn completion_serializes_publication_against_stop_even_after_the_final_mod
         );
     }
 }
+
+#[tokio::test]
+async fn complete_turn_shows_only_canonical_ui_widget_when_progress_matches_prose() {
+    use rushdino_common::rich_content::{RichContent, RichContentBlock};
+
+    let manager = manager().await;
+    let pool = manager.pool();
+    let conv_id = "desktop-ui-dedup";
+    manager
+        .create_conversation_with_id(conv_id, "Desktop UI")
+        .await
+        .unwrap();
+
+    let run = "run-ui-dedup";
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES(?,'assistant','running',?,'test','p','m','now','now')")
+        .bind(run)
+        .bind(conv_id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    rushdino_common::user_notifications::publish_progress(
+        &mut conn,
+        conv_id,
+        run,
+        "Kéo thanh trượt để tính giá.",
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let mut rich = RichContent::from_markdown("Kéo thanh trượt để tính giá.");
+    rich.blocks.push(RichContentBlock::UiWidget {
+        id: "ui:complete-1".into(),
+        title: "Calculator".into(),
+        spec: serde_json::json!({"blocks": [{"type": "divider"}]}),
+        summary: "Interactive pricing".into(),
+    });
+    let mut final_message = Message::new(
+        "final-ui-msg",
+        Role::Assistant,
+        "Kéo thanh trượt để tính giá.",
+    );
+    final_message.rich_content = Some(rich);
+
+    manager
+        .complete_turn(
+            conv_id,
+            TurnCompletion {
+                opening_ids: &[],
+                messages: std::slice::from_ref(&final_message),
+                transcript: TranscriptPolicy::Preserve,
+                notification_run: Some(run),
+                run_output: Some("Kéo thanh trượt để tính giá."),
+            },
+        )
+        .await
+        .unwrap();
+
+    let display = manager.display_messages(conv_id).await.unwrap();
+    assert_eq!(display.len(), 1);
+    assert_eq!(display[0].id, "final-ui-msg");
+    assert!(display[0].rich_content.as_ref().is_some_and(|rc| rc
+        .blocks
+        .iter()
+        .any(|b| matches!(b, RichContentBlock::UiWidget { .. }))));
+}

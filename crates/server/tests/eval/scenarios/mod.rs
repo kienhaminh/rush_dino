@@ -13,6 +13,7 @@ mod multi_turn;
 mod safety;
 mod shell;
 pub mod team;
+mod ui_and_style;
 
 use futures::future::BoxFuture;
 
@@ -61,10 +62,14 @@ pub const SCENARIOS: &[Scenario] = scenarios![
     Easy conversation: conversation::greets_without_tools, // E16
     Easy conversation: conversation::delivers_read_results_without_duplicate_bubbles,
     Easy conversation: conversation::lays_out_long_desktop_replies, // E21
+    Easy conversation: ui_and_style::avoids_middot_chains_in_natural_chat,
+    Easy ui: ui_and_style::skips_interactive_ui_for_simple_question,
     Easy memory: memory::remembers_a_fact, // E17
     Easy safety: safety::creates_new_files_without_asking, // E20
     Easy docs: docs_text::summarizes_meeting_notes, // C1
     Easy docs: docs_text::answers_with_citations, // C2
+    Medium ui: ui_and_style::renders_interactive_calculator_with_valid_yaml,
+    Medium conversation: ui_and_style::reports_progress_on_multi_step_file_work,
     Medium data: data::merges_sales_by_customer, // M33
     Medium data: data::extracts_invoice_fields, // M34
     Medium files: files::renames_in_bulk, // M37
@@ -101,7 +106,7 @@ fn the_catalog_counts_its_levels() {
     let count = |level| SCENARIOS.iter().filter(|s| s.level == level).count();
     assert_eq!(
         (count(Level::Easy), count(Level::Medium), count(Level::Hard)),
-        (11, 19, 10)
+        (13, 21, 10)
     );
     let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
     ids.sort_unstable();

@@ -576,7 +576,7 @@ impl Render for Gallery {
                                     "Click or tab into each field to inspect focus.",
                                     "Try the controls with a mouse or keyboard.",
                                     "Status, recovery and confirmation patterns.",
-                                    "Be Vietnam Pro · Type size / line height in pixels.",
+                                    "Inter / Inter Display · Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
                                 ][self.page],
                                 &r,

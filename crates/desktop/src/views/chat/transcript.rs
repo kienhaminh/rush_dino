@@ -738,6 +738,14 @@ pub(crate) fn build_transcript_plan_with_older(
         hash_row_tail(&rows[rows.len() - 2], &mut hasher);
     }
     agents.len().hash(&mut hasher);
+    if !active_bot.is_main
+        && bot_is_working
+        && let Some(agent) = agents.iter().find(|a| a.matches_id(&active_bot.id))
+    {
+        agent.current_step.hash(&mut hasher);
+        agent.activity.hash(&mut hasher);
+        agent.mood.hash(&mut hasher);
+    }
 
     TranscriptPlan {
         rows,
@@ -1063,7 +1071,7 @@ fn render_transcript_row(
                 .active_bot_id
                 .clone()
                 .unwrap_or_default();
-            let agent = agents.iter().find(|a| a.id == bot_id);
+            let agent = agents.iter().find(|a| a.matches_id(&bot_id));
             render_working_bubble(agent, &bot_id, cx)
         }
         TranscriptRow::ActiveRun {

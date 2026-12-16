@@ -213,3 +213,67 @@ async fn peer_desktop_progress_send_user_mirrors_to_agent_messages_without_dupli
         )]
     );
 }
+
+#[tokio::test]
+async fn send_user_accepts_compact_yaml_ui_and_rejects_invalid_yaml() {
+    let pool = test_pool().await;
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-ui-yaml','assistant','running','desktop','test','p','m','now','now')")
+        .execute(&*pool)
+        .await
+        .unwrap();
+
+    let tool = SendUserTool::new(pool.clone());
+    let ctx = ToolExecutionContext {
+        conversation_id: Some("desktop".into()),
+        run_id: Some("run-ui-yaml".into()),
+        ..context()
+    };
+
+    let yaml_ui = r#"
+title: Kết quả kiểm tra
+state:
+  budget: 100
+blocks:
+  - type: kpi
+    label: Ngân sách
+    expr: budget * 2
+    unit: USD
+  - type: button
+    label: Áp dụng
+    action: Apply 200 USD
+"#;
+    let encoded = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "text": "Mình tổng hợp nhanh phương án ngân sách:",
+                "ui": yaml_ui,
+                "final": true
+            }),
+        )
+        .await
+        .expect("send_user with YAML ui should succeed");
+
+    let decoded = PresentMessageResult::decode(&encoded).unwrap().unwrap();
+    assert_eq!(
+        decoded.rich_content.fallback_text,
+        "Mình tổng hợp nhanh phương án ngân sách:"
+    );
+    assert!(decoded.rich_content.blocks.iter().any(|b| matches!(
+        b,
+        rushdino_common::rich_content::RichContentBlock::UiWidget { title, .. }
+            if title == "Kết quả kiểm tra"
+    )));
+
+    let err = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "text": "Broken UI",
+                "ui": "title: Bad\nblocks:\n  - type: nonexistent_widget"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.error_code(), "render_ui_invalid_spec");
+}

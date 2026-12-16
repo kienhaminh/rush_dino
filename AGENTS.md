@@ -1,13 +1,12 @@
-# Working in RushDino
+# Working styke
 
-- Choose the approach that fits the task and preserve unrelated edits. When delegating, check each subagent’s findings against the source and verify the integrated result yourself.
-- When the user challenges your work, evaluate the feedback on its merits. If your reasoning still holds, defend it. If you’re unsure, investigate further. If you were wrong, acknowledge the specific mistake and correct it.
-- If your chosen approach creates an obstacle causing you to stop or pause work, change your approach within the task scope and continue unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires that condition.
-- During ongoing work, aim to send a brief commentary update roughly every 60 seconds. Send the update at a natural time after the step you are working on. Then carry on with the task.
-
+- Choose an approach that fits the task and preserve unrelated edits. When delegating, verify each subagent’s findings against the source and validate the integrated result yourself.
+- When I push back, judge the feedback on its merits: defend your reasoning if it holds, investigate if unsure, or name the exact mistake and fix it if wrong.
+- If your approach hits an obstacle, pivot within the task scope and keep going. Stop only for my instructions, a policy, or a real technical dependency.
+- On long runs, send a brief progress update roughly every 60 seconds at a natural break, then continue.
+- 
 ## Boundaries
 
-- Ask before pushing, opening a pull request or modifying the issue tracker.
 - Files in `crates/catalog/skills/` ship to product bots. They do not instruct contributors.
 
 ## Project conventions

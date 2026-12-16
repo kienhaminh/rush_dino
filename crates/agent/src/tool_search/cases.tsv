@@ -117,3 +117,7 @@ view_image	Examine a local PNG screenshot and describe its colors.
 view_image	Look at this JPEG photograph to identify what is visible.
 render_preview	Preview the local HTML layout at a phone viewport.
 render_preview	Render the responsive design from index.html for review.
+render_ui	Build an interactive seat calculator widget with live controls inside chat.
+render_ui	Render a native chart and sortable table widget inside desktop chat.
+render_ui	Illustrate a clickable architecture diagram widget in the chat bubble.
+render_ui	Create a tabbed comparison mockup widget with live interactive sliders.

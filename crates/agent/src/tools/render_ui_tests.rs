@@ -172,3 +172,87 @@ async fn render_ui_rejects_invalid_specs_and_accepts_charts_and_tables() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn build_ui_widget_from_yaml_accepts_slack_blocks_and_body_lists() {
+    let yaml_blocks = r#"
+title: Dự toán chi phí
+state:
+  users: 20
+blocks:
+  - type: slider
+    state_key: users
+    label: Số lượng user
+    min: 5
+    max: 200
+  - type: kpi
+    label: Chi phí tháng
+    expr: users * 15
+    prefix: "$"
+"#;
+    let widget = super::build_ui_widget_from_yaml(yaml_blocks, "Tóm tắt chi phí")
+        .expect("Slack-style YAML blocks should parse");
+    match widget {
+        RichContentBlock::UiWidget {
+            title,
+            spec,
+            summary,
+            ..
+        } => {
+            assert_eq!(title, "Dự toán chi phí");
+            assert_eq!(summary, "Tóm tắt chi phí");
+            assert_eq!(spec["blocks"][1]["type"], "kpi");
+        }
+        other => panic!("expected UiWidget, got {other:?}"),
+    }
+
+    let yaml_body_list = "body:\n  - type: badge\n    label: Ready\n    tone: success\n";
+    let body_widget = super::build_ui_widget_from_yaml(yaml_body_list, "Trạng thái sẵn sàng")
+        .expect("body list YAML should parse");
+    assert!(matches!(body_widget, RichContentBlock::UiWidget { .. }));
+
+    let bad = super::build_ui_widget_from_yaml("title: Broken\nblocks: []\n", "x").unwrap_err();
+    assert_eq!(bad.error_code(), "render_ui_invalid_spec");
+}
+
+#[test]
+fn interactive_ui_skill_recipes_validate_and_contain_no_middots() {
+    let doc = include_str!("../../../catalog/skills/interactive-ui/SKILL.md");
+    assert!(
+        !doc.contains('·'),
+        "interactive-ui skill must not contain middle dot separators"
+    );
+
+    let mut recipes = Vec::new();
+    let mut rest = doc;
+    while let Some(start) = rest.find("```yaml\n") {
+        let after = &rest[start + "```yaml\n".len()..];
+        let end = after.find("\n```").expect("closing yaml fence");
+        recipes.push(after[..end].to_owned());
+        rest = &after[end + "\n```".len()..];
+    }
+
+    assert!(
+        recipes.len() >= 4,
+        "expected at least 4 YAML recipes in interactive-ui/SKILL.md, found {}",
+        recipes.len()
+    );
+
+    for (idx, yaml) in recipes.iter().enumerate() {
+        let block = super::build_ui_widget_from_yaml(yaml, "Recipe fallback")
+            .unwrap_or_else(|err| panic!("recipe #{idx} failed validation: {err}\n{yaml}"));
+        match block {
+            RichContentBlock::UiWidget {
+                title,
+                summary,
+                spec,
+                ..
+            } => {
+                assert!(!title.trim().is_empty(), "recipe #{idx} missing title");
+                assert!(!summary.trim().is_empty(), "recipe #{idx} missing summary");
+                assert!(spec.is_object(), "recipe #{idx} spec must be an object");
+            }
+            other => panic!("expected UiWidget block for recipe #{idx}, got {other:?}"),
+        }
+    }
+}

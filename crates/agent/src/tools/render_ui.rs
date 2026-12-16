@@ -92,8 +92,57 @@ fn invalid_spec(message: impl Into<String>) -> AppError {
     AppError::Refused {
         kind: RefusalKind::Invalid,
         code: "render_ui_invalid_spec",
-        message: message.into(),
+        message: format!(
+            "{} (load skill `interactive-ui` for valid YAML node schemas)",
+            message.into()
+        ),
     }
+}
+
+pub(crate) fn build_ui_widget_from_yaml(
+    yaml: &str,
+    fallback_summary: &str,
+) -> Result<RichContentBlock> {
+    let spec_value =
+        RichContent::parse_ui_yaml(yaml).map_err(|err| invalid_spec(err.to_string()))?;
+    validate_ui_spec(&spec_value)?;
+
+    let title = spec_value
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Interactive view");
+    let title = truncate_chars(title, MAX_UI_WIDGET_TITLE_CHARS);
+
+    let summary_src = spec_value
+        .get("summary")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback_summary.trim());
+    let summary_raw = if summary_src.is_empty() {
+        title.as_str()
+    } else {
+        summary_src
+    };
+    let summary = truncate_chars(summary_raw, MAX_UI_WIDGET_SUMMARY_CHARS);
+
+    Ok(RichContentBlock::UiWidget {
+        id: format!("ui:{}", Uuid::new_v4()),
+        title,
+        spec: spec_value,
+        summary,
+    })
+}
+
+fn truncate_chars(raw: &str, max_chars: usize) -> String {
+    if raw.chars().count() <= max_chars {
+        return raw.to_owned();
+    }
+    let mut out: String = raw.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 fn validate_ui_spec(spec: &Value) -> Result<()> {
@@ -103,9 +152,27 @@ fn validate_ui_spec(spec: &Value) -> Result<()> {
 
     let mut count = 0usize;
     let has_body = match root.get("body") {
+        Some(Value::Array(arr)) => {
+            for child in arr {
+                validate_node(child, 0, &mut count)?;
+            }
+            !arr.is_empty()
+        }
         Some(body) => {
             validate_node(body, 0, &mut count)?;
             true
+        }
+        None => false,
+    };
+    let has_blocks = match root.get("blocks") {
+        Some(blocks) => {
+            let arr = blocks
+                .as_array()
+                .ok_or_else(|| invalid_spec("spec.blocks must be an array of UI nodes"))?;
+            for child in arr {
+                validate_node(child, 0, &mut count)?;
+            }
+            !arr.is_empty()
         }
         None => false,
     };
@@ -122,9 +189,9 @@ fn validate_ui_spec(spec: &Value) -> Result<()> {
         None => false,
     };
 
-    if !has_body && !has_children {
+    if !has_body && !has_blocks && !has_children {
         return Err(invalid_spec(
-            "spec must provide either a `body` node or a non-empty `children` array",
+            "spec must provide `blocks`, `children`, or a `body` node",
         ));
     }
 

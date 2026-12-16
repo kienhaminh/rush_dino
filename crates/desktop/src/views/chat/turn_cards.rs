@@ -800,7 +800,8 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
     let mut table = StyleRefinement::default()
         .bg(gpui::transparent_black())
         .border_0()
-        .rounded_none();
+        .rounded_none()
+        .tabular_nums();
     table.overflow.x = Some(gpui::Overflow::Scroll);
     table.restrict_scroll_to_axis = Some(true);
     // The header row: heavier weight and a stronger rule under it than between body rows.

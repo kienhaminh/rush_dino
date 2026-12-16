@@ -362,6 +362,11 @@ async fn handle_mcp_rpc(
                 let mut guard = state.stats.lock().unwrap_or_else(|e| e.into_inner());
                 if !outcome.is_error && executed_name == "send_user" {
                     if let Some(rich) = outcome.presented {
+                        for block in &rich.blocks {
+                            if matches!(block, RichContentBlock::UiWidget { .. }) {
+                                guard.ui_widgets.push(block.clone());
+                            }
+                        }
                         guard.presented = Some(rich);
                         crate::react_loop::note_send_user(&state.sent_reply, &executed_args);
                     }

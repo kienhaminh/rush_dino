@@ -308,6 +308,16 @@ impl DiagramLayout {
     }
 }
 
+pub(crate) fn infer_diagram_kind(source: &str) -> DiagramKind {
+    match infer_diagram_title(source) {
+        "Sequence diagram" => DiagramKind::Sequence,
+        "State diagram" => DiagramKind::State,
+        "ER diagram" => DiagramKind::Er,
+        "Timeline" => DiagramKind::Timeline,
+        _ => DiagramKind::Flowchart,
+    }
+}
+
 pub fn infer_diagram_title(source: &str) -> &'static str {
     let trimmed = source.trim();
     if trimmed.starts_with('{')

@@ -16,7 +16,7 @@ use crate::{
 /// A fresh, bounded view for direct operator turns. Titles are board data, never instructions.
 async fn current_work(pool: &SqlitePool, bot: &str) -> Result<Option<Message>> {
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT status, substr(title, 1, 160) || COALESCE((SELECT ' · ' || w.state || ' for ' || w.waiting_for || ' · ' || substr(w.reason,1,120) FROM task_waits w WHERE w.task_id=bot_tasks.id AND w.state IN ('waiting','overdue')), '') FROM bot_tasks WHERE assigned_agent = ? \
+        "SELECT status, substr(title, 1, 160) || COALESCE((SELECT ', ' || w.state || ' for ' || w.waiting_for || ': ' || substr(w.reason,1,120) FROM task_waits w WHERE w.task_id=bot_tasks.id AND w.state IN ('waiting','overdue')), '') FROM bot_tasks WHERE assigned_agent = ? \
          AND status IN ('in_progress','blocked','review') ORDER BY updated_at DESC, id LIMIT 6",
     )
     .bind(bot)

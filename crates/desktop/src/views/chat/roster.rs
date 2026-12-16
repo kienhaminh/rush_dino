@@ -32,7 +32,9 @@ use crate::views::chat::helpers::{
     filter_conversations, is_human_or_main, renderable_message_markdown, shows_in_peer_chat,
 };
 use crate::views::chat::parse_operator_message;
-use crate::views::chat::presence::{BotPresence, static_presence_avatar};
+use crate::views::chat::presence::{
+    BotPresence, Work, render_presence_avatar, static_presence_avatar,
+};
 use crate::views::chat::view::ChatView;
 
 /// The presence avatar's size in a roster row.
@@ -59,7 +61,7 @@ fn conversation_source_label(source: &str) -> String {
 /// Separates a combined `"Name · Role"` bot label into `(display_name, role_tag)`.
 /// Main always receives `"Main"` as its role tag; peers prefer an explicit `team_role`
 /// and fall back to any suffix after `" · "`.
-fn split_bot_name_and_role(
+pub(crate) fn split_bot_name_and_role(
     raw_name: &str,
     team_role: Option<&str>,
     is_main: bool,
@@ -456,13 +458,41 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                 agents,
                             )
                         };
+                        let work = if is_main {
+                            Work::main(state)
+                        } else {
+                            Work::default()
+                        };
+                        let step = if is_main {
+                            state
+                                .conversation_state
+                                .as_ref()
+                                .and_then(|s| s.active_run.as_ref())
+                                .and_then(|r| r.current_step())
+                        } else {
+                            agent.and_then(|a| a.current_step.as_deref())
+                        };
                         let status = if presence.needs_you() {
                             presence.status_line(None)
+                        } else if presence.is_busy() {
+                            presence.status_line_with_work(step, work, agent)
                         } else {
                             last_preview.unwrap_or_else(|| "No messages yet".to_owned())
                         };
                         let id = id.clone();
                         let row_group = SharedString::from(format!("bot-row-{id}"));
+                        let avatar_el = if presence.is_busy() {
+                            render_presence_avatar(
+                                SharedString::from(format!("roster-face-{id}")),
+                                agent,
+                                &id,
+                                ROW_AVATAR_SIZE,
+                                *presence,
+                                work,
+                            )
+                        } else {
+                            static_presence_avatar(agent, &id, ROW_AVATAR_SIZE, *presence, cx)
+                        };
                         let has_role_tag = role_tag.is_some();
                         let name_label = div()
                             .when(has_role_tag, |el| el.flex_shrink_0().max_w(px(136.0)))
@@ -508,13 +538,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                     .relative()
                                     .size(px(ROW_AVATAR_SIZE))
                                     .flex_shrink_0()
-                                    .child(static_presence_avatar(
-                                        agent,
-                                        &id,
-                                        ROW_AVATAR_SIZE,
-                                        *presence,
-                                        cx,
-                                    ))
+                                    .child(avatar_el)
                                     .when_some(
                                         bot_exhausted_quota(agent, default_profile, &exhausted),
                                         |this, out| this.child(quota_clock_badge(&id, out, &rush)),
@@ -532,10 +556,13 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             .gap(px(6.0))
                                             .child(name_label)
                                             .when_some(role_tag, |this, role| {
+                                                let tone = if is_main {
+                                                    crate::theme::TagTone::Accent
+                                                } else {
+                                                    crate::theme::TagTone::Neutral
+                                                };
                                                 this.child(crate::theme::truncating_tag(
-                                                    role,
-                                                    crate::theme::TagTone::Neutral,
-                                                    &rush,
+                                                    role, tone, &rush,
                                                 ))
                                             }),
                                     )
@@ -545,6 +572,8 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             .type_size(TYPE_MICRO)
                                             .text_color(if presence.needs_you() {
                                                 rush.attention
+                                            } else if presence.is_busy() {
+                                                rush.accent_text
                                             } else {
                                                 rush.text_subtle
                                             })

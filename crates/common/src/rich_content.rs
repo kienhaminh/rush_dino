@@ -82,6 +82,33 @@ impl RichContent {
         Ok(rich_content)
     }
 
+    /// Parses a YAML (or JSON) UI specification into a JSON `Value`, rejecting blank or oversized specs.
+    pub fn parse_ui_yaml(raw: &str) -> Result<Value> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::Validation("ui spec cannot be empty".to_owned()));
+        }
+        if trimmed.len() > MAX_UI_WIDGET_SPEC_BYTES {
+            return Err(AppError::Validation(format!(
+                "ui_widget spec exceeds {MAX_UI_WIDGET_SPEC_BYTES} bytes"
+            )));
+        }
+        let value: Value = serde_yaml::from_str(trimmed)
+            .map_err(|err| AppError::Validation(format!("invalid YAML UI spec: {err}")))?;
+        if !value.is_object() {
+            return Err(AppError::Validation(
+                "ui_widget spec must be a YAML mapping / object".to_owned(),
+            ));
+        }
+        let encoded_len = serde_json::to_vec(&value).map_or(usize::MAX, |b| b.len());
+        if encoded_len > MAX_UI_WIDGET_SPEC_BYTES {
+            return Err(AppError::Validation(format!(
+                "ui_widget spec exceeds {MAX_UI_WIDGET_SPEC_BYTES} bytes"
+            )));
+        }
+        Ok(value)
+    }
+
     pub fn from_markdown(markdown: impl Into<String>) -> Self {
         let markdown = markdown.into().trim().to_owned();
         if markdown.is_empty() {

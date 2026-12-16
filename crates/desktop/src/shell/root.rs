@@ -315,6 +315,7 @@ impl Render for RootShell {
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
             .font_weight(UI_BODY_WEIGHT)
+            .font_features(crate::fonts::ui_font_features())
             .type_size(TYPE_BODY)
             .children(super::window_titlebar(window_title, cx))
             // On macOS there is no window header row: pages run to the top and their own header

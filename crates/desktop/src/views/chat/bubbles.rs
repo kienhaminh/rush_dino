@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
     Anchor, AnyElement, App, ClipboardItem, Context, FontWeight, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, StyledImage as _, Window, div,
-    img, prelude::FluentBuilder as _, px, rems,
+    img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName,
@@ -19,7 +18,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::{MONO_FONT_FAMILY, mono_font};
+use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -46,6 +45,10 @@ pub(crate) enum MessageBubble {
     Diagram {
         language: String,
         source: String,
+    },
+    UiCard {
+        source: String,
+        closed: bool,
     },
     Image {
         source: String,
@@ -89,6 +92,11 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
                 out.push(MessageBubble::Diagram {
                     language: lang_lower,
                     source: raw_body,
+                });
+            } else if is_ui_format(&lang_lower) {
+                out.push(MessageBubble::UiCard {
+                    source: raw_body,
+                    closed,
                 });
             } else if is_data_format(&lang_lower) {
                 out.push(MessageBubble::DataBlock {
@@ -173,6 +181,10 @@ fn is_data_format(lang_lower: &str) -> bool {
 
 fn is_diagram_format(lang_lower: &str) -> bool {
     matches!(lang_lower, "mermaid" | "diagram" | "rd-diagram")
+}
+
+fn is_ui_format(lang_lower: &str) -> bool {
+    matches!(lang_lower, "ui" | "rushui")
 }
 
 fn parse_fence_open(line: &str) -> Option<(char, usize, String)> {
@@ -570,11 +582,14 @@ fn render_single_bubble(
         MessageBubble::CodeBlock { language, code } => {
             render_code_block_bubble(element_id, copy_prefix, language, code, rush, md_style)
         }
-        MessageBubble::Diagram { language, source } => DiagramBubble {
+        MessageBubble::Diagram { source, .. } => {
+            crate::content_render::mermaid::render_mermaid_card(element_id, source, rush)
+        }
+        MessageBubble::UiCard { source, closed } => InlineUiBubble {
             element_id,
             copy_prefix,
-            language,
             source,
+            closed,
             rush,
             md_style,
         }
@@ -825,49 +840,12 @@ fn data_file_extension(format: &str) -> &'static str {
 
 fn render_prose_bubble(
     element_id: SharedString,
-    copy_prefix: SharedString,
+    _copy_prefix: SharedString,
     markdown: SharedString,
     rush: RushTheme,
-    md_style: TextViewStyle,
+    _md_style: TextViewStyle,
 ) -> AnyElement {
-    let copy_counter = AtomicUsize::new(0);
-    div()
-        .w_full()
-        .min_w_0()
-        .text_color(rush.text)
-        .prose_size(TYPE_BODY)
-        .child(
-            TextView::markdown(element_id, markdown)
-                .on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))
-                .selectable(true)
-                .style(md_style)
-                .code_block_actions(move |block, _, _| {
-                    let code = block.code().to_string();
-                    let lang = block.lang().map(|s| s.to_string());
-                    let idx = copy_counter.fetch_add(1, Ordering::Relaxed);
-                    let menu_id = SharedString::from(format!("{copy_prefix}-code-menu-{idx}"));
-                    let fence = fence_for_code(&code);
-                    let lang_tag = lang.as_deref().unwrap_or("");
-                    let fenced = format!("{fence}{lang_tag}\n{code}\n{fence}");
-                    action_icon(menu_id, KitIcon::Ellipsis, "Actions").dropdown_menu_with_anchor(
-                        Anchor::TopRight,
-                        move |menu, _, _| {
-                            let code = code.clone();
-                            let fenced = fenced.clone();
-                            menu.min_w(px(176.0))
-                                .item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
-                                    copy_to_clipboard(code.clone(), cx);
-                                }))
-                                .item(PopupMenuItem::new("Copy as Markdown").on_click(
-                                    move |_, _, cx| {
-                                        copy_to_clipboard(fenced.clone(), cx);
-                                    },
-                                ))
-                        },
-                    )
-                }),
-        )
-        .into_any_element()
+    crate::content_render::markdown::render_markdown(element_id, markdown.as_ref(), rush)
 }
 
 fn render_data_table_bubble(
@@ -877,7 +855,7 @@ fn render_data_table_bubble(
     rows: Vec<Vec<String>>,
     raw_markdown: String,
     rush: RushTheme,
-    md_style: TextViewStyle,
+    _md_style: TextViewStyle,
 ) -> AnyElement {
     let row_count = rows.len();
     let card_id = SharedString::from(format!("{element_id}-card"));
@@ -885,7 +863,6 @@ fn render_data_table_bubble(
     let scroll_id = SharedString::from(format!("{element_id}-table-scroll"));
     let col_count = headers.len().max(1);
     let min_table_width = px((col_count as f32) * 120.0);
-    let cell_md_style = md_style.paragraph_gap(rems(0.0));
     let csv = table_to_csv(&headers, &rows);
     let tsv = table_to_tsv(&headers, &rows);
     let json = table_to_json(&headers, &rows);
@@ -922,7 +899,7 @@ fn render_data_table_bubble(
                                 .type_size(TYPE_SECONDARY)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rush.text)
-                                .child(render_table_cell_content(cell_id, header, &cell_md_style))
+                                .child(render_table_cell_content(cell_id, header, rush))
                         })),
                 )
                 .children(rows.iter().enumerate().map(|(row_ix, row)| {
@@ -942,11 +919,7 @@ fn render_data_table_bubble(
                                 .py_1p5()
                                 .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text)
-                                .child(render_table_cell_content(
-                                    cell_id,
-                                    cell_value,
-                                    &cell_md_style,
-                                ))
+                                .child(render_table_cell_content(cell_id, cell_value, rush))
                         }))
                 })),
         )
@@ -982,23 +955,8 @@ fn render_data_table_bubble(
     .into_any_element()
 }
 
-fn render_table_cell_content(
-    cell_id: SharedString,
-    value: &str,
-    md_style: &TextViewStyle,
-) -> AnyElement {
-    if value.is_empty() {
-        return div().child(" ").into_any_element();
-    }
-    if value.contains(['[', '`', '*', '_', '~', '<']) {
-        TextView::markdown(cell_id, value.to_owned())
-            .on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))
-            .selectable(true)
-            .style(md_style.clone())
-            .into_any_element()
-    } else {
-        div().child(value.to_owned()).into_any_element()
-    }
+fn render_table_cell_content(cell_id: SharedString, value: &str, rush: RushTheme) -> AnyElement {
+    crate::content_render::markdown::render_inline_markdown(cell_id, value, rush)
 }
 
 fn render_data_block_bubble(
@@ -1010,20 +968,6 @@ fn render_data_block_bubble(
 ) -> AnyElement {
     let card_id = SharedString::from(format!("{element_id}-card"));
     let menu_id = SharedString::from(format!("{copy_prefix}-data-menu"));
-    let scroll_id = SharedString::from(format!("{element_id}-data-scroll"));
-    let lines: Vec<String> = if raw.is_empty() {
-        vec![" ".to_owned()]
-    } else {
-        raw.lines()
-            .map(|l| {
-                if l.is_empty() {
-                    " ".to_owned()
-                } else {
-                    l.to_owned()
-                }
-            })
-            .collect()
-    };
     let (pretty_json, compact_json) = if format == "json" {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
             let trimmed = raw.trim();
@@ -1042,31 +986,7 @@ fn render_data_block_bubble(
     let fenced = format!("{fence}{format}\n{raw}\n{fence}");
     let default_name = format!("data.{}", data_file_extension(&format));
 
-    let card = div()
-        .id(scroll_id)
-        .w_full()
-        .rounded(RADIUS_LG)
-        .bg(rush.sunken)
-        .border_1()
-        .border_color(rush.border)
-        .overflow_hidden()
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
-        .px_3()
-        .py_2p5()
-        .child(
-            v_flex()
-                .min_w_full()
-                .font(mono_font(FontWeight::NORMAL))
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text)
-                .children(
-                    lines
-                        .into_iter()
-                        .map(|line| div().whitespace_nowrap().child(line)),
-                ),
-        )
-        .into_any_element();
+    let card = crate::content_render::data::render_data_card(element_id, format, raw.clone(), rush);
 
     HoverMenuBubble::new(card_id, menu_id, rush, false, card, move |menu, _, _| {
         let raw_copy = raw.clone();
@@ -1105,6 +1025,16 @@ fn render_data_block_bubble(
     .into_any_element()
 }
 
+fn is_plain_or_tree_language(language: Option<&str>) -> bool {
+    match language.map(str::trim).filter(|s| !s.is_empty()) {
+        None => true,
+        Some(lang) => matches!(
+            lang.to_ascii_lowercase().as_str(),
+            "text" | "txt" | "plain" | "plaintext" | "ascii" | "tree" | "org" | "orgchart"
+        ),
+    }
+}
+
 fn render_code_block_bubble(
     element_id: SharedString,
     copy_prefix: SharedString,
@@ -1113,6 +1043,18 @@ fn render_code_block_bubble(
     rush: RushTheme,
     md_style: TextViewStyle,
 ) -> AnyElement {
+    if is_plain_or_tree_language(language.as_deref())
+        && let Some(parsed) = crate::content_render::tree::try_parse_ascii_tree(&code)
+    {
+        return crate::content_render::tree::render_tree_card(
+            element_id,
+            copy_prefix,
+            parsed,
+            code,
+            rush,
+        );
+    }
+
     let card_id = SharedString::from(format!("{element_id}-card"));
     let menu_id = SharedString::from(format!("{copy_prefix}-code-menu"));
 
@@ -1505,247 +1447,287 @@ impl RenderOnce for NativeUiWidgetBubble {
         let reset_nonce = *reset_state.read(cx);
 
         let parsed_spec = crate::native_ui::spec::UiSpec::from_value(&self.widget.spec).ok();
-        let code_text = serde_json::to_string_pretty(&self.widget.spec)
-            .unwrap_or_else(|_| self.widget.spec.to_string());
+        let code_text = serde_yaml::to_string(&self.widget.spec)
+            .ok()
+            .unwrap_or_else(|| {
+                serde_json::to_string_pretty(&self.widget.spec)
+                    .unwrap_or_else(|_| self.widget.spec.to_string())
+            });
 
         let toggle_view = self.toggle_view;
         let toggle_id = self.toggle_widget_id;
         let reset_click = reset_state.clone();
 
-        let header = h_flex()
-            .w_full()
-            .h(px(34.0))
-            .px_3()
-            .gap_2()
-            .items_center()
-            .bg(self.rush.item)
-            .border_b_1()
-            .border_color(self.rush.hair)
-            .child(
-                Icon::new(KitIcon::AppWindow)
-                    .size(ICON_SM)
-                    .text_color(self.rush.accent_text),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .type_size(TYPE_SECONDARY)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.rush.text)
-                    .child(self.widget.title),
-            )
-            .child(
-                action_icon(
-                    SharedString::from(format!("{}-widget-code", self.element_id)),
-                    if self.show_code {
-                        KitIcon::Eye
-                    } else {
-                        KitIcon::Code
-                    },
-                    if self.show_code {
-                        "Show preview"
-                    } else {
-                        "View code"
-                    },
-                )
-                .on_click(move |_, _, cx| {
-                    toggle_view.update(cx, |this, cx| {
-                        this.toggle_widget_code(toggle_id.clone(), cx);
-                    });
-                }),
-            )
-            .child(
-                Clipboard::new(SharedString::from(format!(
-                    "{}-widget-copy",
-                    self.element_id
-                )))
-                .value(code_text.clone())
-                .tooltip("Copy spec"),
-            )
-            .when(parsed_spec.is_some(), |hdr| {
-                hdr.child(
-                    action_icon(
-                        SharedString::from(format!("{}-widget-reset", self.element_id)),
-                        KitIcon::RotateCcw,
-                        "Reset widget",
-                    )
-                    .on_click(move |_, _, cx| {
-                        reset_click.update(cx, |n, cx| {
-                            *n = n.wrapping_add(1);
-                            cx.notify();
-                        });
-                    }),
-                )
-            });
-
-        let body = if self.show_code {
-            div()
-                .w_full()
-                .p_2()
-                .child(render_code_block_bubble(
-                    SharedString::from(format!("{}-src", self.element_id)),
-                    SharedString::from(format!("{}-src-copy", self.element_id)),
-                    Some("json".to_owned()),
-                    code_text,
-                    self.rush,
-                    self.md_style,
-                ))
-                .into_any_element()
-        } else if let Some(spec) = parsed_spec {
-            div()
-                .w_full()
-                .p_3()
-                .bg(self.rush.surface)
-                .child(crate::native_ui::renderer::NativeUiWidget::new(
-                    SharedString::from(format!("{}-native", self.element_id)),
-                    spec,
-                    self.rush,
-                    reset_nonce,
-                    self.on_action,
-                ))
-                .into_any_element()
-        } else {
-            div()
-                .w_full()
-                .p_3()
-                .prose_size(TYPE_BODY)
-                .text_color(self.rush.text)
-                .child(self.widget.summary)
-                .into_any_element()
-        };
-
-        v_flex()
-            .id(SharedString::from(format!(
-                "{}-widget-card",
-                self.element_id
-            )))
-            .w_full()
-            .min_w_0()
-            .rounded(RADIUS_LG)
-            .bg(self.rush.surface)
-            .border_1()
-            .border_color(self.rush.border)
-            .overflow_hidden()
-            .child(header)
-            .child(body)
-            .into_any_element()
+        render_ui_card_frame(UiCardFrameArgs {
+            element_id: self.element_id,
+            title: self.widget.title,
+            fallback_summary: self.widget.summary,
+            parsed_spec,
+            code_text,
+            show_code: self.show_code,
+            reset_nonce,
+            rush: self.rush,
+            md_style: self.md_style,
+            on_action: self.on_action,
+            on_toggle_code: Rc::new(move |_, cx| {
+                toggle_view.update(cx, |this, cx| {
+                    this.toggle_widget_code(toggle_id.clone(), cx);
+                });
+            }),
+            on_reset: Rc::new(move |_, cx| {
+                reset_click.update(cx, |n, cx| {
+                    *n = n.wrapping_add(1);
+                    cx.notify();
+                });
+            }),
+        })
     }
 }
 
+type UiCardCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+struct UiCardFrameArgs {
+    element_id: SharedString,
+    title: String,
+    fallback_summary: String,
+    parsed_spec: Option<crate::native_ui::spec::UiSpec>,
+    code_text: String,
+    show_code: bool,
+    reset_nonce: u64,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+    on_action: crate::native_ui::renderer::ActionHandler,
+    on_toggle_code: UiCardCallback,
+    on_reset: UiCardCallback,
+}
+
+fn render_ui_card_frame(args: UiCardFrameArgs) -> AnyElement {
+    let UiCardFrameArgs {
+        element_id,
+        title,
+        fallback_summary,
+        parsed_spec,
+        code_text,
+        show_code,
+        reset_nonce,
+        rush,
+        md_style,
+        on_action,
+        on_toggle_code,
+        on_reset,
+    } = args;
+
+    let header = h_flex()
+        .w_full()
+        .h(px(34.0))
+        .px_3()
+        .gap_2()
+        .items_center()
+        .bg(rush.item)
+        .border_b_1()
+        .border_color(rush.hair)
+        .child(
+            Icon::new(KitIcon::AppWindow)
+                .size(ICON_SM)
+                .text_color(rush.accent_text),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .type_size(TYPE_SECONDARY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(title),
+        )
+        .child(
+            action_icon(
+                SharedString::from(format!("{element_id}-widget-code")),
+                if show_code {
+                    KitIcon::Eye
+                } else {
+                    KitIcon::Code
+                },
+                if show_code {
+                    "Show preview"
+                } else {
+                    "View code"
+                },
+            )
+            .on_click(move |_, window, cx| on_toggle_code(window, cx)),
+        )
+        .child(
+            Clipboard::new(SharedString::from(format!("{element_id}-widget-copy")))
+                .value(code_text.clone())
+                .tooltip("Copy spec"),
+        )
+        .when(parsed_spec.is_some(), |hdr| {
+            hdr.child(
+                action_icon(
+                    SharedString::from(format!("{element_id}-widget-reset")),
+                    KitIcon::RotateCcw,
+                    "Reset widget",
+                )
+                .on_click(move |_, window, cx| on_reset(window, cx)),
+            )
+        });
+
+    let body = if show_code {
+        div()
+            .w_full()
+            .p_2()
+            .child(render_code_block_bubble(
+                SharedString::from(format!("{element_id}-src")),
+                SharedString::from(format!("{element_id}-src-copy")),
+                Some("yaml".to_owned()),
+                code_text,
+                rush,
+                md_style,
+            ))
+            .into_any_element()
+    } else if let Some(spec) = parsed_spec {
+        div()
+            .w_full()
+            .p_3()
+            .bg(rush.surface)
+            .child(crate::native_ui::renderer::NativeUiWidget::new(
+                SharedString::from(format!("{element_id}-native")),
+                spec,
+                rush,
+                reset_nonce,
+                on_action,
+            ))
+            .into_any_element()
+    } else {
+        div()
+            .w_full()
+            .p_3()
+            .prose_size(TYPE_BODY)
+            .text_color(rush.text)
+            .child(fallback_summary)
+            .into_any_element()
+    };
+
+    v_flex()
+        .id(SharedString::from(format!("{element_id}-widget-card")))
+        .w_full()
+        .min_w_0()
+        .rounded(RADIUS_LG)
+        .bg(rush.surface)
+        .border_1()
+        .border_color(rush.border)
+        .overflow_hidden()
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
 #[derive(IntoElement)]
-struct DiagramBubble {
+struct InlineUiBubble {
     element_id: SharedString,
     copy_prefix: SharedString,
-    language: String,
     source: String,
+    closed: bool,
     rush: RushTheme,
     md_style: TextViewStyle,
 }
 
-impl RenderOnce for DiagramBubble {
+impl RenderOnce for InlineUiBubble {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.closed {
+            return h_flex()
+                .id(SharedString::from(format!(
+                    "{}-inline-ui-loading",
+                    self.element_id
+                )))
+                .w_full()
+                .px_3()
+                .py_2p5()
+                .gap_2()
+                .items_center()
+                .rounded(RADIUS_LG)
+                .bg(self.rush.surface)
+                .border_1()
+                .border_color(self.rush.border)
+                .type_size(TYPE_MICRO)
+                .text_color(self.rush.text_muted)
+                .child(
+                    Icon::new(KitIcon::AppWindow)
+                        .size(ICON_SM)
+                        .text_color(self.rush.accent_text),
+                )
+                .child("Building interactive view…")
+                .into_any_element();
+        }
+
+        let Ok(spec) = crate::native_ui::spec::UiSpec::from_yaml_str(&self.source) else {
+            return render_code_block_bubble(
+                self.element_id,
+                self.copy_prefix,
+                Some("yaml".to_owned()),
+                self.source,
+                self.rush,
+                self.md_style,
+            );
+        };
+
         let show_code_state = window.use_keyed_state(
             (
                 gpui::ElementId::from(self.element_id.clone()),
-                "diagram-code",
+                "inline-ui-code",
             ),
             cx,
             |_, _| false,
         );
+        let reset_state = window.use_keyed_state(
+            (
+                gpui::ElementId::from(self.element_id.clone()),
+                "inline-ui-reset",
+            ),
+            cx,
+            |_, _| 0_u64,
+        );
         let show_code = *show_code_state.read(cx);
-        let title = crate::native_ui::diagram::infer_diagram_title(&self.source);
-        let toggle_state = show_code_state.clone();
+        let reset_nonce = *reset_state.read(cx);
+        let title = spec
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Interactive view")
+            .to_owned();
+        let fallback_summary = spec.summary.clone().unwrap_or_else(|| title.clone());
+        let toggle_handle = show_code_state.clone();
+        let reset_handle = reset_state.clone();
+        let on_action: crate::native_ui::renderer::ActionHandler = Rc::new(|action, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(action));
+        });
 
-        let header = h_flex()
-            .w_full()
-            .h(px(34.0))
-            .px_3()
-            .gap_2()
-            .items_center()
-            .bg(self.rush.item)
-            .border_b_1()
-            .border_color(self.rush.hair)
-            .child(
-                Icon::new(KitIcon::Boxes)
-                    .size(ICON_SM)
-                    .text_color(self.rush.accent_text),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .type_size(TYPE_SECONDARY)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.rush.text)
-                    .child(title),
-            )
-            .child(
-                action_icon(
-                    SharedString::from(format!("{}-diag-code", self.element_id)),
-                    if show_code {
-                        KitIcon::Eye
-                    } else {
-                        KitIcon::Code
-                    },
-                    if show_code {
-                        "Show diagram"
-                    } else {
-                        "View code"
-                    },
-                )
-                .on_click(move |_, _, cx| {
-                    toggle_state.update(cx, |v, cx| {
-                        *v = !*v;
-                        cx.notify();
-                    });
-                }),
-            )
-            .child(
-                Clipboard::new(SharedString::from(format!("{}-diag-copy", self.element_id)))
-                    .value(self.source.clone())
-                    .tooltip("Copy source"),
-            );
-
-        let body = if show_code {
-            div()
-                .w_full()
-                .p_2()
-                .child(render_code_block_bubble(
-                    SharedString::from(format!("{}-diag-src", self.element_id)),
-                    self.copy_prefix,
-                    Some(self.language),
-                    self.source,
-                    self.rush,
-                    self.md_style,
-                ))
-                .into_any_element()
-        } else {
-            crate::native_ui::diagram::NativeDiagram::new(
-                SharedString::from(format!("{}-diag-native", self.element_id)),
-                None,
-                crate::native_ui::diagram::DiagramInput::Mermaid(self.source),
-                self.rush,
-                None,
-                false,
-            )
-            .into_any_element()
-        };
-
-        v_flex()
-            .id(SharedString::from(format!("{}-diag-card", self.element_id)))
-            .w_full()
-            .min_w_0()
-            .rounded(RADIUS_LG)
-            .bg(self.rush.surface)
-            .border_1()
-            .border_color(self.rush.border)
-            .overflow_hidden()
-            .child(header)
-            .child(body)
-            .into_any_element()
+        render_ui_card_frame(UiCardFrameArgs {
+            element_id: self.element_id,
+            title,
+            fallback_summary,
+            parsed_spec: Some(spec),
+            code_text: self.source,
+            show_code,
+            reset_nonce,
+            rush: self.rush,
+            md_style: self.md_style,
+            on_action,
+            on_toggle_code: Rc::new(move |_, cx| {
+                toggle_handle.update(cx, |flag, cx| {
+                    *flag = !*flag;
+                    cx.notify();
+                });
+            }),
+            on_reset: Rc::new(move |_, cx| {
+                reset_handle.update(cx, |n, cx| {
+                    *n = n.wrapping_add(1);
+                    cx.notify();
+                });
+            }),
+        })
     }
 }
 
@@ -2064,6 +2046,34 @@ mod tests {
                     source: "sequenceDiagram\n  U->>A: Ping".to_owned(),
                 },
                 MessageBubble::Prose("Done.".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn segments_inline_yaml_ui_fences_closed_and_streaming() {
+        let closed_md = "Here is an estimate:\n\n```ui\ntitle: Cloud Cost\nblocks:\n  - type: kpi\n    label: Monthly\n    value: 42\n```\n\nLet me know.";
+        assert_eq!(
+            segment_message_bubbles(closed_md),
+            vec![
+                MessageBubble::Prose("Here is an estimate:".to_owned()),
+                MessageBubble::UiCard {
+                    source: "title: Cloud Cost\nblocks:\n  - type: kpi\n    label: Monthly\n    value: 42".to_owned(),
+                    closed: true,
+                },
+                MessageBubble::Prose("Let me know.".to_owned()),
+            ]
+        );
+
+        let streaming_md = "Working:\n\n```rushui\ntitle: Partial\nblocks:\n  - type: kpi";
+        assert_eq!(
+            segment_message_bubbles(streaming_md),
+            vec![
+                MessageBubble::Prose("Working:".to_owned()),
+                MessageBubble::UiCard {
+                    source: "title: Partial\nblocks:\n  - type: kpi".to_owned(),
+                    closed: false,
+                },
             ]
         );
     }

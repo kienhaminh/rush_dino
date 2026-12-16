@@ -93,7 +93,7 @@ pub(crate) async fn arm(
         .await?;
     sqlx::query("INSERT OR REPLACE INTO task_waits(task_id,owner,waiting_for,dependency_id,review_id,reason,due_at,state,created_at) VALUES(?,?,?,?,?,?,?,'waiting',?)")
         .bind(id).bind(owner).bind(&peer).bind(&dependency).bind(&review).bind(reason).bind(&due).bind(now).execute(&mut *tx).await?;
-    note(&mut tx, id, &format!("Waiting for {peer} · {reason}")).await?;
+    note(&mut tx, id, &format!("Waiting for {peer}: {reason}")).await?;
     tx.commit().await?;
     Ok(
         json!({"state":"waiting","waiting_for":peer,"dependency_id":dependency,"review_id":review,"due_at":due}),

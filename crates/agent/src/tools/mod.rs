@@ -25,6 +25,7 @@ pub mod skill_load;
 pub mod skill_search;
 pub mod team_tasks;
 pub mod update_plan;
+pub mod update_status;
 pub mod web_fetch;
 pub mod web_search;
 
@@ -69,6 +70,7 @@ use skill_load::SkillLoadTool;
 use skill_search::SkillSearchTool;
 use team_tasks::TeamTasksTool;
 use update_plan::UpdatePlanTool;
+use update_status::UpdateStatusTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
 
@@ -151,6 +153,10 @@ impl ToolContributor for BuiltinToolContributor {
             ),
             Arc::new(
                 UpdatePlanTool::new(self.pool.clone())
+                    .with_commit_notifier(self.commit_notifier.clone()),
+            ),
+            Arc::new(
+                UpdateStatusTool::new(self.pool.clone())
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
             Arc::new(ChannelDeliveryTool::new(self.pool.clone())),
@@ -256,6 +262,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<skill_search::SkillSearchTool>();
     check_schema::<team_tasks::TeamTasksTool>();
     check_schema::<update_plan::UpdatePlanTool>();
+    check_schema::<update_status::UpdateStatusTool>();
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();
     check_schema::<file_write::FileWriteTool>();

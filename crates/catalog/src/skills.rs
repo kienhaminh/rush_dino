@@ -11,6 +11,7 @@ pub const BUNDLED_SKILL_PATHS: &[&str] = &[
     "frontend-design/SKILL.md",
     "frontend-design/references/studio.md",
     "git-worktrees/SKILL.md",
+    "interactive-ui/SKILL.md",
     "modern-web-guidance/LICENSE.txt",
     "modern-web-guidance/SKILL.md",
     "modern-web-guidance/guides/accessibility.md",

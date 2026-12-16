@@ -87,3 +87,20 @@ fn ui_widget_validates_bounds_serializes_and_renders_plain_text_without_markup()
     };
     assert!(oversized_spec.validate().is_err());
 }
+
+#[test]
+fn parse_ui_yaml_accepts_compact_yaml_and_json_and_rejects_invalid_inputs() {
+    let yaml = "title: Cost Check\nstate:\n  seats: 5\nblocks:\n  - type: kpi\n    label: Total\n    expr: seats * 20\n";
+    let parsed = RichContent::parse_ui_yaml(yaml).expect("valid YAML UI spec");
+    assert_eq!(parsed["title"], "Cost Check");
+    assert_eq!(parsed["state"]["seats"], 5);
+    assert_eq!(parsed["blocks"][0]["type"], "kpi");
+
+    let json = r#"{"blocks":[{"type":"text","text":"Hi"}]}"#;
+    let parsed_json = RichContent::parse_ui_yaml(json).expect("JSON also valid YAML");
+    assert_eq!(parsed_json["blocks"][0]["text"], "Hi");
+
+    assert!(RichContent::parse_ui_yaml("   ").is_err());
+    assert!(RichContent::parse_ui_yaml("- just a list").is_err());
+    assert!(RichContent::parse_ui_yaml("title: [unclosed").is_err());
+}

@@ -23,7 +23,11 @@ fn main() {
                 |window, cx| {
                     window.set_window_title("RushDino · Component gallery");
                     let page = cx.new(|cx| gallery::Gallery::new(0, window, cx));
-                    cx.new(|cx| Root::new(page, window, cx).font_weight(fonts::UI_BODY_WEIGHT))
+                    cx.new(|cx| {
+                        Root::new(page, window, cx)
+                            .font_weight(fonts::UI_BODY_WEIGHT)
+                            .font_features(fonts::ui_font_features())
+                    })
                 },
             )
             .expect("open gallery");
