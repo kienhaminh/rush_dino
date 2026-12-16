@@ -5,6 +5,7 @@ use std::{
 
 use rushdino_common::{
     models::{Message, Role},
+    rich_content::{render_blocks_as_plain_text, RichContentBlock},
     AppError, ProviderFailure, Result, RichContent,
 };
 use rushdino_providers::{
@@ -138,6 +139,7 @@ impl ModelTurns<'_> {
         &self,
         mut response: ChatResponse,
         presented: Option<RichContent>,
+        ui_widgets: Vec<RichContentBlock>,
         messages: &mut Vec<Message>,
     ) -> Result<ChatResponse> {
         // Closing text is the reply unless it adds nothing; then the sent message stands.
@@ -153,6 +155,19 @@ impl ModelTurns<'_> {
             }
             _ => RichContent::from_markdown(response.content.clone()),
         };
+        if !ui_widgets.is_empty() {
+            let widget_summary = render_blocks_as_plain_text(&ui_widgets);
+            if rich_content.fallback_text.trim().is_empty() {
+                rich_content.fallback_text = widget_summary;
+                rich_content.blocks = ui_widgets;
+            } else {
+                if !widget_summary.is_empty() {
+                    rich_content.fallback_text.push_str("\n\n");
+                    rich_content.fallback_text.push_str(&widget_summary);
+                }
+                rich_content.blocks.extend(ui_widgets);
+            }
+        }
         self.exec_ctx.source_reads.cite(&mut rich_content);
         response.content = rich_content.fallback_text.clone();
         response.rich_content = Some(rich_content);

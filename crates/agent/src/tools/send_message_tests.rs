@@ -153,3 +153,63 @@ async fn send_user_works_for_peer_bots_and_rejects_background_turns() {
         .unwrap_err();
     assert_eq!(err.error_code(), "send_user_not_available", "{err}");
 }
+
+#[tokio::test]
+async fn peer_desktop_progress_send_user_mirrors_to_agent_messages_without_duplicating_final() {
+    let pool = test_pool().await;
+    sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES('inbox:writer:op','writer: inbox','agent','inbox','now','now')")
+        .execute(&*pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-peer-desktop','assistant','running','inbox:writer:op','test','p','m','now','now')")
+        .execute(&*pool)
+        .await
+        .unwrap();
+
+    let tool = SendUserTool::new(pool.clone());
+    let peer_ctx = ToolExecutionContext {
+        actor_id: "writer".into(),
+        conversation_id: Some("inbox:writer:op".into()),
+        run_id: Some("run-peer-desktop".into()),
+        delegation_depth: 0,
+        turn: Turn::Agent,
+        desktop_turn: true,
+        operator_chat_id: Some("desktop-peer:writer".into()),
+        mission_id: Some("mission-1".into()),
+        root_run_id: Some("root-run-1".into()),
+        ..context()
+    };
+
+    tool.execute_with_context(&peer_ctx, json!({"text": "Checking files now"}))
+        .await
+        .unwrap();
+    tool.execute_with_context(&peer_ctx, json!({"text": "All done", "final": true}))
+        .await
+        .unwrap();
+
+    let notif_texts: Vec<String> = sqlx::query_scalar(
+        "SELECT text FROM user_notifications WHERE conversation_id='inbox:writer:op' AND run_id='run-peer-desktop' ORDER BY rowid",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(notif_texts, vec!["Checking files now", "All done"]);
+
+    let mirrored: Vec<(String, String, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT from_agent, to_agent, content, state, kind, root_chat_conversation_id FROM agent_messages ORDER BY rowid",
+    )
+    .fetch_all(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(
+        mirrored,
+        vec![(
+            "writer".to_owned(),
+            "operator".to_owned(),
+            "Checking files now".to_owned(),
+            "processed".to_owned(),
+            "progress".to_owned(),
+            Some("desktop-peer:writer".to_owned()),
+        )]
+    );
+}

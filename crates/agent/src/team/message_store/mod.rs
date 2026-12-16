@@ -69,6 +69,9 @@ pub struct AgentMessage {
     /// Where content written outside the workspace had reached the sender's run before it sent
     /// this message (tool names); empty when it had not.
     pub outside_sources: Vec<String>,
+    /// Optional structured rich content blocks (e.g. interactive UI widgets) rendered in Desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_content: Option<rushdino_common::RichContent>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -98,6 +101,7 @@ pub struct SendMessageOptions {
     /// See [`AgentMessage::outside_sources`]; filled from the sender's run by
     /// [`Self::with_execution_context`].
     pub outside_sources: Vec<String>,
+    pub rich_content: Option<rushdino_common::RichContent>,
 }
 
 impl SendMessageOptions {
@@ -200,7 +204,7 @@ pub(super) const SELECT_COLUMNS: &str =
     assignment_tier, assignment_profile_id, assignment_model, \
     mission_id, root_chat_conversation_id, root_run_id, loop_id, kind, \
     expected_proof, boundaries, artifact_refs_json, \
-    hop_count, channel_card, outside_sources_json";
+    hop_count, channel_card, outside_sources_json, rich_content";
 
 pub struct AgentMessageStore {
     pub(super) pool: Arc<SqlitePool>,
@@ -275,6 +279,11 @@ impl AgentMessageStore {
                 .flatten()
                 .and_then(|raw| serde_json::from_str(&raw).ok())
                 .unwrap_or_default(),
+            rich_content: row
+                .try_get::<Option<String>, _>("rich_content")
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str(&raw).ok()),
         })
     }
 }

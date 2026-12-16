@@ -502,14 +502,19 @@ pub(crate) async fn insert_structured(
     let assignment_model = opts.assignment_model;
     let loop_id = opts.loop_id;
 
+    let rich_content_json = opts
+        .rich_content
+        .as_ref()
+        .and_then(|rc| serde_json::to_string(rc).ok());
+
     sqlx::query(
             "INSERT INTO agent_messages \
              (id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, \
               failure_reason, queue_key, assignment_tier, \
               assignment_profile_id, assignment_model, mission_id, root_chat_conversation_id, \
               root_run_id, loop_id, kind, expected_proof, boundaries, artifact_refs_json, \
-              hop_count, channel_card, outside_sources_json) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+              hop_count, channel_card, outside_sources_json, rich_content) \
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
         )
         .bind(&id)
         .bind(&opts.from)
@@ -537,6 +542,7 @@ pub(crate) async fn insert_structured(
                 .then(|| serde_json::to_string(&opts.outside_sources).ok())
                 .flatten(),
         )
+        .bind(&rich_content_json)
         .execute(conn)
         .await?;
 
@@ -564,5 +570,6 @@ pub(crate) async fn insert_structured(
         hop_count,
         channel_card: opts.channel_card,
         outside_sources: opts.outside_sources,
+        rich_content: opts.rich_content,
     })
 }

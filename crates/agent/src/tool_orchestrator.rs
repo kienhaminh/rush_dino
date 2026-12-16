@@ -206,7 +206,7 @@ async fn run_guarded(
         .and_then(serde_json::Value::as_str);
     let publishes_or_delegates = match invocation.tool_name.as_str() {
         "message_agent" | "channel_react" | "channel_profile" | "channel_schedule"
-        | "send_user" | "request_user_input" => true,
+        | "send_user" | "render_ui" | "request_user_input" => true,
         "channel_send" => [
             "channel_id",
             "text",
@@ -387,7 +387,7 @@ async fn run_guarded(
     );
     let duration_ms = start.elapsed().as_millis() as i64;
     let mut presented = None;
-    if !is_error && invocation.tool_name == "send_user" {
+    if !is_error && matches!(invocation.tool_name.as_str(), "send_user" | "render_ui") {
         match PresentMessageResult::decode(&output) {
             Ok(Some(envelope)) => {
                 output = envelope.output;

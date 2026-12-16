@@ -1024,3 +1024,37 @@ fn a_main_run_starts_with_the_outside_sources_it_was_woken_with_once() {
         .outside()
         .is_empty());
 }
+
+#[tokio::test]
+async fn agent_messages_persist_rich_content_ui_widgets() {
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let store = super::AgentMessageStore::new(pool);
+    let rich = rushdino_common::RichContent {
+        fallback_text: "Calculator\nLoan calculator".to_owned(),
+        blocks: vec![rushdino_common::rich_content::RichContentBlock::UiWidget {
+            id: "ui:1".to_owned(),
+            title: "Calculator".to_owned(),
+            spec: serde_json::json!({
+                "state": { "amount": 1000 },
+                "children": [
+                    { "type": "kpi", "label": "Total", "expr": "amount", "format": "currency" }
+                ]
+            }),
+            summary: "Loan calculator".to_owned(),
+        }],
+    };
+    let sent = store
+        .send_structured(super::SendMessageOptions {
+            from: "designer".to_owned(),
+            to: "operator".to_owned(),
+            content: rich.fallback_text.clone(),
+            state: super::AgentMessageState::Processed,
+            rich_content: Some(rich.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(sent.rich_content.as_ref(), Some(&rich));
+    let stored = store.get(&sent.id).await.unwrap().unwrap();
+    assert_eq!(stored.rich_content.as_ref(), Some(&rich));
+}

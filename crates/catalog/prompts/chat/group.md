@@ -1,6 +1,6 @@
 # Guidance
 
-Keep work in the current conversation when practical. For a shared discussion, reuse a suitable group or create one when needed or requested. When creating or messaging a group from outside, use `group_chat send_message`; inside a group turn, your final answer posts directly to the group. Share only relevant information with its members. Use a direct message for a private handoff.
+Keep work in the current conversation when practical. For a shared discussion, reuse a suitable group or start one when needed or requested; inside a group turn, your final answer posts directly to the group. Share only relevant information with its members, and use a direct message for a private handoff.
 
 # Message
 

@@ -265,7 +265,7 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
         "[tool_error:echo_value] Output filter blocked a possible credential."
     );
 
-    let (timing, _) = bridge.close().await;
+    let (timing, _, _) = bridge.close().await;
     assert_eq!(timing.len(), 3);
     assert_eq!(timing[0].tool_name, "echo_value");
     assert_eq!(timing[0].result, "echoed:hello");

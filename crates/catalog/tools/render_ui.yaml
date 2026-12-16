@@ -1,0 +1,65 @@
+name: render_ui
+description: >-
+  Render a live, native Rust/GPUI interactive UI widget or diagram bubble directly inside desktop
+  chat using a declarative JSON `spec`. Use for interactive calculators/simulators, charts,
+  filterable/sortable tables, tabbed comparisons, UI mockups, and clean system/flow/sequence/state/ER/timeline
+  diagrams. Do NOT use for simple text replies, single small Markdown tables, raw code snippets, or
+  blocking choices (`request_user_input`). Keep accompanying chat text short without repeating the
+  widget content, and provide a concise plain-text `summary` for non-desktop channels.
+
+  Declarative `spec` schema:
+  - Root object: `{ "state"?: { "key": number|boolean|string }, "body"?: UiNode, "children"?: UiNode[] }`
+  - Layout & display nodes:
+    - `{"type":"stack"|"row", "gap"?: 8, "children": [...]}`
+    - `{"type":"grid", "columns"?: 2, "children": [...]}` (`2..=4`)
+    - `{"type":"card", "title"?: "...", "subtitle"?: "...", "tone"?: "neutral|accent|success|attention|danger", "children": [...]}`
+    - `{"type":"callout", "title"?: "...", "text": "...", "tone"?: "..."}`
+    - `{"type":"divider"}`
+    - `{"type":"text", "text": "...", "style"?: "title|body|muted|mono|kicker"}` (`text` supports `{{expr}}`)
+    - `{"type":"kpi", "label": "...", "value"?: 42, "expr"?: "users * price", "format"?: "number|compact|percent|currency", "prefix"?: "$", "unit"?: "/mo", "delta"?: "+12%", "delta_tone"?: "up|down|flat"}`
+    - `{"type":"badge", "label": "...", "tone"?: "..."}`
+    - `{"type":"progress", "label"?: "...", "value"?: 65, "expr"?: "...", "max"?: 100, "tone"?: "..."}`
+  - Interactive controls (auto-bind `state_key` for live reactivity):
+    - `{"type":"tabs", "active"?: 0, "tabs": [{"label": "Overview", "children": [...]}]}`
+    - `{"type":"segmented", "state_key": "plan", "label"?: "Plan", "options": ["Starter","Pro"]}`
+    - `{"type":"slider", "state_key": "seats", "label": "Seats", "min": 1, "max": 100, "step"?: 1, "prefix"?: "", "unit"?: ""}`
+    - `{"type":"toggle", "state_key": "annual", "label": "Annual billing", "description"?: "Save 20%"}`
+    - `{"type":"accordion", "items": [{"title": "Details", "open"?: false, "children": [...]}]}`
+    - `{"type":"table", "columns": ["Name","Score"], "rows": [["A",95]], "searchable"?: true, "sortable"?: true}`
+    - `{"type":"button", "label": "Apply Pro", "action": "Switch to {{plan}} with {{seats}} seats", "style"?: "primary|secondary|ghost"}`
+  - Visuals & Diagrams:
+    - `{"type":"chart", "kind": "bar|hbar|line|area|donut", "title"?: "...", "labels": ["Q1","Q2"], "series": [{"name":"Rev","values":[12,19],"exprs"?:["m1","m2"],"tone"?: "accent"}], "prefix"?: "$", "unit"?: ""}`
+    - `{"type":"diagram", "title"?: "...", "source": "flowchart LR\nA[Client] -->|HTTP| B([API]):::accent"}` (Mermaid `flowchart`/`sequenceDiagram`/`stateDiagram-v2`/`erDiagram`/`timeline`) OR `"graph": {"type":"flowchart|sequence|timeline","direction":"LR|TD","groups":[...],"nodes":[{"id":"a","label":"API","subtitle":"Gateway","detail":"...","tone":"accent","action":"Inspect API"}],"edges":[{"from":"a","to":"b","label":"call","style":"solid|dashed"}]}`
+  - Expressions (`expr` or `{{expr}}`): `+ - * / % == != < <= > >=`, `min`, `max`, `round`, `floor`, `ceil`, `abs`, `clamp`, `if(cond,a,b)`, `pow`, `currency(v)`, `compact(v)`, `percent(v)`, `number(v)`.
+parameters:
+  additionalProperties: false
+  properties:
+    spec:
+      additionalProperties: true
+      description: Declarative Rust/GPUI UI specification object.
+      type: object
+    summary:
+      description: Concise plain-text summary shown on channels without widget support (such as Telegram) and in search history.
+      maxLength: 2000
+      minLength: 1
+      type: string
+    title:
+      description: Short widget header title shown above the interactive canvas.
+      maxLength: 160
+      minLength: 1
+      type: string
+  required:
+    - title
+    - spec
+    - summary
+  type: object
+discovery:
+  summary: Render a live interactive native UI widget, chart, or diagram bubble in chat.
+  aliases:
+    - generative ui
+    - interactive widget
+    - chart diagram
+  keywords: render ui generative visual interactive chart diagram widget calculator mockup table tabs
+  examples:
+    - build an interactive calculator or comparison widget in chat
+    - illustrate an architecture diagram or chart with live controls

@@ -4,6 +4,10 @@ use serde_json::Value;
 
 use crate::{AppError, Result};
 
+pub const MAX_UI_WIDGET_TITLE_CHARS: usize = 160;
+pub const MAX_UI_WIDGET_SPEC_BYTES: usize = 65_536;
+pub const MAX_UI_WIDGET_SUMMARY_CHARS: usize = 2_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RichContent {
@@ -32,6 +36,12 @@ pub enum RichContentBlock {
     },
     LinkButtons {
         items: Vec<LinkTarget>,
+    },
+    UiWidget {
+        id: String,
+        title: String,
+        spec: Value,
+        summary: String,
     },
 }
 
@@ -136,6 +146,41 @@ impl RichContent {
                         return Err(AppError::Validation(
                             "link_buttons supports at most 3 buttons".to_owned(),
                         ));
+                    }
+                }
+                RichContentBlock::UiWidget {
+                    id,
+                    title,
+                    spec,
+                    summary,
+                } => {
+                    if id.trim().is_empty() {
+                        return Err(AppError::Validation(
+                            "ui_widget id cannot be empty".to_owned(),
+                        ));
+                    }
+                    let title_len = title.trim().chars().count();
+                    if title_len == 0 || title_len > MAX_UI_WIDGET_TITLE_CHARS {
+                        return Err(AppError::Validation(format!(
+                            "ui_widget title must contain 1 to {MAX_UI_WIDGET_TITLE_CHARS} characters"
+                        )));
+                    }
+                    if !spec.is_object() {
+                        return Err(AppError::Validation(
+                            "ui_widget spec must be a JSON object".to_owned(),
+                        ));
+                    }
+                    let spec_len = serde_json::to_vec(spec).map_or(usize::MAX, |b| b.len());
+                    if spec_len > MAX_UI_WIDGET_SPEC_BYTES {
+                        return Err(AppError::Validation(format!(
+                            "ui_widget spec exceeds {MAX_UI_WIDGET_SPEC_BYTES} bytes"
+                        )));
+                    }
+                    let summary_len = summary.trim().chars().count();
+                    if summary_len == 0 || summary_len > MAX_UI_WIDGET_SUMMARY_CHARS {
+                        return Err(AppError::Validation(format!(
+                            "ui_widget summary must contain 1 to {MAX_UI_WIDGET_SUMMARY_CHARS} characters"
+                        )));
                     }
                 }
             }
@@ -350,7 +395,7 @@ fn parse_link_target(line: &str) -> Option<LinkTarget> {
     None
 }
 
-fn render_blocks_as_plain_text(blocks: &[RichContentBlock]) -> String {
+pub fn render_blocks_as_plain_text(blocks: &[RichContentBlock]) -> String {
     blocks
         .iter()
         .map(render_plain_text_block)
@@ -386,6 +431,9 @@ fn render_plain_text_block(block: &RichContentBlock) -> String {
             .map(|item| format!("{}: {}", item.label, item.url))
             .collect::<Vec<_>>()
             .join(" | "),
+        RichContentBlock::UiWidget { title, summary, .. } => {
+            format!("{}\n{}", title.trim(), summary.trim())
+        }
     }
 }
 

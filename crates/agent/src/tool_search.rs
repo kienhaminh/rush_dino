@@ -98,6 +98,10 @@ impl TurnTools {
                 "request_user_input",
                 include_str!("../../catalog/prompts/tools/find-request-user-input.md"),
             ),
+            (
+                "render_ui",
+                include_str!("../../catalog/prompts/tools/find-render-ui.md"),
+            ),
         ] {
             if search.catalog.iter().any(|tool| tool.name == name) {
                 definition.description.push_str(hint);

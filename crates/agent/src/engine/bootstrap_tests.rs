@@ -423,3 +423,112 @@ async fn prepare_gates_internal_work_sections_by_audience_and_source() {
         );
     }
 }
+
+#[tokio::test]
+async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban() {
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let tools = workspace_tools(&["skill_search", "skill_load", "team_tasks", "group_chat"]);
+    let main_bot = crate::agent_manager::default_main_template();
+    let peer_bot = AgentTemplate {
+        id: "writer-id".into(),
+        slug: "writer".into(),
+        is_main: false,
+        ..crate::agent_manager::default_main_template()
+    };
+
+    for (label, bot, audience, source) in [
+        ("main", &main_bot, Audience::DesktopMain, Some("desktop")),
+        ("peer", &peer_bot, Audience::Team, Some("desktop_peer")),
+    ] {
+        let mut history = Vec::new();
+        let sys = TurnContext {
+            bot,
+            tools: &tools,
+            scope: TurnScope {
+                event: label,
+                policy_key: label,
+                chat: "desktop",
+                mission: None,
+                receipt: None,
+                audience,
+            },
+            source,
+            selected: &[],
+            project: None,
+        }
+        .prepare(
+            &pool,
+            PinnedInstructions::new(pool.clone(), 1000),
+            &mut history,
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            sys.content.contains(chat_prompt!(desktop.work).trim()),
+            "{label} missing desktop.work guidance"
+        );
+        assert_eq!(
+            sys.content.matches("Keep the operator in the loop").count(),
+            1,
+            "{label} should include live progress guidance once"
+        );
+        assert!(
+            !sys.content.contains("narrate process steps unprompted"),
+            "{label} must not forbid progress narration"
+        );
+    }
+
+    for section in [
+        chat_prompt!(core.chat_style),
+        chat_prompt!(desktop.work),
+        chat_prompt!(desktop.delivery),
+        chat_prompt!(teamwork.coordination),
+        chat_prompt!(teamwork.mission_siblings),
+        chat_prompt!(group.guidance),
+    ] {
+        for forbidden_tool in [
+            "send_user",
+            "request_user_input",
+            "render_ui",
+            "message_agent",
+            "team_tasks",
+            "group_chat",
+            "context_handoff",
+        ] {
+            assert!(
+                !section.contains(forbidden_tool),
+                "behavior prompt section should stay tool-agnostic; found `{forbidden_tool}` in: {section}"
+            );
+        }
+    }
+    assert!(chat_prompt!(core.chat_style).contains("diagrams"));
+    assert!(chat_prompt!(desktop.work).contains("diagram bubble"));
+
+    let mut group_history = Vec::new();
+    let group_sys = TurnContext {
+        bot: &peer_bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: "group",
+            policy_key: "group",
+            chat: "group:1",
+            mission: None,
+            receipt: None,
+            audience: Audience::Team,
+        },
+        source: Some("group"),
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut group_history,
+    )
+    .await
+    .unwrap();
+    assert!(!group_sys
+        .content
+        .contains(chat_prompt!(desktop.work).trim()));
+}

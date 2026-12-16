@@ -39,3 +39,51 @@ fn inline_web_sources_survive_plain_text_delivery() {
         "Chi tiết trong bản cập nhật (https://example.org/news).\nXem thêm https://example.org/demo."
     );
 }
+
+#[test]
+fn ui_widget_validates_bounds_serializes_and_renders_plain_text_without_markup() {
+    let valid = RichContent {
+        fallback_text: "Revenue chart\nQ4 grew 24% YoY.".to_owned(),
+        blocks: vec![RichContentBlock::UiWidget {
+            id: "ui:test-1".to_owned(),
+            title: "Revenue chart".to_owned(),
+            spec: serde_json::json!({
+                "children": [
+                    { "type": "kpi", "label": "Q4 Growth", "value": 24, "unit": "%" },
+                    { "type": "button", "label": "Zoom Q4", "action": "Zoom Q4" }
+                ]
+            }),
+            summary: "Q4 grew 24% YoY.".to_owned(),
+        }],
+    };
+    valid.validate().expect("valid UiWidget passes validation");
+
+    let encoded = serde_json::to_string(&valid).unwrap();
+    let decoded: RichContent = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, valid);
+
+    let plain = render_blocks_as_plain_text(&valid.blocks);
+    assert_eq!(plain, "Revenue chart\nQ4 grew 24% YoY.");
+
+    let bad_spec = RichContent {
+        fallback_text: "Summary".to_owned(),
+        blocks: vec![RichContentBlock::UiWidget {
+            id: "ui:test-2".to_owned(),
+            title: "Not object".to_owned(),
+            spec: serde_json::json!([1, 2, 3]),
+            summary: "Summary".to_owned(),
+        }],
+    };
+    assert!(bad_spec.validate().is_err());
+
+    let oversized_spec = RichContent {
+        fallback_text: "Summary".to_owned(),
+        blocks: vec![RichContentBlock::UiWidget {
+            id: "ui:test-3".to_owned(),
+            title: "Oversized".to_owned(),
+            spec: serde_json::json!({ "blob": "a".repeat(MAX_UI_WIDGET_SPEC_BYTES) }),
+            summary: "Summary".to_owned(),
+        }],
+    };
+    assert!(oversized_spec.validate().is_err());
+}

@@ -14,7 +14,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use rushdino_common::RichContent;
+use rushdino_common::{rich_content::RichContentBlock, RichContent};
 use rushdino_providers::{
     types::{McpBridgeEndpoint, ToolDefinition},
     Provider,
@@ -39,6 +39,7 @@ use crate::{
 struct BridgeStats {
     timing: Vec<ToolTimingRecord>,
     presented: Option<RichContent>,
+    ui_widgets: Vec<RichContentBlock>,
 }
 
 #[derive(Clone)]
@@ -136,7 +137,13 @@ impl McpToolBridge {
         self.endpoint.clone()
     }
 
-    pub(crate) async fn close(mut self) -> (Vec<ToolTimingRecord>, Option<RichContent>) {
+    pub(crate) async fn close(
+        mut self,
+    ) -> (
+        Vec<ToolTimingRecord>,
+        Option<RichContent>,
+        Vec<RichContentBlock>,
+    ) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
@@ -144,7 +151,11 @@ impl McpToolBridge {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), handle).await;
         }
         let mut guard = self.stats.lock().unwrap_or_else(|e| e.into_inner());
-        (std::mem::take(&mut guard.timing), guard.presented.take())
+        (
+            std::mem::take(&mut guard.timing),
+            guard.presented.take(),
+            std::mem::take(&mut guard.ui_widgets),
+        )
     }
 }
 
@@ -353,6 +364,14 @@ async fn handle_mcp_rpc(
                     if let Some(rich) = outcome.presented {
                         guard.presented = Some(rich);
                         crate::react_loop::note_send_user(&state.sent_reply, &executed_args);
+                    }
+                } else if !outcome.is_error && executed_name == "render_ui" {
+                    if let Some(rich) = outcome.presented {
+                        for block in rich.blocks {
+                            if matches!(block, RichContentBlock::UiWidget { .. }) {
+                                guard.ui_widgets.push(block);
+                            }
+                        }
                     }
                 }
                 guard.timing.push(ToolTimingRecord {

@@ -87,6 +87,7 @@ pub(crate) async fn send(
     } else {
         notification.as_ref()
     };
+    let now = Utc::now().to_rfc3339();
     let inserted = sqlx::query(
         "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) \
          SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM runtime_runs WHERE id=? \
@@ -98,7 +99,7 @@ pub(crate) async fn send(
     .bind(conversation_id)
     .bind(run_id)
     .bind(published)
-    .bind(Utc::now().to_rfc3339())
+    .bind(&now)
     .bind(run_id)
     .bind(routine_run && ctx.root_chat.is_some())
     .bind(conversation_id)
@@ -110,6 +111,30 @@ pub(crate) async fn send(
             code: "run_ended",
             message: "the run ended before the message was published".into(),
         });
+    }
+    if !is_final && ctx.desktop_turn {
+        if let Some(op_chat) = ctx
+            .operator_chat_id
+            .as_deref()
+            .filter(|chat_id| chat_id.starts_with("desktop-peer:"))
+        {
+            sqlx::query(
+                "INSERT OR IGNORE INTO agent_messages(\
+                    id, from_agent, to_agent, content, read, state, created_at, \
+                    mission_id, root_chat_conversation_id, root_run_id, kind\
+                ) VALUES (?, ?, ?, ?, 1, 'processed', ?, ?, ?, ?, 'progress')",
+            )
+            .bind(&id)
+            .bind(&ctx.actor_id)
+            .bind(crate::team_ops::OPERATOR_ID)
+            .bind(published)
+            .bind(&now)
+            .bind(ctx.mission_id.as_deref())
+            .bind(op_chat)
+            .bind(ctx.root_run_id.as_deref())
+            .execute(pool)
+            .await?;
+        }
     }
     Ok(SentMessage {
         id,

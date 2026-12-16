@@ -1,8 +1,9 @@
 name: request_user_input
 description: >-
-  Prefer this over plain-text A/B/C lists whenever asking the desktop user to choose among concrete
-  options (`kind=question`, `type=select|radio|multiselect`) or fill structured fields (`kind=form`).
-  Shows a dedicated interactive choice/form bubble, pauses the run, and resumes on response. Forms
+  Use for blocking choices (`kind=question`, `type=select|radio|multiselect`) or structured data
+  collection (`kind=form`) that pauses the run until the desktop user responds. Prefer this over
+  plain-text A/B/C lists whenever asking the user to pick an option or fill fields. Do NOT use for
+  diagrams, charts, calculators, or non-blocking visual explorations (use `render_ui` instead). Forms
   collect data only and do not grant permissions.
 parameters:
   additionalProperties: false

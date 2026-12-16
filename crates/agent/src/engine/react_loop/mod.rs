@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use rushdino_common::{
     models::{Message, Role, ToolCall},
+    rich_content::RichContentBlock,
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
@@ -189,6 +190,7 @@ async fn drive(
         Some(exec_ctx),
     );
     let mut last_sent_user_content: Option<RichContent> = None;
+    let mut turn_ui_widgets: Vec<RichContentBlock> = Vec::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
@@ -424,7 +426,12 @@ async fn drive(
                 continue;
             }
             let response = turns
-                .conclude(response, last_sent_user_content.take(), &mut messages)
+                .conclude(
+                    response,
+                    last_sent_user_content.take(),
+                    std::mem::take(&mut turn_ui_widgets),
+                    &mut messages,
+                )
                 .await?;
             return Ok((
                 response,
@@ -471,6 +478,7 @@ async fn drive(
         if let Some(rc) = outcome.presented {
             last_sent_user_content = Some(rc);
         }
+        turn_ui_widgets.extend(outcome.ui_widgets);
         let mut final_sent = false;
         for record in &outcome.timing {
             if record.tool_name == "send_user" && !record.is_error {
@@ -494,7 +502,12 @@ async fn drive(
                 anthropic_content: None,
             };
             let response = turns
-                .conclude(closing, last_sent_user_content.take(), &mut messages)
+                .conclude(
+                    closing,
+                    last_sent_user_content.take(),
+                    std::mem::take(&mut turn_ui_widgets),
+                    &mut messages,
+                )
                 .await?;
             return Ok((
                 response,
@@ -567,13 +580,15 @@ async fn drive_cli_headless(
     prepare.finish();
 
     let call_result = turns.call(request, &call).await;
-    let (timing, presented) = match bridge {
+    let (timing, presented, ui_widgets) = match bridge {
         Some(bridge) => bridge.close().await,
-        None => (Vec::new(), None),
+        None => (Vec::new(), None, Vec::new()),
     };
     let response = call_result?;
     crate::runtime::check_active_execution(Some(exec_ctx)).await?;
-    let response = turns.conclude(response, presented, &mut messages).await?;
+    let response = turns
+        .conclude(response, presented, ui_widgets, &mut messages)
+        .await?;
     Ok((response, messages, timing))
 }
 

@@ -16,6 +16,7 @@ pub mod group_chat;
 pub mod manage_bots;
 pub mod memory;
 pub mod message_agent;
+pub mod render_ui;
 pub mod request_user_input;
 pub mod routines;
 pub mod runtime;
@@ -59,6 +60,7 @@ use grep_search::GrepSearchTool;
 use manage_bots::ManageBotsTool;
 use memory::MemoryTool;
 use message_agent::MessageAgentTool;
+use render_ui::RenderUiTool;
 use request_user_input::RequestUserInputTool;
 use routines::RoutinesTool;
 use runtime::RuntimeTool;
@@ -161,6 +163,7 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
+            Arc::new(RenderUiTool),
             Arc::new(TeamTasksTool::new(
                 self.pool.clone(),
                 self.message_store.clone(),
@@ -245,6 +248,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<memory::MemoryTool>();
     check_schema::<message_agent::MessageAgentTool>();
     check_schema::<file_read::FileReadTool>();
+    check_schema::<render_ui::RenderUiTool>();
     check_schema::<request_user_input::RequestUserInputTool>();
     check_schema::<routines::RoutinesTool>();
     check_schema::<send_message::SendUserTool>();

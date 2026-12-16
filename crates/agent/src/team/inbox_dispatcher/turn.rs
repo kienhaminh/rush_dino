@@ -770,6 +770,7 @@ impl InboxDispatcher {
             kind: Some("deliverable".to_owned()),
             hop_count: Some(message.hop_count.saturating_add(1)),
             outside_sources: source_reads.outside(),
+            rich_content: response.rich_content.clone(),
             ..Default::default()
         };
         if message.loop_id.is_none()
