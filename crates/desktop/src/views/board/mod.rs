@@ -3,11 +3,17 @@
 //! task drawer.
 //! The rules live in `crate::models::board`; this module only renders them.
 
+use std::time::Duration;
+
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle,
     Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled,
     Subscription, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_base::{
+    Easing,
+    motion::{Presence, Transition},
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, h_flex,
@@ -39,6 +45,8 @@ const COLUMN_MIN_WIDTH: f32 = 172.0;
 const COLUMN_GAP: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const DRAWER_WIDTH: f32 = 440.0;
+/// Extra travel past `DRAWER_WIDTH` so `shadow_float()` clears the right clip edge before unmounting.
+const DRAWER_SHADOW_MARGIN: f32 = 32.0;
 const DRAWER_LABEL_WIDTH: f32 = 108.0;
 /// Room around cards inside a column's scroll, so a card's ring is not clipped.
 const CARD_RING_ROOM: f32 = 2.0;
@@ -46,6 +54,19 @@ const CARD_RING_ROOM: f32 = 2.0;
 fn columns_min_width(padding: gpui::Pixels) -> gpui::Pixels {
     let count = BOARD_COLUMNS.len() as f32;
     px(COLUMN_MIN_WIDTH * count + COLUMN_GAP * (count - 1.0)) + padding * 2.0
+}
+
+/// Horizontal `right` offset for the Board task drawer: flush (`0px`) when open (`progress == 1.0`),
+/// tucked past the right clip edge (`-(DRAWER_WIDTH + DRAWER_SHADOW_MARGIN)`) when closed (`0.0`).
+fn drawer_slide_right(progress: f32) -> gpui::Pixels {
+    let t = progress.clamp(0.0, 1.0);
+    px(-(DRAWER_WIDTH + DRAWER_SHADOW_MARGIN) * (1.0 - t))
+}
+
+/// Snapshot of the drawer's presence transition passed to [`BoardView::render_drawer`].
+struct DrawerMotion {
+    progress: f32,
+    interactive: bool,
 }
 
 pub struct BoardView {
@@ -56,6 +77,8 @@ pub struct BoardView {
     focus_handle: FocusHandle,
     /// The drawer task focus was last moved for.
     focused_task: Option<String>,
+    /// Last displayed task snapshot kept while the drawer slides closed.
+    drawer_task: Option<BotTask>,
     /// Whether the Board was the open page at the last state change.
     was_open: bool,
     /// Take focus at the next render, so Tab and Esc reach the page once it opens.
@@ -91,6 +114,7 @@ impl BoardView {
             filter: BoardFilter::default(),
             focus_handle: cx.focus_handle(),
             focused_task: None,
+            drawer_task: None,
             was_open: open,
             needs_focus: open,
             columns_scroll: gpui::ScrollHandle::new(),
@@ -525,9 +549,13 @@ impl BoardView {
         task: &BotTask,
         tasks: &[BotTask],
         agents: &[AgentSummary],
+        motion: DrawerMotion,
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let progress = motion.progress.clamp(0.0, 1.0);
+        let interactive = motion.interactive;
+        let right_offset = drawer_slide_right(progress);
         let state = self.app_state.read(cx);
         let can_delete = task.status == "done" && state.deleting_task.is_none();
         let deleting = state.deleting_task.as_ref() == Some(&task.id);
@@ -711,18 +739,21 @@ impl BoardView {
 
         let scrim = div()
             .id("board-drawer-scrim")
-            .occlude()
+            .when(interactive, |this| {
+                this.occlude()
+                    .on_click(cx.listener(|this, _, _, cx| this.close_drawer(cx)))
+            })
             .absolute()
             .inset_0()
             .bg(cx.theme().overlay)
-            .on_click(cx.listener(|this, _, _, cx| this.close_drawer(cx)));
+            .opacity(progress);
 
         let panel = v_flex()
             .id("board-drawer")
-            .occlude()
+            .when(interactive, |this| this.occlude())
             .absolute()
             .top_0()
-            .right_0()
+            .right(right_offset)
             .bottom_0()
             .w(px(DRAWER_WIDTH))
             .max_w_full()
@@ -815,6 +846,7 @@ impl BoardView {
         div()
             .absolute()
             .inset_0()
+            .overflow_hidden()
             .child(scrim)
             .child(panel)
             .into_any_element()
@@ -840,6 +872,42 @@ impl Render for BoardView {
             window.focus(&self.focus_handle, cx);
         }
         self.focused_task = open_id.clone();
+
+        if let Some(ref task) = open_task {
+            self.drawer_task = Some(task.clone());
+        }
+        let drawer_transition = if theme::motion_allowed(cx) {
+            Transition::new(theme::MOTION_PANEL).easing(Easing::EaseOut)
+        } else {
+            Transition::new(Duration::ZERO)
+        };
+        let drawer_presence = Presence::new("board-drawer-presence", open_task.is_some())
+            .transition(drawer_transition)
+            .sample(window, cx);
+        if open_task.is_none() && !drawer_presence.should_render() {
+            self.drawer_task = None;
+        }
+        let drawer_el = drawer_presence
+            .should_render()
+            .then(|| {
+                open_task
+                    .as_ref()
+                    .or(self.drawer_task.as_ref())
+                    .map(|task| {
+                        self.render_drawer(
+                            task,
+                            &tasks,
+                            &agents,
+                            DrawerMotion {
+                                progress: drawer_presence.progress,
+                                interactive: open_task.is_some(),
+                            },
+                            rush,
+                            cx,
+                        )
+                    })
+            })
+            .flatten();
 
         let views = board_sidebar(&tasks, &agents, &self.filter.scope);
 
@@ -910,9 +978,7 @@ impl Render for BoardView {
                 )
             })
             .child(body)
-            .when_some(open_task, |this, task| {
-                this.child(self.render_drawer(&task, &tasks, &agents, rush, cx))
-            })
+            .children(drawer_el)
             .into_any_element();
 
         div()
@@ -1037,4 +1103,24 @@ fn drawer_field(label: &'static str, value: AnyElement, rush: RushTheme) -> AnyE
         )
         .child(div().flex_1().min_w_0().text_color(rush.text).child(value))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawer_slide_right_moves_from_hidden_off_edge_to_flush() {
+        let closed = px(-(DRAWER_WIDTH + DRAWER_SHADOW_MARGIN));
+        assert_eq!(drawer_slide_right(0.0), closed);
+        assert_eq!(drawer_slide_right(1.0), px(0.0));
+
+        let mid = drawer_slide_right(0.5);
+        assert!(mid > closed && mid < px(0.0));
+        assert_eq!(mid, closed * 0.5);
+
+        // Out-of-range progress clamps cleanly to endpoints.
+        assert_eq!(drawer_slide_right(-0.2), closed);
+        assert_eq!(drawer_slide_right(1.4), px(0.0));
+    }
 }
