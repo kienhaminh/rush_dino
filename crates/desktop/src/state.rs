@@ -239,6 +239,8 @@ pub struct AppState {
     /// The page Settings' "Back to app" returns to: the one shown before Settings opened.
     pub settings_return: NavSection,
     pub appearance: AppearancePreference,
+    pub operator_avatar_path: Option<std::path::PathBuf>,
+    pub operator_avatar_error: Option<String>,
     /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
     pub developer_mode: bool,
     pub saved_servers: SavedServers,
@@ -620,6 +622,10 @@ impl AppState {
                 state.active_conversation_id = conv_id;
             }
         }
+        state.operator_avatar_path = crate::operator_avatar::load_operator_avatar_path();
+        cx.set_global(crate::operator_avatar::OperatorAvatarGlobal(
+            state.operator_avatar_path.clone(),
+        ));
         state.saved_servers = load_saved_servers();
         state.saved_servers.remember_pins();
         #[cfg(not(target_os = "macos"))]
@@ -675,6 +681,8 @@ impl AppState {
             active_settings_section: SettingsSectionKind::Providers,
             settings_return: NavSection::Chat,
             appearance: AppearancePreference::System,
+            operator_avatar_path: None,
+            operator_avatar_error: None,
             developer_mode: false,
             saved_servers: SavedServers::default(),
             active_server: None,
@@ -1613,6 +1621,36 @@ impl AppState {
         }
     }
 
+    pub fn upload_operator_avatar(&mut self, source: std::path::PathBuf, cx: &mut Context<Self>) {
+        match crate::operator_avatar::save_operator_avatar(&source) {
+            Ok(dest) => {
+                self.operator_avatar_path = Some(dest.clone());
+                self.operator_avatar_error = None;
+                crate::operator_avatar::sync_operator_avatar_global(Some(dest), cx);
+                cx.notify();
+            }
+            Err(err) => {
+                self.operator_avatar_error = Some(err);
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn remove_operator_avatar(&mut self, cx: &mut Context<Self>) {
+        match crate::operator_avatar::remove_operator_avatar() {
+            Ok(()) => {
+                self.operator_avatar_path = None;
+                self.operator_avatar_error = None;
+                crate::operator_avatar::sync_operator_avatar_global(None, cx);
+                cx.notify();
+            }
+            Err(err) => {
+                self.operator_avatar_error = Some(err);
+                cx.notify();
+            }
+        }
+    }
+
     pub fn select_conversation(&mut self, id: impl Into<String>, cx: &mut Context<Self>) {
         let next = id.into();
         if self.active_conversation_id == next {
@@ -1795,19 +1833,6 @@ impl AppState {
                 state.refresh_agents(cx);
             },
         );
-    }
-
-    /// Apply the confirmed name immediately and discard roster reads issued before the rename.
-    pub(crate) fn apply_main_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
-        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
-        if let Some(main) = self.agents.iter_mut().find(|a| a.is_main()) {
-            main.name = updated.name;
-        } else {
-            self.agents.insert(0, updated);
-        }
-        self.agents_version = self.agents_version.wrapping_add(1);
-        self.refresh_agents(cx);
-        cx.notify();
     }
 
     /// Apply the confirmed bot name and discard older roster reads.
@@ -2199,6 +2224,7 @@ impl AppState {
                 kind: None,
                 mission_id: None,
                 loop_id: None,
+                rich_content: None,
             });
             self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
             cx.notify();

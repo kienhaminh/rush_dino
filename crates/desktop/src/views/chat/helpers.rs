@@ -36,7 +36,7 @@ pub struct AgentTurn {
 
 impl AgentTurn {
     pub fn has_reply_text(&self) -> bool {
-        !self.reply_markdowns.is_empty()
+        !self.replies.is_empty()
     }
 
     pub fn combined_text_len(&self) -> usize {
@@ -155,12 +155,18 @@ pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn
                 });
             }
         } else {
+            let has_widgets = message
+                .rich_content
+                .as_ref()
+                .is_some_and(|rich| !rich.ui_widgets().is_empty());
             let markdown = renderable_message_markdown(message);
-            if !markdown.is_empty() {
-                if !turn.reply_markdowns.is_empty() {
-                    turn.combined_text_len += 2; // "\n\n"
+            if !markdown.is_empty() || has_widgets {
+                if !markdown.is_empty() {
+                    if !turn.reply_markdowns.is_empty() {
+                        turn.combined_text_len += 2; // "\n\n"
+                    }
+                    turn.combined_text_len += markdown.len();
                 }
-                turn.combined_text_len += markdown.len();
                 turn.reply_markdowns.push(SharedString::from(markdown));
                 turn.replies.push(message.clone());
             }
@@ -192,6 +198,9 @@ fn has_renderable_content(message: &ChatMessage) -> bool {
         return true;
     }
     if let Some(rich) = &message.rich_content {
+        if !rich.ui_widgets().is_empty() {
+            return true;
+        }
         if !rich.fallback_text.trim().is_empty() {
             return true;
         }
@@ -205,6 +214,11 @@ fn has_renderable_content(message: &ChatMessage) -> bool {
 /// Resolves Markdown/text content for a chat message, falling back cleanly when rich content or
 /// plain content is empty.
 pub fn renderable_message_markdown(message: &ChatMessage) -> String {
+    if let Some(rich) = &message.rich_content
+        && !rich.ui_widgets().is_empty()
+    {
+        return rich.markdown().unwrap_or_default().trim().to_owned();
+    }
     let raw = message.display_content();
     let trimmed = raw.trim();
     if !trimmed.is_empty() {

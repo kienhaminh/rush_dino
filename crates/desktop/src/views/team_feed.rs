@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
-    relative,
 };
 use gpui_component::{
     h_flex,
@@ -25,13 +24,16 @@ use crate::models::team_thread::{
 use crate::models::{AgentSummary, BotTask, ChatMessage, ChatRole, InputRequest};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    field_control, ghost_button, secondary_button,
+    RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control,
+    ghost_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::message_row::{
+    MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, operator_avatar,
+    should_group_consecutive,
+};
 
 pub(crate) const TEAM_INSET: gpui::Pixels = px(14.0);
-const THREAD_MAX_WIDTH: f32 = 660.0;
 
 /// What a view keeps for its feed between frames.
 #[derive(Default)]
@@ -103,14 +105,42 @@ pub(crate) fn render_feed<V: FeedHost>(
         .iter()
         .position(|e| matches!(e, TimelineEntry::Chat(m) if m.role == ChatRole::User));
     let mut rows: Vec<AnyElement> = Vec::new();
+    let mut prev_sender: Option<&'static str> = None;
+    let mut prev_created_at: Option<&str> = None;
     for (index, entry) in entries.iter().enumerate() {
         match entry {
             TimelineEntry::Chat(m) if m.role == ChatRole::User => {
-                rows.push(user_bubble(m, now, rush))
+                let compact = should_group_consecutive(
+                    prev_sender == Some("operator"),
+                    prev_created_at,
+                    m.created_at.as_deref(),
+                );
+                let row = user_message(id, index, m, compact, now, rush, cx);
+                if !compact && !rows.is_empty() {
+                    rows.push(div().w_full().pt_1p5().child(row).into_any_element());
+                } else {
+                    rows.push(row);
+                }
+                prev_sender = Some("operator");
+                prev_created_at = m.created_at.as_deref();
             }
-            TimelineEntry::Chat(m) => rows.push(dino_message(id, m, &agents, now, rush, cx)),
+            TimelineEntry::Chat(m) => {
+                let compact = should_group_consecutive(
+                    prev_sender == Some("dino"),
+                    prev_created_at,
+                    m.created_at.as_deref(),
+                );
+                let row = dino_message(id, index, m, compact, &agents, now, rush, cx);
+                if !compact && !rows.is_empty() {
+                    rows.push(div().w_full().pt_1p5().child(row).into_any_element());
+                } else {
+                    rows.push(row);
+                }
+                prev_sender = Some("dino");
+                prev_created_at = m.created_at.as_deref();
+            }
             TimelineEntry::Post(p, n) => {
-                rows.push(post_row(
+                let row = post_row(
                     id,
                     p,
                     *n,
@@ -119,11 +149,26 @@ pub(crate) fn render_feed<V: FeedHost>(
                     &agents,
                     rush,
                     cx,
-                ));
+                );
+                if !rows.is_empty() {
+                    rows.push(div().w_full().pt_1p5().child(row).into_any_element());
+                } else {
+                    rows.push(row);
+                }
+                prev_sender = None;
+                prev_created_at = None;
             }
         }
         if Some(index) == first_user && !tasks.is_empty() {
-            rows.push(work_items(&tasks, &names, &agents, rush, cx));
+            rows.push(
+                div()
+                    .w_full()
+                    .py_1()
+                    .child(work_items(&tasks, &names, &agents, rush, cx))
+                    .into_any_element(),
+            );
+            prev_sender = None;
+            prev_created_at = None;
         }
     }
     if first_user.is_none() && !tasks.is_empty() {
@@ -169,15 +214,7 @@ pub(crate) fn render_feed<V: FeedHost>(
         .size_full()
         .track_scroll(&scroll)
         .overflow_y_scroll()
-        .child(
-            v_flex()
-                .w_full()
-                .max_w(px(THREAD_MAX_WIDTH))
-                .mx_auto()
-                .p(TEAM_INSET)
-                .gap_2p5()
-                .children(rows),
-        )
+        .child(v_flex().w_full().p(TEAM_INSET).gap(px(2.0)).children(rows))
         .into_any_element()
 }
 
@@ -272,112 +309,119 @@ fn find_agent<'a>(agents: &'a [AgentSummary], id: &str) -> Option<&'a AgentSumma
     agents.iter().find(|a| a.id == id)
 }
 
-fn user_bubble(
+fn user_message(
+    prefix: &str,
+    index: usize,
     m: &ChatMessage,
+    compact: bool,
     now: chrono::DateTime<chrono::Local>,
-    rush: RushTheme,
-) -> AnyElement {
-    let time = m.created_at.as_deref().map(|t| clock_time(t, now));
-    v_flex()
-        .items_end()
-        .gap_1()
-        .child(
-            div()
-                .max_w(relative(BUBBLE_MAX_SHARE))
-                .px_3()
-                .py(px(7.0))
-                .rounded(crate::theme::RADIUS_LG)
-                .bg(rush.user_bubble)
-                .text_color(rush.on_user_bubble)
-                .type_size(TYPE_BODY)
-                .child(crate::views::links::operator_source_text(
-                    &crate::models::spaces::tags_as_text(operator_text(&m.content)),
-                )),
-        )
-        .when_some(time, |this, t| {
-            this.child(
-                div()
-                    .font_family(crate::fonts::MONO_FONT_FAMILY)
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(t),
-            )
-        })
-        .into_any_element()
-}
-
-fn speaker(
-    id: &str,
-    name: String,
-    extra: Option<AnyElement>,
-    time: Option<String>,
-    agents: &[AgentSummary],
     rush: RushTheme,
     cx: &App,
 ) -> AnyElement {
-    h_flex()
-        .gap_2()
-        .items_center()
-        .type_size(TYPE_SECONDARY)
-        .child(render_bot_avatar(find_agent(agents, id), id, 20.0, cx))
-        .child(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(name),
-        )
-        .children(extra)
-        .when_some(time, |this, t| {
-            this.child(
-                div()
-                    .ml_auto()
-                    .font_family(crate::fonts::MONO_FONT_FAMILY)
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(t),
-            )
-        })
-        .into_any_element()
+    let row_id = if m.id.is_empty() {
+        format!("{prefix}-user-{index}")
+    } else {
+        format!("{prefix}-user-{}", m.id)
+    };
+    let plain = crate::models::spaces::tags_as_text(operator_text(&m.content));
+    let body = div()
+        .w_full()
+        .min_w_0()
+        .text_color(rush.text)
+        .prose_size(TYPE_BODY)
+        .child(crate::views::links::operator_source_text(&plain))
+        .into_any_element();
+    let mut actions = Vec::new();
+    if !plain.trim().is_empty() {
+        actions.push(copy_action_button(
+            SharedString::from(format!("{row_id}-copy")),
+            plain.into_owned(),
+        ));
+    }
+    SlackMessageRow::new(
+        SharedString::from(row_id),
+        MessageAuthor {
+            avatar: operator_avatar(rush, cx),
+            name: "You".into(),
+            name_muted: false,
+            badge: None,
+        },
+        body,
+        rush,
+    )
+    .compact(compact)
+    .timestamp(
+        m.created_at
+            .as_deref()
+            .map(|t| SharedString::from(clock_time(t, now))),
+    )
+    .actions(actions)
+    .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dino_message<V: FeedHost>(
     prefix: &str,
+    index: usize,
     m: &ChatMessage,
+    compact: bool,
     agents: &[AgentSummary],
     now: chrono::DateTime<chrono::Local>,
     rush: RushTheme,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let time = m.created_at.as_deref().map(|t| clock_time(t, now));
+    let row_id = if m.id.is_empty() {
+        format!("{prefix}-dino-{index}")
+    } else {
+        format!("{prefix}-dino-{}", m.id)
+    };
+    let main_agent = find_agent(agents, "main").or_else(|| agents.iter().find(|a| a.is_main()));
+    let main_id = main_agent.map(|a| a.id.as_str()).unwrap_or("main");
+    let main_name = crate::models::agent_display_name(main_id, agents).to_owned();
     let host = cx.entity().downgrade();
-    v_flex()
-        .gap_1()
-        .child(speaker(
-            "main",
-            crate::models::agent_display_name("main", agents).to_owned(),
-            None,
-            time,
-            agents,
-            rush,
-            cx,
-        ))
+    let body = div()
+        .w_full()
+        .min_w_0()
+        .prose_size(TYPE_BODY)
+        .text_color(rush.text)
         .child(
-            div()
-                .pl(px(28.0))
-                .type_size(TYPE_BODY)
-                .text_color(rush.text)
-                .child(
-                    TextView::markdown(
-                        SharedString::from(format!("{prefix}-md-{}", m.id)),
-                        m.content.clone(),
-                    )
-                    .on_link_click(move |href, _, _, cx| {
-                        let href = href.to_string();
-                        let _ = host.update(cx, |view, cx| view.handle_link(&href, cx));
-                    }),
-                ),
+            TextView::markdown(
+                SharedString::from(format!("{row_id}-md")),
+                m.content.clone(),
+            )
+            .selectable(true)
+            .on_link_click(move |href, _, _, cx| {
+                let href = href.to_string();
+                let _ = host.update(cx, |view, cx| view.handle_link(&href, cx));
+            }),
         )
-        .into_any_element()
+        .into_any_element();
+    let mut actions = Vec::new();
+    if !m.content.trim().is_empty() {
+        actions.push(copy_action_button(
+            SharedString::from(format!("{row_id}-copy")),
+            m.content.clone(),
+        ));
+    }
+    SlackMessageRow::new(
+        SharedString::from(row_id),
+        MessageAuthor {
+            avatar: bot_message_avatar(main_agent, main_id, cx),
+            name: main_name.into(),
+            name_muted: false,
+            badge: None,
+        },
+        body,
+        rush,
+    )
+    .compact(compact)
+    .timestamp(
+        m.created_at
+            .as_deref()
+            .map(|t| SharedString::from(clock_time(t, now))),
+    )
+    .actions(actions)
+    .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

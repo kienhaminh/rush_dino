@@ -81,6 +81,27 @@ pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> D
         .child(label.into())
 }
 
+/// Like [`tag`], but shrinks inside tight flex rows and truncates overflowing labels with an ellipsis.
+pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
+    let (face, ink) = match tone {
+        TagTone::Neutral => (rush.fill, rush.text_muted),
+        TagTone::Attention => (rush.attention_surface, rush.attention),
+        TagTone::Success => (rush.success_surface, rush.success),
+    };
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .h(TAG_HEIGHT)
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(RADIUS_SM)
+        .bg(face)
+        .text_color(ink)
+        .type_size(TYPE_MICRO)
+        .child(div().min_w_0().truncate().child(label.into()))
+}
+
 /// A tag's height: a 16px line with a pixel above and below.
 pub const TAG_HEIGHT: gpui::Pixels = px(18.0);
 

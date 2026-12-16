@@ -15,8 +15,8 @@ use crate::models::{
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button,
-    icon_button, secondary_button,
+    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, icon_button,
+    secondary_button,
 };
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
@@ -192,7 +192,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                             .w_full()
                             .flex_shrink_0()
                             .items_center()
-                            .gap_4()
+                            .gap_1()
                             .pt(px(72.0))
                             .pb(px(56.0))
                             .child(avatar_picker(
@@ -208,8 +208,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                             })
                             .when(agent.is_none(), |column| {
                                 column.child(
-                                    div()
-                                        .type_size(TYPE_HEADLINE)
+                                    crate::theme::page_title(div())
                                         .text_color(rush.text)
                                         .child(bot_name.clone()),
                                 )

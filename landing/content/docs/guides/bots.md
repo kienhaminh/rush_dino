@@ -19,7 +19,7 @@ flowchart LR
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
 - **Group chats:** Bring multiple bots into a shared thread — see [Groups](groups.md).
 
-Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render in dedicated message bubbles. When a bot needs a concrete choice or structured details from you on Desktop, it sends an interactive single-select, multi-select, or form card instead of a plain-text list.
+Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render in dedicated cards inside the message thread. When a bot needs a concrete choice or structured details from you on Desktop, it sends an interactive single-select, multi-select, or form card instead of a plain-text list.
 
 ## Bot details
 

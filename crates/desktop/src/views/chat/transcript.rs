@@ -16,13 +16,13 @@ use gpui_component::{
 use crate::client::LiveStreamDraft;
 use crate::models::{
     AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
-    turn_senders,
+    UiWidgetData, turn_senders,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::window_drag;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, ghost_button, hover_scope,
+    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
+    ghost_button, hover_scope,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::helpers::{
@@ -31,19 +31,23 @@ use crate::views::chat::helpers::{
     shows_in_peer_chat,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
+use crate::views::chat::message_row::{
+    MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_clock_time,
+    operator_avatar, should_group_consecutive,
+};
 use crate::views::chat::motion::{EnterMotion, animate_enter};
 use crate::views::chat::presence::{BotPresence, static_presence_avatar};
 use crate::views::chat::turn_cards::{
-    render_agent_message_note, render_agent_turn, render_direct_bot_reply,
+    parse_operator_message, render_agent_message_note, render_agent_turn,
     render_direct_operator_message, render_failed_run_notice, render_live_stream_bubble,
-    render_working_bubble, trace_button, trace_button_id,
+    render_peer_bot_reply, render_working_bubble, trace_button, trace_button_id,
 };
 use crate::views::chat::view::ChatView;
 
-/// Column gap between transcript items: DESIGN.md `4px` same-sender spacing.
-const SAME_SENDER_GAP: Pixels = px(4.0);
-/// Extra top space on a sender change, so the total reaches DESIGN.md's `16px`.
-const SENDER_CHANGE_EXTRA: Pixels = px(12.0);
+/// Column gap between compact grouped transcript rows.
+const SAME_SENDER_GAP: Pixels = px(2.0);
+/// Extra top space on a non-compact row (sender change or >5m gap), reaching `8px` total.
+const SENDER_CHANGE_EXTRA: Pixels = px(6.0);
 /// Extra top space before a note (`Messaged …`, `Message from …`), so it sits `12px` from the
 /// bubble above.
 const NOTE_EXTRA: Pixels = px(8.0);
@@ -55,6 +59,7 @@ pub(crate) struct RenderedReply {
     pub element_id: SharedString,
     pub copy_prefix: SharedString,
     pub markdown: SharedString,
+    pub ui_widgets: Vec<UiWidgetData>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -87,6 +92,8 @@ pub(crate) enum TranscriptRow {
         content: SharedString,
         content_len: usize,
         id: String,
+        created_at: Option<String>,
+        compact: bool,
         trace_id: Option<String>,
         trace_element_id: Option<SharedString>,
         extra_top: Pixels,
@@ -95,6 +102,8 @@ pub(crate) enum TranscriptRow {
         turn_id: String,
         replies: Vec<RenderedReply>,
         combined_text_len: usize,
+        created_at: Option<String>,
+        compact: bool,
         live: bool,
         show_retry: bool,
         allow_retry: bool,
@@ -118,8 +127,11 @@ pub(crate) enum TranscriptRow {
         extra_top: Pixels,
     },
     PeerOperatorMessage {
+        id: String,
         content: SharedString,
         content_len: usize,
+        created_at: Option<String>,
+        compact: bool,
         extra_top: Pixels,
     },
     PeerBotReply {
@@ -128,6 +140,9 @@ pub(crate) enum TranscriptRow {
         copy_prefix: SharedString,
         content: SharedString,
         content_len: usize,
+        created_at: Option<String>,
+        compact: bool,
+        ui_widgets: Vec<UiWidgetData>,
         extra_top: Pixels,
     },
     PeerWorking {
@@ -347,25 +362,46 @@ pub(crate) fn build_transcript_plan_with_older(
             .rev()
             .find(|m| m.role == crate::models::ChatRole::User && turn_senders(&m.content).is_none())
             .map(|m| SharedString::from(m.content.clone()));
-        let first_day_label = visible_turns
-            .first()
-            .and_then(|t| format_day_label_with_today(t.created_at(), today));
         let agent_notes = group_agent_notes_by_turn_index(visible_turns, team_activity, main_id);
 
         if hidden_turns > 0 || has_older_server {
             rows.push(TranscriptRow::LoadOlder { hidden_turns });
             keys.push(format!("load-older:{hidden_turns}"));
         }
-        if let Some(day) = first_day_label {
-            keys.push(format!("day:{day}"));
-            rows.push(TranscriptRow::DayDivider(SharedString::from(day)));
-        }
+        let mut prev_day: Option<String> = None;
+        let mut prev_sender: Option<&'static str> = None;
+        let mut prev_created_at: Option<&str> = None;
         for (ix, turn) in visible_turns.iter().enumerate() {
+            let day = format_day_label_with_today(turn.created_at(), today);
+            let show_day = day.is_some() && day != prev_day;
+            let emit_day_if_needed =
+                |rows: &mut Vec<TranscriptRow>,
+                 keys: &mut Vec<String>,
+                 prev_day: &mut Option<String>,
+                 prev_sender: &mut Option<&'static str>,
+                 prev_created_at: &mut Option<&str>| {
+                    if let Some(label) = day.clone() {
+                        if show_day {
+                            keys.push(format!("day:{label}"));
+                            rows.push(TranscriptRow::DayDivider(SharedString::from(label.clone())));
+                            *prev_sender = None;
+                            *prev_created_at = None;
+                        }
+                        *prev_day = Some(label);
+                    }
+                };
             match turn {
                 // A bot's message that woke Dino reads as a note of who sent it; a wake-up
                 // by the app itself (a retry, a routine, a trigger) shows nothing.
                 TranscriptTurn::User(msg) if let Some(senders) = turn_senders(&msg.content) => {
                     if !senders.is_empty() {
+                        emit_day_if_needed(
+                            &mut rows,
+                            &mut keys,
+                            &mut prev_day,
+                            &mut prev_sender,
+                            &mut prev_created_at,
+                        );
                         keys.push(format!("from:{}", msg.id));
                         rows.push(TranscriptRow::AgentNote {
                             id: msg.id.clone(),
@@ -373,9 +409,30 @@ pub(crate) fn build_transcript_plan_with_older(
                             prefix: "Message from",
                             extra_top: NOTE_EXTRA,
                         });
+                        prev_sender = None;
+                        prev_created_at = None;
                     }
                 }
                 TranscriptTurn::User(msg) => {
+                    emit_day_if_needed(
+                        &mut rows,
+                        &mut keys,
+                        &mut prev_day,
+                        &mut prev_sender,
+                        &mut prev_created_at,
+                    );
+                    let curr_created_at = msg.created_at.as_deref();
+                    let compact = !show_day
+                        && should_group_consecutive(
+                            prev_sender == Some("operator"),
+                            prev_created_at,
+                            curr_created_at,
+                        );
+                    let extra_top = if !compact && prev_sender.is_some() {
+                        SENDER_CHANGE_EXTRA
+                    } else {
+                        px(0.0)
+                    };
                     let trace_id = msg.trace_id.clone().filter(|_| developer_mode);
                     let trace_element_id = trace_id
                         .as_ref()
@@ -385,10 +442,14 @@ pub(crate) fn build_transcript_plan_with_older(
                         content: SharedString::from(msg.content.clone()),
                         content_len: msg.content.len(),
                         id: msg.id.clone(),
+                        created_at: msg.created_at.clone(),
+                        compact,
                         trace_id,
                         trace_element_id,
-                        extra_top: if ix > 0 { SENDER_CHANGE_EXTRA } else { px(0.0) },
+                        extra_top,
                     });
+                    prev_sender = Some("operator");
+                    prev_created_at = curr_created_at;
                 }
                 TranscriptTurn::Agent(agent_turn) => {
                     let is_last = last_turn_id.as_deref() == Some(agent_turn.id.as_str());
@@ -405,6 +466,25 @@ pub(crate) fn build_transcript_plan_with_older(
                         })
                         .flatten();
                     if has_text || allow_retry || trace_id.is_some() {
+                        emit_day_if_needed(
+                            &mut rows,
+                            &mut keys,
+                            &mut prev_day,
+                            &mut prev_sender,
+                            &mut prev_created_at,
+                        );
+                        let curr_created_at = agent_turn.created_at.as_deref();
+                        let compact = !show_day
+                            && should_group_consecutive(
+                                prev_sender == Some("agent"),
+                                prev_created_at,
+                                curr_created_at,
+                            );
+                        let extra_top = if !compact && prev_sender.is_some() {
+                            SENDER_CHANGE_EXTRA
+                        } else {
+                            px(0.0)
+                        };
                         let turn_id = &agent_turn.id;
                         let replies: Vec<RenderedReply> = agent_turn
                             .replies
@@ -417,10 +497,16 @@ pub(crate) fn build_transcript_plan_with_older(
                                 } else {
                                     msg.id.clone()
                                 };
+                                let ui_widgets = msg
+                                    .rich_content
+                                    .as_ref()
+                                    .map(|rich| rich.ui_widgets())
+                                    .unwrap_or_default();
                                 RenderedReply {
                                     element_id: SharedString::from(format!("md-{msg_key}")),
                                     copy_prefix: SharedString::from(format!("copy-code-{msg_key}")),
                                     markdown: markdown.clone(),
+                                    ui_widgets,
                                 }
                             })
                             .collect();
@@ -432,6 +518,8 @@ pub(crate) fn build_transcript_plan_with_older(
                             turn_id: turn_id.clone(),
                             replies,
                             combined_text_len: agent_turn.combined_text_len(),
+                            created_at: curr_created_at.map(str::to_owned),
+                            compact,
                             live: is_live && is_last,
                             show_retry: !is_live && is_last,
                             allow_retry,
@@ -439,8 +527,10 @@ pub(crate) fn build_transcript_plan_with_older(
                             last_user_prompt: last_user_prompt.clone(),
                             trace_id,
                             trace_element_id,
-                            extra_top: if ix > 0 { SENDER_CHANGE_EXTRA } else { px(0.0) },
+                            extra_top,
                         });
+                        prev_sender = Some("agent");
+                        prev_created_at = curr_created_at;
                     }
                 }
             }
@@ -453,12 +543,15 @@ pub(crate) fn build_transcript_plan_with_older(
                         prefix: "Messaged",
                         extra_top: NOTE_EXTRA,
                     });
+                    prev_sender = None;
+                    prev_created_at = None;
                 }
             }
         }
     } else {
         let mut prev_day: Option<String> = None;
         let mut prev_side: Option<&'static str> = None;
+        let mut prev_created_at: Option<&str> = None;
         for item in direct_messages
             .iter()
             .filter(|item| shows_in_peer_chat(item))
@@ -469,6 +562,8 @@ pub(crate) fn build_transcript_plan_with_older(
                 if show_day {
                     keys.push(format!("day:{label}"));
                     rows.push(TranscriptRow::DayDivider(SharedString::from(label.clone())));
+                    prev_side = None;
+                    prev_created_at = None;
                 }
                 prev_day = Some(label);
             }
@@ -495,35 +590,69 @@ pub(crate) fn build_transcript_plan_with_older(
                     extra_top: NOTE_EXTRA,
                 });
                 prev_side = Some("handoff");
+                prev_created_at = None;
             } else if is_operator_side {
-                let sender_change = !show_day && prev_side.is_some_and(|side| side != "operator");
+                let compact = !show_day
+                    && should_group_consecutive(
+                        prev_side == Some("operator"),
+                        prev_created_at,
+                        Some(item.created_at.as_str()),
+                    );
+                let extra_top = if !compact && prev_side.is_some() {
+                    SENDER_CHANGE_EXTRA
+                } else {
+                    px(0.0)
+                };
                 keys.push(format!("peer-op:{}", item.id));
                 rows.push(TranscriptRow::PeerOperatorMessage {
+                    id: item.id.clone(),
                     content: SharedString::from(item.content.clone()),
                     content_len: item.content.len(),
-                    extra_top: if sender_change {
-                        SENDER_CHANGE_EXTRA
-                    } else {
-                        px(0.0)
-                    },
+                    created_at: Some(item.created_at.clone()),
+                    compact,
+                    extra_top,
                 });
                 prev_side = Some("operator");
+                prev_created_at = Some(item.created_at.as_str());
             } else {
-                let sender_change = !show_day && prev_side.is_some_and(|side| side != "bot");
+                let compact = !show_day
+                    && should_group_consecutive(
+                        prev_side == Some("bot"),
+                        prev_created_at,
+                        Some(item.created_at.as_str()),
+                    );
+                let extra_top = if !compact && prev_side.is_some() {
+                    SENDER_CHANGE_EXTRA
+                } else {
+                    px(0.0)
+                };
+                let ui_widgets = item
+                    .rich_content
+                    .as_ref()
+                    .map(|rich| rich.ui_widgets())
+                    .unwrap_or_default();
+                let peer_markdown = if ui_widgets.is_empty() {
+                    item.content.clone()
+                } else {
+                    item.rich_content
+                        .as_ref()
+                        .and_then(|rich| rich.markdown())
+                        .unwrap_or_default()
+                };
                 keys.push(format!("peer-bot:{}", item.id));
                 rows.push(TranscriptRow::PeerBotReply {
                     id: item.id.clone(),
                     element_id: SharedString::from(format!("md-{}", item.id)),
                     copy_prefix: SharedString::from(format!("copy-code-{}", item.id)),
-                    content: SharedString::from(item.content.clone()),
-                    content_len: item.content.len(),
-                    extra_top: if sender_change {
-                        SENDER_CHANGE_EXTRA
-                    } else {
-                        px(0.0)
-                    },
+                    content_len: peer_markdown.len(),
+                    content: SharedString::from(peer_markdown),
+                    created_at: Some(item.created_at.clone()),
+                    compact,
+                    ui_widgets,
+                    extra_top,
                 });
                 prev_side = Some("bot");
+                prev_created_at = Some(item.created_at.as_str());
             }
         }
         if bot_is_working && !has_pending_requests {
@@ -623,6 +752,7 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             turn_id,
             combined_text_len,
             replies,
+            compact,
             live,
             show_retry,
             ..
@@ -630,17 +760,23 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             turn_id.hash(hasher);
             combined_text_len.hash(hasher);
             replies.len().hash(hasher);
+            for r in replies {
+                r.ui_widgets.len().hash(hasher);
+            }
+            compact.hash(hasher);
             live.hash(hasher);
             show_retry.hash(hasher);
         }
         TranscriptRow::MainUserTurn {
             id,
             content_len,
+            compact,
             trace_id,
             ..
         } => {
             id.hash(hasher);
             content_len.hash(hasher);
+            compact.hash(hasher);
             trace_id.is_some().hash(hasher);
         }
         TranscriptRow::ActiveRun {
@@ -660,14 +796,27 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
         TranscriptRow::FailedRun { error, .. } => {
             error.hash(hasher);
         }
-        TranscriptRow::PeerOperatorMessage { content_len, .. } => {
-            content_len.hash(hasher);
-        }
-        TranscriptRow::PeerBotReply {
-            id, content_len, ..
+        TranscriptRow::PeerOperatorMessage {
+            id,
+            content_len,
+            compact,
+            ..
         } => {
             id.hash(hasher);
             content_len.hash(hasher);
+            compact.hash(hasher);
+        }
+        TranscriptRow::PeerBotReply {
+            id,
+            content_len,
+            compact,
+            ui_widgets,
+            ..
+        } => {
+            id.hash(hasher);
+            content_len.hash(hasher);
+            compact.hash(hasher);
+            ui_widgets.len().hash(hasher);
         }
         TranscriptRow::PendingInputRequest {
             request, primary, ..
@@ -712,39 +861,99 @@ fn render_transcript_row(
         }
         TranscriptRow::DayDivider(day) => render_day_divider(day.clone(), rush),
         TranscriptRow::MainUserTurn {
+            id,
             content,
+            created_at,
+            compact,
             trace_id,
             trace_element_id,
             ..
-        } => match trace_id.as_ref().zip(trace_element_id.as_ref()) {
-            Some((trace, el_id)) => v_flex()
-                .w_full()
-                .items_end()
-                .gap_1()
-                .child(render_direct_operator_message(content.clone(), false, rush))
-                .child(trace_button_id(el_id.clone(), trace.clone(), cx))
-                .into_any_element(),
-            None => render_direct_operator_message(content.clone(), false, rush),
-        },
+        } => {
+            let plain = crate::models::spaces::tags_as_text(content);
+            let copy_text = parse_operator_message(&plain).text;
+            let mut actions = Vec::new();
+            if !copy_text.trim().is_empty() {
+                actions.push(copy_action_button(
+                    SharedString::from(format!("copy-main-user-{id}")),
+                    copy_text,
+                ));
+            }
+            if let Some((trace, el_id)) = trace_id.as_ref().zip(trace_element_id.as_ref()) {
+                actions.push(trace_button_id(el_id.clone(), trace.clone(), cx));
+            }
+            SlackMessageRow::new(
+                SharedString::from(format!("slack-main-user-{id}")),
+                MessageAuthor {
+                    avatar: operator_avatar(rush, cx),
+                    name: "You".into(),
+                    name_muted: false,
+                    badge: None,
+                },
+                render_direct_operator_message(content.clone(), false, rush),
+                rush,
+            )
+            .compact(*compact)
+            .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
+            .actions(actions)
+            .into_any_element()
+        }
         TranscriptRow::MainAgentTurn {
+            turn_id,
             replies,
+            created_at,
+            compact,
             allow_retry,
             retry_element_id,
             last_user_prompt,
             trace_id,
             trace_element_id,
             ..
-        } => render_agent_turn(
-            replies,
-            *allow_retry,
-            retry_element_id.clone(),
-            last_user_prompt.as_ref(),
-            trace_id.as_deref(),
-            trace_element_id.clone(),
-            md_style,
-            rush,
-            cx,
-        ),
+        } => {
+            let main_agent = agents.iter().find(|a| a.is_main());
+            let main_id = main_agent.map(|a| a.id.as_str()).unwrap_or("main");
+            let main_name = crate::models::agent_display_name(main_id, agents).to_owned();
+            let copy_text = replies
+                .iter()
+                .map(|r| r.markdown.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let mut actions = Vec::new();
+            if !copy_text.is_empty() {
+                actions.push(copy_action_button(
+                    SharedString::from(format!("copy-main-agent-{turn_id}")),
+                    copy_text,
+                ));
+            }
+            if let Some((trace, el_id)) = trace_id.as_ref().zip(trace_element_id.as_ref()) {
+                actions.push(trace_button_id(el_id.clone(), trace.clone(), cx));
+            }
+            let body = render_agent_turn(
+                replies,
+                &view.widget_code_views,
+                *allow_retry,
+                retry_element_id.clone(),
+                last_user_prompt.as_ref(),
+                md_style,
+                rush,
+                cx,
+            );
+            SlackMessageRow::new(
+                SharedString::from(format!("slack-main-agent-{turn_id}")),
+                MessageAuthor {
+                    avatar: bot_message_avatar(main_agent, main_id, cx),
+                    name: main_name.into(),
+                    name_muted: false,
+                    badge: None,
+                },
+                body,
+                rush,
+            )
+            .compact(*compact)
+            .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
+            .actions(actions)
+            .into_any_element()
+        }
         TranscriptRow::AgentNote {
             id,
             target_agent_ids,
@@ -764,21 +973,89 @@ fn render_transcript_row(
             rush,
             cx,
         ),
-        TranscriptRow::PeerOperatorMessage { content, .. } => {
-            render_direct_operator_message(content.clone(), false, rush)
+        TranscriptRow::PeerOperatorMessage {
+            id,
+            content,
+            created_at,
+            compact,
+            ..
+        } => {
+            let plain = crate::models::spaces::tags_as_text(content);
+            let copy_text = parse_operator_message(&plain).text;
+            let mut actions = Vec::new();
+            if !copy_text.trim().is_empty() {
+                actions.push(copy_action_button(
+                    SharedString::from(format!("copy-peer-op-{id}")),
+                    copy_text,
+                ));
+            }
+            SlackMessageRow::new(
+                SharedString::from(format!("slack-peer-op-{id}")),
+                MessageAuthor {
+                    avatar: operator_avatar(rush, cx),
+                    name: "You".into(),
+                    name_muted: false,
+                    badge: None,
+                },
+                render_direct_operator_message(content.clone(), false, rush),
+                rush,
+            )
+            .compact(*compact)
+            .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
+            .actions(actions)
+            .into_any_element()
         }
         TranscriptRow::PeerBotReply {
+            id,
             element_id,
             copy_prefix,
             content,
+            created_at,
+            compact,
+            ui_widgets,
             ..
-        } => render_direct_bot_reply(
-            element_id.clone(),
-            copy_prefix.clone(),
-            content.clone(),
-            rush,
-            md_style,
-        ),
+        } => {
+            let active_bot_id = view
+                .app_state()
+                .read(cx)
+                .active_bot_id
+                .clone()
+                .unwrap_or_default();
+            let peer_agent = agents.iter().find(|a| a.matches_id(&active_bot_id));
+            let peer_name = crate::models::agent_display_name(&active_bot_id, agents).to_owned();
+            let mut actions = Vec::new();
+            if !content.trim().is_empty() {
+                actions.push(copy_action_button(
+                    SharedString::from(format!("copy-peer-bot-{id}")),
+                    content.to_string(),
+                ));
+            }
+            let body = render_peer_bot_reply(
+                element_id.clone(),
+                copy_prefix.clone(),
+                content.clone(),
+                ui_widgets,
+                &view.widget_code_views,
+                rush,
+                md_style,
+                cx,
+            );
+            SlackMessageRow::new(
+                SharedString::from(format!("slack-peer-bot-{id}")),
+                MessageAuthor {
+                    avatar: bot_message_avatar(peer_agent, &active_bot_id, cx),
+                    name: peer_name.into(),
+                    name_muted: false,
+                    badge: None,
+                },
+                body,
+                rush,
+            )
+            .compact(*compact)
+            .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
+            .actions(actions)
+            .into_any_element()
+        }
         TranscriptRow::PeerWorking { .. } => {
             let bot_id = view
                 .app_state()
@@ -823,7 +1100,7 @@ fn render_transcript_row(
     };
 
     let top_pad = if ix == 0 {
-        WINDOW_HEADER_HEIGHT + px(HEADER_PILL_TOP) + padding
+        px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP) + padding
     } else {
         SAME_SENDER_GAP + row.extra_top()
     };
@@ -847,11 +1124,10 @@ fn render_transcript_row(
 
     v_flex()
         .w_full()
-        .items_center()
         .px(padding)
         .pt(top_pad)
         .pb(bottom_pad)
-        .child(v_flex().w_full().max_w(COLUMN_MAX_WIDTH).child(inner))
+        .child(v_flex().w_full().min_w_0().child(inner))
         .into_any_element()
 }
 
@@ -1018,7 +1294,6 @@ pub fn render_transcript_area(
         } else {
             None
         },
-        !is_empty && !view.inspector_open(),
         header_lead,
         rush,
         cx,
@@ -1279,12 +1554,13 @@ pub fn render_transcript_area(
 }
 
 /// Height of the fade behind the floating header: the header row plus a short tail.
-const HEADER_FADE_HEIGHT: f32 = 72.0;
+const HEADER_FADE_HEIGHT: f32 = 76.0;
+/// Inner height of the floating header row housing the 44px avatar bot pill.
+const HEADER_ROW_HEIGHT: f32 = 50.0;
 /// Room above the bot pill so it does not sit against the window's top edge.
 pub(super) const HEADER_PILL_TOP: f32 = 10.0;
 
-/// The bot name toggles the inspector. Include its avatar only when neither the inspector
-/// nor the empty conversation already shows it.
+/// The bot pill toggles the inspector.
 #[allow(clippy::too_many_arguments)]
 fn render_transcript_header(
     view: &ChatView,
@@ -1292,24 +1568,17 @@ fn render_transcript_header(
     bot_id: &str,
     bot_name: &str,
     active_run: Option<&ConversationRun>,
-    show_avatar: bool,
     lead: gpui::Pixels,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let inspector_open = view.inspector_open();
     let accent = bot_accent(agent, bot_id, rush.is_dark);
-    let tooltip = if inspector_open {
-        format!("Hide {bot_name} details")
-    } else {
-        format!("Show {bot_name} details")
-    };
 
     // Window header row: blank area drags the window; the pill sits on the traffic lights'
     // centre line.
     window_drag(h_flex().id("chat-header"))
         .w_full()
-        .h(WINDOW_HEADER_HEIGHT + px(HEADER_PILL_TOP))
+        .h(px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP))
         .flex_shrink_0()
         .pt(px(HEADER_PILL_TOP))
         .pl(lead)
@@ -1320,7 +1589,7 @@ fn render_transcript_header(
             let on_click = cx.listener(|this, _, _, cx| {
                 this.toggle_inspector(cx);
             });
-            let avatar_el = show_avatar.then(|| {
+            let avatar_el = {
                 let app = view.app_state().read(cx);
                 let presence = if bot_id == "main" {
                     BotPresence::of_main(app, agent)
@@ -1328,24 +1597,14 @@ fn render_transcript_header(
                     agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
                 };
                 static_presence_avatar(agent, bot_id, 36.0, presence, cx)
-            });
-            let name_el = {
-                let label = crate::theme::toolbar_title(div())
-                    .ml_2()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rush.text)
-                    .child(bot_name.to_owned());
-                if bot_id == "main" {
-                    super::main_name::editable_name(
-                        "header-rename-main",
-                        label,
-                        view.app_state().clone(),
-                    )
-                } else {
-                    label.into_any_element()
-                }
             };
+            let name_el = crate::theme::toolbar_title(div())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .ml_2()
+                .min_w_0()
+                .truncate()
+                .text_color(rush.text)
+                .child(bot_name.to_owned());
             let run_dot = active_run.filter(|r| r.is_active()).map(|run| {
                 let waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
                 let dot_color = if waiting {
@@ -1358,7 +1617,7 @@ fn render_transcript_header(
                     .flex_shrink_0()
                     .items_center()
                     .gap_1p5()
-                    .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot_color))
+                    .child(div().size(px(7.0)).rounded(RADIUS_PILL).bg(dot_color))
                     .when(waiting, |row| {
                         row.child(
                             div()
@@ -1375,49 +1634,45 @@ fn render_transcript_header(
                     .min_w_0()
                     .child(
                         crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
-                            .h(px(if show_avatar { 44.0 } else { 32.0 }))
+                            .h(px(44.0))
                             .max_w_full()
                             .min_w_0()
                             .items_center()
-                            // The avatar artwork already has an inset inside its 36px box.
-                            .pl_1p5()
-                            .pr(px(if show_avatar { 8.0 } else { 14.0 }))
+                            .pl(px(5.0))
+                            .pr(px(14.0 - 6.0 * progress))
                             .rounded(RADIUS_PILL)
-                            // Frosted pill: a slightly see-through `surface` with a `hair` ring and the
-                            // control shadow, so text scrolling under it shows through softly.
-                            .bg(rush.surface.opacity(0.86))
+                            // Solid opaque `surface` pill with an accent border ring so scrolled text stays cleanly hidden.
+                            .bg(rush.surface)
                             .border_1()
                             // The ring carries the bot's color, like its avatar and the send button.
-                            .border_color(accent.fill.opacity(0.6))
+                            .border_color(accent.fill.opacity(0.75))
                             .shadow(rush.shadow_control())
                             .cursor_pointer()
                             .smooth()
                             .hover_bg(rush.surface)
                             .hover_border(accent.fill)
                             .active_bg(rush.selection)
-                            .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(tooltip.clone())
-                                    .build(window, cx)
-                            })
                             .on_click(on_click)
-                            .children(avatar_el)
+                            .child(avatar_el)
                             .child(name_el)
                             .children(run_dot)
-                            .when(!inspector_open, |this| {
-                                this.child(
-                                    div()
-                                        .w(px(16.0 * progress))
-                                        .ml(px(4.0 * progress))
-                                        .flex_shrink_0()
-                                        .overflow_hidden()
-                                        .opacity(progress)
-                                        .child(
-                                            Icon::new(IconName::ChevronRight)
-                                                .size(crate::theme::ICON_LG)
-                                                .text_color(rush.icon),
-                                        ),
-                                )
-                            }),
+                            .child(
+                                div()
+                                    .w(px(16.0 * progress))
+                                    .ml(px(4.0 * progress))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .overflow_hidden()
+                                    .opacity(progress)
+                                    .when(progress <= 0.01, |s| s.invisible())
+                                    .child(
+                                        Icon::new(IconName::ChevronRight)
+                                            .size(crate::theme::ICON_LG)
+                                            .text_color(rush.text_muted),
+                                    ),
+                            ),
                     )
             })
         })

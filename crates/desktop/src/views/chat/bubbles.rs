@@ -7,7 +7,7 @@ use gpui::{
     Anchor, AnyElement, App, ClipboardItem, Context, FontWeight, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, StyledImage as _, Window, div,
-    img, prelude::FluentBuilder as _, px, relative, rems,
+    img, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, IconName,
@@ -20,10 +20,11 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
+use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    BUBBLE_MAX_SHARE, ICON_SM, RADIUS_LG, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, action_icon, transition_f32,
+    ICON_SM, RADIUS_LG, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, transition_f32,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +42,10 @@ pub(crate) enum MessageBubble {
     CodeBlock {
         language: Option<String>,
         code: String,
+    },
+    Diagram {
+        language: String,
+        source: String,
     },
     Image {
         source: String,
@@ -80,7 +85,12 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
             let raw_body = lines[body_start..body_end].join("\n");
             let lang = info.split_whitespace().next().unwrap_or("").trim();
             let lang_lower = lang.to_ascii_lowercase();
-            if is_data_format(&lang_lower) {
+            if is_diagram_format(&lang_lower) {
+                out.push(MessageBubble::Diagram {
+                    language: lang_lower,
+                    source: raw_body,
+                });
+            } else if is_data_format(&lang_lower) {
                 out.push(MessageBubble::DataBlock {
                     format: lang_lower,
                     raw: raw_body,
@@ -159,6 +169,10 @@ fn push_prose(out: &mut Vec<MessageBubble>, chunk: &str) {
 
 fn is_data_format(lang_lower: &str) -> bool {
     matches!(lang_lower, "json" | "csv" | "tsv" | "yaml" | "yml" | "toml")
+}
+
+fn is_diagram_format(lang_lower: &str) -> bool {
+    matches!(lang_lower, "mermaid" | "diagram" | "rd-diagram")
 }
 
 fn parse_fence_open(line: &str) -> Option<(char, usize, String)> {
@@ -556,6 +570,15 @@ fn render_single_bubble(
         MessageBubble::CodeBlock { language, code } => {
             render_code_block_bubble(element_id, copy_prefix, language, code, rush, md_style)
         }
+        MessageBubble::Diagram { language, source } => DiagramBubble {
+            element_id,
+            copy_prefix,
+            language,
+            source,
+            rush,
+            md_style,
+        }
+        .into_any_element(),
         MessageBubble::Image { source, alt } => render_image_bubble(element_id, source, alt, rush),
         MessageBubble::LinkAttachment { items } => {
             render_link_attachment_bubble(element_id, items, rush)
@@ -641,7 +664,7 @@ impl RenderOnce for HoverMenuBubble {
             .id(self.id)
             .relative()
             .when(self.full_width, |d| d.w_full())
-            .max_w(relative(BUBBLE_MAX_SHARE))
+            .min_w_0()
             .on_hover(move |entered, _, cx| {
                 let hovered = *entered;
                 hover_state.update(cx, |s, cx| {
@@ -809,11 +832,8 @@ fn render_prose_bubble(
 ) -> AnyElement {
     let copy_counter = AtomicUsize::new(0);
     div()
-        .max_w(relative(BUBBLE_MAX_SHARE))
-        .px_4()
-        .py_3()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
+        .w_full()
+        .min_w_0()
         .text_color(rush.text)
         .prose_size(TYPE_BODY)
         .child(
@@ -1332,7 +1352,8 @@ fn render_link_attachment_bubble(
     rush: RushTheme,
 ) -> AnyElement {
     v_flex()
-        .max_w(relative(BUBBLE_MAX_SHARE))
+        .w_full()
+        .min_w_0()
         .rounded(RADIUS_LG)
         .bg(rush.item)
         .border_1()
@@ -1429,6 +1450,303 @@ fn render_link_attachment_bubble(
             }
         }))
         .into_any_element()
+}
+
+pub(crate) fn render_ui_widget_bubble(
+    element_id: SharedString,
+    widget: &UiWidgetData,
+    show_code: bool,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+    cx: &mut Context<crate::views::chat::view::ChatView>,
+) -> AnyElement {
+    let view_entity = cx.entity().clone();
+    let on_action: crate::native_ui::renderer::ActionHandler = Rc::new(move |text, _, cx| {
+        view_entity.update(cx, |this, cx| {
+            this.send_text(text, cx);
+        });
+    });
+
+    NativeUiWidgetBubble {
+        element_id,
+        widget: widget.clone(),
+        show_code,
+        rush,
+        md_style,
+        toggle_widget_id: widget.id.clone(),
+        toggle_view: cx.entity().clone(),
+        on_action,
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct NativeUiWidgetBubble {
+    element_id: SharedString,
+    widget: UiWidgetData,
+    show_code: bool,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+    toggle_widget_id: String,
+    toggle_view: gpui::Entity<crate::views::chat::view::ChatView>,
+    on_action: crate::native_ui::renderer::ActionHandler,
+}
+
+impl RenderOnce for NativeUiWidgetBubble {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let reset_state = window.use_keyed_state(
+            (
+                gpui::ElementId::from(self.element_id.clone()),
+                "native-widget-reset",
+            ),
+            cx,
+            |_, _| 0_u64,
+        );
+        let reset_nonce = *reset_state.read(cx);
+
+        let parsed_spec = crate::native_ui::spec::UiSpec::from_value(&self.widget.spec).ok();
+        let code_text = serde_json::to_string_pretty(&self.widget.spec)
+            .unwrap_or_else(|_| self.widget.spec.to_string());
+
+        let toggle_view = self.toggle_view;
+        let toggle_id = self.toggle_widget_id;
+        let reset_click = reset_state.clone();
+
+        let header = h_flex()
+            .w_full()
+            .h(px(34.0))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .bg(self.rush.item)
+            .border_b_1()
+            .border_color(self.rush.hair)
+            .child(
+                Icon::new(KitIcon::AppWindow)
+                    .size(ICON_SM)
+                    .text_color(self.rush.accent_text),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .type_size(TYPE_SECONDARY)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.rush.text)
+                    .child(self.widget.title),
+            )
+            .child(
+                action_icon(
+                    SharedString::from(format!("{}-widget-code", self.element_id)),
+                    if self.show_code {
+                        KitIcon::Eye
+                    } else {
+                        KitIcon::Code
+                    },
+                    if self.show_code {
+                        "Show preview"
+                    } else {
+                        "View code"
+                    },
+                )
+                .on_click(move |_, _, cx| {
+                    toggle_view.update(cx, |this, cx| {
+                        this.toggle_widget_code(toggle_id.clone(), cx);
+                    });
+                }),
+            )
+            .child(
+                Clipboard::new(SharedString::from(format!(
+                    "{}-widget-copy",
+                    self.element_id
+                )))
+                .value(code_text.clone())
+                .tooltip("Copy spec"),
+            )
+            .when(parsed_spec.is_some(), |hdr| {
+                hdr.child(
+                    action_icon(
+                        SharedString::from(format!("{}-widget-reset", self.element_id)),
+                        KitIcon::RotateCcw,
+                        "Reset widget",
+                    )
+                    .on_click(move |_, _, cx| {
+                        reset_click.update(cx, |n, cx| {
+                            *n = n.wrapping_add(1);
+                            cx.notify();
+                        });
+                    }),
+                )
+            });
+
+        let body = if self.show_code {
+            div()
+                .w_full()
+                .p_2()
+                .child(render_code_block_bubble(
+                    SharedString::from(format!("{}-src", self.element_id)),
+                    SharedString::from(format!("{}-src-copy", self.element_id)),
+                    Some("json".to_owned()),
+                    code_text,
+                    self.rush,
+                    self.md_style,
+                ))
+                .into_any_element()
+        } else if let Some(spec) = parsed_spec {
+            div()
+                .w_full()
+                .p_3()
+                .bg(self.rush.surface)
+                .child(crate::native_ui::renderer::NativeUiWidget::new(
+                    SharedString::from(format!("{}-native", self.element_id)),
+                    spec,
+                    self.rush,
+                    reset_nonce,
+                    self.on_action,
+                ))
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .p_3()
+                .prose_size(TYPE_BODY)
+                .text_color(self.rush.text)
+                .child(self.widget.summary)
+                .into_any_element()
+        };
+
+        v_flex()
+            .id(SharedString::from(format!(
+                "{}-widget-card",
+                self.element_id
+            )))
+            .w_full()
+            .min_w_0()
+            .rounded(RADIUS_LG)
+            .bg(self.rush.surface)
+            .border_1()
+            .border_color(self.rush.border)
+            .overflow_hidden()
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+}
+
+#[derive(IntoElement)]
+struct DiagramBubble {
+    element_id: SharedString,
+    copy_prefix: SharedString,
+    language: String,
+    source: String,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+}
+
+impl RenderOnce for DiagramBubble {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let show_code_state = window.use_keyed_state(
+            (
+                gpui::ElementId::from(self.element_id.clone()),
+                "diagram-code",
+            ),
+            cx,
+            |_, _| false,
+        );
+        let show_code = *show_code_state.read(cx);
+        let title = crate::native_ui::diagram::infer_diagram_title(&self.source);
+        let toggle_state = show_code_state.clone();
+
+        let header = h_flex()
+            .w_full()
+            .h(px(34.0))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .bg(self.rush.item)
+            .border_b_1()
+            .border_color(self.rush.hair)
+            .child(
+                Icon::new(KitIcon::Boxes)
+                    .size(ICON_SM)
+                    .text_color(self.rush.accent_text),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .type_size(TYPE_SECONDARY)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.rush.text)
+                    .child(title),
+            )
+            .child(
+                action_icon(
+                    SharedString::from(format!("{}-diag-code", self.element_id)),
+                    if show_code {
+                        KitIcon::Eye
+                    } else {
+                        KitIcon::Code
+                    },
+                    if show_code {
+                        "Show diagram"
+                    } else {
+                        "View code"
+                    },
+                )
+                .on_click(move |_, _, cx| {
+                    toggle_state.update(cx, |v, cx| {
+                        *v = !*v;
+                        cx.notify();
+                    });
+                }),
+            )
+            .child(
+                Clipboard::new(SharedString::from(format!("{}-diag-copy", self.element_id)))
+                    .value(self.source.clone())
+                    .tooltip("Copy source"),
+            );
+
+        let body = if show_code {
+            div()
+                .w_full()
+                .p_2()
+                .child(render_code_block_bubble(
+                    SharedString::from(format!("{}-diag-src", self.element_id)),
+                    self.copy_prefix,
+                    Some(self.language),
+                    self.source,
+                    self.rush,
+                    self.md_style,
+                ))
+                .into_any_element()
+        } else {
+            crate::native_ui::diagram::NativeDiagram::new(
+                SharedString::from(format!("{}-diag-native", self.element_id)),
+                None,
+                crate::native_ui::diagram::DiagramInput::Mermaid(self.source),
+                self.rush,
+                None,
+                false,
+            )
+            .into_any_element()
+        };
+
+        v_flex()
+            .id(SharedString::from(format!("{}-diag-card", self.element_id)))
+            .w_full()
+            .min_w_0()
+            .rounded(RADIUS_LG)
+            .bg(self.rush.surface)
+            .border_1()
+            .border_color(self.rush.border)
+            .overflow_hidden()
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -1727,5 +2045,26 @@ mod tests {
         assert_eq!(data_file_extension("yml"), "yaml");
         assert_eq!(data_file_extension("json"), "json");
         assert_eq!(data_file_extension("unknown"), "txt");
+    }
+
+    #[test]
+    fn segments_mermaid_and_diagram_fences_into_diagram_bubbles() {
+        let md = "Architecture:\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```diagram\nsequenceDiagram\n  U->>A: Ping\n```\n\nDone.";
+        let bubbles = segment_message_bubbles(md);
+        assert_eq!(
+            bubbles,
+            vec![
+                MessageBubble::Prose("Architecture:".to_owned()),
+                MessageBubble::Diagram {
+                    language: "mermaid".to_owned(),
+                    source: "flowchart LR\n  A --> B".to_owned(),
+                },
+                MessageBubble::Diagram {
+                    language: "diagram".to_owned(),
+                    source: "sequenceDiagram\n  U->>A: Ping".to_owned(),
+                },
+                MessageBubble::Prose("Done.".to_owned()),
+            ]
+        );
     }
 }

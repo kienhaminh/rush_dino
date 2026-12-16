@@ -1,7 +1,9 @@
+use std::collections::HashSet;
+
 use gpui::{
     AnyElement, App, Context, HighlightStyle, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, StyledImage as _, div, img, prelude::FluentBuilder as _, px, relative, rems,
+    Styled as _, StyledImage as _, div, img, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_component::{
     Icon, IconName, h_flex, highlighter::HighlightTheme, text::TextViewStyle, tooltip::Tooltip,
@@ -9,15 +11,16 @@ use gpui_component::{
 };
 
 use crate::fonts::{MONO_FONT_FAMILY, mono_font};
-use crate::models::{AgentSummary, ConversationRun};
+use crate::models::{AgentSummary, ConversationRun, UiWidgetData};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _,
-    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
+    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY, ghost_button,
 };
 use crate::views::chat::avatar::{
     STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
 };
+use crate::views::chat::message_row::{MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP};
 use crate::views::chat::presence::{BotPresence, render_presence_row};
 use crate::views::chat::transcript::RenderedReply;
 use crate::views::chat::view::ChatView;
@@ -40,7 +43,7 @@ pub(crate) enum OperatorAttachment {
 }
 
 impl OperatorAttachment {
-    fn is_image(&self) -> bool {
+    pub(super) fn is_image(&self) -> bool {
         match self {
             Self::Source { is_image, .. } | Self::LocalPath { is_image, .. } => *is_image,
         }
@@ -307,7 +310,8 @@ pub fn render_direct_operator_message(
     let parsed = parse_operator_message(&plain);
     let mut column = v_flex()
         .w_full()
-        .items_end()
+        .min_w_0()
+        .items_start()
         .gap_1p5()
         .when(add_top_gap, |this| this.pt_1p5());
 
@@ -315,12 +319,9 @@ pub fn render_direct_operator_message(
         return column
             .child(
                 div()
-                    .max_w(relative(BUBBLE_MAX_SHARE))
-                    .px_4()
-                    .py_2()
-                    .rounded(RADIUS_LG)
-                    .bg(rush.user_bubble)
-                    .text_color(rush.on_user_bubble)
+                    .w_full()
+                    .min_w_0()
+                    .text_color(rush.text)
                     .prose_size(TYPE_BODY)
                     .child(crate::views::links::operator_source_text(&plain)),
             )
@@ -344,9 +345,9 @@ pub fn render_direct_operator_message(
         let multi = images.len() > 1;
         column = column.child(
             h_flex()
-                .max_w(relative(BUBBLE_MAX_SHARE))
+                .w_full()
                 .flex_wrap()
-                .justify_end()
+                .justify_start()
                 .gap_1p5()
                 .children(images.into_iter().map(|(ix, item)| {
                     render_operator_image(format!("op-img-{ix}"), item, multi, rush)
@@ -357,9 +358,9 @@ pub fn render_direct_operator_message(
     if !files.is_empty() {
         column = column.child(
             h_flex()
-                .max_w(relative(BUBBLE_MAX_SHARE))
+                .w_full()
                 .flex_wrap()
-                .justify_end()
+                .justify_start()
                 .gap_1p5()
                 .children(files.into_iter().map(|(ix, item)| {
                     render_operator_file_chip(format!("op-file-{ix}"), item, rush)
@@ -370,12 +371,9 @@ pub fn render_direct_operator_message(
     if !parsed.text.is_empty() {
         column = column.child(
             div()
-                .max_w(relative(BUBBLE_MAX_SHARE))
-                .px_4()
-                .py_2()
-                .rounded(RADIUS_LG)
-                .bg(rush.user_bubble)
-                .text_color(rush.on_user_bubble)
+                .w_full()
+                .min_w_0()
+                .text_color(rush.text)
                 .prose_size(TYPE_BODY)
                 .child(parsed.text),
         );
@@ -409,8 +407,8 @@ pub fn render_direct_bot_reply(
 ) -> AnyElement {
     v_flex()
         .w_full()
+        .min_w_0()
         .items_start()
-        .pt_1()
         .child(render_assistant_markdown_bubble(
             element_id,
             copy_prefix,
@@ -422,41 +420,93 @@ pub fn render_direct_bot_reply(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(crate) fn render_peer_bot_reply(
+    element_id: SharedString,
+    copy_prefix: SharedString,
+    content: SharedString,
+    ui_widgets: &[UiWidgetData],
+    widget_code_views: &HashSet<String>,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+    cx: &mut Context<ChatView>,
+) -> AnyElement {
+    let has_text = !content.trim().is_empty();
+    let widgets: Vec<AnyElement> = ui_widgets
+        .iter()
+        .enumerate()
+        .map(|(ix, widget)| {
+            super::bubbles::render_ui_widget_bubble(
+                SharedString::from(format!("{element_id}-ui-{ix}")),
+                widget,
+                widget_code_views.contains(&widget.id),
+                rush,
+                md_style.clone(),
+                cx,
+            )
+        })
+        .collect();
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_1p5()
+        .when(has_text, |this| {
+            this.child(render_assistant_markdown_bubble(
+                element_id,
+                copy_prefix,
+                content,
+                rush,
+                md_style,
+            ))
+        })
+        .children(widgets)
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_agent_turn(
     replies: &[RenderedReply],
+    widget_code_views: &HashSet<String>,
     allow_retry: bool,
     retry_element_id: SharedString,
     last_user_prompt: Option<&SharedString>,
-    trace_id: Option<&str>,
-    trace_element_id: Option<SharedString>,
     md_style: TextViewStyle,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    if replies.is_empty() && !allow_retry && trace_id.is_none() {
+    if replies.is_empty() && !allow_retry {
         return div().into_any_element();
     }
 
-    v_flex()
-        .w_full()
-        .items_start()
-        .gap_1p5()
-        .pt_1()
-        .children(replies.iter().map(|reply| {
-            render_assistant_markdown_bubble(
+    let mut reply_elements: Vec<AnyElement> = Vec::new();
+    for reply in replies {
+        if !reply.markdown.trim().is_empty() {
+            reply_elements.push(render_assistant_markdown_bubble(
                 reply.element_id.clone(),
                 reply.copy_prefix.clone(),
                 reply.markdown.clone(),
                 rush,
                 md_style.clone(),
-            )
-        }))
-        .when_some(
-            trace_id.zip(trace_element_id),
-            |this, (trace_id, trace_el_id)| {
-                this.child(trace_button_id(trace_el_id, trace_id.to_owned(), cx))
-            },
-        )
+            ));
+        }
+        for (ix, widget) in reply.ui_widgets.iter().enumerate() {
+            reply_elements.push(super::bubbles::render_ui_widget_bubble(
+                SharedString::from(format!("{}-ui-{ix}", reply.element_id)),
+                widget,
+                widget_code_views.contains(&widget.id),
+                rush,
+                md_style.clone(),
+                cx,
+            ));
+        }
+    }
+
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap_1p5()
+        .children(reply_elements)
         .when(allow_retry, |this| {
             if let Some(prompt) = last_user_prompt.cloned() {
                 this.child(
@@ -681,6 +731,7 @@ pub(crate) fn render_live_stream_bubble(
             div()
                 .w_full()
                 .pt_1()
+                .pl(px(MESSAGE_AVATAR_SIZE + MESSAGE_GUTTER_GAP))
                 .child(render_assistant_markdown_bubble(
                     SharedString::from(format!("live-md-{}", run.id)),
                     SharedString::from(format!("live-copy-{}", run.id)),
@@ -695,7 +746,8 @@ pub(crate) fn render_live_stream_bubble(
 pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElement {
     // Inline borderless alert (DESIGN.md §4): status colour paired with an icon and label.
     h_flex()
-        .max_w(relative(BUBBLE_MAX_SHARE))
+        .w_full()
+        .min_w_0()
         .items_start()
         .gap_2()
         .py_1()

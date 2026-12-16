@@ -316,6 +316,7 @@ fn make_team_msg(id: &str, from: &str, to: &str, created_at: &str) -> TeamMessag
         kind: None,
         mission_id: None,
         loop_id: None,
+        rich_content: None,
     }
 }
 
@@ -919,4 +920,249 @@ fn uuid_main_messages_keep_main_routing_semantics() {
     assert!(is_human_or_main(main, Some(main)));
     assert!(!is_agent_to_agent_dispatch(&message, Some(main)));
     assert!(is_agent_to_agent_dispatch(&message, None));
+}
+
+#[test]
+fn ui_widget_bubbles_suppress_duplicate_fallback_in_main_and_peer_chats() {
+    use crate::models::{RichContent, RichContentBlock, TextFormat};
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
+
+    let designer: AgentSummary = serde_json::from_value(serde_json::json!({
+        "id": "designer",
+        "slug": "designer",
+        "name": "Designer",
+        "isMain": false
+    }))
+    .unwrap();
+    let options = build_bot_options(&[designer]);
+    let main_bot = &options[0];
+    let peer_bot = &options[1];
+
+    // Main chat: widget-only message does not duplicate fallback_text as prose.
+    let mut main_msg = make_msg("a1", ChatRole::Assistant, "Calculator\nSummary");
+    main_msg.rich_content = Some(RichContent {
+        fallback_text: "Calculator\nSummary".into(),
+        blocks: vec![RichContentBlock::UiWidget {
+            id: "ui:1".into(),
+            title: "Calculator".into(),
+            spec: serde_json::json!({
+                "children": [{ "type": "kpi", "label": "Total", "value": 2 }]
+            }),
+            summary: "Summary".into(),
+        }],
+    });
+    let main_plan = build_transcript_plan(
+        main_bot,
+        &[make_msg("u1", ChatRole::User, "Calc"), main_msg],
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let reply = main_plan
+        .rows
+        .iter()
+        .find_map(|r| match r {
+            TranscriptRow::MainAgentTurn { replies, .. } => replies.first(),
+            _ => None,
+        })
+        .expect("main reply row");
+    assert_eq!(reply.markdown, "");
+    assert_eq!(reply.ui_widgets.len(), 1);
+    assert_eq!(reply.ui_widgets[0].title, "Calculator");
+
+    // Peer chat: prose + widget keeps prose and extracts UiWidget without duplicating summary.
+    let mut peer_msg = make_team_msg("p1", "designer", "operator", "2026-11-29T10:00:10Z");
+    peer_msg.content = "Here is the preview.\n\nChart\nSales chart".into();
+    peer_msg.rich_content = Some(RichContent {
+        fallback_text: peer_msg.content.clone(),
+        blocks: vec![
+            RichContentBlock::FormattedText {
+                text: "Here is the preview.".into(),
+                format: TextFormat::Markdown,
+            },
+            RichContentBlock::UiWidget {
+                id: "ui:2".into(),
+                title: "Chart".into(),
+                spec: serde_json::json!({
+                    "children": [{
+                        "type": "chart",
+                        "kind": "bar",
+                        "labels": ["Q1"],
+                        "series": [{ "name": "Sales", "values": [10] }]
+                    }]
+                }),
+                summary: "Sales chart".into(),
+            },
+        ],
+    });
+    let peer_plan = build_transcript_plan(
+        peer_bot,
+        &[],
+        &[peer_msg],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let (peer_content, peer_widgets) = peer_plan
+        .rows
+        .iter()
+        .find_map(|r| match r {
+            TranscriptRow::PeerBotReply {
+                content,
+                ui_widgets,
+                ..
+            } => Some((content, ui_widgets)),
+            _ => None,
+        })
+        .expect("peer reply row");
+    assert_eq!(peer_content, "Here is the preview.");
+    assert_eq!(peer_widgets.len(), 1);
+    assert_eq!(peer_widgets[0].title, "Chart");
+}
+
+#[test]
+fn slack_rows_group_consecutive_same_sender_and_reset_on_gap_or_day_change() {
+    use chrono::{Local, TimeZone as _};
+
+    use super::transcript::{TranscriptRow, build_transcript_plan};
+
+    let local_iso = |year: i32, month: u32, day: u32, hour: u32, min: u32| -> String {
+        Local
+            .with_ymd_and_hms(year, month, day, hour, min, 0)
+            .single()
+            .expect("valid local datetime")
+            .to_rfc3339()
+    };
+
+    let bots = build_bot_options(&[make_agent("designer", "Mica")]);
+    let main_bot = active_bot_option(&bots, None);
+    let peer_bot = active_bot_option(&bots, Some("designer"));
+
+    let mut u1 = make_msg("u1", ChatRole::User, "First");
+    u1.created_at = Some(local_iso(2026, 11, 29, 10, 0));
+    let mut u2 = make_msg("u2", ChatRole::User, "Second quickly");
+    u2.created_at = Some(local_iso(2026, 11, 29, 10, 2));
+    let mut u3 = make_msg("u3", ChatRole::User, "Third after gap");
+    u3.created_at = Some(local_iso(2026, 11, 29, 10, 10));
+    let mut a1 = make_msg("a1", ChatRole::Assistant, "Reply");
+    a1.created_at = Some(local_iso(2026, 11, 29, 10, 11));
+    let mut u4 = make_msg("u4", ChatRole::User, "Next day");
+    u4.created_at = Some(local_iso(2026, 11, 30, 9, 0));
+    let mut u5 = make_msg("u5", ChatRole::User, "Next day follow-up");
+    u5.created_at = Some(local_iso(2026, 11, 30, 9, 3));
+
+    let main_plan = build_transcript_plan(
+        &main_bot,
+        &[u1, u2, u3, a1, u4, u5],
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let main_flags: Vec<(&str, bool)> = main_plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainUserTurn { id, compact, .. } => Some((id.as_str(), *compact)),
+            TranscriptRow::MainAgentTurn {
+                turn_id, compact, ..
+            } => Some((turn_id.as_str(), *compact)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        main_flags,
+        vec![
+            ("u1", false),
+            ("u2", true),
+            ("u3", false),
+            ("a1", false),
+            ("u4", false),
+            ("u5", true),
+        ]
+    );
+    assert_eq!(
+        main_plan
+            .rows
+            .iter()
+            .filter(|r| matches!(r, TranscriptRow::DayDivider(_)))
+            .count(),
+        2
+    );
+
+    let peer_plan = build_transcript_plan(
+        &peer_bot,
+        &[],
+        &[
+            make_team_msg(
+                "p1",
+                "operator",
+                "designer",
+                &local_iso(2026, 11, 29, 10, 0),
+            ),
+            make_team_msg(
+                "p2",
+                "operator",
+                "designer",
+                &local_iso(2026, 11, 29, 10, 2),
+            ),
+            make_team_msg(
+                "p3",
+                "designer",
+                "operator",
+                &local_iso(2026, 11, 29, 10, 3),
+            ),
+            make_team_msg(
+                "p4",
+                "designer",
+                "operator",
+                &local_iso(2026, 11, 29, 10, 4),
+            ),
+            make_team_msg(
+                "p5",
+                "designer",
+                "operator",
+                &local_iso(2026, 11, 29, 10, 12),
+            ),
+        ],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+    let peer_flags: Vec<(&str, bool)> = peer_plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::PeerOperatorMessage { id, compact, .. } => Some((id.as_str(), *compact)),
+            TranscriptRow::PeerBotReply { id, compact, .. } => Some((id.as_str(), *compact)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        peer_flags,
+        vec![
+            ("p1", false),
+            ("p2", true),
+            ("p3", false),
+            ("p4", true),
+            ("p5", false),
+        ]
+    );
 }

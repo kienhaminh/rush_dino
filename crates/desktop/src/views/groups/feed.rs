@@ -20,8 +20,12 @@ use crate::{
     client::ApiError,
     state::AppState,
     theme::{
-        ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-        TypeScale as _, field_area, ghost_button, hover_scope, secondary_button,
+        ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
+        field_area, ghost_button, secondary_button,
+    },
+    views::chat::message_row::{
+        MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_clock_time,
+        operator_avatar, should_group_consecutive,
     },
     views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
 };
@@ -474,7 +478,13 @@ impl GroupFeed {
             })
             .unwrap_or_else(|| crate::models::fallback_bot_label(id).to_owned())
     }
-    fn message_row(&self, index: usize, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn message_row(
+        &self,
+        index: usize,
+        compact: bool,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let m = &self.messages[index];
         let is_user = m.author == "operator";
         let reply_id = m.id.clone();
@@ -503,13 +513,9 @@ impl GroupFeed {
             .iter()
             .find(|a| a.matches_id(&m.author))
             .cloned();
-        let scope_id = SharedString::from(format!("group-message-{}", m.id));
         let author = m.author.clone();
-        let body = m.body.clone();
         let msg_id = m.id.clone();
-        let silent = m.silent;
-        let failed = failed.cloned();
-        let reply_error = failed.as_ref().map(|d| {
+        let reply_error = failed.map(|d| {
             format!(
                 "{} could not receive this{}",
                 self.name(&d.bot_id, cx),
@@ -519,13 +525,27 @@ impl GroupFeed {
                     .unwrap_or_default()
             )
         });
-        let author_name = (!is_user).then(|| self.name(&author, cx));
-        let author_avatar = (!is_user).then(|| {
-            crate::views::chat::avatar::render_bot_avatar(agent.as_ref(), &author, 22., cx)
-        });
-        let bubble = crate::views::chat::group_bubble(&msg_id, &body, is_user, cx);
-        let reply_btn =
-            crate::theme::icon_button_xs(SharedString::from(format!("reply-{}", msg_id)))
+        let author_name: SharedString = if is_user {
+            "You".into()
+        } else {
+            self.name(&author, cx).into()
+        };
+        let author_tombstone =
+            !is_user && agent.is_none() && uuid::Uuid::parse_str(&author).is_ok();
+        let author_avatar = if is_user {
+            operator_avatar(rush, cx)
+        } else {
+            bot_message_avatar(agent.as_ref(), &author, cx)
+        };
+        let body_el = crate::views::chat::group_bubble(&msg_id, &m.body, is_user, cx);
+        let copy_text = if is_user {
+            let plain = crate::models::spaces::tags_as_text(&m.body);
+            crate::views::chat::parse_operator_message(&plain).text
+        } else {
+            m.body.clone()
+        };
+        let mut actions = vec![
+            crate::theme::icon_button_xs(SharedString::from(format!("reply-{msg_id}")))
                 .icon(gpui_kit_assets::IconName::Reply)
                 .tooltip("Reply")
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -533,84 +553,54 @@ impl GroupFeed {
                     let focus = this.composer.read(cx).focus_handle(cx);
                     window.focus(&focus, cx);
                     cx.notify();
-                }));
-        hover_scope(scope_id.clone(), move |progress, _, _| {
-            v_flex()
-                .id(scope_id)
-                .relative()
-                .w_full()
-                .gap_1()
-                .when(!is_user || silent || parent.is_some(), |row| {
-                    row.child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap_1p5()
-                            .items_center()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .when(is_user, |v| v.justify_end().pl_8())
-                            .when(!is_user, |v| {
-                                v.pr_8()
-                                    .child(div().flex_shrink_0().children(author_avatar))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(
-                                                if agent.is_none()
-                                                    && uuid::Uuid::parse_str(&author).is_ok()
-                                                {
-                                                    rush.text_muted
-                                                } else {
-                                                    rush.text
-                                                },
-                                            )
-                                            .children(author_name),
-                                    )
-                            })
-                            .when(silent, |v| v.child("Note"))
-                            .when_some(parent, |v, (parent_author, preview)| {
-                                let verb = if is_user { "Reply to" } else { "replied to" };
-                                v.child(
-                                    div()
-                                        .id(SharedString::from(format!("group-parent-{}", msg_id)))
-                                        .min_w_0()
-                                        .truncate()
-                                        .when_some(preview, |v, text| {
-                                            v.tooltip(move |window, cx| {
-                                                gpui_component::tooltip::Tooltip::new(text.clone())
-                                                    .build(window, cx)
-                                            })
-                                        })
-                                        .child(format!("{verb} {parent_author}")),
-                                )
-                            }),
-                    )
+                }))
+                .into_any_element(),
+        ];
+        if !copy_text.trim().is_empty() {
+            actions.push(copy_action_button(
+                SharedString::from(format!("group-copy-{msg_id}")),
+                copy_text,
+            ));
+        }
+        let meta_line = parent.map(|(parent_author, preview)| {
+            let verb = if is_user { "Reply to" } else { "replied to" };
+            h_flex()
+                .id(SharedString::from(format!("group-parent-{msg_id}")))
+                .min_w_0()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_muted)
+                .when_some(preview, |v, text| {
+                    v.tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+                    })
                 })
-                .child(bubble)
-                .when_some(reply_error, |v, err_text| {
-                    v.child(
-                        h_flex().when(is_user, |v| v.justify_end()).child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.danger)
-                                .child(err_text),
-                        ),
-                    )
-                })
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .when(is_user, |v| v.left_0())
-                        .when(!is_user, |v| v.right_0())
-                        .opacity(progress)
-                        .when(progress <= 0.01, |s| s.invisible())
-                        .child(reply_btn),
-                )
-        })
+                .child(div().truncate().child(format!("{verb} {parent_author}")))
+                .into_any_element()
+        });
+        let footer = reply_error.map(|err_text| {
+            div()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.danger)
+                .child(err_text)
+                .into_any_element()
+        });
+
+        SlackMessageRow::new(
+            SharedString::from(format!("group-message-{msg_id}")),
+            MessageAuthor {
+                avatar: author_avatar,
+                name: author_name,
+                name_muted: author_tombstone,
+                badge: m.silent.then(|| SharedString::from("Note")),
+            },
+            body_el,
+            rush,
+        )
+        .compact(compact)
+        .timestamp(message_clock_time(Some(&m.created_at)).map(SharedString::from))
+        .meta_line(meta_line)
+        .footer(footer)
+        .actions(actions)
         .into_any_element()
     }
     fn render_board(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -705,8 +695,14 @@ impl Render for GroupFeed {
         let mut rows = Vec::new();
         let today = chrono::Local::now().date_naive();
         let mut previous_day = None;
+        let mut prev_author: Option<&str> = None;
+        let mut prev_created_at: Option<&str> = None;
         for (index, message) in self.messages.iter().enumerate() {
+            let mut has_seq_gap = false;
             if index > 0 && message.seq > self.messages[index - 1].seq + 1 {
+                has_seq_gap = true;
+                prev_author = None;
+                prev_created_at = None;
                 let before = message.seq;
                 rows.push(
                     ghost_button(SharedString::from(format!("group-gap-{before}")))
@@ -726,7 +722,8 @@ impl Render for GroupFeed {
             }
             let day =
                 crate::views::chat::format_day_label_with_today(Some(&message.created_at), today);
-            if day != previous_day {
+            let show_day = day != previous_day;
+            if show_day {
                 if let Some(label) = day.as_ref() {
                     rows.push(crate::views::chat::render_day_divider(
                         label.clone().into(),
@@ -734,8 +731,32 @@ impl Render for GroupFeed {
                     ));
                 }
                 previous_day = day;
+                prev_author = None;
+                prev_created_at = None;
             }
-            rows.push(self.message_row(index, rush, cx));
+            let is_user = message.author == "operator";
+            let has_visible_parent = message
+                .parent_id
+                .as_deref()
+                .is_some_and(|id| is_user || index == 0 || self.messages[index - 1].id != id);
+            let compact = index > 0
+                && !has_seq_gap
+                && !show_day
+                && !message.silent
+                && !has_visible_parent
+                && should_group_consecutive(
+                    prev_author == Some(message.author.as_str()),
+                    prev_created_at,
+                    Some(&message.created_at),
+                );
+            let row = self.message_row(index, compact, rush, cx);
+            if !compact && index > 0 && !show_day && !has_seq_gap {
+                rows.push(div().w_full().pt_1p5().child(row).into_any_element());
+            } else {
+                rows.push(row);
+            }
+            prev_author = Some(message.author.as_str());
+            prev_created_at = Some(&message.created_at);
         }
         // A member can have several queued messages. Show one presence row per bot,
         // and keep work from its other conversations out of this transcript.
@@ -844,6 +865,7 @@ impl Render for GroupFeed {
                 v.child(
                     div()
                         .id("group-transcript")
+                        .w_full()
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
@@ -853,10 +875,8 @@ impl Render for GroupFeed {
                                 .w_full()
                                 .min_h_full()
                                 .justify_end()
-                                .max_w(COLUMN_MAX_WIDTH)
-                                .mx_auto()
                                 .p(padding)
-                                .gap_1()
+                                .gap(px(2.0))
                                 .when(self.has_more, |v| {
                                     v.child(
                                         ghost_button("group-earlier")
@@ -891,8 +911,6 @@ impl Render for GroupFeed {
                 .child(
                     v_flex()
                         .w_full()
-                        .max_w(COLUMN_MAX_WIDTH)
-                        .mx_auto()
                         .px(padding)
                         .pb(padding)
                         .gap_2()

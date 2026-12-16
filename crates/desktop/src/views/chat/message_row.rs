@@ -1,0 +1,396 @@
+use chrono::{DateTime, Local};
+use gpui::{
+    AnyElement, App, ClipboardItem, ElementId, FontWeight, ImageSource, InteractiveElement as _,
+    IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, img,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_base::motion::Interpolate as _;
+use gpui_component::{Icon, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
+
+use crate::fonts::MONO_FONT_FAMILY;
+use crate::models::AgentSummary;
+use crate::theme::TypeScale as _;
+use crate::theme::{
+    ICON_LG, ICON_MD, RADIUS_MD, RADIUS_SM, RushTheme, SmoothColor, TYPE_MICRO, TYPE_SECONDARY,
+    hover_scope, icon_button_xs,
+};
+use crate::views::chat::avatar::render_bot_avatar;
+
+pub(crate) const MESSAGE_AVATAR_SIZE: f32 = 32.0;
+pub(crate) const MESSAGE_GUTTER_GAP: f32 = 10.0;
+pub(crate) const GROUP_WINDOW_SECS: i64 = 300;
+
+/// Groups consecutive messages from the same sender when both carry valid RFC3339 timestamps
+/// on the same local calendar day and within [`GROUP_WINDOW_SECS`] (5 minutes).
+pub(crate) fn should_group_consecutive(
+    same_sender: bool,
+    prev_iso: Option<&str>,
+    curr_iso: Option<&str>,
+) -> bool {
+    if !same_sender {
+        return false;
+    }
+    let (Some(prev_raw), Some(curr_raw)) = (prev_iso, curr_iso) else {
+        return false;
+    };
+    let (Ok(prev_dt), Ok(curr_dt)) = (
+        DateTime::parse_from_rfc3339(prev_raw),
+        DateTime::parse_from_rfc3339(curr_raw),
+    ) else {
+        return false;
+    };
+    let prev_local = prev_dt.with_timezone(&Local);
+    let curr_local = curr_dt.with_timezone(&Local);
+    if prev_local.date_naive() != curr_local.date_naive() {
+        return false;
+    }
+    let delta = curr_local.signed_duration_since(prev_local).num_seconds();
+    (0..=GROUP_WINDOW_SECS).contains(&delta)
+}
+
+/// Formats an RFC3339 timestamp into local `HH:MM` clock time for message headers/gutters.
+pub(crate) fn message_clock_time(iso: Option<&str>) -> Option<String> {
+    let raw = iso?;
+    let dt = DateTime::parse_from_rfc3339(raw).ok()?;
+    Some(dt.with_timezone(&Local).format("%H:%M").to_string())
+}
+
+pub(crate) fn operator_avatar(rush: RushTheme, cx: &App) -> AnyElement {
+    operator_avatar_sized(MESSAGE_AVATAR_SIZE, rush, cx)
+}
+
+pub(crate) fn operator_avatar_sized(size: f32, rush: RushTheme, cx: &App) -> AnyElement {
+    let icon_size = if size <= 28.0 { ICON_MD } else { ICON_LG };
+    let radius = if size <= 28.0 { RADIUS_SM } else { RADIUS_MD };
+    let frame = div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius)
+        .overflow_hidden()
+        .bg(rush.accent_surface)
+        .border_1()
+        .border_color(rush.hair);
+    match crate::operator_avatar::current_operator_avatar(cx).and_then(|path| {
+        crate::operator_avatar::render_operator_avatar_image(&path, size, &cx.svg_renderer())
+    }) {
+        Some(rendered) => frame
+            .child(img(ImageSource::Render(rendered)).size(px(size)))
+            .into_any_element(),
+        None => frame
+            .child(
+                Icon::new(KitIcon::User)
+                    .size(icon_size)
+                    .text_color(rush.accent_text),
+            )
+            .into_any_element(),
+    }
+}
+
+pub(crate) fn bot_message_avatar(
+    agent: Option<&AgentSummary>,
+    bot_id: &str,
+    cx: &App,
+) -> AnyElement {
+    render_bot_avatar(agent, bot_id, MESSAGE_AVATAR_SIZE, cx)
+}
+
+pub(crate) fn copy_action_button(id: impl Into<ElementId>, text: String) -> AnyElement {
+    icon_button_xs(id)
+        .icon(KitIcon::Copy)
+        .tooltip("Copy message")
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        })
+        .into_any_element()
+}
+
+pub(crate) struct MessageAuthor {
+    pub avatar: AnyElement,
+    pub name: SharedString,
+    pub name_muted: bool,
+    pub badge: Option<SharedString>,
+}
+
+/// Slack-style full-width workplace message row with avatar/gutter, sender header,
+/// smooth hover tint, compact continuation support, and floating hover action pill.
+#[derive(IntoElement)]
+pub(crate) struct SlackMessageRow {
+    id: SharedString,
+    author: MessageAuthor,
+    body: AnyElement,
+    rush: RushTheme,
+    compact: bool,
+    timestamp: Option<SharedString>,
+    meta_line: Option<AnyElement>,
+    footer: Option<AnyElement>,
+    actions: Vec<AnyElement>,
+}
+
+impl SlackMessageRow {
+    pub(crate) fn new(
+        id: impl Into<SharedString>,
+        author: MessageAuthor,
+        body: AnyElement,
+        rush: RushTheme,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            author,
+            body,
+            rush,
+            compact: false,
+            timestamp: None,
+            meta_line: None,
+            footer: None,
+            actions: Vec::new(),
+        }
+    }
+
+    pub(crate) fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    pub(crate) fn timestamp(mut self, timestamp: Option<SharedString>) -> Self {
+        self.timestamp = timestamp;
+        self
+    }
+
+    pub(crate) fn meta_line(mut self, meta_line: Option<AnyElement>) -> Self {
+        self.meta_line = meta_line;
+        self
+    }
+
+    pub(crate) fn footer(mut self, footer: Option<AnyElement>) -> Self {
+        self.footer = footer;
+        self
+    }
+
+    pub(crate) fn actions(mut self, actions: Vec<AnyElement>) -> Self {
+        self.actions = actions;
+        self
+    }
+}
+
+impl RenderOnce for SlackMessageRow {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        let author = self.author;
+        let body = self.body;
+        let rush = self.rush;
+        let compact = self.compact;
+        let timestamp = self.timestamp;
+        let meta_line = self.meta_line;
+        let footer = self.footer;
+        let actions = self.actions;
+
+        hover_scope(ElementId::Name(id.clone()), move |progress, _, _| {
+            let row_bg = SmoothColor(gpui::transparent_black())
+                .interpolate(&SmoothColor(rush.tonal.opacity(0.55)), progress)
+                .0;
+            let has_actions = !actions.is_empty();
+
+            let gutter = if !compact {
+                div()
+                    .w(px(MESSAGE_AVATAR_SIZE))
+                    .flex_shrink_0()
+                    .pt(px(2.0))
+                    .child(author.avatar)
+            } else {
+                div()
+                    .w(px(MESSAGE_AVATAR_SIZE))
+                    .flex_shrink_0()
+                    .pt(px(3.0))
+                    .flex()
+                    .justify_end()
+                    .when_some(timestamp.clone(), |el, ts| {
+                        el.child(
+                            div()
+                                .font_family(MONO_FONT_FAMILY)
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .opacity(progress)
+                                .child(ts),
+                        )
+                    })
+            };
+
+            let right_col = v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .when(!compact, |col| {
+                    col.child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_baseline()
+                            .gap_2()
+                            .pr(px(56.0))
+                            .child(
+                                div()
+                                    .type_size(TYPE_SECONDARY)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if author.name_muted {
+                                        rush.text_muted
+                                    } else {
+                                        rush.text
+                                    })
+                                    .child(author.name),
+                            )
+                            .when_some(author.badge, |hdr, badge| {
+                                hdr.child(
+                                    div()
+                                        .px_1p5()
+                                        .py(px(1.0))
+                                        .rounded(RADIUS_SM)
+                                        .bg(rush.fill)
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.text_muted)
+                                        .child(badge),
+                                )
+                            })
+                            .when_some(timestamp, |hdr, ts| {
+                                hdr.child(
+                                    div()
+                                        .font_family(MONO_FONT_FAMILY)
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.text_subtle)
+                                        .child(ts),
+                                )
+                            }),
+                    )
+                })
+                .when_some(meta_line, |col, meta| col.child(meta))
+                .child(div().w_full().min_w_0().child(body))
+                .when_some(footer, |col, f| {
+                    col.child(div().w_full().min_w_0().pt_0p5().child(f))
+                });
+
+            div()
+                .id(ElementId::Name(id))
+                .relative()
+                .w_full()
+                .min_w_0()
+                .rounded(RADIUS_MD)
+                .px_2p5()
+                .when(!compact, |d| d.py_1p5())
+                .when(compact, |d| d.py(px(3.0)))
+                .bg(row_bg)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_start()
+                        .gap(px(MESSAGE_GUTTER_GAP))
+                        .child(gutter)
+                        .child(right_col),
+                )
+                .when(has_actions, |row| {
+                    row.child(
+                        h_flex()
+                            .absolute()
+                            .top_1()
+                            .right_2()
+                            .items_center()
+                            .gap_0p5()
+                            .p_0p5()
+                            .rounded(RADIUS_MD)
+                            .bg(rush.raised)
+                            .border_1()
+                            .border_color(rush.hair)
+                            .shadow(rush.shadow_control())
+                            .opacity(progress)
+                            .when(progress <= 0.01, |s| s.invisible())
+                            .children(actions),
+                    )
+                })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{FixedOffset, TimeZone as _, Utc};
+
+    use super::*;
+
+    fn rfc3339_local(year: i32, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> String {
+        Local
+            .with_ymd_and_hms(year, month, day, hour, min, sec)
+            .single()
+            .expect("valid local datetime")
+            .to_rfc3339()
+    }
+
+    #[test]
+    fn groups_same_sender_within_five_minutes_on_same_day() {
+        let t0 = rfc3339_local(2026, 6, 15, 10, 0, 0);
+        let t_within = rfc3339_local(2026, 6, 15, 10, 4, 59);
+        let t_exact = rfc3339_local(2026, 6, 15, 10, 5, 0);
+        let t_over = rfc3339_local(2026, 6, 15, 10, 5, 1);
+
+        assert!(should_group_consecutive(true, Some(&t0), Some(&t_within)));
+        assert!(should_group_consecutive(true, Some(&t0), Some(&t_exact)));
+        assert!(!should_group_consecutive(true, Some(&t0), Some(&t_over)));
+    }
+
+    #[test]
+    fn rejects_grouping_across_sender_day_or_invalid_timestamps() {
+        let t_late = rfc3339_local(2026, 6, 15, 23, 59, 0);
+        let t_next_day = rfc3339_local(2026, 6, 16, 0, 1, 0);
+        let t_earlier = rfc3339_local(2026, 6, 15, 23, 58, 0);
+
+        assert!(!should_group_consecutive(
+            false,
+            Some(&t_earlier),
+            Some(&t_late)
+        ));
+        assert!(!should_group_consecutive(
+            true,
+            Some(&t_late),
+            Some(&t_next_day)
+        ));
+        assert!(!should_group_consecutive(
+            true,
+            Some(&t_late),
+            Some(&t_earlier)
+        ));
+        assert!(!should_group_consecutive(true, None, Some(&t_late)));
+        assert!(!should_group_consecutive(true, Some(&t_late), None));
+        assert!(!should_group_consecutive(
+            true,
+            Some("not-a-timestamp"),
+            Some(&t_late)
+        ));
+    }
+
+    #[test]
+    fn message_clock_time_formats_local_hh_mm() {
+        let local_sample = Local
+            .with_ymd_and_hms(2026, 6, 15, 9, 7, 42)
+            .single()
+            .expect("valid local datetime");
+        let utc_iso = local_sample.with_timezone(&Utc).to_rfc3339();
+        assert_eq!(message_clock_time(Some(&utc_iso)).as_deref(), Some("09:07"));
+
+        let offset = FixedOffset::east_opt(0).unwrap();
+        let raw_iso = offset
+            .with_ymd_and_hms(2026, 6, 15, 12, 0, 0)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+        let expected = DateTime::parse_from_rfc3339(&raw_iso)
+            .unwrap()
+            .with_timezone(&Local)
+            .format("%H:%M")
+            .to_string();
+        assert_eq!(message_clock_time(Some(&raw_iso)), Some(expected));
+        assert_eq!(message_clock_time(None), None);
+        assert_eq!(message_clock_time(Some("bad")), None);
+    }
+}

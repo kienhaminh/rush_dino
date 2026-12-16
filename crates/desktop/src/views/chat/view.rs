@@ -85,6 +85,7 @@ pub struct ChatView {
 
     request_drafts: HashMap<String, RequestDraft>,
     client_request_state: super::client_request::ClientRequestState,
+    pub(crate) widget_code_views: HashSet<String>,
 
     drag_over: bool,
     drag_icon: gpui_kit_assets::IconName,
@@ -187,6 +188,7 @@ impl ChatView {
             last_composer_placeholder: "Message Dino…".to_owned(),
             request_drafts: HashMap::new(),
             client_request_state: Default::default(),
+            widget_code_views: HashSet::new(),
             drag_over: false,
             drag_icon: gpui_kit_assets::IconName::Upload,
             drag_label: String::new(),
@@ -593,6 +595,15 @@ impl ChatView {
         self.scroll_to_bottom(cx);
     }
 
+    pub(crate) fn toggle_widget_code(&mut self, widget_id: String, cx: &mut Context<Self>) {
+        if !self.widget_code_views.remove(&widget_id) {
+            self.widget_code_views.insert(widget_id);
+        }
+        self.transcript_list
+            .remeasure_items(0..self.transcript_rows.len());
+        cx.notify();
+    }
+
     pub(crate) fn resolve_input_request(
         &mut self,
         request_id: String,
@@ -838,7 +849,6 @@ impl Render for ChatView {
                 .child(
                     div()
                         .w_full()
-                        .max_w(crate::theme::COLUMN_MAX_WIDTH)
                         .block_mouse_except_scroll()
                         .child(if needs_provider {
                             render_connect_provider(self.app_state.clone(), cx)

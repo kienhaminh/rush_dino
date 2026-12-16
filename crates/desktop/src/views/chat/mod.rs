@@ -10,6 +10,7 @@ mod helpers;
 mod input_requests;
 mod inspector;
 mod main_name;
+pub(crate) mod message_row;
 mod model_picker;
 mod motion;
 mod personality;
@@ -26,6 +27,7 @@ mod chat_tests;
 
 pub(crate) use helpers::format_day_label_with_today;
 pub(crate) use transcript::render_day_divider;
+pub(crate) use turn_cards::parse_operator_message;
 pub use view::ChatView;
 
 /// Render a persisted reply through the production transcript presentation in native fixtures.

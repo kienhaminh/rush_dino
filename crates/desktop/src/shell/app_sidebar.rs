@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::header_icon_button;
@@ -20,8 +20,9 @@ use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
 use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
-use crate::state::{AppState, NavSection, ServerStatus};
+use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, icon_button, status_dot};
+use crate::views::chat::message_row::operator_avatar_sized;
 use crate::views::chat::roster;
 use crate::views::{ChatView, GroupsView, SettingsView};
 
@@ -220,7 +221,27 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .children(quota::quota_rings(app_state, cx))
         .child(div().flex_1())
         .children(updates::footer_button(app_state, cx))
+        .child(operator_avatar_button(app_state, cx))
         .child(settings_button(app_state, cx))
+        .into_any_element()
+}
+
+fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let app_state = app_state.clone();
+    div()
+        .id("sidebar-operator-avatar")
+        .flex_shrink_0()
+        .size(px(FOOTER_BUTTON))
+        .rounded(RADIUS_SM)
+        .cursor_pointer()
+        .tooltip(|window, cx| Tooltip::new("Your avatar · Click to change").build(window, cx))
+        .on_click(move |_, _, cx| {
+            app_state.update(cx, |s, cx| {
+                s.navigate_settings(SettingsSectionKind::App, cx)
+            });
+        })
+        .child(operator_avatar_sized(FOOTER_BUTTON, rush, cx))
         .into_any_element()
 }
 

@@ -55,6 +55,20 @@ pub enum RichContentBlock {
     LinkButtons {
         items: Vec<LinkTarget>,
     },
+    UiWidget {
+        id: String,
+        title: String,
+        spec: Value,
+        summary: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiWidgetData {
+    pub id: String,
+    pub title: String,
+    pub spec: Value,
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,13 +106,41 @@ impl RichContent {
                     let alt = alt.as_deref().unwrap_or("image");
                     out.push(format!("![{alt}]({url})"));
                 }
+                RichContentBlock::UiWidget { .. } => {}
             }
         }
-        if out.is_empty() {
-            (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone())
-        } else {
-            Some(out.join("\n\n"))
+        if !out.is_empty() {
+            return Some(out.join("\n\n"));
         }
+        let has_widgets = self
+            .blocks
+            .iter()
+            .any(|b| matches!(b, RichContentBlock::UiWidget { .. }));
+        if has_widgets {
+            None
+        } else {
+            (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone())
+        }
+    }
+
+    pub fn ui_widgets(&self) -> Vec<UiWidgetData> {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                RichContentBlock::UiWidget {
+                    id,
+                    title,
+                    spec,
+                    summary,
+                } => Some(UiWidgetData {
+                    id: id.clone(),
+                    title: title.clone(),
+                    spec: spec.clone(),
+                    summary: summary.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -634,6 +676,8 @@ pub struct TeamMessage {
     pub mission_id: Option<String>,
     #[serde(default)]
     pub loop_id: Option<String>,
+    #[serde(default)]
+    pub rich_content: Option<RichContent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
