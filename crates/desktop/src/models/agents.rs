@@ -37,11 +37,12 @@ pub enum AgentMood {
     Blocked,
 }
 
-/// Only the two concrete work activities with portrait props need to be
-/// distinguished here. Unknown values from newer servers stay neutral.
+/// Work activities with portrait cues. Unknown server values stay neutral.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActivity {
+    Searching,
+    Talking,
     Reading,
     Writing,
     #[serde(other)]

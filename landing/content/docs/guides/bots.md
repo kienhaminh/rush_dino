@@ -25,7 +25,9 @@ Dino and teammates keep their own voices and group related thoughts into short p
 
 Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the instructions. Click the row to read or edit the full text.
 
-Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. A thought bubble means the bot is thinking, an open book means it's reading, and a pencil means it's writing. Chat shows the current step as text.
+Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. Keep the pointer there for a little over a second and the dinosaur turns all the way around once. Move away and hover again to replay it. When work starts, the portrait switches back to the bot's activity.
+
+A thought bubble means the bot is thinking. A magnifying glass means it's searching, and an open book means it's reading. When the bot writes, a pencil draws short strokes and lifts between them. Paired speech bubbles show a conversation or handoff. Chat shows the current step as text. On older servers, teammates may show the book while searching.
 
 Only the portrait in this panel animates. With **Reduce Motion** enabled, the portrait shows a still pose for each activity. The bot list keeps still portraits and shows a badge when a bot needs your attention.
 

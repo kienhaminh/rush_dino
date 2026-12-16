@@ -57,8 +57,7 @@ pub(super) fn avatar_picker(
     } else {
         Default::default()
     };
-    let avatar =
-        render_presence_avatar("inspector-face", agent, bot_id, size, presence, work, false);
+    let avatar = render_presence_avatar("inspector-face", agent, bot_id, size, presence, work);
     repaint_after(wake, cx);
     if agent.is_none() {
         return avatar;
@@ -69,7 +68,11 @@ pub(super) fn avatar_picker(
         .h(px(size))
         .px_0()
         .rounded(RADIUS_PILL)
-        .tooltip("Edit avatar")
+        .tooltip(if presence == BotPresence::Idle && !cx.reduce_motion() {
+            "Edit avatar · Hover to see a full turn"
+        } else {
+            "Edit avatar"
+        })
         .child(
             div()
                 .group("avatar-edit")
@@ -120,8 +123,7 @@ pub(super) fn avatar_picker(
                 .iter()
                 .enumerate()
                 .map(|(index, &shape)| {
-                    let mut preview = current;
-                    preview.shape = shape;
+                    let preview = current.with_shape(shape);
                     let state = state.clone();
                     let id = bot_id.clone();
                     ghost_button(("avatar-shape", index))

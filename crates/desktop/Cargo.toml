@@ -124,6 +124,6 @@ gpui-apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["fon
 opt-level = 2
 debug = false
 
-# The animated portrait paths are rasterized on the UI thread.
+# Initial portraits draw synchronously. Subsequent frames use a background task.
 [profile.dev.package.rushdino-dino]
 opt-level = 3

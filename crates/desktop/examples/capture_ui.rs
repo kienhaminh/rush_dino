@@ -185,6 +185,15 @@ fn scenes() -> Vec<Scene> {
         // Keep all 16 peers visible even on displays that cap offscreen window height.
         scene("avatar_roster", setup_avatar_roster::<0>, false),
         scene("avatar_roster_more", setup_avatar_roster::<8>, false),
+        scene(
+            "avatar_turn",
+            |state| {
+                setup_avatar_roster::<0>(state);
+                state.agents[0].avatar =
+                    Some(json!({"shape": "triangle", "color": "green", "expression": "happy"}));
+            },
+            false,
+        ),
         click_scene("avatar_picker", setup_avatar_roster::<0>, |w, _| {
             (w - 200.0, 155.0)
         }),
@@ -1634,6 +1643,25 @@ fn capture_scene(
     }
 
     // Let the notice open, or the dialog the click closed finish fading out.
+    if scene.name == "avatar_turn" {
+        cx.simulate_mouse_move(
+            window,
+            point(px(width - 200.), px(155.)),
+            None,
+            Modifiers::default(),
+        );
+        settle(cx);
+        // Drive the real hover gesture through the greeting into a profile.
+        for i in 0..64 {
+            if i == 30 {
+                cx.simulate_mouse_move(window, point(px(5.), px(5.)), None, Modifiers::default());
+            }
+            cx.advance_clock(std::time::Duration::from_millis(75));
+            cx.update_window(window, |_, w, app| w.simulate_next_frame(app))
+                .expect("advance the avatar");
+            cx.run_until_parked();
+        }
+    }
     if matches!(
         scene.name,
         "settings_move_data_notice_open" | "settings_move_data_background"

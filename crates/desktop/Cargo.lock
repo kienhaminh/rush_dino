@@ -6368,8 +6368,9 @@ dependencies = [
 name = "rushdino-dino"
 version = "0.1.0"
 dependencies = [
- "tiny-skia-path",
- "zeno",
+ "resvg 0.46.0",
+ "tiny-skia",
+ "usvg 0.46.0",
 ]
 
 [[package]]
