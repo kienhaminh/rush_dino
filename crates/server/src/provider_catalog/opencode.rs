@@ -80,11 +80,23 @@ fn opencode_disk_cache() -> &'static DiskCatalogCache<Arc<CachedOpenCodeSnapshot
     CACHE.get_or_init(DiskCatalogCache::default)
 }
 
+fn normalize_entry_model(plan: OpenCodePlan, entry: &Entry) -> ModelInfo {
+    let mut model = entry.model.clone();
+    if model.is_free.is_none() {
+        let free = entry
+            .price
+            .map(|p| p.input == 0.0 && p.output == 0.0)
+            .unwrap_or_else(|| opencode::infer_is_free(plan, &model.id));
+        model.is_free = Some(free);
+    }
+    model
+}
+
 fn cached_snapshot(
     data_dir: &Path,
     profile: &ProviderProfile,
 ) -> Option<Arc<CachedOpenCodeSnapshot>> {
-    let (base, _) = opencode::resolve_base_url(profile.base_url.as_deref()).ok()?;
+    let (base, plan) = opencode::resolve_base_url(profile.base_url.as_deref()).ok()?;
     let path = cache_path(data_dir, CACHE_PREFIX, &base);
     opencode_disk_cache().get_or_load(&path, |bytes| {
         let snapshot: OpenCodeSnapshot = serde_json::from_slice(bytes).ok()?;
@@ -95,7 +107,7 @@ fn cached_snapshot(
         let mut routes = BTreeMap::new();
         for entry in snapshot.models {
             routes.insert(entry.model.id.clone(), entry.api);
-            models.push(entry.model);
+            models.push(normalize_entry_model(plan, &entry));
         }
         Some(Arc::new(CachedOpenCodeSnapshot { models, routes }))
     })
@@ -181,10 +193,12 @@ impl CatalogSource for OpenCodeSource {
 
     fn models_from_snapshot(&self, snapshot: &Self::Snapshot) -> Vec<ModelInfo> {
         register_snapshot_prices(&snapshot.models);
+        let plan = opencode::resolve_base_url(Some(&snapshot.base_url))
+            .map_or(OpenCodePlan::Zen, |(_, plan)| plan);
         snapshot
             .models
             .iter()
-            .map(|entry| entry.model.clone())
+            .map(|entry| normalize_entry_model(plan, entry))
             .collect()
     }
 
@@ -283,7 +297,7 @@ fn entry(plan: OpenCodePlan, provider: &Value, id: &str) -> Option<Entry> {
     };
     let is_free = price
         .map(|p| p.input == 0.0 && p.output == 0.0)
-        .unwrap_or_else(|| id.ends_with("-free"));
+        .unwrap_or_else(|| opencode::infer_is_free(plan, id));
     Some(Entry {
         model: ModelInfo {
             id: id.to_owned(),
@@ -338,5 +352,36 @@ mod tests {
             0,
         );
         assert_eq!(micro, 4_500_000);
+    }
+
+    #[test]
+    fn entry_and_legacy_snapshot_infer_free_models_without_live_metadata() {
+        let bundled_free = entry(OpenCodePlan::Zen, &Value::Null, "big-pickle").expect("entry");
+        assert_eq!(bundled_free.model.is_free, Some(true));
+
+        let legacy_snapshot = OpenCodeSnapshot {
+            base_url: opencode::DEFAULT_BASE_URL.to_owned(),
+            synced_at: 0,
+            models: vec![Entry {
+                model: ModelInfo {
+                    id: "big-pickle".to_owned(),
+                    name: Some("Big Pickle".to_owned()),
+                    description: None,
+                    context_window: None,
+                    is_reasoning: Some(true),
+                    openrouter: None,
+                    is_free: None,
+                    released_at: None,
+                },
+                api: OpenCodeApi::ChatCompletions,
+                price: None,
+            }],
+        };
+        let source = OpenCodeSource {
+            metadata_url: String::new(),
+        };
+        let models = source.models_from_snapshot(&legacy_snapshot);
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].is_free, Some(true));
     }
 }

@@ -66,7 +66,8 @@ fn pricing_document() -> &'static PricingDocument {
     })
 }
 
-fn lookup(provider: &str, model: &str) -> Option<ModelPrice> {
+/// Returns the per-1M-token rates registered or bundled specifically for `provider`.
+pub fn provider_price(provider: &str, model: &str) -> Option<ModelPrice> {
     let key = provider.to_ascii_lowercase().replace('-', "_");
     let lower = provider.to_ascii_lowercase();
     if let Some(price) = live_prices()
@@ -79,16 +80,24 @@ fn lookup(provider: &str, model: &str) -> Option<ModelPrice> {
         return Some(price);
     }
     let document = pricing_document();
-    if let Some(price) = document
+    document
         .providers
         .get(&key)
         .or_else(|| document.providers.get(&lower))
         .and_then(|models| models.get(model))
         .copied()
-    {
+}
+
+/// Returns whether `provider`'s bundled or live price table marks `model` as zero-cost.
+pub fn is_free_for_provider(provider: &str, model: &str) -> Option<bool> {
+    provider_price(provider, model).map(|p| p.input == 0.0 && p.output == 0.0)
+}
+
+fn lookup(provider: &str, model: &str) -> Option<ModelPrice> {
+    if let Some(price) = provider_price(provider, model) {
         return Some(price);
     }
-    document
+    pricing_document()
         .providers
         .values()
         .find_map(|models| models.get(model))
@@ -194,5 +203,16 @@ mod tests {
             estimate_cost_micro_usd("pricing-test-provider", "nan-model", 1000, 1000, 0, 0),
             0
         );
+    }
+
+    #[test]
+    fn is_free_for_provider_checks_opencode_bundled_prices() {
+        assert_eq!(is_free_for_provider("opencode", "big-pickle"), Some(true));
+        assert_eq!(is_free_for_provider("opencode", "cat-jam-free"), Some(true));
+        assert_eq!(
+            is_free_for_provider("opencode", "claude-opus-4-6"),
+            Some(false)
+        );
+        assert_eq!(is_free_for_provider("opencode", "nonexistent-model"), None);
     }
 }

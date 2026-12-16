@@ -1505,6 +1505,26 @@ pub(crate) fn virtual_cli_profiles(statuses: &[CliProviderStatus]) -> Vec<Provid
         .collect()
 }
 
+fn cli_model_is_free(cli_id: &str, model_id: &str) -> Option<bool> {
+    if cli_id != "opencode" {
+        return None;
+    }
+    if let Some(bare) = model_id.strip_prefix("opencode/") {
+        return Some(rushdino_providers::opencode::infer_is_free(
+            rushdino_providers::opencode::OpenCodePlan::Zen,
+            bare,
+        ));
+    }
+    if let Some((provider_prefix, bare)) = model_id.split_once('/') {
+        return rushdino_common::pricing::is_free_for_provider(provider_prefix, bare)
+            .or_else(|| (bare.ends_with("-free") || bare.ends_with(":free")).then_some(true));
+    }
+    Some(rushdino_providers::opencode::infer_is_free(
+        rushdino_providers::opencode::OpenCodePlan::Zen,
+        model_id,
+    ))
+}
+
 fn cli_profile_models_for_status(
     status: &CliProviderStatus,
     cli_id: &str,
@@ -1521,7 +1541,7 @@ fn cli_profile_models_for_status(
             is_reasoning: (cli_id == "codex" && is_choosable(&Provider::OpenAI, &entry.id))
                 .then_some(true),
             openrouter: None,
-            is_free: None,
+            is_free: cli_model_is_free(cli_id, &entry.id),
             released_at: None,
         })
         .collect();

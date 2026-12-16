@@ -408,6 +408,51 @@ fn synthesizes_only_ready_cli_profiles() {
     assert_eq!(agy_models[0].id, "gemini-4-neon-high");
 }
 
+#[test]
+fn opencode_cli_catalog_marks_free_models() {
+    let status = CliProviderStatus {
+        id: "opencode".to_owned(),
+        name: "OpenCode".to_owned(),
+        binary: "opencode".to_owned(),
+        installed: true,
+        path: Some("/usr/local/bin/opencode".to_owned()),
+        version: Some("opencode 1.0".to_owned()),
+        auth_state: CliAuthState::Ready,
+        auth_method: Some("local".to_owned()),
+        account: None,
+        plan: None,
+        login_command: "opencode auth login".to_owned(),
+        install_command: None,
+        install_guide: None,
+        sign_in_from_app: false,
+        note: None,
+        models: vec![
+            CliModelEntry {
+                id: "opencode/big-pickle".to_owned(),
+                label: None,
+            },
+            CliModelEntry {
+                id: "opencode/flint-40b-free".to_owned(),
+                label: None,
+            },
+            CliModelEntry {
+                id: "opencode/claude-opus-4-6".to_owned(),
+                label: None,
+            },
+            CliModelEntry {
+                id: "openrouter/deepseek/deepseek-chat:free".to_owned(),
+                label: None,
+            },
+        ],
+        observed_at: "2026-12-16T00:00:00Z".to_owned(),
+    };
+    let (_, models) = cli_profile_models_for_status(&status, "opencode").expect("opencode catalog");
+    assert_eq!(models[0].is_free, Some(true));
+    assert_eq!(models[1].is_free, Some(true));
+    assert_eq!(models[2].is_free, Some(false));
+    assert_eq!(models[3].is_free, Some(true));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn resolve_cli_provider_probes_only_target_cli_and_reuses_cache() {
