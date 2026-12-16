@@ -10,9 +10,7 @@ use gpui::{
     relative,
 };
 use gpui_component::{
-    Disableable as _, Selectable as _,
-    button::Button,
-    h_flex,
+    Disableable as _, Selectable as _, h_flex,
     input::Input,
     scroll::ScrollableElement as _,
     tab::{Tab, TabBar},
@@ -434,7 +432,7 @@ impl FileWindow {
         label: &'static str,
         op: Edit,
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> crate::theme::ThemeButton {
         ghost_button(id)
             .label(label)
             .on_click(cx.listener(move |this, _, window, cx| {

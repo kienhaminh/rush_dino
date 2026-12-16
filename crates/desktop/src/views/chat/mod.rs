@@ -2,6 +2,7 @@ pub(crate) mod avatar;
 mod avatar_picker;
 mod bot_editor;
 mod bot_form;
+mod bubbles;
 pub(crate) mod client_request;
 pub mod dev;
 mod form_card;

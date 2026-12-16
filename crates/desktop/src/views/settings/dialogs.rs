@@ -21,10 +21,10 @@ use gpui_component::{
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
-    ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_action, dialog_footer, dialog_frame, error_line, field_area, field_control,
-    field_invalid, form_field, form_label, ghost_button, primary_action, section_heading,
-    segmented, toolbar_title,
+    ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _,
+    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, dialog_footer, dialog_frame,
+    error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_button,
+    primary_action, section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -1236,12 +1236,7 @@ impl SettingsView {
         }
     }
 
-    fn cancel_button(
-        &self,
-        id: &'static str,
-        busy: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui_component::button::Button {
+    fn cancel_button(&self, id: &'static str, busy: bool, cx: &mut Context<Self>) -> ThemeButton {
         ghost_button(id)
             .label("Cancel")
             .disabled(busy)
@@ -1293,7 +1288,7 @@ fn main_button(
     id: &'static str,
     label: impl Into<gpui::SharedString>,
     disabled: bool,
-) -> gpui_component::button::Button {
+) -> ThemeButton {
     primary_action(id).label(label).disabled(disabled)
 }
 
@@ -1327,7 +1322,7 @@ fn option_row(
     detail: String,
     selected: bool,
     rush: &RushTheme,
-) -> gpui::Stateful<gpui::Div> {
+) -> SmoothDiv {
     let accent = rush.accent;
     h_flex()
         .id(("dialog-option", idx))
@@ -1339,8 +1334,16 @@ fn option_row(
         .rounded(RADIUS_MD)
         .border_1()
         .border_color(if selected { rush.accent } else { rush.border })
-        .when(selected, |row| row.bg(rush.selection))
-        .when(!selected, |row| row.hover(|s| s.bg(rush.fill)))
+        .bg(if selected {
+            rush.selection
+        } else {
+            gpui::transparent_black()
+        })
+        .smooth()
+        .transition_bg()
+        .transition_border()
+        .when(!selected, |row| row.hover_bg(rush.fill))
+        .active_bg(rush.selection)
         .cursor_pointer()
         .tab_index(0)
         .focus_visible(move |s| s.border_color(accent))

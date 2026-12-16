@@ -4,12 +4,7 @@ use gpui::{
     Styled as _, div, prelude::FluentBuilder as _, px, relative, rems,
 };
 use gpui_component::{
-    Icon, IconName,
-    clipboard::Clipboard,
-    h_flex,
-    highlighter::HighlightTheme,
-    text::{TextView, TextViewStyle},
-    tooltip::Tooltip,
+    Icon, IconName, h_flex, highlighter::HighlightTheme, text::TextViewStyle, tooltip::Tooltip,
     v_flex,
 };
 
@@ -17,8 +12,8 @@ use crate::fonts::{MONO_FONT_FAMILY, mono_font};
 use crate::models::{AgentSummary, ConversationRun};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button,
+    BUBBLE_MAX_SHARE, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY, ghost_button,
 };
 use crate::views::chat::avatar::{
     STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
@@ -62,39 +57,13 @@ pub(super) fn render_assistant_markdown_bubble(
     rush: RushTheme,
     md_style: TextViewStyle,
 ) -> AnyElement {
-    div()
-        .max_w(relative(BUBBLE_MAX_SHARE))
-        .px_4()
-        .py_3()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
-        .text_color(rush.text)
-        .prose_size(TYPE_BODY)
-        .child(
-            TextView::markdown(element_id, markdown)
-                .on_link_click(|href, _, _, cx| crate::views::links::open_message_link(href, cx))
-                .selectable(true)
-                .style(md_style)
-                .code_block_actions(move |block, _, _| {
-                    let code = block.code();
-                    let lang = block.lang();
-                    let copy_id = format!("{copy_prefix}-{}", code.len());
-                    h_flex()
-                        .items_center()
-                        .gap_1()
-                        .when_some(lang.filter(|l| !l.is_empty()), |this, l| {
-                            this.child(
-                                div()
-                                    .font(mono_font(gpui::FontWeight::NORMAL))
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_subtle)
-                                    .child(l),
-                            )
-                        })
-                        .child(Clipboard::new(copy_id).value(code).tooltip("Copy code"))
-                }),
-        )
-        .into_any_element()
+    crate::views::chat::bubbles::render_segmented_message_bubbles(
+        element_id,
+        copy_prefix,
+        markdown,
+        rush,
+        md_style,
+    )
 }
 
 pub fn render_direct_bot_reply(
@@ -266,12 +235,15 @@ pub fn render_agent_message_note(
                     .items_center()
                     .gap_1()
                     .rounded(RADIUS_PILL)
-                    .pl(px(2.0))
-                    .pr(px(4.0))
+                    .pl(px(3.0))
+                    .pr_2()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rush.text_muted)
                     .cursor_pointer()
-                    .hover(|s| s.bg(rush.fill).text_color(rush.text))
+                    .smooth()
+                    .hover_bg(rush.fill)
+                    .hover_text(rush.text)
+                    .active_bg(rush.selection)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_bot(target_id.clone(), cx);
                     }))

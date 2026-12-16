@@ -41,8 +41,8 @@ use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme,
+    SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, transition_color,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
@@ -933,7 +933,12 @@ impl Composer {
         line.width > self.text_width
     }
 
-    fn render_round_button(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_round_button(
+        &self,
+        rush: RushTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = self.id.clone();
         let base = |suffix: &str| {
             div()
@@ -954,7 +959,9 @@ impl Composer {
             return base("stop")
                 .bg(rush.primary)
                 .text_color(rush.on_primary)
-                .hover(|s| s.bg(rush.primary_hover))
+                .smooth()
+                .hover_bg(rush.primary_hover)
+                .active_bg(rush.primary_press)
                 .tooltip(|window, cx| {
                     gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
                 })
@@ -971,9 +978,44 @@ impl Composer {
             self.dictation_phase,
             DictationPhase::Checking | DictationPhase::Connecting
         );
+        let hover_state = window.use_keyed_state(
+            SharedString::from(format!("{}-round-hover", self.id)),
+            cx,
+            |_, _| false,
+        );
+        let hovered = *hover_state.read(cx);
+        let mic_bg = transition_color(
+            SharedString::from(format!("{}-mic-bg", self.id)),
+            if !has_content && hovered {
+                rush.fill
+            } else {
+                gpui::transparent_black()
+            },
+            window,
+            cx,
+        );
+        let mic_fg = transition_color(
+            SharedString::from(format!("{}-mic-fg", self.id)),
+            if !has_content && hovered {
+                rush.text
+            } else {
+                rush.icon
+            },
+            window,
+            cx,
+        );
+        let send_bg = transition_color(
+            SharedString::from(format!("{}-send-bg", self.id)),
+            if has_content && hovered {
+                rush.primary_hover
+            } else {
+                rush.primary
+            },
+            window,
+            cx,
+        );
         let button = if has_content {
             base("send")
-                .group("composer-send")
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(if copying {
                         "Saving attachments…"
@@ -987,7 +1029,16 @@ impl Composer {
                 })
         } else {
             base("mic")
-        };
+        }
+        .on_hover(move |entered, _, cx| {
+            let entered = *entered;
+            hover_state.update(cx, |state, cx| {
+                if *state != entered {
+                    *state = entered;
+                    cx.notify();
+                }
+            });
+        });
         let dictate = cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx));
         // One spring keeps its position and velocity if typing interrupts a deletion.
         // The arrow pops in, but returns without bouncing before revealing the mic.
@@ -1007,14 +1058,14 @@ impl Composer {
                     if phase <= MIC_PHASE {
                         let opacity = (1.0 - phase / MIC_PHASE).clamp(0.0, 1.0);
                         return button
-                            .text_color(rush.icon)
+                            .bg(mic_bg)
+                            .text_color(mic_fg)
                             .when(!has_content, |s| {
-                                s.hover(|s| s.bg(rush.fill).text_color(rush.text))
-                                    .tooltip(|window, cx| {
-                                        gpui_component::tooltip::Tooltip::new("Dictate")
-                                            .build(window, cx)
-                                    })
-                                    .on_click(dictate)
+                                s.tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new("Dictate")
+                                        .build(window, cx)
+                                })
+                                .on_click(dictate)
                             })
                             .child(
                                 Icon::new(KitIcon::Mic)
@@ -1032,9 +1083,8 @@ impl Composer {
                             .justify_center()
                             .size(px(ROUND * scale))
                             .rounded(RADIUS_PILL)
-                            .bg(rush.primary)
+                            .bg(send_bg)
                             .text_color(rush.on_primary)
-                            .group_hover("composer-send", |s| s.bg(rush.primary_hover))
                             .opacity(progress.min(1.0))
                             .child(
                                 Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD * scale),
@@ -1056,7 +1106,10 @@ impl Composer {
             .justify_center()
             .cursor_pointer()
             .text_color(rush.icon)
-            .hover(|s| s.bg(rush.fill).text_color(rush.text))
+            .smooth()
+            .hover_bg(rush.fill)
+            .hover_text(rush.text)
+            .active_bg(rush.selection)
             .tooltip(|window, cx| {
                 gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx)
             })
@@ -1134,7 +1187,9 @@ impl Composer {
                         .rounded(RADIUS_SM)
                         .cursor_pointer()
                         .text_color(rush.icon)
-                        .hover(|s| s.bg(rush.fill).text_color(rush.text))
+                        .smooth()
+                        .hover_bg(rush.fill)
+                        .hover_text(rush.text)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if ix < this.attachments.len() {
                                 let removed = this.attachments.remove(ix);
@@ -1250,8 +1305,15 @@ impl Composer {
                     .gap_2()
                     .items_center()
                     .cursor_pointer()
-                    .when(selected, |s| s.bg(rush.fill))
-                    .hover(|s| s.bg(rush.fill))
+                    .bg(if selected {
+                        rush.fill
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .smooth()
+                    .transition_bg()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick(item_for_click.clone(), window, cx)
                     }))
@@ -1338,7 +1400,10 @@ impl Composer {
             .rounded(RADIUS_PILL)
             .cursor_pointer()
             .text_color(rush.icon)
-            .hover(|s| s.bg(rush.fill))
+            .smooth()
+            .hover_bg(rush.fill)
+            .hover_text(rush.text)
+            .active_bg(rush.selection)
             .tooltip(|window, cx| {
                 gpui_component::tooltip::Tooltip::new("Cancel dictation").build(window, cx)
             })
@@ -1453,7 +1518,7 @@ impl Render for Composer {
                         .items_center()
                         .child(self.render_plus(rush, cx))
                         .child(div().flex_1())
-                        .child(self.render_round_button(rush, cx)),
+                        .child(self.render_round_button(rush, window, cx)),
                 )
                 .into_any_element()
         } else {
@@ -1462,7 +1527,7 @@ impl Render for Composer {
                 .items_center()
                 .child(self.render_plus(rush, cx))
                 .child(self.render_textarea(rush, cx))
-                .child(self.render_round_button(rush, cx))
+                .child(self.render_round_button(rush, window, cx))
                 .into_any_element()
         };
 

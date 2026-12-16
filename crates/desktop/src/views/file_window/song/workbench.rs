@@ -1,6 +1,6 @@
 //! Arrangement and editors for a song file.
 use super::*;
-use crate::theme::TypeScale as _;
+use crate::theme::{SmoothHoverExt as _, TypeScale as _};
 use gpui_component::tab::{Tab, TabBar};
 
 const BAR_WIDTH: f32 = 100.0;
@@ -364,17 +364,22 @@ impl FileWindow {
                 continue;
             }
             let rows = lines.into_iter().enumerate().map(|(lx, line)| {
+                let selected = self.song.section == Some(sx) && self.song.line == Some(lx);
                 v_flex()
                     .id(piece_id(&format!("workbench-line-{sx}"), lx))
                     .px_2()
                     .py_1()
                     .rounded(RADIUS_SM)
                     .cursor_pointer()
-                    .when(
-                        self.song.section == Some(sx) && self.song.line == Some(lx),
-                        |d| d.bg(rush.accent_surface),
-                    )
-                    .hover(|d| d.bg(rush.fill))
+                    .bg(if selected {
+                        rush.accent_surface
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .smooth()
+                    .transition_bg()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_line(sx, Some(lx), cx)))
                     .when(!line.chords.is_empty(), |d| {
                         d.child(
@@ -578,7 +583,7 @@ impl FileWindow {
                     )
                     .child(div().flex_1())
                     .children([(1, "1"), (2, "½"), (4, "¼")].map(|(division, label)| {
-                        Button::new(piece_id("note-grid", division))
+                        crate::theme::ThemeButton::default_smooth(piece_id("note-grid", division))
                             .label(label)
                             .selected(subdivision == division)
                             .accessibility_label(format!(
@@ -806,7 +811,7 @@ impl FileWindow {
                     ),
                 )
                 .child(
-                    Button::new(piece_id("solo", ix))
+                    crate::theme::ThemeButton::default_smooth(piece_id("solo", ix))
                         .label("Solo")
                         .selected(track.solo)
                         .toggled(track.solo)

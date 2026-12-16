@@ -216,11 +216,15 @@ impl UsagePanel {
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("usage-task-{i}")))
+                            .px_2()
                             .py_2()
+                            .rounded(crate::theme::RADIUS_SM)
                             .gap_3()
                             .items_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rush.item))
+                            .smooth()
+                            .hover_bg(rush.item)
+                            .active_bg(rush.selection)
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
                             })

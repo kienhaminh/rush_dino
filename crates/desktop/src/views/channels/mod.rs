@@ -58,8 +58,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::error_line;
 use crate::theme::{
-    self, ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, detail_heading,
-    field_area, secondary_button,
+    self, ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
+    TYPE_SECONDARY, detail_heading, field_area, secondary_button,
 };
 use crate::views::board::board_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -962,23 +962,27 @@ impl ChannelsView {
                 gpui::transparent_black()
             })
             .cursor_pointer()
-            .map(|this| {
-                if is_selected {
-                    this.bg(rush.selection).relative().child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_2()
-                            .bottom_2()
-                            .w(px(3.0))
-                            .rounded(theme::RADIUS_SM)
-                            .bg(rush.accent),
-                    )
-                } else {
-                    this.hover(|s| s.bg(rush.fill))
-                }
+            .bg(if is_selected {
+                rush.selection
+            } else {
+                gpui::transparent_black()
             })
-            .active(|s| s.bg(rush.selection))
+            .when(is_selected, |this| {
+                this.relative().child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_2()
+                        .bottom_2()
+                        .w(px(3.0))
+                        .rounded(theme::RADIUS_SM)
+                        .bg(rush.accent),
+                )
+            })
+            .smooth()
+            .transition_bg()
+            .when(!is_selected, |this| this.hover_bg(rush.fill))
+            .active_bg(rush.selection)
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.list_focus, cx);
                 this.pick(id.clone(), cx)
@@ -1685,18 +1689,22 @@ fn work_row(
                 .child(line(item.byline().to_owned(), TYPE_MICRO, rush.text_subtle)),
         )
         .child(status)
-        .when_some(link, |this, link| {
+        .map(|this| {
+            let Some(link) = link else {
+                return this.into_any_element();
+            };
             this.cursor_pointer()
-                .hover(|s| s.bg(rush.fill))
-                .active(|s| s.bg(rush.selection))
+                .smooth()
+                .hover_bg(rush.fill)
+                .active_bg(rush.selection)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_work(&link, cx)))
                 .child(
                     Icon::new(IconName::ChevronRight)
                         .size(crate::theme::ICON_MD)
                         .text_color(rush.icon),
                 )
+                .into_any_element()
         })
-        .into_any_element()
 }
 
 impl Render for ChannelsView {

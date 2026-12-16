@@ -1,7 +1,8 @@
 //! The main bot's display name is editable from its name in the chat UI.
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, ParentElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, WindowExt as _, h_flex,
@@ -14,7 +15,7 @@ use crate::models::agent_display_name;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, field_control, ghost_button, icon_button, primary_action,
+    ActiveRushTheme as _, field_control, ghost_button, hover_scope, icon_button, primary_action,
 };
 use crate::theme::{
     DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line, field_invalid,
@@ -25,32 +26,38 @@ const NAME_MISSING: &str = "Enter a name.";
 
 /// Leave the name centered at rest. Reveal a separate button so clicking the surrounding
 /// tile or header still performs its usual navigation.
-pub(super) fn editable_name(group: &'static str, label: Div, app: Entity<AppState>) -> Div {
-    h_flex()
-        .group(group)
-        .items_center()
-        .justify_center()
-        .min_w_0()
-        .max_w_full()
-        .child(label)
-        .child(
-            icon_button(group)
-                .icon(IconName::Pencil)
-                .accessibility_label("Rename main bot")
-                .tooltip("Rename main bot")
-                .w_0()
-                .h(px(20.))
-                .min_w_0()
-                .p_0()
-                .overflow_hidden()
-                .flex_shrink_0()
-                .group_hover(group, |style| style.w(px(20.)).ml_1())
-                .focus_visible(|style| style.w(px(20.)).ml_1())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    open(app.clone(), window, cx);
-                }),
-        )
+pub(super) fn editable_name(group: &'static str, label: Div, app: Entity<AppState>) -> AnyElement {
+    let scope_id = SharedString::from(format!("{group}-scope"));
+    hover_scope(scope_id.clone(), move |progress, _, _| {
+        h_flex()
+            .id(scope_id)
+            .items_center()
+            .justify_center()
+            .min_w_0()
+            .max_w_full()
+            .child(label)
+            .child(
+                icon_button(group)
+                    .icon(IconName::Pencil)
+                    .accessibility_label("Rename main bot")
+                    .tooltip("Rename main bot")
+                    .w(px(20. * progress))
+                    .ml(px(4. * progress))
+                    .h(px(20.))
+                    .min_w_0()
+                    .p_0()
+                    .overflow_hidden()
+                    .flex_shrink_0()
+                    .opacity(progress)
+                    .when(progress <= 0.01, |s| s.invisible())
+                    .focus_visible(|style| style.w(px(20.)).ml_1().opacity(1.0).visible())
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        open(app.clone(), window, cx);
+                    }),
+            )
+    })
+    .into_any_element()
 }
 
 struct NameEditor {
@@ -404,37 +411,42 @@ pub(super) fn identity_field(
     let id = "identity-edit-name";
     let text = bot.name.clone();
     let bot = bot.clone();
-    ghost_button(id)
-        .group(id)
-        .max_w(px(290.))
-        .min_w_0()
-        .gap_1()
-        .child(
-            div()
+    let on_click = cx.listener(move |view, _, window, cx| {
+        view.edit_identity(bot.clone(), window, cx);
+    });
+    hover_scope("identity-edit-name-scope", move |progress, _, _| {
+        div().id("identity-edit-name-scope").child(
+            ghost_button(id)
+                .h(crate::theme::ACTION_HEIGHT)
+                .max_w(px(290.))
                 .min_w_0()
-                .truncate()
-                .type_size(crate::theme::TYPE_HEADLINE)
-                .text_color(rush.text)
-                .child(text),
+                .gap_1()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .type_size(crate::theme::TYPE_HEADLINE)
+                        .text_color(rush.text)
+                        .child(text),
+                )
+                .child(hover_pencil(progress, crate::theme::ICON_SM, rush))
+                .tooltip("Edit name")
+                .on_click(on_click),
         )
-        .child(hover_pencil(id, crate::theme::ICON_SM, rush))
-        .tooltip("Edit name")
-        .on_click(
-            cx.listener(move |view, _, window, cx| view.edit_identity(bot.clone(), window, cx)),
-        )
-        .into_any_element()
+    })
+    .into_any_element()
 }
 
 pub(super) fn hover_pencil(
-    group: &'static str,
+    progress: f32,
     size: gpui::Pixels,
     rush: crate::theme::RushTheme,
 ) -> Div {
     div()
         .size(size)
         .flex_shrink_0()
-        .invisible()
-        .group_hover(group, |style| style.visible())
+        .opacity(progress)
+        .when(progress <= 0.01, |s| s.invisible())
         .child(Icon::new(IconName::Pencil).size(size).text_color(rush.icon))
 }
 

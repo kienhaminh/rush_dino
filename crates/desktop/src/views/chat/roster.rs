@@ -23,8 +23,8 @@ use crate::shell::quota::{ExhaustedQuota, bot_exhausted_quota, exhausted_quotas}
 use crate::state::NavSection;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control, icon_button,
-    section_label,
+    ActiveRushTheme as _, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    field_control, section_label,
 };
 use crate::views::chat::helpers::filter_conversations;
 use crate::views::chat::presence::{BotPresence, static_presence_avatar};
@@ -267,7 +267,11 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             } else {
                                 gpui::transparent_black()
                             })
-                            .when(!selected, |this| this.hover(move |s| s.bg(rush.fill)))
+                            .smooth()
+                            .transition_bg()
+                            .when(!selected, |this| {
+                                this.hover_bg(rush.fill).active_bg(rush.selection)
+                            })
                             .on_click({
                                 let id = id.clone();
                                 cx.listener(move |this, _, _, cx| {
@@ -342,7 +346,11 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             } else {
                                 gpui::transparent_black()
                             })
-                            .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
+                            .smooth()
+                            .transition_bg()
+                            .when(!selected, |this| {
+                                this.hover_bg(rush.fill).active_bg(rush.selection)
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.show_conversation(conv_id.clone(), cx);
                             }))
@@ -386,15 +394,11 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                 .justify_between()
                 .child(section_label("Bots", &rush))
                 .child(
-                    icon_button("roster-new-bot")
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .p_0()
-                        .tooltip("New bot")
-                        .on_click(cx.listener(|this, _, window, cx| {
+                    action_icon("roster-new-bot", KitIcon::Plus, "New bot").on_click(cx.listener(
+                        |this, _, window, cx| {
                             this.show_new_bot_editor(window, cx);
-                        }))
-                        .child(Icon::new(IconName::Plus).size(crate::theme::ICON_MD)),
+                        },
+                    )),
                 ),
         )
         .when(view.search_open(), |this| {

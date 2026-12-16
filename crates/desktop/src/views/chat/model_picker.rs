@@ -27,8 +27,8 @@ use crate::models::{
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_MICRO,
-    TYPE_SECONDARY, embedded_search, segmented,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_MD, RushTheme, SmoothDiv,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, embedded_search, segmented,
 };
 
 /// Compact width: the 48px rail plus the list column.
@@ -436,7 +436,8 @@ impl Render for ModelPicker {
                             .cursor_pointer()
                             .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
-                            .hover(|s| s.text_color(rush.text))
+                            .smooth()
+                            .hover_text(rush.text)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.app_state.update(cx, |s, cx| {
                                     s.navigate_settings(SettingsSectionKind::Providers, cx)
@@ -467,11 +468,7 @@ impl Render for ModelPicker {
 
 /// 32px rail tab holding a 20px provider logo (mock `.mp-pv`); `active` is the browsed
 /// provider (`selection`). The saved choice is marked by its model row's check, not here.
-fn rail_tab(
-    id: impl Into<gpui::ElementId>,
-    active: bool,
-    rush: RushTheme,
-) -> gpui::Stateful<gpui::Div> {
+fn rail_tab(id: impl Into<gpui::ElementId>, active: bool, rush: RushTheme) -> SmoothDiv {
     div()
         .id(id)
         .relative()
@@ -482,9 +479,15 @@ fn rail_tab(
         .justify_center()
         .rounded(RADIUS_MD)
         .cursor_pointer()
-        .when(active, |this| this.bg(rush.selection))
-        .when(!active, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection))
+        .bg(if active {
+            rush.selection
+        } else {
+            gpui::transparent_black()
+        })
+        .smooth()
+        .transition_bg()
+        .when(!active, |this| this.hover_bg(rush.fill))
+        .active_bg(rush.selection)
 }
 
 /// One model in the list: readable name, check when it is the saved choice.
@@ -494,7 +497,7 @@ fn model_row(
     free: bool,
     checked: bool,
     rush: RushTheme,
-) -> gpui::Stateful<gpui::Div> {
+) -> SmoothDiv {
     h_flex()
         .rounded(crate::theme::RADIUS_SM)
         .id(id)
@@ -507,8 +510,9 @@ fn model_row(
         .type_size(TYPE_SECONDARY)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rush.text)
-        .hover(|s| s.bg(rush.fill))
-        .active(|s| s.bg(rush.selection))
+        .smooth()
+        .hover_bg(rush.fill)
+        .active_bg(rush.selection)
         .child(div().min_w_0().truncate().child(label))
         .when(free, |this| this.child(free_tag(rush)))
         .child(div().flex_1())

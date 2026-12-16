@@ -51,7 +51,8 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::models::{AgentSummary, agent_display_name};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_TITLE, segmented,
+    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
+    TYPE_TITLE, segmented,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -645,6 +646,7 @@ fn bot_usage(
         .child(
             h_flex()
                 .items_center()
+                .px_2()
                 .pb_2()
                 .border_b_1()
                 .border_color(rush.hair)
@@ -683,9 +685,13 @@ fn bot_usage(
                     let selected = id.clone();
                     h_flex()
                         .id(SharedString::from(format!("usage-bot-{i}")))
+                        .px_2()
+                        .rounded(crate::theme::RADIUS_SM)
+                        .smooth()
                         .when(!id.is_empty(), |row| {
                             row.cursor_pointer()
-                                .hover(|s| s.bg(rush.item))
+                                .hover_bg(rush.item)
+                                .active_bg(rush.selection)
                                 .on_click(cx.listener(move |panel, _, _, cx| {
                                     panel.show_tasks(selected.clone(), cx)
                                 }))

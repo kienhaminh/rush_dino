@@ -23,7 +23,8 @@ use crate::models::brain::{
     uses_label,
 };
 use crate::theme::{
-    ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, ghost_button,
+    ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    ghost_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -643,25 +644,31 @@ fn history_row(
         .id(SharedString::from(format!("brain-change-h-{}", change.id)))
         .w_full()
         .px(px(9.0))
-        .py(px(7.0));
-    let row = match target.filter(|_| exists) {
-        Some(id) => parts::activatable(
-            row.cursor_pointer().hover(|s| s.bg(rush.fill)),
-            rush,
-            cx,
-            move |this, window, cx| this.select(Some(Selected::Entry(id.clone())), window, cx),
-        ),
-        // Keep the focus ring's 1px so every row lines up.
-        None => row.border_1().border_color(gpui::transparent_black()),
-    };
-    row.child(line)
+        .py(px(7.0))
+        .child(line)
         .when_some(undo_error(data, change), |this, error| {
             this.child(
                 div()
                     .pl(px(64.0))
                     .child(parts::trail_detail(error, rush.danger)),
             )
-        })
+        });
+    match target.filter(|_| exists) {
+        Some(id) => parts::activatable(
+            row.cursor_pointer()
+                .smooth()
+                .hover_bg(rush.fill)
+                .active_bg(rush.selection),
+            rush,
+            cx,
+            move |this, window, cx| this.select(Some(Selected::Entry(id.clone())), window, cx),
+        ),
+        // Keep the focus ring's 1px so every row lines up.
+        None => row
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .smooth(),
+    }
 }
 
 /// The History column for Undo / Undoing… / Undone, wide enough for the longest.

@@ -14,8 +14,9 @@ use crate::models::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_HEADLINE,
-    TYPE_MICRO, TYPE_SECONDARY, detail_heading, ghost_button, icon_button,
+    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothDiv,
+    SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading,
+    ghost_button, icon_button,
 };
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
@@ -117,8 +118,9 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
             property_row("Personality", summary, rush)
                 .id("inspector-personality")
                 .cursor_pointer()
-                .hover(|s| s.bg(rush.fill))
-                .active(|s| s.bg(rush.selection))
+                .smooth()
+                .hover_bg(rush.fill)
+                .active_bg(rush.selection)
                 .on_click(move |_, window, cx| {
                     super::personality::open(app.clone(), agent.clone(), window, cx);
                 })
@@ -137,8 +139,9 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
             property_row("Telegram", "Chat with this bot", rush)
                 .id("inspector-telegram")
                 .cursor_pointer()
-                .hover(|s| s.bg(rush.fill))
-                .active(|s| s.bg(rush.selection))
+                .smooth()
+                .hover_bg(rush.fill)
+                .active_bg(rush.selection)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     open_telegram_dialog(
                         this.app_state().clone(),
@@ -242,8 +245,9 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                                         .cursor_pointer()
                                         .type_size(TYPE_SECONDARY)
                                         .text_color(rush.text_muted)
-                                        .hover(|s| s.bg(rush.fill))
-                                        .active(|s| s.bg(rush.selection))
+                                        .smooth()
+                                        .hover_bg(rush.fill)
+                                        .active_bg(rush.selection)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.show_more_work(cx);
                                         }))
@@ -314,7 +318,8 @@ fn suggested_section(
         .cursor_pointer()
         .type_size(TYPE_SECONDARY)
         .text_color(rush.text_subtle)
-        .hover(|s| s.text_color(rush.text))
+        .smooth()
+        .hover_text(rush.text)
         .on_click(cx.listener(|this, _, _, cx| this.toggle_suggested(cx)))
         .child(if hidden { "Show" } else { "Hide" });
     let bot_id = bot_id.to_owned();
@@ -323,8 +328,9 @@ fn suggested_section(
         .id("inspector-suggest-routine")
         .rounded(crate::theme::RADIUS_SM)
         .cursor_pointer()
-        .hover(|s| s.bg(rush.fill))
-        .active(|s| s.bg(rush.selection))
+        .smooth()
+        .hover_bg(rush.fill)
+        .active_bg(rush.selection)
         .on_click(cx.listener(move |this, _, window, cx| {
             open_routines_dialog(
                 this.app_state().clone(),
@@ -449,11 +455,10 @@ fn setup_select(
     effort: Option<&'static str>,
     disabled: bool,
     rush: RushTheme,
-) -> gpui_component::button::Button {
+) -> ThemeButton {
     ghost_button(id)
         .disabled(disabled)
         .tooltip(value.clone())
-        .px_0()
         .child(
             h_flex()
                 .max_w(px(176.0))
@@ -524,7 +529,7 @@ fn work_row(
     title: String,
     meta: String,
     rush: RushTheme,
-) -> gpui::Stateful<Div> {
+) -> SmoothDiv {
     let row = h_flex()
         .id(("inspector-work", index))
         .w_full()
@@ -533,8 +538,9 @@ fn work_row(
         .px(px(INSPECTOR_ROW_PAD_X))
         .items_center();
     row.cursor_pointer()
-        .hover(|s| s.bg(rush.fill))
-        .active(|s| s.bg(rush.selection))
+        .smooth()
+        .hover_bg(rush.fill)
+        .active_bg(rush.selection)
         .child(
             div()
                 .size(px(16.0))

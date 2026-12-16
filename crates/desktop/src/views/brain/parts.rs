@@ -2,8 +2,8 @@
 //! tiles, the item quote, the inspector frame, its trail and avatar stack, and states.
 
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    AnyElement, App, ClickEvent, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_flex};
@@ -13,7 +13,8 @@ use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    self, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, icon_button,
+    self, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADLINE,
+    TYPE_MICRO, TYPE_SECONDARY, icon_button,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
@@ -68,7 +69,7 @@ pub(super) fn list_row(
     selected: bool,
     rush: RushTheme,
     cx: &mut gpui::Context<BrainView>,
-) -> gpui::Stateful<gpui::Div> {
+) -> SmoothDiv {
     let row = v_flex()
         .id(id.into())
         .w_full()
@@ -76,23 +77,27 @@ pub(super) fn list_row(
         .px(px(ROW_PAD_X))
         .py(px(ROW_PAD_Y))
         .cursor_pointer()
-        .map(|this| {
-            if selected {
-                this.bg(rush.selection).relative().child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_2()
-                        .bottom_2()
-                        .w(px(3.0))
-                        .rounded(RADIUS_SM)
-                        .bg(rush.accent),
-                )
-            } else {
-                this.hover(|s| s.bg(rush.fill))
-            }
+        .bg(if selected {
+            rush.selection
+        } else {
+            gpui::transparent_black()
         })
-        .active(|s| s.bg(rush.selection));
+        .when(selected, |this| {
+            this.relative().child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_2()
+                    .bottom_2()
+                    .w(px(3.0))
+                    .rounded(RADIUS_SM)
+                    .bg(rush.accent),
+            )
+        })
+        .smooth()
+        .transition_bg()
+        .when(!selected, |this| this.hover_bg(rush.fill))
+        .active_bg(rush.selection);
     activatable(row, rush, cx, move |this, window, cx| {
         let toggled = (this.selected.as_ref() != Some(&item)).then(|| item.clone());
         this.select(toggled, window, cx);
@@ -502,12 +507,15 @@ pub(super) fn avatar_stack(
 /// Makes a list row keyboard-reachable: a Tab stop with an `accent` ring when focused from the
 /// keyboard. GPUI turns Enter and Space on a focused element into its click. Rows keep a clear
 /// 1px border so the ring does not move them; take 1px off their padding.
-pub(super) fn activatable(
-    row: gpui::Stateful<gpui::Div>,
+pub(super) fn activatable<T>(
+    row: T,
     rush: RushTheme,
     cx: &mut gpui::Context<BrainView>,
     action: impl Fn(&mut BrainView, &mut Window, &mut gpui::Context<BrainView>) + 'static,
-) -> gpui::Stateful<gpui::Div> {
+) -> T
+where
+    T: InteractiveElement + StatefulInteractiveElement + Styled,
+{
     row.tab_index(0)
         .rounded(theme::RADIUS_MD)
         .border_1()

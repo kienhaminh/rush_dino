@@ -14,7 +14,10 @@ use gpui_component::{
 
 use super::markdown::{FrontmatterProp, FrontmatterValue};
 use crate::theme::TypeScale as _;
-use crate::theme::{RushTheme, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, tag};
+use crate::theme::{
+    RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone,
+    tag,
+};
 
 /// Comfortable Notion-like reading and editing column width.
 pub(super) const NOTION_PAGE_MAX_WIDTH: Pixels = px(720.0);
@@ -118,7 +121,8 @@ pub(super) fn render_page_header(
                                     .cursor_pointer()
                                     .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
-                                    .hover(|s| s.text_color(rush.text))
+                                    .smooth()
+                                    .hover_text(rush.text)
                                     .on_click(move |_, window, cx| handler(window, cx))
                                     .child(toggle_label),
                             )

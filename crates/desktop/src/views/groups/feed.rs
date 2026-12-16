@@ -21,7 +21,7 @@ use crate::{
     state::AppState,
     theme::{
         ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-        TypeScale as _, field_area, ghost_button, secondary_button,
+        TypeScale as _, field_area, ghost_button, hover_scope, secondary_button,
     },
     views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
 };
@@ -497,108 +497,115 @@ impl GroupFeed {
             .iter()
             .find(|a| a.matches_id(&m.author))
             .cloned();
-        v_flex()
-            .relative()
-            .group("group-message")
-            .w_full()
-            .gap_1()
-            .when(!is_user || m.silent || parent.is_some(), |row| {
-                row.child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_1p5()
-                        .items_center()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .when(is_user, |v| v.justify_end().pl_8())
-                        .when(!is_user, |v| {
-                            v.pr_8()
-                                .child(div().flex_shrink_0().child(
-                                    crate::views::chat::avatar::render_bot_avatar(
-                                        agent.as_ref(),
-                                        &m.author,
-                                        22.,
-                                        cx,
-                                    ),
-                                ))
-                                .child(
+        let scope_id = SharedString::from(format!("group-message-{}", m.id));
+        let author = m.author.clone();
+        let body = m.body.clone();
+        let msg_id = m.id.clone();
+        let silent = m.silent;
+        let failed = failed.cloned();
+        let reply_error = failed.as_ref().map(|d| {
+            format!(
+                "{} could not receive this{}",
+                self.name(&d.bot_id, cx),
+                d.error
+                    .as_ref()
+                    .map(|e| format!(": {e}"))
+                    .unwrap_or_default()
+            )
+        });
+        let author_name = (!is_user).then(|| self.name(&author, cx));
+        let author_avatar = (!is_user).then(|| {
+            crate::views::chat::avatar::render_bot_avatar(agent.as_ref(), &author, 22., cx)
+        });
+        let bubble = crate::views::chat::group_bubble(&msg_id, &body, is_user, cx);
+        let reply_btn =
+            crate::theme::icon_button_xs(SharedString::from(format!("reply-{}", msg_id)))
+                .icon(gpui_kit_assets::IconName::Reply)
+                .tooltip("Reply")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.reply = Some(reply_id.clone());
+                    let focus = this.composer.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                    cx.notify();
+                }));
+        hover_scope(scope_id.clone(), move |progress, _, _| {
+            v_flex()
+                .id(scope_id)
+                .relative()
+                .w_full()
+                .gap_1()
+                .when(!is_user || silent || parent.is_some(), |row| {
+                    row.child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1p5()
+                            .items_center()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .when(is_user, |v| v.justify_end().pl_8())
+                            .when(!is_user, |v| {
+                                v.pr_8()
+                                    .child(div().flex_shrink_0().children(author_avatar))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(
+                                                if agent.is_none()
+                                                    && uuid::Uuid::parse_str(&author).is_ok()
+                                                {
+                                                    rush.text_muted
+                                                } else {
+                                                    rush.text
+                                                },
+                                            )
+                                            .children(author_name),
+                                    )
+                            })
+                            .when(silent, |v| v.child("Note"))
+                            .when_some(parent, |v, (parent_author, preview)| {
+                                let verb = if is_user { "Reply to" } else { "replied to" };
+                                v.child(
                                     div()
+                                        .id(SharedString::from(format!("group-parent-{}", msg_id)))
                                         .min_w_0()
                                         .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(
-                                            if agent.is_none()
-                                                && uuid::Uuid::parse_str(&m.author).is_ok()
-                                            {
-                                                rush.text_muted
-                                            } else {
-                                                rush.text
-                                            },
-                                        )
-                                        .child(self.name(&m.author, cx)),
-                                )
-                        })
-                        .when(m.silent, |v| v.child("Note"))
-                        .when_some(parent, |v, (author, preview)| {
-                            let verb = if is_user { "Reply to" } else { "replied to" };
-                            v.child(
-                                div()
-                                    .id(SharedString::from(format!("group-parent-{}", m.id)))
-                                    .min_w_0()
-                                    .truncate()
-                                    .when_some(preview, |v, text| {
-                                        v.tooltip(move |window, cx| {
-                                            gpui_component::tooltip::Tooltip::new(text.clone())
-                                                .build(window, cx)
+                                        .when_some(preview, |v, text| {
+                                            v.tooltip(move |window, cx| {
+                                                gpui_component::tooltip::Tooltip::new(text.clone())
+                                                    .build(window, cx)
+                                            })
                                         })
-                                    })
-                                    .child(format!("{verb} {author}")),
-                            )
-                        }),
+                                        .child(format!("{verb} {parent_author}")),
+                                )
+                            }),
+                    )
+                })
+                .child(bubble)
+                .when_some(reply_error, |v, err_text| {
+                    v.child(
+                        h_flex().when(is_user, |v| v.justify_end()).child(
+                            div()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.danger)
+                                .child(err_text),
+                        ),
+                    )
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .when(is_user, |v| v.left_0())
+                        .when(!is_user, |v| v.right_0())
+                        .opacity(progress)
+                        .when(progress <= 0.01, |s| s.invisible())
+                        .child(reply_btn),
                 )
-            })
-            .child(crate::views::chat::group_bubble(
-                &m.id, &m.body, is_user, cx,
-            ))
-            .when_some(failed, |v, d| {
-                v.child(
-                    h_flex().when(is_user, |v| v.justify_end()).child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.danger)
-                            .child(format!(
-                                "{} could not receive this{}",
-                                self.name(&d.bot_id, cx),
-                                d.error
-                                    .as_ref()
-                                    .map(|e| format!(": {e}"))
-                                    .unwrap_or_default()
-                            )),
-                    ),
-                )
-            })
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .when(is_user, |v| v.left_0())
-                    .when(!is_user, |v| v.right_0())
-                    .invisible()
-                    .group_hover("group-message", |s| s.visible())
-                    .child(
-                        crate::theme::icon_button_xs(SharedString::from(format!("reply-{}", m.id)))
-                            .icon(gpui_kit_assets::IconName::Reply)
-                            .tooltip("Reply")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.reply = Some(reply_id.clone());
-                                let focus = this.composer.read(cx).focus_handle(cx);
-                                window.focus(&focus, cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .into_any_element()
+        })
+        .into_any_element()
     }
     fn render_board(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let columns = crate::models::board::BOARD_COLUMNS

@@ -340,7 +340,7 @@ pub fn header_icon_button(
     id: impl Into<gpui::ElementId>,
     icon: gpui_kit_assets::IconName,
     tooltip: impl Into<gpui::SharedString>,
-) -> gpui_component::button::Button {
+) -> crate::theme::ThemeButton {
     use gpui::{ParentElement as _, Styled as _};
     crate::theme::icon_button(id)
         .w(sidebar_state::NOTCH_BUTTON)

@@ -1,13 +1,15 @@
 use gpui::{
     AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement, SharedString,
-    Stateful, Styled, div, prelude::FluentBuilder as _, px,
+    Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
-use crate::theme::{self, RushTheme, TYPE_MICRO, TYPE_SECONDARY, detail_heading};
+use crate::theme::{
+    self, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, detail_heading,
+};
 
 pub use crate::theme::{DotTone, status_dot};
 
@@ -157,7 +159,7 @@ pub fn settings_add_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     rush: &RushTheme,
-) -> Stateful<Div> {
+) -> SmoothDiv {
     h_flex()
         .id(id)
         .w_full()
@@ -167,7 +169,8 @@ pub fn settings_add_row(
         .cursor_pointer()
         .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
-        .hover(|s| s.text_color(rush.text))
+        .smooth()
+        .hover_text(rush.text)
         .child(
             div()
                 .size(px(20.0))

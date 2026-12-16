@@ -10,7 +10,6 @@ use gpui_base::{Easing, Spring};
 use gpui_component::{
     Colorize as _, Icon, IconName, MotionTokens, Sizable, Size, Theme as ComponentTheme,
     ThemeColor, ThemeMode,
-    button::{Button, ButtonVariants},
     dialog::DialogEntrance,
     h_flex,
     input::{AnyInputState, Input, InputState, Textarea, TextareaState},
@@ -22,8 +21,10 @@ use serde::{Deserialize, Serialize};
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
 mod dialogs;
+mod motion;
 mod states;
 pub use dialogs::*;
+pub use motion::*;
 pub use states::*;
 
 /// User-selectable appearance preference (`docs/design.md` §5.4).
@@ -1092,8 +1093,8 @@ pub fn select_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     rush: &RushTheme,
-) -> Button {
-    field_control(Button::new(id).outline()).child(
+) -> ThemeButton {
+    field_control(ThemeButton::select(id)).child(
         h_flex()
             .w_full()
             .min_w_0()
@@ -1228,7 +1229,7 @@ pub fn floating_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
 
 /// Sizes a labelled button to `sm`: 24px tall, 12px text, 5px corners.
 /// (`gpui_component`'s `Small` draws 14px text, so this starts from `XSmall` and sets the height.)
-fn sm_button(button: Button) -> Button {
+fn sm_button(button: ThemeButton) -> ThemeButton {
     button
         .xsmall()
         .h(CONTROL_HEIGHT_SM)
@@ -1237,7 +1238,7 @@ fn sm_button(button: Button) -> Button {
 }
 
 /// Standalone or form action. Dense toolbars and inline rows keep the compact size.
-fn form_action(button: Button) -> Button {
+fn form_action(button: ThemeButton) -> ThemeButton {
     button
         .small()
         .h(ACTION_HEIGHT)
@@ -1246,47 +1247,47 @@ fn form_action(button: Button) -> Button {
         .type_size(TYPE_SECONDARY)
 }
 
-pub fn primary_action(id: impl Into<ElementId>) -> Button {
-    form_action(Button::new(id).primary())
+pub fn primary_action(id: impl Into<ElementId>) -> ThemeButton {
+    form_action(ThemeButton::primary(id))
 }
 
-pub fn destructive_action(id: impl Into<ElementId>) -> Button {
-    form_action(Button::new(id).danger())
+pub fn destructive_action(id: impl Into<ElementId>) -> ThemeButton {
+    form_action(ThemeButton::danger(id))
 }
 
 /// Indigo Primary button (`sm`). At most one per view.
-pub fn primary_button(id: impl Into<ElementId>) -> Button {
-    sm_button(Button::new(id).primary())
+pub fn primary_button(id: impl Into<ElementId>) -> ThemeButton {
+    sm_button(ThemeButton::primary(id))
 }
 
 /// Secondary button (`sm`): `tonal` face, no ring, `tonal_hover` hover, `tonal_press` press.
 /// Like every button kind it is a solid shape; only its colour sets it below Primary.
-pub fn secondary_button(id: impl Into<ElementId>) -> Button {
-    sm_button(Button::new(id).secondary())
+pub fn secondary_button(id: impl Into<ElementId>) -> ThemeButton {
+    sm_button(ThemeButton::secondary(id))
 }
 
 /// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
 /// The only opacity the UI uses for state: a disabled control's content.
 pub const DISABLED_OPACITY: f32 = 0.45;
 
-pub fn ghost_button(id: impl Into<ElementId>) -> Button {
-    sm_button(Button::new(id).ghost())
+pub fn ghost_button(id: impl Into<ElementId>) -> ThemeButton {
+    sm_button(ThemeButton::ghost(id))
 }
 
 /// Destructive button (`sm`): `danger` on `dangerSurface`.
-pub fn destructive_button(id: impl Into<ElementId>) -> Button {
-    sm_button(Button::new(id).danger())
+pub fn destructive_button(id: impl Into<ElementId>) -> ThemeButton {
+    sm_button(ThemeButton::danger(id))
 }
 
 /// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
 /// since it has no label, `.tooltip(..)`.
-pub fn icon_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).ghost().small().rounded(RADIUS_SM)
+pub fn icon_button(id: impl Into<ElementId>) -> ThemeButton {
+    ThemeButton::ghost(id).small().rounded(RADIUS_SM)
 }
 
 /// The 20px icon button of a dense row: a tree's disclosure chevron, a message's trace link.
-pub fn icon_button_xs(id: impl Into<ElementId>) -> Button {
-    Button::new(id).ghost().xsmall().rounded(RADIUS_SM)
+pub fn icon_button_xs(id: impl Into<ElementId>) -> ThemeButton {
+    ThemeButton::ghost(id).xsmall().rounded(RADIUS_SM)
 }
 
 /// A compact action with the same description on hover and for screen readers.
@@ -1294,7 +1295,7 @@ pub fn action_icon(
     id: impl Into<ElementId>,
     icon: gpui_kit_assets::IconName,
     label: impl Into<SharedString>,
-) -> Button {
+) -> ThemeButton {
     let label = label.into();
     icon_button(id)
         .icon(icon)
@@ -1303,11 +1304,7 @@ pub fn action_icon(
 }
 
 /// Navigation uses a single selection fill. Keep inactive destinations quieter than the page.
-pub fn sidebar_row(
-    id: impl Into<ElementId>,
-    selected: bool,
-    rush: &RushTheme,
-) -> gpui::Stateful<Div> {
+pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, rush: &RushTheme) -> SmoothDiv {
     let rush = *rush;
     h_flex()
         .id(id)
@@ -1326,8 +1323,13 @@ pub fn sidebar_row(
                 .text_color(rush.text)
                 .font_weight(gpui::FontWeight::MEDIUM)
         })
+        .smooth()
+        .transition_bg()
+        .transition_text()
         .when(!selected, |row| {
-            row.hover(move |s| s.bg(rush.fill).text_color(rush.text))
+            row.hover_bg(rush.fill)
+                .hover_text(rush.text)
+                .active_bg(rush.selection)
         })
 }
 
@@ -1512,7 +1514,9 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
             })
             .read(cx)
             .clone();
-        let focused = !disabled && focus.is_focused(window);
+        // Keep arrow keys active after a click, but only show the ring for keyboard input.
+        let focus_visible =
+            !disabled && window.last_input_was_keyboard() && focus.is_focused(window);
         let values: Vec<T> = self.options.iter().map(|(v, _)| *v).collect();
         let current = values.iter().position(|v| *v == self.selected);
 
@@ -1538,42 +1542,55 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                     },
                 )
             })
-            .when(focused, |this| this.focus_ring_style(window, cx));
+            .when(focus_visible, |this| this.focus_ring_style(window, cx));
 
         for (idx, (value, label)) in self.options.into_iter().enumerate() {
             let is_selected = value == self.selected;
             let handler = self.on_select.clone();
             let focus = focus.clone();
-            track = track.child(
-                h_flex()
-                    .id((self.id_prefix.clone(), idx))
-                    .items_center()
-                    .justify_center()
-                    .h(CONTROL_HEIGHT_SM)
-                    .px_2p5()
-                    .when(fill, |this| this.flex_1())
-                    .rounded(RADIUS_SM)
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .text_size(TYPE_MICRO)
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .when(is_selected, |this| {
-                        this.bg(rush.segment_selected)
-                            .text_color(rush.text)
-                            .border_color(rush.hair)
-                            .shadow(rush.shadow_control())
-                    })
-                    .when(!is_selected, |this| this.text_color(rush.text_muted))
-                    .when(!disabled, |this| {
-                        this.cursor_pointer()
-                            .when(!is_selected, |this| this.hover(|s| s.text_color(rush.text)))
-                            .on_click(move |_, window, cx| {
-                                focus.focus(window, cx);
-                                handler(value, window, cx);
-                            })
-                    })
-                    .child(label),
-            );
+            let seg_id = (self.id_prefix.clone(), idx);
+            let seg = h_flex()
+                .id(seg_id.clone())
+                .items_center()
+                .justify_center()
+                .h(CONTROL_HEIGHT_SM)
+                .px_2p5()
+                .when(fill, |this| this.flex_1())
+                .rounded(RADIUS_SM)
+                .border_1()
+                .type_size(TYPE_MICRO)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .bg(if is_selected {
+                    rush.segment_selected
+                } else {
+                    gpui::transparent_black()
+                })
+                .border_color(if is_selected {
+                    rush.hair
+                } else {
+                    gpui::transparent_black()
+                })
+                .text_color(if is_selected {
+                    rush.text
+                } else {
+                    rush.text_muted
+                })
+                .when(is_selected, |this| this.shadow(rush.shadow_control()))
+                .smooth()
+                .transition_bg()
+                .transition_border()
+                .transition_text()
+                .disabled(disabled)
+                .when(!disabled, |this| {
+                    this.cursor_pointer()
+                        .when(!is_selected, |this| this.hover_text(rush.text))
+                        .on_click(move |_, window, cx| {
+                            focus.focus(window, cx);
+                            handler(value, window, cx);
+                        })
+                })
+                .child(label);
+            track = track.child(seg);
         }
 
         if fill {

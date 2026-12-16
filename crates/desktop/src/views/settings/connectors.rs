@@ -31,8 +31,8 @@ use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
-    self, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    field_control, secondary_button,
+    self, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, field_control, secondary_button,
 };
 
 use super::components::{DotTone, inline_feedback, page_title_row};
@@ -1351,11 +1351,15 @@ impl RowView {
             .min_w_0()
             .h(px(ROW_HEIGHT))
             .w_full()
+            .px_2()
+            .rounded(RADIUS_MD)
             .gap_3()
             .items_center()
             .border_1()
             .border_color(gpui::transparent_black())
-            .bg(rest);
+            .bg(rest)
+            .smooth()
+            .transition_bg();
         if let Some(panel) = panel {
             let hover = if self.selected {
                 rush.selection
@@ -1365,7 +1369,8 @@ impl RowView {
             row = row
                 .tab_index(0)
                 .focus_visible(move |s| s.border_color(accent))
-                .hover(move |s| s.bg(hover))
+                .hover_bg(hover)
+                .active_bg(rush.selection)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.connectors.toggle(panel.clone());

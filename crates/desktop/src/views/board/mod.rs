@@ -27,8 +27,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    self, ActiveRushTheme as _, DotTone, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button, icon_button,
+    self, ActiveRushTheme as _, DotTone, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _,
+    TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, field_control, ghost_button, icon_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -409,8 +409,9 @@ impl BoardView {
             .when(selected, |this| this.shadow(card_ring(rush, false)))
             .focus_visible(move |s| s.shadow(card_ring(rush, true)))
             .cursor_pointer()
-            .hover(|s| s.border_color(rush.border_strong))
-            .active(|s| s.bg(rush.selection))
+            .smooth()
+            .hover_border(rush.border_strong)
+            .active_bg(rush.selection)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let id = task_id.clone();
                 this.app_state

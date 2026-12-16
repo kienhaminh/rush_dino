@@ -26,8 +26,8 @@ use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, destructive_action, detail_heading, detail_list,
-    ghost_button, primary_action, secondary_button, segmented_control,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, detail_heading,
+    detail_list, ghost_button, primary_action, secondary_button, segmented_control,
 };
 
 use crate::theme::TypeScale as _;
@@ -271,6 +271,7 @@ impl SettingsView {
                             }
                         });
                     })
+                    .into_raw()
             });
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| window.push_notification(notice, cx));
@@ -1062,7 +1063,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
 }
 
 /// The dialog's main action. Only one shows at a time: start a merge, or close the report.
-fn main_button(id: &'static str) -> gpui_component::button::Button {
+fn main_button(id: &'static str) -> ThemeButton {
     primary_action(id)
 }
 

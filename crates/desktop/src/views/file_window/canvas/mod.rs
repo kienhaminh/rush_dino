@@ -28,8 +28,8 @@ use crate::models::canvas::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    secondary_button,
+    RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, secondary_button,
 };
 use editor::Snapshot;
 use gpui::Window;
@@ -1277,7 +1277,7 @@ fn row(
     kind: RowKind,
     active: bool,
     rush: RushTheme,
-) -> gpui::Stateful<gpui::Div> {
+) -> SmoothDiv {
     let base = div()
         .id(id)
         .pr_2()
@@ -1291,9 +1291,16 @@ fn row(
             .pl_2()
             .gap(px(10.0))
             .type_size(TYPE_BODY)
+            .bg(if active {
+                rush.selection
+            } else {
+                gpui::transparent_black()
+            })
             .text_color(rush.text)
-            .when(active, |this| this.bg(rush.selection))
-            .when(!active, |this| this.hover(|s| s.bg(rush.fill)))
+            .smooth()
+            .transition_bg()
+            .when(!active, |this| this.hover_bg(rush.fill))
+            .active_bg(rush.selection)
             .child(
                 Icon::new(icon)
                     .size(crate::theme::ICON_MD)
@@ -1305,12 +1312,23 @@ fn row(
             .pl(px(8.0 + depth as f32 * 16.0))
             .gap_2()
             .type_size(TYPE_SECONDARY)
-            .when(active, |this| {
-                this.bg(rush.accent_surface).text_color(rush.accent_text)
+            .bg(if active {
+                rush.accent_surface
+            } else {
+                gpui::transparent_black()
             })
+            .text_color(if active {
+                rush.accent_text
+            } else {
+                rush.text_muted
+            })
+            .smooth()
+            .transition_bg()
+            .transition_text()
             .when(!active, |this| {
-                this.text_color(rush.text_muted)
-                    .hover(|s| s.bg(rush.fill).text_color(rush.text))
+                this.hover_bg(rush.fill)
+                    .hover_text(rush.text)
+                    .active_bg(rush.selection)
             })
             .child(
                 Icon::new(icon)

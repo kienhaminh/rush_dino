@@ -186,12 +186,14 @@ impl GroupsView {
                     .justify_between()
                     .child(theme::section_label("Groups", &rush))
                     .child(
-                        theme::icon_button_xs("group-new")
-                            .tooltip("New group")
-                            .icon(IconName::Plus)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_form(None, window, cx);
-                            })),
+                        theme::action_icon(
+                            "group-new",
+                            gpui_kit_assets::IconName::Plus,
+                            "New group",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start_form(None, window, cx);
+                        })),
                     ),
             )
             .child(

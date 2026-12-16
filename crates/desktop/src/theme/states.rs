@@ -6,13 +6,11 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Icon, IconName, Sizable as _, button::Button, h_flex, spinner::Spinner, v_flex,
-};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
 
 use super::{
-    RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
-    secondary_button,
+    RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
+    TypeScale as _, secondary_button,
 };
 
 /// The label of every control that asks again after a failure.
@@ -141,13 +139,13 @@ pub fn error_line(message: &str, rush: &RushTheme) -> Div {
 }
 
 /// The one way to ask again after a failure: a Secondary "Try again".
-pub fn retry_button(id: impl Into<ElementId>) -> Button {
+pub fn retry_button(id: impl Into<ElementId>) -> ThemeButton {
     secondary_button(id).label(TRY_AGAIN)
 }
 
 /// A part of a page that could not load while the rest still works: the error line with
 /// its [`retry_button`] at the row's end.
-pub fn section_error(message: &str, retry: Button, rush: &RushTheme) -> Div {
+pub fn section_error(message: &str, retry: ThemeButton, rush: &RushTheme) -> Div {
     h_flex()
         .w_full()
         .gap_3()

@@ -34,8 +34,9 @@ use super::{FileWindow, spawn_api};
 use crate::models::spaces::{FileKind, ago};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    EmbeddedField, ICON_MD, ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control, ghost_button, tag,
+    EmbeddedField, ICON_MD, ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme,
+    SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control,
+    ghost_button, hover_scope, tag,
 };
 
 pub(super) struct DocumentState {
@@ -1003,8 +1004,15 @@ impl FileWindow {
                                 .py(px(3.0))
                                 .rounded(RADIUS_SM)
                                 .cursor_pointer()
-                                .when(self.document.shortcuts_open, |s| s.bg(rush.fill))
-                                .hover(|s| s.bg(rush.fill))
+                                .bg(if self.document.shortcuts_open {
+                                    rush.fill
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .smooth()
+                                .transition_bg()
+                                .hover_bg(rush.fill)
+                                .active_bg(rush.selection)
                                 .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1364,8 +1372,6 @@ impl FileWindow {
                                                         let id = block.id;
                                                         let is_active = active_id == Some(id);
                                                         let menu_open = menu_id == Some(id);
-                                                        let group_name: SharedString =
-                                                            format!("notion-block-{id}").into();
                                                         let preview =
                                                             blocks::block_preview(&block.markdown);
                                                         let drag_payload = blocks::DraggedBlock {
@@ -1375,301 +1381,334 @@ impl FileWindow {
                                                         let doc_space = space_id.clone();
                                                         let doc_path = path.clone();
 
-                                                        h_flex()
+                                                        let add_btn = div()
                                                             .id(SharedString::from(format!(
-                                                                "page-block-{id}"
+                                                                "block-add-{id}"
                                                             )))
-                                                            .relative()
-                                                            .w_full()
-                                                            .items_start()
-                                                            .gap_1p5()
-                                                            .py(px(2.0))
-                                                            .group(group_name.clone())
-                                                            .drag_over::<blocks::DraggedBlock>(
-                                                                move |s, _, _, _| {
-                                                                    s.border_t_2()
-                                                                        .border_color(rush.accent)
-                                                                },
-                                                            )
-                                                            .on_drop(cx.listener(
-                                                                move |this,
-                                                                      dragged: &blocks::DraggedBlock,
-                                                                      window,
-                                                                      cx| {
-                                                                    this.reorder_page_block(
-                                                                        dragged.index,
-                                                                        ix,
-                                                                        window,
-                                                                        cx,
+                                                            .p(px(3.0))
+                                                            .rounded(RADIUS_SM)
+                                                            .cursor_pointer()
+                                                            .smooth()
+                                                            .hover_bg(rush.fill)
+                                                            .active_bg(rush.selection)
+                                                            .on_click(cx.listener(
+                                                                move |this, _, window, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.insert_empty_block_after(
+                                                                        ix, window, cx,
                                                                     );
                                                                 },
                                                             ))
                                                             .child(
-                                                                h_flex()
-                                                                    .w(px(42.0))
-                                                                    .flex_shrink_0()
-                                                                    .pt(px(3.0))
-                                                                    .items_center()
-                                                                    .justify_end()
-                                                                    .gap(px(2.0))
-                                                                    .when(
-                                                                        !is_active && !menu_open,
-                                                                        |g| {
-                                                                            g.invisible()
-                                                                                .group_hover(
-                                                                                    group_name,
-                                                                                    |s| s.visible(),
-                                                                                )
-                                                                        },
-                                                                    )
-                                                                    .child(
-                                                                        div()
-                                                                            .id(SharedString::from(
-                                                                                format!(
-                                                                                    "block-add-{id}"
-                                                                                ),
-                                                                            ))
-                                                                            .p(px(3.0))
-                                                                            .rounded(RADIUS_SM)
-                                                                            .cursor_pointer()
-                                                                            .hover(|s| {
-                                                                                s.bg(rush.fill)
-                                                                            })
-                                                                            .on_click(cx.listener(
-                                                                                move |this,
-                                                                                      _,
-                                                                                      window,
-                                                                                      cx| {
-                                                                                    cx.stop_propagation();
-                                                                                    this.insert_empty_block_after(ix, window, cx);
-                                                                                },
-                                                                            ))
-                                                                            .child(
-                                                                                Icon::new(
-                                                                                    KitIcon::Plus,
-                                                                                )
-                                                                                .size(ICON_SM)
-                                                                                .text_color(
-                                                                                    rush.icon,
-                                                                                ),
-                                                                            ),
-                                                                    )
-                                                                    .child(
-                                                                        div()
-                                                                            .id(SharedString::from(
-                                                                                format!(
-                                                                                    "block-handle-{id}"
-                                                                                ),
-                                                                            ))
-                                                                            .px(px(3.0))
-                                                                            .py(px(1.0))
-                                                                            .rounded(RADIUS_SM)
-                                                                            .cursor_grab()
-                                                                            .when(menu_open, |s| {
-                                                                                s.bg(rush.fill)
-                                                                            })
-                                                                            .hover(|s| {
-                                                                                s.bg(rush.fill)
-                                                                            })
-                                                                            .type_size(TYPE_MICRO)
-                                                                            .text_color(
-                                                                                rush.text_subtle,
-                                                                            )
-                                                                            .on_drag(
-                                                                                drag_payload,
-                                                                                |drag, _, _, cx| {
-                                                                                    cx.new(|_| {
-                                                                                        blocks::DraggedBlockGhost(
-                                                                                            drag.clone(),
-                                                                                        )
-                                                                                    })
-                                                                                },
-                                                                            )
-                                                                            .on_click(cx.listener(
-                                                                                move |this,
-                                                                                      _,
-                                                                                      _,
-                                                                                      cx| {
-                                                                                    cx.stop_propagation();
-                                                                                    this.document.block_menu_id = if menu_open {
-                                                                                        None
-                                                                                    } else {
-                                                                                        Some(id)
-                                                                                    };
-                                                                                    cx.notify();
-                                                                                },
-                                                                            ))
-                                                                            .child("⋮⋮"),
-                                                                    ),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .flex_1()
-                                                                    .min_w_0()
-                                                                    .when(is_active, |col| {
-                                                                        col.prose_size(TYPE_BODY)
-                                                                            .text_color(rush.text)
-                                                                            .child(BlockEditor::new(
-                                                                                &rich,
-                                                                            ))
-                                                                    })
-                                                                    .when(!is_active, |col| {
-                                                                        let empty = block
-                                                                            .markdown
-                                                                            .trim()
-                                                                            .is_empty();
-                                                                        col.child(
-                                                                            div()
-                                                                                .id(SharedString::from(format!("block-view-{id}")))
-                                                                                .w_full()
-                                                                                .min_h(px(24.0))
-                                                                                .cursor_text()
-                                                                                .capture_any_mouse_down(
-                                                                                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                                                                        if event.button == MouseButton::Left {
-                                                                                            this.activate_block(id, false, window, cx);
-                                                                                        }
-                                                                                    }),
-                                                                                )
-                                                                                .when(empty, |d| {
-                                                                                    d.prose_size(TYPE_BODY)
-                                                                                        .text_color(rush.text_subtle)
-                                                                                        .child("Type '/' for commands…")
-                                                                                })
-                                                                                .when(!empty, |d| {
-                                                                                    d.child(
-                                                                                        notion::render_notion_markdown_body(
-                                                                                            "block-md",
-                                                                                            block.markdown,
-                                                                                            rush,
-                                                                                            move |href, _, cx| {
-                                                                                                if let Some(url) = markdown::link(&doc_space, &doc_path, href) {
-                                                                                                    crate::views::links::open_message_link(&url, cx);
-                                                                                                }
-                                                                                            },
-                                                                                        ),
-                                                                                    )
-                                                                                }),
-                                                                        )
-                                                                    }),
-                                                            )
-                                                            .when(menu_open, |row| {
-                                                                let can_up = ix > 0;
-                                                                let can_down = ix + 1 < total_blocks;
-                                                                row.child(
-                                                                    v_flex()
-                                                                        .id(SharedString::from(format!("block-menu-{id}")))
-                                                                        .absolute()
-                                                                        .top(px(26.0))
-                                                                        .left(px(0.0))
-                                                                        .w(px(210.0))
-                                                                        .max_h(px(340.0))
-                                                                        .overflow_y_scroll()
-                                                                        .occlude()
-                                                                        .bg(rush.surface)
-                                                                        .border_1()
-                                                                        .border_color(rush.hair)
-                                                                        .rounded(RADIUS_LG)
-                                                                        .shadow(rush.shadow_float())
-                                                                        .p_1p5()
-                                                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                                            cx.stop_propagation();
-                                                                        })
-                                                                        .when(can_up, |m| {
-                                                                            m.child(
-                                                                                h_flex().rounded(crate::theme::RADIUS_SM)
-                                                                                    .id("block-menu-up")
-                                                                                    .w_full()
-                                                                                    .px_2()
-                                                                                    .py_1p5()
-                                                                                    .gap_2()
-                                                                                    .items_center()
-                                                                                    .cursor_pointer()
-                                                                                    .hover(|r| r.bg(rush.fill))
-                                                                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                        this.reorder_page_block(ix, ix - 1, window, cx);
-                                                                                    }))
-                                                                                    .child(Icon::new(KitIcon::ArrowUp).size(ICON_MD).text_color(rush.icon))
-                                                                                    .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Move up")),
-                                                                            )
-                                                                        })
-                                                                        .when(can_down, |m| {
-                                                                            m.child(
-                                                                                h_flex().rounded(crate::theme::RADIUS_SM)
-                                                                                    .id("block-menu-down")
-                                                                                    .w_full()
-                                                                                    .px_2()
-                                                                                    .py_1p5()
-                                                                                    .gap_2()
-                                                                                    .items_center()
-                                                                                    .cursor_pointer()
-                                                                                    .hover(|r| r.bg(rush.fill))
-                                                                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                        this.reorder_page_block(ix, ix + 1, window, cx);
-                                                                                    }))
-                                                                                    .child(Icon::new(KitIcon::ArrowDown).size(ICON_MD).text_color(rush.icon))
-                                                                                    .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Move down")),
-                                                                            )
-                                                                        })
-                                                                        .child(
-                                                                            h_flex().rounded(crate::theme::RADIUS_SM)
-                                                                                .id("block-menu-dup")
-                                                                                .w_full()
-                                                                                .px_2()
-                                                                                .py_1p5()
-                                                                                .gap_2()
-                                                                                .items_center()
-                                                                                .cursor_pointer()
-                                                                                .hover(|r| r.bg(rush.fill))
-                                                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                    this.duplicate_page_block(ix, window, cx);
-                                                                                }))
-                                                                                .child(Icon::new(KitIcon::Copy).size(ICON_MD).text_color(rush.icon))
-                                                                                .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Duplicate")),
-                                                                        )
-                                                                        .child(
-                                                                            h_flex().rounded(crate::theme::RADIUS_SM)
-                                                                                .id("block-menu-del")
-                                                                                .w_full()
-                                                                                .px_2()
-                                                                                .py_1p5()
-                                                                                .gap_2()
-                                                                                .items_center()
-                                                                                .cursor_pointer()
-                                                                                .hover(|r| r.bg(rush.fill))
-                                                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                    this.delete_page_block(ix, window, cx);
-                                                                                }))
-                                                                                .child(Icon::new(KitIcon::Trash).size(ICON_MD).text_color(rush.icon))
-                                                                                .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Delete")),
-                                                                        )
-                                                                        .child(
-                                                                            div()
-                                                                                .px_2()
-                                                                                .py(px(2.0))
-                                                                                .type_size(TYPE_MICRO)
-                                                                                .text_color(rush.text_subtle)
-                                                                                .child("Turn into"),
-                                                                        )
-                                                                        .children(blocks::turn_into_options().iter().map(|opt| {
-                                                                            let cmd = opt.command();
-                                                                            h_flex().rounded(crate::theme::RADIUS_SM)
-                                                                                .id(SharedString::from(format!("turn-into-{}", opt.id)))
-                                                                                .w_full()
-                                                                                .px_2()
-                                                                                .py_1p5()
-                                                                                .gap_2()
-                                                                                .items_center()
-                                                                                .cursor_pointer()
-                                                                                .hover(|r| r.bg(rush.fill))
-                                                                                .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                    this.turn_page_block_into(ix, cmd.clone(), window, cx);
-                                                                                }))
-                                                                                .child(Icon::new(opt.icon).size(ICON_MD).text_color(rush.icon))
-                                                                                .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child(opt.label))
-                                                                        })),
-                                                                )
+                                                                Icon::new(KitIcon::Plus)
+                                                                    .size(ICON_SM)
+                                                                    .text_color(rush.icon),
+                                                            );
+                                                        let handle_btn = div()
+                                                            .id(SharedString::from(format!(
+                                                                "block-handle-{id}"
+                                                            )))
+                                                            .px(px(3.0))
+                                                            .py(px(1.0))
+                                                            .rounded(RADIUS_SM)
+                                                            .cursor_grab()
+                                                            .bg(if menu_open {
+                                                                rush.fill
+                                                            } else {
+                                                                gpui::transparent_black()
                                                             })
+                                                            .smooth()
+                                                            .transition_bg()
+                                                            .hover_bg(rush.fill)
+                                                            .active_bg(rush.selection)
+                                                            .type_size(TYPE_MICRO)
+                                                            .text_color(rush.text_subtle)
+                                                            .on_drag(
+                                                                drag_payload,
+                                                                |drag, _, _, cx| {
+                                                                    cx.new(|_| {
+                                                                        blocks::DraggedBlockGhost(
+                                                                            drag.clone(),
+                                                                        )
+                                                                    })
+                                                                },
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.document.block_menu_id =
+                                                                        if menu_open {
+                                                                            None
+                                                                        } else {
+                                                                            Some(id)
+                                                                        };
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child("⋮⋮");
+
+                                                        let body_el = div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .when(is_active, |col| {
+                                                                col.prose_size(TYPE_BODY)
+                                                                    .text_color(rush.text)
+                                                                    .child(BlockEditor::new(&rich))
+                                                            })
+                                                            .when(!is_active, |col| {
+                                                                let empty = block
+                                                                    .markdown
+                                                                    .trim()
+                                                                    .is_empty();
+                                                                col.child(
+                                                                    div()
+                                                                        .id(SharedString::from(
+                                                                            format!("block-view-{id}"),
+                                                                        ))
+                                                                        .w_full()
+                                                                        .min_h(px(24.0))
+                                                                        .cursor_text()
+                                                                        .capture_any_mouse_down(
+                                                                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                                                                if event.button == MouseButton::Left {
+                                                                                    this.activate_block(id, false, window, cx);
+                                                                                }
+                                                                            }),
+                                                                        )
+                                                                        .when(empty, |d| {
+                                                                            d.prose_size(TYPE_BODY)
+                                                                                .text_color(
+                                                                                    rush.text_subtle,
+                                                                                )
+                                                                                .child("Type '/' for commands…")
+                                                                        })
+                                                                        .when(!empty, |d| {
+                                                                            d.child(
+                                                                                notion::render_notion_markdown_body(
+                                                                                    "block-md",
+                                                                                    block.markdown,
+                                                                                    rush,
+                                                                                    move |href, _, cx| {
+                                                                                        if let Some(url) = markdown::link(&doc_space, &doc_path, href) {
+                                                                                            crate::views::links::open_message_link(&url, cx);
+                                                                                        }
+                                                                                    },
+                                                                                ),
+                                                                            )
+                                                                        }),
+                                                                )
+                                                            });
+
+                                                        let drop_handler = cx.listener(
+                                                            move |this,
+                                                                  dragged: &blocks::DraggedBlock,
+                                                                  window,
+                                                                  cx| {
+                                                                this.reorder_page_block(
+                                                                    dragged.index,
+                                                                    ix,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        );
+
+                                                        let menu_el = menu_open.then(|| {
+                                                            let can_up = ix > 0;
+                                                            let can_down = ix + 1 < total_blocks;
+                                                            v_flex()
+                                                                .id(SharedString::from(format!(
+                                                                    "block-menu-{id}"
+                                                                )))
+                                                                .absolute()
+                                                                .top(px(26.0))
+                                                                .left(px(0.0))
+                                                                .w(px(210.0))
+                                                                .max_h(px(340.0))
+                                                                .overflow_y_scroll()
+                                                                .occlude()
+                                                                .bg(rush.surface)
+                                                                .border_1()
+                                                                .border_color(rush.hair)
+                                                                .rounded(RADIUS_LG)
+                                                                .shadow(rush.shadow_float())
+                                                                .p_1p5()
+                                                                .on_mouse_down(
+                                                                    MouseButton::Left,
+                                                                    |_, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                    },
+                                                                )
+                                                                .when(can_up, |m| {
+                                                                    m.child(
+                                                                        h_flex()
+                                                                            .rounded(
+                                                                                crate::theme::RADIUS_SM,
+                                                                            )
+                                                                            .id("block-menu-up")
+                                                                            .w_full()
+                                                                            .px_2()
+                                                                            .py_1p5()
+                                                                            .gap_2()
+                                                                            .items_center()
+                                                                            .cursor_pointer()
+                                                                            .smooth()
+                                                                            .hover_bg(rush.fill)
+                                                                            .active_bg(rush.selection)
+                                                                            .on_click(cx.listener(
+                                                                                move |this, _, window, cx| {
+                                                                                    this.reorder_page_block(ix, ix - 1, window, cx);
+                                                                                },
+                                                                            ))
+                                                                            .child(Icon::new(KitIcon::ArrowUp).size(ICON_MD).text_color(rush.icon))
+                                                                            .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Move up")),
+                                                                    )
+                                                                })
+                                                                .when(can_down, |m| {
+                                                                    m.child(
+                                                                        h_flex()
+                                                                            .rounded(
+                                                                                crate::theme::RADIUS_SM,
+                                                                            )
+                                                                            .id("block-menu-down")
+                                                                            .w_full()
+                                                                            .px_2()
+                                                                            .py_1p5()
+                                                                            .gap_2()
+                                                                            .items_center()
+                                                                            .cursor_pointer()
+                                                                            .smooth()
+                                                                            .hover_bg(rush.fill)
+                                                                            .active_bg(rush.selection)
+                                                                            .on_click(cx.listener(
+                                                                                move |this, _, window, cx| {
+                                                                                    this.reorder_page_block(ix, ix + 1, window, cx);
+                                                                                },
+                                                                            ))
+                                                                            .child(Icon::new(KitIcon::ArrowDown).size(ICON_MD).text_color(rush.icon))
+                                                                            .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Move down")),
+                                                                    )
+                                                                })
+                                                                .child(
+                                                                    h_flex()
+                                                                        .rounded(
+                                                                            crate::theme::RADIUS_SM,
+                                                                        )
+                                                                        .id("block-menu-dup")
+                                                                        .w_full()
+                                                                        .px_2()
+                                                                        .py_1p5()
+                                                                        .gap_2()
+                                                                        .items_center()
+                                                                        .cursor_pointer()
+                                                                        .smooth()
+                                                                        .hover_bg(rush.fill)
+                                                                        .active_bg(rush.selection)
+                                                                        .on_click(cx.listener(
+                                                                            move |this, _, window, cx| {
+                                                                                this.duplicate_page_block(ix, window, cx);
+                                                                            },
+                                                                        ))
+                                                                        .child(Icon::new(KitIcon::Copy).size(ICON_MD).text_color(rush.icon))
+                                                                        .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Duplicate")),
+                                                                )
+                                                                .child(
+                                                                    h_flex()
+                                                                        .rounded(
+                                                                            crate::theme::RADIUS_SM,
+                                                                        )
+                                                                        .id("block-menu-del")
+                                                                        .w_full()
+                                                                        .px_2()
+                                                                        .py_1p5()
+                                                                        .gap_2()
+                                                                        .items_center()
+                                                                        .cursor_pointer()
+                                                                        .smooth()
+                                                                        .hover_bg(rush.fill)
+                                                                        .active_bg(rush.selection)
+                                                                        .on_click(cx.listener(
+                                                                            move |this, _, window, cx| {
+                                                                                this.delete_page_block(ix, window, cx);
+                                                                            },
+                                                                        ))
+                                                                        .child(Icon::new(KitIcon::Trash).size(ICON_MD).text_color(rush.icon))
+                                                                        .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child("Delete")),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .px_2()
+                                                                        .py(px(2.0))
+                                                                        .type_size(TYPE_MICRO)
+                                                                        .text_color(rush.text_subtle)
+                                                                        .child("Turn into"),
+                                                                )
+                                                                .children(
+                                                                    blocks::turn_into_options().iter().map(|opt| {
+                                                                        let cmd = opt.command();
+                                                                        h_flex()
+                                                                            .rounded(crate::theme::RADIUS_SM)
+                                                                            .id(SharedString::from(format!("turn-into-{}", opt.id)))
+                                                                            .w_full()
+                                                                            .px_2()
+                                                                            .py_1p5()
+                                                                            .gap_2()
+                                                                            .items_center()
+                                                                            .cursor_pointer()
+                                                                            .smooth()
+                                                                            .hover_bg(rush.fill)
+                                                                            .active_bg(rush.selection)
+                                                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                                                this.turn_page_block_into(ix, cmd.clone(), window, cx);
+                                                                            }))
+                                                                            .child(Icon::new(opt.icon).size(ICON_MD).text_color(rush.icon))
+                                                                            .child(div().type_size(TYPE_SECONDARY).text_color(rush.text).child(opt.label))
+                                                                    }),
+                                                                )
+                                                        });
+
+                                                        let block_id = SharedString::from(format!(
+                                                            "page-block-{id}"
+                                                        ));
+                                                        hover_scope(block_id.clone(), move |progress, _, _| {
+                                                            let shown = if is_active || menu_open {
+                                                                1.0
+                                                            } else {
+                                                                progress
+                                                            };
+                                                            h_flex()
+                                                                .id(block_id)
+                                                                .relative()
+                                                                .w_full()
+                                                                .items_start()
+                                                                .gap_1p5()
+                                                                .py(px(2.0))
+                                                                .drag_over::<blocks::DraggedBlock>(
+                                                                    move |s, _, _, _| {
+                                                                        s.border_t_2().border_color(
+                                                                            rush.accent,
+                                                                        )
+                                                                    },
+                                                                )
+                                                                .on_drop(drop_handler)
+                                                                .child(
+                                                                    h_flex()
+                                                                        .w(px(42.0))
+                                                                        .flex_shrink_0()
+                                                                        .pt(px(3.0))
+                                                                        .items_center()
+                                                                        .justify_end()
+                                                                        .gap(px(2.0))
+                                                                        .opacity(shown)
+                                                                        .when(shown <= 0.01, |g| {
+                                                                            g.invisible()
+                                                                        })
+                                                                        .child(add_btn)
+                                                                        .child(handle_btn),
+                                                                )
+                                                                .child(body_el)
+                                                                .children(menu_el)
+                                                        })
                                                     },
                                                 )),
                                         ),
@@ -1712,8 +1751,15 @@ impl FileWindow {
                                                         .gap_2p5()
                                                         .items_center()
                                                         .cursor_pointer()
-                                                        .when(active, |row| row.bg(rush.fill))
-                                                        .hover(|row| row.bg(rush.fill))
+                                                        .bg(if active {
+                                                            rush.fill
+                                                        } else {
+                                                            gpui::transparent_black()
+                                                        })
+                                                        .smooth()
+                                                        .transition_bg()
+                                                        .hover_bg(rush.fill)
+                                                        .active_bg(rush.selection)
                                                         .on_click(cx.listener(
                                                             move |this, _, window, cx| {
                                                                 this.apply_slash_command(
@@ -1793,11 +1839,21 @@ impl FileWindow {
                                                 .justify_center()
                                                 .rounded(RADIUS_SM)
                                                 .cursor_pointer()
-                                                .when(active, |s| {
-                                                    s.bg(rush.fill).text_color(rush.accent)
+                                                .bg(if active {
+                                                    rush.fill
+                                                } else {
+                                                    gpui::transparent_black()
                                                 })
-                                                .when(!active, |s| s.text_color(rush.text))
-                                                .hover(|s| s.bg(rush.fill))
+                                                .text_color(if active {
+                                                    rush.accent
+                                                } else {
+                                                    rush.text
+                                                })
+                                                .smooth()
+                                                .transition_bg()
+                                                .transition_text()
+                                                .hover_bg(rush.fill)
+                                                .active_bg(rush.selection)
                                                 .on_click(move |_, window, cx| {
                                                     r.update(cx, |editor, cx| {
                                                         let _ = editor.run(
@@ -1904,8 +1960,15 @@ impl FileWindow {
                                                     .justify_center()
                                                     .rounded(RADIUS_SM)
                                                     .cursor_pointer()
-                                                    .when(link_on, |s| s.bg(rush.fill))
-                                                    .hover(|s| s.bg(rush.fill))
+                                                    .bg(if link_on {
+                                                        rush.fill
+                                                    } else {
+                                                        gpui::transparent_black()
+                                                    })
+                                                    .smooth()
+                                                    .transition_bg()
+                                                    .hover_bg(rush.fill)
+                                                    .active_bg(rush.selection)
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.document.selection_toolbar_pos = None;
                                                         link_rich.update(cx, |editor, cx| {
@@ -1987,7 +2050,9 @@ impl FileWindow {
                                         .p_1()
                                         .rounded(RADIUS_SM)
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rush.fill))
+                                        .smooth()
+                                        .hover_bg(rush.fill)
+                                        .active_bg(rush.selection)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.document.shortcuts_open = false;
                                             cx.notify();

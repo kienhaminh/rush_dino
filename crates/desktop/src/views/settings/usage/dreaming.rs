@@ -357,11 +357,15 @@ impl UsagePanel {
                 v_flex().child(
                     h_flex()
                         .id(SharedString::from(format!("dream-proposal-{i}")))
+                        .px_2()
                         .py_2()
+                        .rounded(crate::theme::RADIUS_SM)
                         .gap_3()
                         .items_center()
                         .cursor_pointer()
-                        .hover(|s| s.bg(rush.item))
+                        .smooth()
+                        .hover_bg(rush.item)
+                        .active_bg(rush.selection)
                         .on_click(cx.listener(move |p, _, _, cx| {
                             p.dream.full_versions = false;
                             p.dream.proposal = if expanded { None } else { Some(id.clone()) };
@@ -540,11 +544,15 @@ impl UsagePanel {
                 v_flex().child(
                     h_flex()
                         .id(SharedString::from(format!("dream-issue-{i}")))
+                        .px_2()
                         .py_2()
+                        .rounded(crate::theme::RADIUS_SM)
                         .gap_3()
                         .items_center()
                         .cursor_pointer()
-                        .hover(|s| s.bg(rush.item))
+                        .smooth()
+                        .hover_bg(rush.item)
+                        .active_bg(rush.selection)
                         .on_click(cx.listener(move |p, _, _, cx| {
                             p.dream.issue = if expanded { None } else { Some(id.clone()) };
                             cx.notify();
@@ -685,11 +693,15 @@ impl UsagePanel {
             let mut row = v_flex().child(
                 h_flex()
                     .id(SharedString::from(format!("dream-run-{i}")))
+                    .px_2()
                     .py_2()
+                    .rounded(crate::theme::RADIUS_SM)
                     .gap_3()
                     .items_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rush.item))
+                    .smooth()
+                    .hover_bg(rush.item)
+                    .active_bg(rush.selection)
                     .on_click(cx.listener(move |p, _, _, cx| {
                         p.dream.run = if expanded { None } else { Some(id.clone()) };
                         cx.notify();

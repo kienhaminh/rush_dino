@@ -7,12 +7,7 @@ use gpui::{
     SharedString, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    popover::Popover,
-    spinner::Spinner,
-    v_flex,
+    Icon, Selectable as _, Sizable as _, h_flex, popover::Popover, spinner::Spinner, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -80,8 +75,7 @@ fn render_button(
     let rush = *cx.rush_theme();
     let tooltip = view.tooltip();
     let toggle = app_state.clone();
-    let trigger = Button::new("sidebar-updates")
-        .ghost()
+    let trigger = crate::theme::icon_button("sidebar-updates")
         .w(px(FOOTER_BUTTON))
         .h(px(FOOTER_BUTTON))
         .p_0()

@@ -3,7 +3,7 @@
 use super::*;
 use crate::theme::TypeScale as _;
 
-use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_section};
+use crate::views::inspector_box::inspector_section;
 
 /// The panel docks beside the files once the page (beside the app sidebar) is this wide;
 /// narrower, it stacks below them.
@@ -64,11 +64,14 @@ impl SpacesView {
                 .w_full()
                 .h(px(PANEL_ROW_HEIGHT))
                 .rounded(crate::theme::RADIUS_MD)
-                .px(px(INSPECTOR_ROW_PAD_X))
+                .px_2()
                 .gap_2p5()
                 .items_center()
+                .smooth()
                 .when(path.is_some(), |s| {
-                    s.cursor_pointer().hover(|s| s.bg(rush.fill))
+                    s.cursor_pointer()
+                        .hover_bg(rush.fill)
+                        .active_bg(rush.selection)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(path) = &path {

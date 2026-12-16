@@ -29,8 +29,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, action_icon, secondary_button, segmented,
+    ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, TYPE_TITLE, action_icon, secondary_button, segmented,
 };
 use crate::views::settings::usage::Slot;
 
@@ -376,8 +376,15 @@ impl TraceBrowser {
                         .py_1p5()
                         .gap_0p5()
                         .cursor_pointer()
-                        .when(current, |this| this.bg(rush.selection))
-                        .hover(|s| s.bg(rush.fill))
+                        .bg(if current {
+                            rush.selection
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .smooth()
+                        .transition_bg()
+                        .when(!current, |this| this.hover_bg(rush.fill))
+                        .active_bg(rush.selection)
                         .on_click(cx.listener(move |b, _, _, cx| b.show_trace(id.clone(), cx)))
                         .child(
                             h_flex()
@@ -577,9 +584,17 @@ impl TraceBrowser {
                             .gap_1p5()
                             .items_center()
                             .cursor_pointer()
-                            .when(on_path && !selected, |this| this.bg(rush.danger_surface))
-                            .when(selected, |this| this.bg(rush.selection))
-                            .hover(|st| st.bg(rush.fill))
+                            .bg(if selected {
+                                rush.selection
+                            } else if on_path {
+                                rush.danger_surface
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .smooth()
+                            .transition_bg()
+                            .when(!selected, |this| this.hover_bg(rush.fill))
+                            .active_bg(rush.selection)
                             .on_click(cx.listener(move |b, _, _, cx| {
                                 b.selected = Some(id.clone());
                                 cx.notify();

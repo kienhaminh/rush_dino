@@ -10,13 +10,15 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{Disableable as _, Selectable as _, button::Button, h_flex, v_flex};
+use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{FileWindow, piece_id, spawn_api};
 use crate::models::song::{Song, Track, part_label, pitch_to_midi};
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, ghost_button};
+use crate::theme::{
+    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, action_icon, ghost_button,
+};
 use transport::Transport;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -443,7 +445,7 @@ impl FileWindow {
         ix: usize,
         track: &Track,
         cx: &Context<Self>,
-    ) -> Button {
+    ) -> ThemeButton {
         let (icon, verb) = if track.mute {
             (KitIcon::VolumeX, "Unmute")
         } else {

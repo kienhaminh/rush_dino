@@ -1,12 +1,14 @@
 use gpui::{Hsla, Pixels, Styled, px};
+use gpui_base::motion::Interpolate as _;
 
 use super::{
     BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM,
     ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    ROW_NAME_INSET, RushTheme, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING, TYPE_HEADLINE,
-    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance, dialog_surface,
-    field_control, field_control_sm, field_disabled, field_invalid, floating_surface, line_height,
-    motion_tokens, prose_line_height, select_button, style_field_area,
+    ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
+    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance,
+    dialog_surface, field_control, field_control_sm, field_disabled, field_invalid,
+    floating_surface, ghost_button, line_height, motion_tokens, primary_action, primary_button,
+    prose_line_height, secondary_button, select_button, style_field_area,
 };
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
@@ -617,5 +619,52 @@ fn interactive_states_keep_labels_legible_and_focus_distinct() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn smooth_color_fades_transparent_without_dark_fringe_and_avoids_hue_sweep() {
+    let transparent = SmoothColor(gpui::transparent_black());
+    let opaque_white: Hsla = gpui::white();
+    let mid: gpui::Rgba = transparent
+        .interpolate(&SmoothColor(opaque_white), 0.5)
+        .0
+        .into();
+    assert!((mid.r - 1.0).abs() < 1e-3, "r={}", mid.r);
+    assert!((mid.g - 1.0).abs() < 1e-3, "g={}", mid.g);
+    assert!((mid.b - 1.0).abs() < 1e-3, "b={}", mid.b);
+    assert!((mid.a - 0.5).abs() < 1e-3, "a={}", mid.a);
+
+    let reverse: gpui::Rgba = SmoothColor(opaque_white)
+        .interpolate(&transparent, 0.5)
+        .0
+        .into();
+    assert!((reverse.r - 1.0).abs() < 1e-3);
+    assert!((reverse.g - 1.0).abs() < 1e-3);
+    assert!((reverse.b - 1.0).abs() < 1e-3);
+    assert!((reverse.a - 0.5).abs() < 1e-3);
+
+    let red = SmoothColor(gpui::red());
+    let blue = SmoothColor(gpui::blue());
+    let rgb_mid: gpui::Rgba = red.interpolate(&blue, 0.5).0.into();
+    assert!(rgb_mid.g < 1e-3, "unexpected hue sweep green={}", rgb_mid.g);
+    assert!((rgb_mid.r - 0.5).abs() < 1e-3);
+    assert!((rgb_mid.b - 0.5).abs() < 1e-3);
+}
+
+#[test]
+fn theme_button_preserves_size_and_palette_tokens() {
+    let mut action = primary_action("probe-action");
+    assert_eq!(height_of(action.style()), Some(px(32.0)));
+    assert_eq!(px_of(action.style().text.font_size), Some(TYPE_SECONDARY));
+    assert_eq!(action.style().padding.left, Some(gpui::rems(1.0).into()));
+
+    for mut btn in [
+        primary_button("probe-primary"),
+        secondary_button("probe-secondary"),
+        ghost_button("probe-ghost"),
+    ] {
+        assert_eq!(height_of(btn.style()), Some(px(24.0)));
+        assert_eq!(btn.style().padding.left, Some(gpui::rems(0.625).into()));
     }
 }

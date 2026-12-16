@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::TypeScale as _;
+use crate::theme::{SmoothHoverExt as _, TypeScale as _};
 
 impl FileWindow {
     pub(super) fn video_library(
@@ -104,9 +104,11 @@ impl FileWindow {
                                 .gap_1()
                                 .px_2()
                                 .rounded(RADIUS_SM)
+                                .smooth()
                                 .when(enabled, |row| {
                                     row.cursor_pointer()
-                                        .hover(move |s| s.bg(rush.fill))
+                                        .hover_bg(rush.fill)
+                                        .active_bg(rush.selection)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             window.focus(&this.focus, cx);
                                             if movie || sub {
@@ -268,9 +270,16 @@ impl FileWindow {
                                     .p_1()
                                     .min_w_0()
                                     .flex_1()
-                                    .when(active, |col| col.bg(rush.accent_surface))
+                                    .bg(if active {
+                                        rush.accent_surface
+                                    } else {
+                                        gpui::transparent_black()
+                                    })
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(rush.fill))
+                                    .smooth()
+                                    .transition_bg()
+                                    .hover_bg(rush.fill)
+                                    .active_bg(rush.selection)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.seek_video(at, cx);
                                         this.set_video_text(Some(index), window, cx);
@@ -335,7 +344,9 @@ impl FileWindow {
                     .id(piece_id("show", &key))
                     .rounded(RADIUS_SM)
                     .p_1()
-                    .hover(move |s| s.bg(rush.fill))
+                    .smooth()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .flex_1()
                     .min_w_0()
                     .truncate()

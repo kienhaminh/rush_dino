@@ -132,7 +132,9 @@ impl SpacesView {
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(rush.accent))
             .cursor_pointer()
-            .hover(|s| s.bg(rush.fill))
+            .smooth()
+            .hover_bg(rush.fill)
+            .active_bg(rush.selection)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if folder {
                     this.browse(&open_path, cx);
@@ -706,7 +708,9 @@ fn more_row(
         .px(px(ROW_PAD_X))
         .items_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rush.fill))
+        .smooth()
+        .hover_bg(rush.fill)
+        .active_bg(rush.selection)
         .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
         .child(label)

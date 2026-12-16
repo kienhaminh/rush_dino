@@ -26,8 +26,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_d
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, field_control, primary_button, secondary_button,
+    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, field_control, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -436,7 +436,9 @@ impl SpacesView {
                     .gap_3()
                     .items_center()
                     .cursor_pointer()
-                    .hover(|row| row.bg(rush.fill))
+                    .smooth()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if is_folder {
                             this.library_search

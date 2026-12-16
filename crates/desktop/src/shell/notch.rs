@@ -60,7 +60,7 @@ pub fn show_sidebar_notch(window: &Window) -> AnyElement {
 
 /// The sidebar button: "Hide sidebar" in the sidebar's header, "Show sidebar" in the notch.
 /// It sends the same action as ⌘\.
-pub fn sidebar_toggle(id: &'static str, visible: bool) -> gpui_component::button::Button {
+pub fn sidebar_toggle(id: &'static str, visible: bool) -> crate::theme::ThemeButton {
     let tooltip = if visible {
         "Hide sidebar"
     } else {

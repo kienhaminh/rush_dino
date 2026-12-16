@@ -27,8 +27,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, DialogWidth, DotTone, NOTE_HIDE_AFTER, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, detail_heading, detail_list, dialog_footer, dialog_frame, dialog_title,
-    field_control, ghost_button, primary_action, secondary_button,
+    TYPE_TITLE, ThemeButton, detail_heading, detail_list, dialog_footer, dialog_frame,
+    dialog_title, field_control, ghost_button, primary_action, secondary_button,
 };
 
 const PAIR_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -980,11 +980,7 @@ fn render_remote_group(
         .child(content)
 }
 
-fn connect_button(
-    id: &'static str,
-    label: &'static str,
-    busy: bool,
-) -> gpui_component::button::Button {
+fn connect_button(id: &'static str, label: &'static str, busy: bool) -> ThemeButton {
     primary_action(id)
         .label(if busy { "Connecting…" } else { label })
         .disabled(busy)

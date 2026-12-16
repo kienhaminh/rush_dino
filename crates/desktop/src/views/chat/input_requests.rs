@@ -1,22 +1,20 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName,
-    button::Button,
-    h_flex,
+    Disableable as _, Icon, IconName, h_flex,
     input::{Input, InputState, TextareaState},
     v_flex,
 };
 
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    EmbeddedField, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_SECONDARY, field_control,
-    ghost_button, primary_button, secondary_button,
+    EmbeddedField, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY,
+    TYPE_SECONDARY, ThemeButton, field_control, ghost_button, primary_button, secondary_button,
 };
 use crate::views::chat::form_card::render_form_card;
 use crate::views::chat::helpers::{
@@ -29,7 +27,7 @@ pub const CALLOUT_MAX_WIDTH: gpui::Pixels = px(560.0);
 
 /// Main action of a pending request: Primary only on the first pending request, so a
 /// transcript never shows two Primary buttons; later requests use Secondary.
-pub fn request_action_button(id: impl Into<gpui::ElementId>, primary: bool) -> Button {
+pub fn request_action_button(id: impl Into<gpui::ElementId>, primary: bool) -> ThemeButton {
     if primary {
         primary_button(id)
     } else {
@@ -354,7 +352,7 @@ fn render_question_card(
 }
 
 /// Share the choice styling with the free-text option.
-fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> Stateful<Div> {
+fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> SmoothDiv {
     h_flex()
         .id(id)
         .w_full()
@@ -363,9 +361,15 @@ fn option_row(id: SharedString, selected: bool, rush: RushTheme) -> Stateful<Div
         .gap_2()
         .items_center()
         .cursor_pointer()
-        .when(selected, |this| this.bg(rush.selection))
-        .when(!selected, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection))
+        .bg(if selected {
+            rush.selection
+        } else {
+            gpui::transparent_black()
+        })
+        .smooth()
+        .transition_bg()
+        .when(!selected, |this| this.hover_bg(rush.fill))
+        .active_bg(rush.selection)
 }
 
 fn render_choice_indicator(selected: bool, multi: bool, rush: RushTheme) -> AnyElement {

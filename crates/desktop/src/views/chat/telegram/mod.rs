@@ -34,8 +34,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, action_icon,
-    destructive_action, field_control, ghost_button, primary_action,
+    ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, ThemeButton,
+    action_icon, destructive_action, field_control, ghost_button, primary_action,
 };
 use crate::theme::{DialogWidth, dialog_frame, dialog_title, field_invalid, form_label};
 use gpui::{
@@ -44,9 +44,7 @@ use gpui::{
     Subscription, Task, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
-    Disableable, IconName, WindowExt as _,
-    button::Button,
-    h_flex,
+    Disableable, IconName, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
     tooltip::Tooltip,
     v_flex,
@@ -422,13 +420,13 @@ impl TelegramDialog {
         cx.notify();
     }
 
-    fn panel_button(&self, button: Button, panel: Panel, cx: &Context<Self>) -> Button {
+    fn panel_button(&self, button: ThemeButton, panel: Panel, cx: &Context<Self>) -> ThemeButton {
         button
             .disabled(self.busy.is_some())
             .on_click(cx.listener(move |view, _, window, cx| view.show_panel(panel, window, cx)))
     }
 
-    fn replace_token_button(&self, cx: &Context<Self>) -> Button {
+    fn replace_token_button(&self, cx: &Context<Self>) -> ThemeButton {
         self.panel_button(
             action_icon(
                 "telegram-replace-token",
@@ -440,7 +438,7 @@ impl TelegramDialog {
         )
     }
 
-    fn pair_button(&self, button: Button, cx: &Context<Self>) -> Button {
+    fn pair_button(&self, button: ThemeButton, cx: &Context<Self>) -> ThemeButton {
         button
             .disabled(self.busy.is_some() || !self.app_state.read(cx).server_status.is_ready())
             .on_click(cx.listener(|view, _, _, cx| view.act(Action::Pair, cx)))
@@ -623,7 +621,7 @@ impl TelegramDialog {
                     )
             }
             "connected" | "disconnected" => {
-                let detail = |label: &'static str, value: String, action: Option<Button>| {
+                let detail = |label: &'static str, value: String, action: Option<ThemeButton>| {
                     let value = SharedString::from(value);
                     h_flex()
                         .w_full()

@@ -2,8 +2,8 @@
 use super::*;
 use crate::shell::{stops_window_drag, window_drag};
 use crate::theme::{
-    ICON_LG, ICON_MD, ICON_TILE, RADIUS_PILL, TYPE_HEADLINE, TYPE_MICRO, TypeScale as _,
-    icon_button, toolbar_title,
+    ICON_LG, ICON_MD, ICON_TILE, RADIUS_PILL, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO,
+    TypeScale as _, icon_button, toolbar_title,
 };
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 use gpui::{App, relative};
@@ -64,8 +64,10 @@ impl GroupsView {
                     .border_color(rush.accent.opacity(0.5))
                     .shadow(rush.shadow_control())
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rush.surface).border_color(rush.accent))
-                    .active(|s| s.bg(rush.selection))
+                    .smooth()
+                    .hover_bg(rush.surface)
+                    .hover_border(rush.accent)
+                    .active_bg(rush.selection)
                     .tooltip(|window, cx| {
                         gpui_component::tooltip::Tooltip::new("Group details").build(window, cx)
                     })
@@ -159,9 +161,12 @@ impl GroupsView {
                 .items_center()
                 .gap_2()
                 .h(px(INSPECTOR_ROW_HEIGHT))
-                .px(px(INSPECTOR_ROW_PAD_X))
+                .rounded(crate::theme::RADIUS_MD)
+                .px_2()
                 .cursor_pointer()
-                .hover(move |s| s.bg(rush.fill))
+                .smooth()
+                .hover_bg(rush.fill)
+                .active_bg(rush.selection)
                 .child(Icon::new(KitIcon::Columns3).size(ICON_LG))
                 .child(div().flex_1().type_size(TYPE_BODY).child("Board"))
                 .child(
@@ -186,9 +191,12 @@ impl GroupsView {
                     .h(px(INSPECTOR_ROW_HEIGHT))
                     .items_center()
                     .gap_2()
-                    .px(px(INSPECTOR_ROW_PAD_X))
+                    .rounded(crate::theme::RADIUS_MD)
+                    .px_2()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rush.fill))
+                    .smooth()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .child(Icon::new(KitIcon::Folder).size(ICON_LG))
                     .child(div().flex_1().truncate().type_size(TYPE_BODY).child(label))
                     .child(

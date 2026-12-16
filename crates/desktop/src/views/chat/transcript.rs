@@ -21,8 +21,8 @@ use crate::models::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button,
+    ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
+    TYPE_MICRO, TYPE_SECONDARY, ghost_button, hover_scope,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::helpers::{
@@ -1222,8 +1222,9 @@ pub fn render_transcript_area(
                                     .border_color(rush.hair)
                                     .shadow(rush.shadow_control())
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rush.surface))
-                                    .active(|s| s.bg(rush.selection))
+                                    .smooth()
+                                    .hover_bg(rush.surface)
+                                    .active_bg(rush.selection)
                                     .child(
                                         Icon::new(IconName::ArrowDown)
                                             .size(crate::theme::ICON_MD)
@@ -1315,99 +1316,111 @@ fn render_transcript_header(
         .pr_4()
         .items_center()
         .justify_center()
-        .child(
-            crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
-                .group("chat-header-bot")
-                .h(px(if show_avatar { 44.0 } else { 32.0 }))
-                .max_w_full()
-                .min_w_0()
-                .items_center()
-                // The avatar artwork already has an inset inside its 36px box.
-                .pl_1p5()
-                .pr(px(if show_avatar { 8.0 } else { 14.0 }))
-                .rounded(RADIUS_PILL)
-                // Frosted pill: a slightly see-through `surface` with a `hair` ring and the
-                // control shadow, so text scrolling under it shows through softly.
-                .bg(rush.surface.opacity(0.86))
-                .border_1()
-                // The ring carries the bot's color, like its avatar and the send button.
-                .border_color(accent.fill.opacity(0.6))
-                .shadow(rush.shadow_control())
-                .cursor_pointer()
-                .hover(move |s| s.bg(rush.surface).border_color(accent.fill))
-                .active(|s| s.bg(rush.selection))
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_inspector(cx);
-                }))
-                .when(show_avatar, |row| {
-                    let app = view.app_state().read(cx);
-                    let presence = if bot_id == "main" {
-                        BotPresence::of_main(app, agent)
-                    } else {
-                        agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
-                    };
-                    row.child(static_presence_avatar(agent, bot_id, 36.0, presence, cx))
-                })
-                .child({
-                    let label = crate::theme::toolbar_title(div())
-                        .ml_2()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rush.text)
-                        .child(bot_name.to_owned());
-                    if bot_id == "main" {
-                        super::main_name::editable_name(
-                            "header-rename-main",
-                            label,
-                            view.app_state().clone(),
+        .child({
+            let on_click = cx.listener(|this, _, _, cx| {
+                this.toggle_inspector(cx);
+            });
+            let avatar_el = show_avatar.then(|| {
+                let app = view.app_state().read(cx);
+                let presence = if bot_id == "main" {
+                    BotPresence::of_main(app, agent)
+                } else {
+                    agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
+                };
+                static_presence_avatar(agent, bot_id, 36.0, presence, cx)
+            });
+            let name_el = {
+                let label = crate::theme::toolbar_title(div())
+                    .ml_2()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rush.text)
+                    .child(bot_name.to_owned());
+                if bot_id == "main" {
+                    super::main_name::editable_name(
+                        "header-rename-main",
+                        label,
+                        view.app_state().clone(),
+                    )
+                } else {
+                    label.into_any_element()
+                }
+            };
+            let run_dot = active_run.filter(|r| r.is_active()).map(|run| {
+                let waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
+                let dot_color = if waiting {
+                    rush.attention_fill
+                } else {
+                    rush.accent
+                };
+                h_flex()
+                    .ml_2()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1p5()
+                    .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot_color))
+                    .when(waiting, |row| {
+                        row.child(
+                            div()
+                                .type_size(TYPE_SECONDARY)
+                                .text_color(rush.text_subtle)
+                                .child("Waiting on you"),
                         )
-                    } else {
-                        label
-                    }
-                })
-                .when_some(active_run.filter(|r| r.is_active()), |this, run| {
-                    let waiting =
-                        matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
-                    let dot_color = if waiting {
-                        rush.attention_fill
-                    } else {
-                        rush.accent
-                    };
-                    this.child(
-                        h_flex()
-                            .ml_2()
-                            .flex_shrink_0()
+                    })
+            });
+            hover_scope("chat-header-bot-scope", move |progress, _, _| {
+                div()
+                    .id("chat-header-bot-scope")
+                    .max_w_full()
+                    .min_w_0()
+                    .child(
+                        crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
+                            .h(px(if show_avatar { 44.0 } else { 32.0 }))
+                            .max_w_full()
+                            .min_w_0()
                             .items_center()
-                            .gap_1p5()
-                            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(dot_color))
-                            .when(waiting, |row| {
-                                row.child(
+                            // The avatar artwork already has an inset inside its 36px box.
+                            .pl_1p5()
+                            .pr(px(if show_avatar { 8.0 } else { 14.0 }))
+                            .rounded(RADIUS_PILL)
+                            // Frosted pill: a slightly see-through `surface` with a `hair` ring and the
+                            // control shadow, so text scrolling under it shows through softly.
+                            .bg(rush.surface.opacity(0.86))
+                            .border_1()
+                            // The ring carries the bot's color, like its avatar and the send button.
+                            .border_color(accent.fill.opacity(0.6))
+                            .shadow(rush.shadow_control())
+                            .cursor_pointer()
+                            .smooth()
+                            .hover_bg(rush.surface)
+                            .hover_border(accent.fill)
+                            .active_bg(rush.selection)
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                    .build(window, cx)
+                            })
+                            .on_click(on_click)
+                            .children(avatar_el)
+                            .child(name_el)
+                            .children(run_dot)
+                            .when(!inspector_open, |this| {
+                                this.child(
                                     div()
-                                        .type_size(TYPE_SECONDARY)
-                                        .text_color(rush.text_subtle)
-                                        .child("Waiting on you"),
+                                        .w(px(16.0 * progress))
+                                        .ml(px(4.0 * progress))
+                                        .flex_shrink_0()
+                                        .overflow_hidden()
+                                        .opacity(progress)
+                                        .child(
+                                            Icon::new(IconName::ChevronRight)
+                                                .size(crate::theme::ICON_LG)
+                                                .text_color(rush.icon),
+                                        ),
                                 )
                             }),
                     )
-                })
-                .when(!inspector_open, |this| {
-                    this.child(
-                        div()
-                            .w_0()
-                            .flex_shrink_0()
-                            .overflow_hidden()
-                            .group_hover("chat-header-bot", |s| s.w(px(16.0)).ml_1())
-                            .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .size(crate::theme::ICON_LG)
-                                    .text_color(rush.icon),
-                            ),
-                    )
-                }),
-        )
+            })
+        })
         .into_any_element()
 }
 

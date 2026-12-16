@@ -22,7 +22,7 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, RADIUS_MD, RADIUS_PILL, TYPE_MICRO, TYPE_SECONDARY,
-    choice_grid, floating_surface, ghost_button,
+    choice_grid, floating_surface, ghost_button, hover_scope,
 };
 
 fn save_avatar(state: &Entity<AppState>, bot_id: &str, avatar: ResolvedBotAvatar, cx: &mut App) {
@@ -73,9 +73,9 @@ pub(super) fn avatar_picker(
         } else {
             "Edit avatar"
         })
-        .child(
+        .child(hover_scope("avatar-edit", move |progress, _, cx| {
             div()
-                .group("avatar-edit")
+                .id("avatar-edit")
                 .relative()
                 .size(px(size))
                 .child(avatar)
@@ -88,8 +88,8 @@ pub(super) fn avatar_picker(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .invisible()
-                        .group_hover("avatar-edit", |s| s.visible())
+                        .opacity(progress)
+                        .when(progress <= 0.01, |s| s.invisible())
                         .rounded(RADIUS_PILL)
                         .bg(cx.rush_theme().item)
                         .child(
@@ -97,8 +97,8 @@ pub(super) fn avatar_picker(
                                 .size(crate::theme::ICON_MD)
                                 .text_color(cx.rush_theme().text),
                         ),
-                ),
-        );
+                )
+        }));
     let bot_id = bot_id.to_owned();
     Popover::new(SharedString::from(format!(
         "inspector-avatar-popover-{bot_id}"

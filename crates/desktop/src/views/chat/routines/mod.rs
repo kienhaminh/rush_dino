@@ -53,8 +53,8 @@ use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
-    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, detail_heading,
-    detail_list, field_control, ghost_button, list_row, primary_action,
+    ActiveRushTheme, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    detail_heading, detail_list, field_control, ghost_button, list_row, primary_action,
 };
 use crate::theme::{
     DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
@@ -900,9 +900,14 @@ impl RoutinesDialog {
     fn render_add_row(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         list_row()
             .id("routine-new")
+            .px_2()
             .cursor_pointer()
+            .rounded(crate::theme::RADIUS_SM)
             .text_color(rush.text_muted)
-            .hover(|s| s.bg(rush.fill).text_color(rush.text))
+            .smooth()
+            .hover_bg(rush.fill)
+            .hover_text(rush.text)
+            .active_bg(rush.selection)
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.saving {
                     this.open_form(Form::New, window, cx);
