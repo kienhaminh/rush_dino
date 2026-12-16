@@ -1,0 +1,3 @@
+# VectorCraft embeds a binary PDF preview with byte offsets after its JSON header.
+*.vectorcraft binary
+*.riv binary

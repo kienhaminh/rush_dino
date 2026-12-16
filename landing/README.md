@@ -19,4 +19,4 @@ Open [localhost:3000](http://localhost:3000). Before shipping changes, run `bun 
 
 With the site running on port 3000, run `node landing/scripts/shots.mjs http://localhost:3000` from the repository root using Node 22+ and Chrome. Set `CHROME` to override the default macOS executable. The script saves both themes across five viewport sizes in `dist/brand-shots/`.
 
-After editing the Pocket Rex artwork, run `python3 landing/scripts/mascot-avatar.py` from the repository root to regenerate the SVG, Lottie animation and character description in `assets/mascot/`.
+The [RushDino portrait set](../assets/mascot/README.md) includes the illustrated references, editable SVG and VectorCraft portraits, and their Rive rigs. The desktop bot renderer and app icon are maintained independently.

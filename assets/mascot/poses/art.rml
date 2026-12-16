@@ -1,0 +1,40 @@
+<Rive version="1" kind="fragment">
+    <Artboard width="1536" height="1536" name="ModelSheets" id="0:64" styleId="1:11" defaultStateMachineId="1:1" viewModelId="1:2" viewModelInstanceId="1:3">
+        <LayoutComponentStyle id="1:11" name="Gallery Style"/>
+        <StateMachine name="Review" id="1:1">
+            <StateMachineLayer name="Performance">
+                <AnyState x="0" y="-130"/>
+                <ExitState x="220" y="-130"/>
+                <EntryState><StateTransition stateToId="1:4"/></EntryState>
+                <AnimationState x="220" animationId="1:5" id="1:4"/>
+            </StateMachineLayer>
+        </StateMachine>
+        <LinearAnimation duration="1" name="Rest" id="1:5"/>
+        <ScriptedDrawable name="Atlas" scriptAssetId="1:6"/>
+    </Artboard>
+    <ViewModel name="Review" id="1:2" defaultInstanceId="1:3">
+        <ViewModelPropertyNumber name="species" id="1:7"/>
+        <ViewModelPropertyNumber name="pose" id="1:8"/>
+        <ViewModelInstance name="Gallery" id="1:3" exports="true">
+            <ViewModelInstanceNumber viewModelPropertyId="1:7" propertyValue="0"/>
+            <ViewModelInstanceNumber viewModelPropertyId="1:8" propertyValue="0"/>
+        </ViewModelInstance>
+    </ViewModel>
+    <ScriptAsset name="Atlas" file="atlas.luau" id="1:6"/>
+    <ImageAsset file="../sheets/rex.png" name="rex" id="2:1"/>
+    <ImageAsset file="../sheets/stegosaurus.png" name="stegosaurus" id="2:2"/>
+    <ImageAsset file="../sheets/ankylosaurus.png" name="ankylosaurus" id="2:3"/>
+    <ImageAsset file="../sheets/brachiosaurus.png" name="brachiosaurus" id="2:4"/>
+    <ImageAsset file="../sheets/triceratops.png" name="triceratops" id="2:5"/>
+    <ImageAsset file="../sheets/carnotaurus.png" name="carnotaurus" id="2:6"/>
+    <ImageAsset file="../sheets/velociraptor.png" name="velociraptor" id="2:7"/>
+    <ImageAsset file="../sheets/parasaurolophus.png" name="parasaurolophus" id="2:8"/>
+    <ImageAsset file="../sheets/spinosaurus.png" name="spinosaurus" id="2:9"/>
+    <ImageAsset file="../sheets/dilophosaurus.png" name="dilophosaurus" id="2:10"/>
+    <ImageAsset file="../sheets/pachycephalosaurus.png" name="pachycephalosaurus" id="2:11"/>
+    <ImageAsset file="../sheets/styracosaurus.png" name="styracosaurus" id="2:12"/>
+    <ImageAsset file="../sheets/oviraptor.png" name="oviraptor" id="2:13"/>
+    <ImageAsset file="../sheets/amargasaurus.png" name="amargasaurus" id="2:14"/>
+    <ImageAsset file="../sheets/therizinosaurus.png" name="therizinosaurus" id="2:15"/>
+    <ImageAsset file="../sheets/corythosaurus.png" name="corythosaurus" id="2:16"/>
+</Rive>
