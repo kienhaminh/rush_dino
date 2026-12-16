@@ -739,6 +739,7 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
         .font_family(MONO_FONT_FAMILY)
         .type_size(TYPE_MICRO);
     code_block.overflow.x = Some(gpui::Overflow::Scroll);
+    code_block.restrict_scroll_to_axis = Some(true);
 
     // An open table: rows ruled on the bubble fill, no frame of its own. A framed table needs
     // rounded corners, and gpui-base paints a scrolling table's corners over with the window
@@ -749,6 +750,7 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
         .border_0()
         .rounded_none();
     table.overflow.x = Some(gpui::Overflow::Scroll);
+    table.restrict_scroll_to_axis = Some(true);
     // The header row: heavier weight and a stronger rule under it than between body rows.
     let table_head = StyleRefinement::default()
         .bg(gpui::transparent_black())

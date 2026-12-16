@@ -879,6 +879,7 @@ fn render_data_table_bubble(
         .border_color(rush.border)
         .overflow_hidden()
         .overflow_x_scroll()
+        .restrict_scroll_to_axis()
         .px_3()
         .py_2()
         .child(
@@ -1030,6 +1031,7 @@ fn render_data_block_bubble(
         .border_color(rush.border)
         .overflow_hidden()
         .overflow_x_scroll()
+        .restrict_scroll_to_axis()
         .px_3()
         .py_2p5()
         .child(
@@ -1108,6 +1110,7 @@ fn render_code_block_bubble(
         .font_family(MONO_FONT_FAMILY)
         .type_size(TYPE_MICRO);
     code_style.overflow.x = Some(gpui::Overflow::Scroll);
+    code_style.restrict_scroll_to_axis = Some(true);
     let code_md_style = md_style.code_block(code_style);
 
     let card = div()

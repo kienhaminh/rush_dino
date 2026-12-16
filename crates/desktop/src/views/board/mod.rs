@@ -384,6 +384,7 @@ impl BoardView {
             .w_full()
             .relative()
             .overflow_x_scroll()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.columns_scroll)
             // Always shown, so a narrow window tells the board scrolls sideways.
             .child(
