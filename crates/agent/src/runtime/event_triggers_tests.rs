@@ -667,7 +667,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .mark_dispatched(&old_task.id, &reviewer, &old.id)
         .await
         .unwrap();
-    sqlx::query("CREATE TRIGGER fail_board_recovery BEFORE UPDATE ON bot_tasks WHEN NEW.status='blocked' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
+    sqlx::query("CREATE TRIGGER fail_board_recovery BEFORE UPDATE ON bot_tasks WHEN NEW.status='in_progress' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         .execute(pool.as_ref()).await.unwrap();
     assert!(messages
         .reconcile_interrupted_processing("restart")
@@ -707,7 +707,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
     );
     assert_eq!(
         board.get(&task.id).await.unwrap().unwrap().status,
-        BotTaskStatus::Blocked
+        BotTaskStatus::InProgress
     );
     assert_eq!(
         board.get(&old_task.id).await.unwrap().unwrap().status,

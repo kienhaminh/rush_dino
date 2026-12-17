@@ -226,7 +226,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     let updated_task = tasks.get(&task.id).await.unwrap().unwrap();
     assert_eq!(
         updated_task.status,
-        crate::bot_tasks::BotTaskStatus::Blocked
+        crate::bot_tasks::BotTaskStatus::InProgress
     );
 
     let loop_status: String =

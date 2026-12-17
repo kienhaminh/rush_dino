@@ -99,7 +99,7 @@ pub async fn tasks(
         })
         .collect();
     Ok(Json(
-        channel_work(state.pool().as_ref(), &id, &questions, chrono::Utc::now()).await?,
+        channel_work(state.pool().as_ref(), &id, &questions).await?,
     ))
 }
 

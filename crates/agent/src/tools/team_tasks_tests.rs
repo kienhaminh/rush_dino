@@ -441,15 +441,30 @@ async fn bot_completes_its_task_and_sees_whats_next() {
     )
     .await;
     assert!(blocked.is_err(), "blocked needs a reason");
+    let get = json!({"action":"get","id":id});
+    assert!(run(
+        &tool,
+        "dev",
+        json!({"action":"complete","id":id,"evidence":["javascript:bad"]})
+    )
+    .await
+    .is_err());
+    assert_eq!(
+        run(&tool, "dev", get.clone()).await.unwrap()["status"],
+        "in_progress"
+    );
     let done = run(
         &tool,
         "dev",
-        json!({"action": "complete", "id": id, "note": "shipped"}),
+        json!({"action": "complete", "id": id, "note": "shipped","evidence":["https://example.org/report"]}),
     )
     .await
     .unwrap();
-    assert_eq!(done["task"]["status"], "done");
+    assert_eq!(done["task"]["status"], "completed");
     assert_eq!(done["next_on_board"]["title"], "B");
+    let card = run(&tool, "pm", get).await.unwrap();
+    assert_eq!(card["summary"], "shipped");
+    assert_eq!(card["evidence"], json!(["https://example.org/report"]));
 }
 
 #[tokio::test]
@@ -501,8 +516,12 @@ async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
     crate::task_waits::tick(&store).await.unwrap();
     let get = json!({"action":"get","id":a["id"]});
     let blocked = run(&tool, "pm", get.clone()).await.unwrap();
-    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["status"], "in_progress");
     assert_eq!(blocked["wait"]["dependency_id"], b["id"]);
+    let retry = run(&tool, "pm", json!({"action":"dispatch","id":a["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(retry["status"], "already_dispatched");
     run(
         &tool,
         "pm",
@@ -760,4 +779,48 @@ async fn dispatched_result_requests_review_once_and_only_from_its_manager() {
         .unwrap();
         assert_eq!(request.is_some(), recipient == pm);
     }
+}
+
+#[tokio::test]
+async fn operator_wait_clears_on_cancel_and_resumes_once_on_reply() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let card = run(
+        &tool,
+        "pm",
+        json!({"action":"create","title":"Launch","assigned_agent":"dev","status":"in_progress"}),
+    )
+    .await
+    .unwrap();
+    let id = card["id"].as_str().unwrap();
+    let wait = json!({"action":"wait_for","id":id,"agent_id":"operator","note":"Launch now?"});
+    let get = json!({"action":"get","id":id});
+    run(&tool, "dev", wait.clone()).await.unwrap();
+    assert_eq!(
+        run(&tool, "dev", get.clone()).await.unwrap()["status"],
+        "needs_you"
+    );
+    let cancelled = run(&tool, "dev", json!({"action":"cancel_wait","id":id}))
+        .await
+        .unwrap();
+    assert_eq!(cancelled["status"], "in_progress");
+    run(&tool, "dev", wait).await.unwrap();
+    crate::BotTaskStore::new(store.pool().clone())
+        .add_note(id, "operator", "Yes")
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        crate::task_waits::tick(&store).await.unwrap();
+    }
+    let ready = run(&tool, "dev", get).await.unwrap();
+    assert_eq!(ready["status"], "in_progress");
+    assert_eq!(ready["wait"]["state"], "resumed");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:board'"
+        )
+        .fetch_one(store.pool().as_ref())
+        .await
+        .unwrap(),
+        1
+    );
 }

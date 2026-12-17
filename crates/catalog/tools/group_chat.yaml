@@ -54,6 +54,13 @@ parameters:
       type:
         - string
         - 'null'
+    evidence:
+      description: Links supporting the result (`complete_task`)
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
     group_id:
       description: Required except when creating, listing or working inside the current group.
       type:
@@ -94,7 +101,7 @@ parameters:
         - string
         - 'null'
     status:
-      description: 'Required for complete_task: done, review or blocked.'
+      description: 'Required for complete_task: completed, in_progress or needs_you.'
       type:
         - string
         - 'null'

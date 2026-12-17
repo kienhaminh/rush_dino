@@ -11,37 +11,40 @@ use rushdino_common::{AppError, Result};
 
 use crate::team_ops::normalize_agent_name;
 
+#[path = "retention.rs"]
+pub mod retention;
+
 const MAX_TITLE_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BotTaskStatus {
     #[default]
-    Backlog,
+    #[serde(alias = "backlog")]
+    Todo,
+    #[serde(alias = "blocked", alias = "review", alias = "in-progress")]
     InProgress,
-    Review,
-    Blocked,
-    Done,
+    NeedsYou,
+    #[serde(alias = "done")]
+    Completed,
 }
 
 impl BotTaskStatus {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Backlog => "backlog",
+            Self::Todo => "todo",
             Self::InProgress => "in_progress",
-            Self::Review => "review",
-            Self::Blocked => "blocked",
-            Self::Done => "done",
+            Self::NeedsYou => "needs_you",
+            Self::Completed => "completed",
         }
     }
 
     pub fn parse(raw: &str) -> Result<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "backlog" => Ok(Self::Backlog),
-            "in_progress" | "in-progress" => Ok(Self::InProgress),
-            "review" => Ok(Self::Review),
-            "blocked" => Ok(Self::Blocked),
-            "done" => Ok(Self::Done),
+            "todo" | "backlog" => Ok(Self::Todo),
+            "in_progress" | "in-progress" | "review" | "blocked" => Ok(Self::InProgress),
+            "needs_you" => Ok(Self::NeedsYou),
+            "completed" | "done" => Ok(Self::Completed),
             other => Err(AppError::Validation(format!(
                 "invalid task status: {other}"
             ))),
@@ -105,6 +108,10 @@ pub struct BotTask {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
+    #[serde(default)]
+    pub keep: bool,
     /// The task this one was split from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
@@ -171,7 +178,7 @@ impl BotTaskStore {
         let mut qb = QueryBuilder::<Sqlite>::new(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at, parent_id, areas_json FROM bot_tasks WHERE 1=1",
+             completed_at, archived_at, keep, parent_id, areas_json FROM bot_tasks WHERE 1=1",
         );
 
         if let Some(status) = status {
@@ -203,7 +210,7 @@ impl BotTaskStore {
         let row = sqlx::query(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at, parent_id, areas_json FROM bot_tasks WHERE id = ?1",
+             completed_at, archived_at, keep, parent_id, areas_json FROM bot_tasks WHERE id = ?1",
         )
         .bind(id)
         .fetch_optional(self.pool.as_ref())
@@ -234,7 +241,7 @@ impl BotTaskStore {
         let description = input.description.trim().to_owned();
         let status = match input.status.as_deref() {
             Some(raw) => BotTaskStatus::parse(raw)?,
-            None => BotTaskStatus::Backlog,
+            None => BotTaskStatus::Todo,
         };
         let priority = match input.priority.as_deref() {
             Some(raw) => BotTaskPriority::parse(raw)?,
@@ -259,7 +266,7 @@ impl BotTaskStore {
 
         let id = Uuid::new_v4().to_string();
         let now = now_rfc3339();
-        let completed_at = (status == BotTaskStatus::Done).then(|| now.clone());
+        let completed_at = (status == BotTaskStatus::Completed).then(|| now.clone());
 
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if let Some(group) = group {
@@ -321,6 +328,8 @@ impl BotTaskStore {
             created_at: now.clone(),
             updated_at: now,
             completed_at,
+            archived_at: None,
+            keep: false,
             parent_id,
             areas,
         })
@@ -328,10 +337,60 @@ impl BotTaskStore {
 
     pub async fn update(&self, id: &str, input: UpdateBotTaskInput) -> Result<BotTask> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let updated = Self::update_in(&mut tx, id, input).await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    pub(crate) async fn complete(
+        &self,
+        id: &str,
+        author: &str,
+        summary: Option<&str>,
+        evidence: &[String],
+    ) -> Result<BotTask> {
+        let summary = summary.map(str::trim).filter(|s| !s.is_empty());
+        if summary.is_some_and(|s| s.chars().count() > MAX_NOTE_CHARS) {
+            return Err(AppError::Validation(format!(
+                "note must be at most {MAX_NOTE_CHARS} characters"
+            )));
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let updated = Self::update_in(
+            &mut tx,
+            id,
+            UpdateBotTaskInput {
+                status: Some("completed".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        crate::task_evidence::record_in(&mut tx, id, summary, evidence).await?;
+        if let Some(body) = summary {
+            sqlx::query(
+                "INSERT INTO bot_task_notes(id,task_id,author,body,created_at) VALUES(?,?,?,?,?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(id)
+            .bind(author)
+            .bind(body)
+            .bind(&updated.updated_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    async fn update_in(
+        tx: &mut sqlx::SqliteConnection,
+        id: &str,
+        input: UpdateBotTaskInput,
+    ) -> Result<BotTask> {
         let row = sqlx::query(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at, parent_id, areas_json, origin_group_id FROM bot_tasks WHERE id = ?1",
+             completed_at, archived_at, keep, parent_id, areas_json, origin_group_id FROM bot_tasks WHERE id = ?1",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -344,7 +403,7 @@ impl BotTaskStore {
             normalize_optional_agent(input.assigned_agent.as_deref()),
         ) {
             if existing.assigned_agent.as_deref() != Some(assigned.as_str()) {
-                crate::group_work::check_task_members(&mut tx, group, "operator", Some(&assigned))
+                crate::group_work::check_task_members(tx, group, "operator", Some(&assigned))
                     .await?;
             }
         }
@@ -397,7 +456,7 @@ impl BotTaskStore {
         };
 
         let now = now_rfc3339();
-        let completed_at = if next_status == BotTaskStatus::Done {
+        let completed_at = if next_status == BotTaskStatus::Completed {
             existing.completed_at.or_else(|| Some(now.clone()))
         } else {
             None
@@ -426,7 +485,6 @@ impl BotTaskStore {
         .bind(&areas_json)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
 
         Ok(BotTask {
             id: existing.id,
@@ -443,6 +501,10 @@ impl BotTaskStore {
             created_at: existing.created_at,
             updated_at: now,
             completed_at,
+            archived_at: existing
+                .archived_at
+                .filter(|_| next_status == BotTaskStatus::Completed),
+            keep: existing.keep,
             parent_id: existing.parent_id,
             areas,
         })
@@ -458,7 +520,7 @@ impl BotTaskStore {
 
     pub async fn delete_completed(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        let deleted = sqlx::query("DELETE FROM bot_tasks WHERE id = ?1 AND status = 'done'")
+        let deleted = sqlx::query("DELETE FROM bot_tasks WHERE id = ?1 AND status = 'completed'")
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -563,7 +625,7 @@ impl BotTaskStore {
         next_status: BotTaskStatus,
     ) -> Result<bool> {
         let now = now_rfc3339();
-        let completed_at = (next_status == BotTaskStatus::Done).then(|| now.clone());
+        let completed_at = (next_status == BotTaskStatus::Completed).then(|| now.clone());
         let res = sqlx::query(
             "UPDATE bot_tasks \
              SET status = ?2, updated_at = ?3, completed_at = ?4 \
@@ -614,16 +676,16 @@ pub struct TaskCommentSummary {
 pub enum TurnTaskOutcome {
     /// The bot marked it done itself.
     Done(BotTask),
-    /// The bot marked it review or blocked itself.
+    /// The bot paused the task or registered a wait.
     Stopped(BotTask),
-    /// The bot left it in progress; it was moved to review for its manager to check.
+    /// The bot left it in progress without registering a wait.
     Unmarked(BotTask),
 }
 
 const MAX_NOTE_CHARS: usize = 2000;
 const TASK_COLUMNS: &str = "id, title, description, status, priority, assigned_agent, position, \
      last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-     completed_at, parent_id, areas_json";
+     completed_at, archived_at, keep, parent_id, areas_json";
 
 impl BotTaskStore {
     /// The task a dispatched inbox message carries, if any.
@@ -667,7 +729,7 @@ impl BotTaskStore {
         for agent in agents {
             sep.push_bind(agent.clone());
         }
-        qb.push(") AND (status <> 'done'");
+        qb.push(") AND (status <> 'completed'");
         if let Some(since) = done_since {
             qb.push(" OR completed_at >= ").push_bind(since.to_owned());
         }
@@ -678,11 +740,11 @@ impl BotTaskStore {
         rows.into_iter().map(row_to_task).collect()
     }
 
-    /// Every task someone is holding right now (in progress, review, or blocked).
+    /// Every task someone is holding right now (in progress or awaiting operator input).
     pub async fn active(&self) -> Result<Vec<BotTask>> {
         let rows = sqlx::query(&format!(
             "SELECT {TASK_COLUMNS} FROM bot_tasks \
-             WHERE status IN ('in_progress', 'review', 'blocked') AND assigned_agent IS NOT NULL \
+             WHERE status IN ('in_progress', 'needs_you') AND assigned_agent IS NOT NULL \
              ORDER BY assigned_agent, updated_at DESC"
         ))
         .fetch_all(self.pool.as_ref())
@@ -694,7 +756,7 @@ impl BotTaskStore {
     pub async fn next_backlog_for(&self, agent: &str) -> Result<Option<BotTask>> {
         let row = sqlx::query(&format!(
             "SELECT {TASK_COLUMNS} FROM bot_tasks \
-             WHERE assigned_agent = ?1 AND status = 'backlog' \
+             WHERE assigned_agent = ?1 AND status = 'todo' \
              ORDER BY {PRIORITY_ORDER}, position ASC, created_at ASC LIMIT 1"
         ))
         .bind(normalize_agent_name(agent))
@@ -713,31 +775,30 @@ impl BotTaskStore {
         .await?)
     }
 
+    pub(crate) async fn has_active_wait(&self, id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_waits WHERE task_id=? AND state IN ('waiting','overdue'))")
+            .bind(id).fetch_one(self.pool.as_ref()).await?)
+    }
+
     /// Settles the task behind a finished inbox turn. The bot is expected to have marked it
-    /// itself; a task still in progress goes to review so its manager checks it.
+    /// itself. A registered wait owns the next turn.
     pub async fn finish_turn(&self, message_id: &str) -> Result<Option<TurnTaskOutcome>> {
         let Some(task) = self.by_message(message_id).await? else {
             return Ok(None);
         };
         Ok(Some(match task.status {
-            BotTaskStatus::Done => TurnTaskOutcome::Done(task),
+            BotTaskStatus::Completed => TurnTaskOutcome::Done(task),
             BotTaskStatus::InProgress => {
-                let moved = self
-                    .update(
-                        &task.id,
-                        UpdateBotTaskInput {
-                            status: Some("review".to_owned()),
-                            ..UpdateBotTaskInput::default()
-                        },
-                    )
-                    .await?;
+                if self.has_active_wait(&task.id).await? {
+                    return Ok(Some(TurnTaskOutcome::Stopped(task)));
+                }
                 self.add_note(
                     &task.id,
                     "system",
-                    "The bot finished its turn without marking this task, so it moved to review.",
+                    "The bot finished its turn without marking this task, so it remains in progress.",
                 )
                 .await?;
-                TurnTaskOutcome::Unmarked(moved)
+                TurnTaskOutcome::Unmarked(task)
             }
             _ => TurnTaskOutcome::Stopped(task),
         }))
@@ -1057,6 +1118,8 @@ fn row_to_task(row: SqliteRow) -> Result<BotTask> {
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
         completed_at: row.get("completed_at"),
+        archived_at: row.get("archived_at"),
+        keep: row.get("keep"),
         parent_id: row.get("parent_id"),
         areas: serde_json::from_str(&row.get::<String, _>("areas_json")).unwrap_or_default(),
     })

@@ -214,7 +214,7 @@ impl InboxDispatcher {
                     for msg in &batch {
                         self.fail_message(&msg.id, &err_text).await?;
                         let _ = tasks
-                            .sync_from_message(&msg.id, crate::bot_tasks::BotTaskStatus::Blocked)
+                            .sync_from_message(&msg.id, crate::bot_tasks::BotTaskStatus::InProgress)
                             .await;
                         tracing::warn!(
                             agent = %agent_id,
@@ -260,7 +260,7 @@ impl InboxDispatcher {
                         crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
                             .sync_from_message(
                                 &message.id,
-                                crate::bot_tasks::BotTaskStatus::Blocked,
+                                crate::bot_tasks::BotTaskStatus::InProgress,
                             )
                             .await;
                     tracing::info!(
@@ -279,7 +279,7 @@ impl InboxDispatcher {
                 let err_text = err.to_string();
                 let blocked = self.fail_message(&message.id, &err_text).await?;
                 let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
-                    .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::Blocked)
+                    .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::InProgress)
                     .await;
                 if !blocked {
                     self.notify_of_teammate_failure(

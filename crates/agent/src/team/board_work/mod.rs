@@ -389,7 +389,10 @@ impl BoardTurn<'_> {
             }
             _ => false,
         };
-        if open_brief {
+        if open_brief
+            || (task.assigned_agent.as_deref() == Some(target_agent.as_str())
+                && self.work.tasks.has_active_wait(&id).await?)
+        {
             return Ok(Dispatch::AlreadyDispatched { task });
         }
         let is_group = self.work.tasks.is_group_task(&id).await?;
@@ -511,6 +514,8 @@ impl BoardTurn<'_> {
             parent_author.as_deref(),
         );
         if !targets.is_empty() {
+            let waiting_owner =
+                crate::task_waits::note_resume_owner(&self.work.pool, &note).await?;
             let author_label = self
                 .work
                 .agent_manager
@@ -519,6 +524,9 @@ impl BoardTurn<'_> {
                 .unwrap_or_else(|| self.actor.clone());
             let brief = team_board::comment_wake_brief(&task, &author_label, &note.body);
             for target in targets {
+                if waiting_owner.as_ref() == Some(&target) {
+                    continue;
+                }
                 let Some(bot) = self.work.agent_manager.get(&target) else {
                     continue;
                 };
@@ -571,7 +579,7 @@ impl BoardTurn<'_> {
                 return Err(AppError::NotFound(format!("unknown task: {id}")));
             }
         }
-        if task.status == BotTaskStatus::Done {
+        if task.status == BotTaskStatus::Completed {
             return Err(AppError::Validation(format!("task {id} is already done")));
         }
         let claimed = self
@@ -591,51 +599,55 @@ impl BoardTurn<'_> {
         Ok((claimed, overlaps))
     }
 
-    /// Marks the task `done` (default), `review` or `blocked`; the last two need a `note`
-    /// saying why. Returns the task and, once done, the holder's next backlog task.
+    /// Record a result or a reason for pausing, then suggest the next task on completion.
     pub(crate) async fn complete(
         &self,
         id: Option<String>,
         status: Option<&str>,
         note: Option<String>,
+        evidence: Vec<String>,
     ) -> Result<(BotTask, Option<BotTask>)> {
         let id = required(id, "id")?;
         let task = self.work.get_task(&id).await?;
         if task.assigned_agent.as_deref() != Some(self.actor.as_str()) {
             self.access().check_edit(&task)?;
         }
-        let status = match status {
-            None | Some("done") => "done",
-            Some("review") => "review",
-            Some("blocked") => "blocked",
-            Some(_) => {
+        let status = BotTaskStatus::parse(status.unwrap_or("completed"))?;
+        if status == BotTaskStatus::Todo {
+            return Err(AppError::Validation(
+                "complete takes completed, in_progress or needs_you".into(),
+            ));
+        }
+        let updated = if status == BotTaskStatus::Completed {
+            self.work
+                .tasks
+                .complete(&id, &self.actor, note.as_deref(), &evidence)
+                .await?
+        } else {
+            let note = required(note, "note")?;
+            if !evidence.is_empty() {
                 return Err(AppError::Validation(
-                    "complete takes status done, review, or blocked".to_owned(),
-                ))
+                    "Submit evidence when completing the task".into(),
+                ));
             }
+            self.work
+                .tasks
+                .update(
+                    &id,
+                    UpdateBotTaskInput {
+                        status: Some(status.as_str().to_owned()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            self.add_note(Some(id), Some(note), None).await?;
+            self.work.get_task(&task.id).await?
         };
-        if status != "done" && note.as_deref().is_none_or(|n| n.trim().is_empty()) {
-            return Err(AppError::Validation(format!(
-                "say why the task is {status} in `note`"
-            )));
-        }
-        let updated = self
-            .work
-            .tasks
-            .update(
-                &id,
-                UpdateBotTaskInput {
-                    status: Some(status.to_owned()),
-                    ..UpdateBotTaskInput::default()
-                },
-            )
-            .await?;
-        if let Some(note) = note.as_deref().filter(|n| !n.trim().is_empty()) {
-            self.work.tasks.add_note(&id, &self.actor, note).await?;
-        }
         self.request_review(&task, &updated).await?;
         let next = match updated.assigned_agent.as_deref() {
-            Some(bot) if status == "done" => self.work.tasks.next_backlog_for(bot).await?,
+            Some(bot) if status == BotTaskStatus::Completed => {
+                self.work.tasks.next_backlog_for(bot).await?
+            }
             _ => None,
         };
         Ok((updated, next))

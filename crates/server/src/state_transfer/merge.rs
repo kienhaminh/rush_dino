@@ -20,6 +20,8 @@ use super::{
 pub(super) const KEPT_AS_IS: &[&str] = &[
     "conversation_change_meta",
     "conversation_changes",
+    // Aggregated days cannot be deduplicated against live cards in another home.
+    "deleted_task_counts",
     "dream_checkpoints",
     "dream_skill_checkpoints",
     "epoch_retention_state",
@@ -27,6 +29,7 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     "heartbeat_settings",
     "memory_file_import",
     "operator",
+    "task_retention_policy",
 ];
 
 /// Tables keyed by a row number of their own: the bundle's rows get new numbers, and those this

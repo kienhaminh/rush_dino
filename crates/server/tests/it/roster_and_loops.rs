@@ -658,9 +658,58 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
     let (att_status, att_body) = send_json(&app, Method::GET, "/api/attention", None).await;
     assert_eq!(att_status, StatusCode::OK, "{att_body}");
     assert_eq!(att_body["summary"]["paused"], 1);
-    assert_eq!(att_body["summary"]["blockers"], 1);
+    assert_eq!(att_body["summary"]["blockers"], 0);
+    assert_eq!(att_body["summary"]["questions"], 0);
+    assert_eq!(att_body["summary"]["total"], 2);
     assert_eq!(att_body["summary"]["budgetAlerts"], 1);
     assert!(att_body["budget"]["warning"].as_bool().unwrap());
+
+    let pool = state.pool();
+    sqlx::query(
+        "INSERT INTO bot_tasks (id,title,status,assigned_agent,created_by,created_at,updated_at)
+         VALUES ('card','Release','needs_you',?1,?1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+    )
+    .bind(scout_id)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO task_waits (task_id,owner,waiting_for,reason,state,created_at)
+         VALUES ('card',?1,'operator','Which date?','overdue',CURRENT_TIMESTAMP)",
+    )
+    .bind(scout_id)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let (_, attention) = send_json(&app, Method::GET, "/api/attention", None).await;
+    assert_eq!(attention["summary"]["questions"], 1);
+    assert!(attention["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == "task-wait:card" && item["detail"] == "Which date?"));
+
+    sqlx::query(
+        "INSERT INTO bot_task_notes (id,task_id,author,body,kind,mentions_json,created_at)
+         VALUES ('ask','card',?1,'@operator which date?','comment','[\"operator\"]',CURRENT_TIMESTAMP)",
+    ).bind(scout_id).execute(pool.as_ref()).await.unwrap();
+    let (_, attention) = send_json(&app, Method::GET, "/api/attention", None).await;
+    assert_eq!(attention["summary"]["questions"], 1);
+    assert!(attention["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == "task-comment:ask"));
+
+    sqlx::query(
+        "INSERT INTO bot_task_notes (id,task_id,author,body,kind,created_at)
+         VALUES ('answer','card','operator','Tomorrow','comment',CURRENT_TIMESTAMP)",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let (_, attention) = send_json(&app, Method::GET, "/api/attention", None).await;
+    assert_eq!(attention["summary"]["questions"], 0);
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -691,7 +740,7 @@ async fn kanban_completed_delete_preserves_reopened_tasks() {
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
     let (status, current) = send_json(&app, Method::GET, &task, None).await;
     assert_eq!(status, StatusCode::OK, "{current}");
-    assert_eq!(current["status"], "review");
+    assert_eq!(current["status"], "in_progress");
 
     let (status, done) =
         send_json(&app, Method::PATCH, &task, Some(json!({"status": "done"}))).await;
@@ -701,6 +750,69 @@ async fn kanban_completed_delete_preserves_reopened_tasks() {
     assert_eq!(deleted["deleted"], true);
     let (status, error) = send_json(&app, Method::DELETE, &completed, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn kanban_board_tasks_resolve_group_and_file_origins() {
+    let home = std::env::temp_dir().join(format!("rushdino-board-origin-{}", uuid::Uuid::new_v4()));
+    let (app, state) = create_test_app(&home).await;
+    let pool = state.pool();
+    sqlx::raw_sql(
+        "INSERT INTO spaces(id,name,path) VALUES ('s1','Research','/research'),('s2','Docs','/docs');
+         INSERT INTO space_files(id,space_id,path,conversation_id,mission_id)
+           VALUES ('file1','s2','notes.md','conversation','mission');
+         INSERT INTO group_chats(id,title,lead,space_id,created_at,updated_at)
+           VALUES ('g1','Planning','main','s1',datetime('now'),datetime('now'));",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let (_, task) = send_json(
+        &app,
+        Method::POST,
+        "/api/tasks",
+        Some(json!({"title":"Plan"})),
+    )
+    .await;
+    let id = task["id"].as_str().unwrap();
+    let path = format!("/api/tasks/{id}");
+    sqlx::query("UPDATE bot_tasks SET origin_group_id='g1' WHERE id=?")
+        .bind(id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let (_, detail) = send_json(&app, Method::GET, &path, None).await;
+    assert_eq!(detail["originGroupId"], "g1");
+    assert_eq!(detail["groupName"], "Planning");
+    assert_eq!(detail["spaceId"], "s1");
+    assert_eq!(detail["spaceName"], "Research");
+
+    let (_, patched) = send_json(
+        &app,
+        Method::PATCH,
+        &path,
+        Some(json!({"labels":["space-file:deleted","space-file:file1"]})),
+    )
+    .await;
+    let (_, plain) = send_json(
+        &app,
+        Method::POST,
+        "/api/tasks",
+        Some(json!({"title":"Other"})),
+    )
+    .await;
+    let (_, list) = send_json(&app, Method::GET, "/api/tasks", None).await;
+    let cards = list["items"].as_array().unwrap();
+    let listed = cards.iter().find(|card| card["id"] == id).unwrap();
+    for card in [&patched, listed] {
+        assert_eq!(card["groupName"], "Planning");
+        assert_eq!(card["spaceId"], "s2");
+        assert_eq!(card["spaceName"], "Docs");
+    }
+    let other = cards.iter().find(|card| card["id"] == plain["id"]).unwrap();
+    assert!(other.get("spaceId").is_none());
+    assert!(other.get("originGroupId").is_none());
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -734,7 +846,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     .await;
     assert_eq!(create_status, StatusCode::OK, "{created}");
     let task_id = created["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["status"], "backlog");
+    assert_eq!(created["status"], "todo");
     assert_eq!(created["assignedAgent"], main_id);
 
     let (list_status, listed) = send_json(&app, Method::GET, "/api/tasks", None).await;
@@ -749,7 +861,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     )
     .await;
     assert_eq!(patch_status, StatusCode::OK, "{patched}");
-    assert_eq!(patched["status"], "review");
+    assert_eq!(patched["status"], "in_progress");
 
     let (disp_status, dispatched) = send_json(
         &app,
@@ -845,7 +957,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         .await
         .expect("team_tasks update");
     let bot_patched: Value = serde_json::from_str(&bot_patched_raw).expect("patched json");
-    assert_eq!(bot_patched["status"], "done");
+    assert_eq!(bot_patched["status"], "completed");
     let bot_deleted_raw = team_tasks
         .execute_with_context(
             &ctx,
@@ -928,7 +1040,7 @@ async fn owner_can_inspect_waits_and_revoke_temporary_board_access() {
     let (_, detail) = send_json(&app, Method::GET, &format!("/api/tasks/{id}"), None).await;
     assert_eq!(detail["wait"]["waitingFor"], "operator");
     assert_eq!(list["items"][0]["wait"], detail["wait"]);
-    assert_eq!(detail["status"], "blocked");
+    assert_eq!(detail["status"], "needs_you");
     let (_, _) = send_json(
         &app,
         Method::POST,
@@ -943,4 +1055,48 @@ async fn owner_can_inspect_waits_and_revoke_temporary_board_access() {
             .await
             .unwrap();
     assert!(marked);
+    let (_, after) = send_json(&app, Method::GET, &format!("/api/tasks/{id}"), None).await;
+    assert_eq!(after["wait"]["answered"], true);
+    assert_ne!(after["wait"]["state"], "cancelled");
+}
+
+#[tokio::test]
+async fn kanban_evidence_and_policy_require_valid_inputs() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, _state) = create_test_app(home.path()).await;
+    let (_, created) = send_json(
+        &app,
+        Method::POST,
+        "/api/tasks",
+        Some(json!({"title":"Ship"})),
+    )
+    .await;
+    let path = format!("/api/tasks/{}", created["id"].as_str().unwrap());
+    let url = "https://github.com/example/repo/pull/123";
+    for (method, suffix, payload) in [
+        (Method::POST, "evidence", json!({"url":url})),
+        (Method::PUT, "keep", json!({"keep":true})),
+    ] {
+        let (status, res) =
+            send_json(&app, method, &format!("{path}/{suffix}"), Some(payload)).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+    }
+    let (_, card) = send_json(&app, Method::GET, &path, None).await;
+    assert_eq!(card["keep"], true);
+    assert_eq!(card["evidence"], json!([url]));
+    let (status,_)=send_json(&app,Method::POST,&format!("{path}/pull-request/merge"),Some(json!({"url":"https://github.com/example/repo/pull/999","sha":"a".repeat(40),"method":"merge","base":"main"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, policy) = send_json(&app, Method::GET, "/api/tasks/retention", None).await;
+    assert_eq!(
+        policy,
+        json!({"archiveDays":7,"trimDays":90,"deleteDays":180})
+    );
+    let (status, _) = send_json(
+        &app,
+        Method::PUT,
+        "/api/tasks/retention",
+        Some(json!({"archiveDays":10,"trimDays":5,"deleteDays":180})),
+    )
+    .await;
+    assert!(!status.is_success());
 }

@@ -1,0 +1,123 @@
+//! Completion evidence belongs to a card, independent of its transient activity log.
+use rushdino_common::{AppError, Result};
+use sqlx::SqlitePool;
+fn json_error(error: serde_json::Error) -> AppError {
+    AppError::Agent(error.to_string())
+}
+
+pub fn validate(urls: &[String]) -> Result<()> {
+    if urls.len() > 32
+        || urls.iter().any(|url| {
+            url.len() > 2048
+                || url.chars().any(|c| c.is_whitespace() || c.is_control())
+                || !reqwest::Url::parse(url).is_ok_and(|u| {
+                    matches!(u.scheme(), "https" | "http")
+                        && u.has_host()
+                        && u.username().is_empty()
+                        && u.password().is_none()
+                })
+        })
+    {
+        return Err(AppError::Validation(
+            "Use up to 32 HTTP(S) evidence links without embedded credentials.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn record(
+    pool: &SqlitePool,
+    id: &str,
+    summary: Option<&str>,
+    urls: &[String],
+) -> Result<()> {
+    validate(urls)?;
+    if urls.is_empty() && summary.is_none() {
+        return Ok(());
+    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    record_in(&mut tx, id, summary, urls).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn record_in(
+    tx: &mut sqlx::SqliteConnection,
+    id: &str,
+    summary: Option<&str>,
+    urls: &[String],
+) -> Result<()> {
+    validate(urls)?;
+    if urls.is_empty() && summary.is_none() {
+        return Ok(());
+    }
+    let existing: Option<(String, String)> =
+        sqlx::query_as("SELECT urls_json,merged_json FROM task_evidence WHERE task_id=?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (mut all, merged): (Vec<String>, Vec<String>) = match existing {
+        Some((a, m)) => (
+            serde_json::from_str(&a).map_err(json_error)?,
+            serde_json::from_str(&m).map_err(json_error)?,
+        ),
+        None => Default::default(),
+    };
+    for url in urls {
+        if !all.contains(url) {
+            all.push(url.clone());
+        }
+    }
+    if all.len() > 32 {
+        return Err(AppError::Validation(
+            "A card supports at most 32 evidence links.".into(),
+        ));
+    }
+    let pending = all.iter().any(|u| {
+        u.to_ascii_lowercase().contains("github.com/")
+            && u.contains("/pull/")
+            && !merged.contains(u)
+    });
+    let changed = sqlx::query("INSERT INTO task_evidence(task_id,summary,urls_json,verification_pending,recorded_at)
+       SELECT id,?,?,?,? FROM bot_tasks WHERE id=?
+       ON CONFLICT(task_id) DO UPDATE SET summary=COALESCE(excluded.summary,task_evidence.summary),urls_json=excluded.urls_json,
+       verification_pending=excluded.verification_pending,recorded_at=excluded.recorded_at")
+       .bind(summary).bind(serde_json::to_string(&all).map_err(json_error)?).bind(pending).bind(chrono::Utc::now().to_rfc3339()).bind(id).execute(&mut *tx).await?;
+    if changed.rows_affected() == 0 {
+        return Err(AppError::NotFound("Task not found".into()));
+    }
+    Ok(())
+}
+
+pub async fn merged(pool: &SqlitePool, id: &str, url: &str) -> Result<()> {
+    sqlx::query("UPDATE task_evidence SET merged_json=json_insert(merged_json,'$[#]',?1),
+       verification_pending=EXISTS(SELECT 1 FROM json_each(urls_json) WHERE value LIKE '%github.com/%/pull/%'
+           AND value<>?1 AND value NOT IN (SELECT value FROM json_each(merged_json)))
+       WHERE task_id=?2 AND ?1 IN (SELECT value FROM json_each(urls_json))
+           AND ?1 NOT IN (SELECT value FROM json_each(merged_json))")
+        .bind(url).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn evidence_is_deduplicated_and_tracks_each_pr() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        sqlx::query("INSERT INTO bot_tasks(id,title,created_at,updated_at) VALUES ('t','Title',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)").execute(&pool).await.unwrap();
+        let urls = [
+            "https://github.com/a/b/pull/1",
+            "https://github.com/a/b/pull/2",
+        ]
+        .map(str::to_owned);
+        record(&pool, "t", Some("Result"), &urls).await.unwrap();
+        record(&pool, "t", None, &urls).await.unwrap();
+        for (i, url) in urls.iter().enumerate() {
+            merged(&pool, "t", url).await.unwrap();
+            let row:(String,i64,bool)=sqlx::query_as("SELECT summary,json_array_length(urls_json),verification_pending FROM task_evidence").fetch_one(&pool).await.unwrap();
+            assert_eq!(row, ("Result".into(), 2, i == 0));
+        }
+        assert!(validate(&["javascript:alert(1)".into()]).is_err());
+    }
+}

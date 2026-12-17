@@ -114,9 +114,9 @@ async fn current_work_is_ephemeral_and_tracks_only_the_bots_open_assignments() {
         .unwrap();
     for (id, owner, status) in [
         ("first", "a", "in_progress"),
-        ("waiting", "a", "blocked"),
-        ("reviewing", "a", "review"),
-        ("finished", "a", "done"),
+        ("waiting", "a", "needs_you"),
+        ("reviewing", "a", "in_progress"),
+        ("finished", "a", "completed"),
         ("another", "b", "in_progress"),
     ] {
         sqlx::query("INSERT INTO bot_tasks(id,title,assigned_agent,status,created_at,updated_at) VALUES (?1,?1,?2,?3,'now','now')")
@@ -128,7 +128,7 @@ async fn current_work_is_ephemeral_and_tracks_only_the_bots_open_assignments() {
         assert!(msg.content.contains(title));
     }
     assert!(!msg.content.contains("another") && !msg.content.contains("finished"));
-    sqlx::query("UPDATE bot_tasks SET status='done' WHERE assigned_agent='a'")
+    sqlx::query("UPDATE bot_tasks SET status='completed' WHERE assigned_agent='a'")
         .execute(&pool)
         .await
         .unwrap();
@@ -464,6 +464,13 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
         .await
         .unwrap();
 
+        assert_eq!(
+            sys.content
+                .matches(chat_prompt!(teamwork.coordination).trim())
+                .count(),
+            1,
+            "{label} must receive the team coordination policy once"
+        );
         assert!(
             sys.content.contains(chat_prompt!(desktop.work).trim()),
             "{label} missing desktop.work guidance"

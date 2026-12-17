@@ -899,7 +899,10 @@ async fn process_main_message_without_engine_requeues_and_does_not_mark_done() {
     let kept = store.get(&message.id).await.unwrap().unwrap();
     assert_eq!(kept.state, AgentMessageState::Pending);
     let task_after = tasks.get(&task.id).await.unwrap().unwrap();
-    assert_ne!(task_after.status, crate::bot_tasks::BotTaskStatus::Done);
+    assert_ne!(
+        task_after.status,
+        crate::bot_tasks::BotTaskStatus::Completed
+    );
 
     // poll_once also leaves it Pending without spinning or marking Done.
     dispatcher.poll_once().await.unwrap();
@@ -1420,7 +1423,7 @@ async fn finished_board_task_hands_the_bot_its_next_task() {
     // The pulled task was handed over and picked up in the same poll (the mock provider then
     // fails that second turn, so its status is not checked here).
     let next = tasks.get(&second.id).await.unwrap().unwrap();
-    assert_ne!(next.status, crate::bot_tasks::BotTaskStatus::Backlog);
+    assert_ne!(next.status, crate::bot_tasks::BotTaskStatus::Todo);
     let pulled_id = next.last_message_id.clone().expect("next task handed over");
     let pulled = store.get(&pulled_id).await.unwrap().unwrap();
     assert_eq!(pulled.to_agent, writer_id);
@@ -1431,7 +1434,7 @@ async fn finished_board_task_hands_the_bot_its_next_task() {
     assert!(pulled.content.contains(&second.id));
     assert_eq!(
         tasks.get(&first.id).await.unwrap().unwrap().status,
-        crate::bot_tasks::BotTaskStatus::Done
+        crate::bot_tasks::BotTaskStatus::Completed
     );
 
     let _ = fs::remove_dir_all(&temp_dir);

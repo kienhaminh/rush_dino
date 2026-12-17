@@ -8,7 +8,7 @@ use rushdino_common::{AppError, Result};
 
 impl BoardTurn<'_> {
     fn reviews(&self, task: &BotTask) -> bool {
-        task.status == BotTaskStatus::Done
+        task.status == BotTaskStatus::Completed
             && task
                 .assigned_agent
                 .as_deref()
@@ -37,13 +37,13 @@ impl BoardTurn<'_> {
         let task = self.visible_task(Some(id.clone())).await?;
         if !self.reviews(&task) {
             return Err(AppError::Validation(
-                "Only the assignee’s direct manager can confirm a Done task.".into(),
+                "Only the assignee’s direct manager can confirm a completed task.".into(),
             ));
         }
         let result = sqlx::query(
             "UPDATE bot_task_confirmations SET confirmed_by=?,confirmed_at=?
              WHERE task_id=? AND review_token=? AND confirmed_at IS NULL
-               AND EXISTS (SELECT 1 FROM bot_tasks WHERE id=? AND status='done' AND assigned_agent=?)",
+               AND EXISTS (SELECT 1 FROM bot_tasks WHERE id=? AND status='completed' AND assigned_agent=?)",
         )
         .bind(&self.actor)
         .bind(chrono::Utc::now().to_rfc3339())
@@ -62,8 +62,8 @@ impl BoardTurn<'_> {
     }
 
     pub(super) async fn request_review(&self, previous: &BotTask, task: &BotTask) -> Result<()> {
-        if previous.status == BotTaskStatus::Done
-            || task.status != BotTaskStatus::Done
+        if previous.status == BotTaskStatus::Completed
+            || task.status != BotTaskStatus::Completed
             || task.assigned_agent.as_deref() != Some(self.actor.as_str())
         {
             return Ok(());

@@ -30,7 +30,7 @@ pub(crate) async fn completion_review(
 ) -> Result<Option<String>> {
     let id: Option<String> = sqlx::query_scalar(
         "SELECT t.id FROM bot_tasks t JOIN bot_task_confirmations c ON c.task_id=t.id
-         WHERE t.last_message_id=? AND t.assigned_agent=? AND t.status='done' AND c.confirmed_at IS NULL",
+         WHERE t.last_message_id=? AND t.assigned_agent=? AND t.status='completed' AND c.confirmed_at IS NULL",
     ).bind(message_id).bind(agent).fetch_optional(pool.as_ref()).await?;
     let Some(id) = id else { return Ok(None) };
     let org = HierarchyStore::new(pool).org().await?;
@@ -67,7 +67,7 @@ pub fn task_brief_for_card(task: &BotTask, is_group_card: bool) -> String {
              tagging `@<bot>` to work through it with teammates first; only tag `@operator` when teammates \
              cannot resolve it or user input is required. \
              When you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
-             (status `done`, or `review` / `blocked` with a short reason) and a one-line result note.",
+             with a one-line result note and evidence links when available.",
         );
     }
     prompt
@@ -78,10 +78,9 @@ fn task_line(task: &BotTask) -> String {
     let who = task.assigned_agent.as_deref().unwrap_or("unassigned");
     let status = match task.status {
         BotTaskStatus::InProgress => "in progress",
-        BotTaskStatus::Review => "in review",
-        BotTaskStatus::Blocked => "blocked",
-        BotTaskStatus::Backlog => "backlog",
-        BotTaskStatus::Done => "done",
+        BotTaskStatus::NeedsYou => "needs you",
+        BotTaskStatus::Todo => "to do",
+        BotTaskStatus::Completed => "completed",
     };
     let mut line = format!("- {who}: {status} \"{}\" (task {})", task.title, task.id);
     if !task.areas.is_empty() {
@@ -425,7 +424,7 @@ pub async fn parse_comment_mentions(pool: &SqlitePool, body: &str) -> Result<Vec
 }
 
 /// Computes which bots (if any) a board comment should wake via `system:board`, and whether an
-/// operator comment should automatically reopen a `blocked` / `review` task back to `in_progress`.
+/// operator comment should automatically reopen a `needs_you` task back to `in_progress`.
 pub fn resolve_comment_wake_targets(
     task: &BotTask,
     author: &str,
@@ -433,7 +432,7 @@ pub fn resolve_comment_wake_targets(
     parent_author: Option<&str>,
 ) -> (Vec<String>, bool) {
     let is_operator = author == "operator" || author == "user";
-    let needs_reopen_status = matches!(task.status, BotTaskStatus::Blocked | BotTaskStatus::Review);
+    let needs_reopen_status = matches!(task.status, BotTaskStatus::NeedsYou);
     let assignee = task
         .assigned_agent
         .as_deref()
@@ -503,7 +502,7 @@ mod group_card_brief_tests {
             id: "t-1".into(),
             title: "Ship feature".into(),
             description: "Details".into(),
-            status: BotTaskStatus::Backlog,
+            status: BotTaskStatus::Todo,
             priority: BotTaskPriority::Medium,
             assigned_agent: Some("dev".into()),
             position: 0,
@@ -514,6 +513,8 @@ mod group_card_brief_tests {
             created_at: "now".into(),
             updated_at: "now".into(),
             completed_at: None,
+            archived_at: None,
+            keep: false,
             parent_id: None,
             areas: vec![],
         };

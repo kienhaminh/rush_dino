@@ -448,7 +448,7 @@ impl AgentMessageStore {
                 crate::bot_tasks::BotTaskStore::sync_from_message_in(
                     &mut tx,
                     &message.id,
-                    crate::bot_tasks::BotTaskStatus::Blocked,
+                    crate::bot_tasks::BotTaskStatus::InProgress,
                 )
                 .await?;
                 message.state = AgentMessageState::Failed;
@@ -643,7 +643,7 @@ impl AgentMessageStore {
             }
         }
         if let Err(error) = crate::bot_tasks::BotTaskStore::new(self.pool.clone())
-            .sync_from_message(message_id, crate::bot_tasks::BotTaskStatus::Blocked)
+            .sync_from_message(message_id, crate::bot_tasks::BotTaskStatus::InProgress)
             .await
         {
             tracing::warn!(

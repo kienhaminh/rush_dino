@@ -300,6 +300,22 @@ api_routes! {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
         POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
     }
+    "/api/tasks/retention" {
+        GET routes::bot_tasks::retention => "View server task retention policy",
+        PUT routes::bot_tasks::set_retention [body rushdino_agent::task_retention::Policy] => "Change server task retention policy",
+    }
+    "/api/tasks/:id/keep" {
+        PUT routes::bot_tasks::keep [body crate::routes::bot_tasks::KeepRequest] => "Protect a task from cleanup",
+    }
+    "/api/tasks/:id/evidence" {
+        POST routes::bot_tasks::link_evidence [body crate::routes::bot_tasks::LinkEvidence] => "Attach an evidence URL to a task",
+    }
+    "/api/tasks/:id/pull-request" {
+        GET routes::task_github::inspect => "Inspect a linked GitHub pull request",
+    }
+    "/api/tasks/:id/pull-request/merge" {
+        POST routes::task_github::merge [body crate::routes::task_github::MergeRequest] => "Merge a reviewed GitHub pull request at the approved SHA",
+    }
     "/api/tasks/board-grants" {
         GET routes::bot_tasks::list_board_grants => "Inspect temporary board grants",
         POST routes::bot_tasks::create_board_grant [body crate::routes::bot_tasks::CreateBoardGrantRequest] => "Grant temporary board access",

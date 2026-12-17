@@ -91,6 +91,8 @@ pub use runtime::sessions;
 pub use runtime::system_broker;
 pub use runtime::task_waits;
 pub mod skills;
+#[path = "team/evidence.rs"]
+pub mod task_evidence;
 pub use skills as skill_manager;
 mod source_reads;
 pub mod tool_activity;
@@ -122,6 +124,7 @@ pub use agent_progress::{
     AgentOutcome,
 };
 pub use background_scope::BackgroundKind;
+pub use bot_tasks::retention as task_retention;
 pub use bot_tasks::{
     BotTask, BotTaskNote, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput,
     TaskCommentSummary, TurnTaskOutcome, UpdateBotTaskInput,

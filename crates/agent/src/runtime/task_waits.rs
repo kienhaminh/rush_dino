@@ -1,7 +1,7 @@
 //! Durable, opt-in board dependencies. The normal inbox owns execution.
 use crate::{
     agent_message_store::{insert_structured, AgentMessageStore, SendMessageOptions},
-    bot_tasks::BotTaskStore,
+    bot_tasks::{BotTaskNote, BotTaskStore},
     team_board::task_brief_for_card,
 };
 use chrono::{DateTime, Utc};
@@ -45,7 +45,7 @@ pub(crate) async fn arm(
         })
         .transpose()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let owned:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE id=? AND assigned_agent=? AND status IN ('in_progress','review','blocked'))")
+    let owned:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE id=? AND assigned_agent=? AND status IN ('in_progress','needs_you'))")
         .bind(id).bind(owner).fetch_one(&mut *tx).await?;
     if !owned {
         return Err(invalid("wait_for requires your own active card"));
@@ -59,7 +59,7 @@ pub(crate) async fn arm(
             if cycle {
                 return Err(invalid("circular task dependency"));
             }
-            let assignee:Option<String>=sqlx::query_scalar("SELECT assigned_agent FROM bot_tasks WHERE id=? AND status<>'done' AND assigned_agent IS NOT NULL")
+            let assignee:Option<String>=sqlx::query_scalar("SELECT assigned_agent FROM bot_tasks WHERE id=? AND status<>'completed' AND assigned_agent IS NOT NULL")
                 .bind(&other).fetch_optional(&mut *tx).await?;
             dependency = Some(other);
             assignee
@@ -86,7 +86,8 @@ pub(crate) async fn arm(
         ));
     }
     let now = Utc::now().to_rfc3339();
-    sqlx::query("UPDATE bot_tasks SET status='blocked',updated_at=? WHERE id=?")
+    sqlx::query("UPDATE bot_tasks SET status=CASE WHEN ?='operator' THEN 'needs_you' ELSE status END,updated_at=? WHERE id=?")
+        .bind(&peer)
         .bind(&now)
         .bind(id)
         .execute(&mut *tx)
@@ -107,16 +108,43 @@ pub(crate) async fn cancel(pool: &SqlitePool, owner: &str, id: &str) -> Result<(
     if changed.rows_affected() == 0 {
         return Err(AppError::Validation("no active wait on your card".into()));
     }
+    sqlx::query(
+        "UPDATE bot_tasks SET status='in_progress',updated_at=?
+         WHERE id=? AND status='needs_you'
+           AND EXISTS (SELECT 1 FROM task_waits WHERE task_id=bot_tasks.id AND waiting_for='operator')
+           AND NOT EXISTS (
+             SELECT 1 FROM bot_task_notes n WHERE n.task_id=bot_tasks.id AND n.kind='comment'
+               AND EXISTS (SELECT 1 FROM json_each(n.mentions_json) WHERE value='operator')
+               AND NOT EXISTS (SELECT 1 FROM bot_task_notes a WHERE a.task_id=n.task_id AND a.kind='comment'
+                 AND a.author IN ('user','operator') AND (a.created_at,a.rowid) > (n.created_at,n.rowid)))",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE agent_messages SET state='failed',read=1,failure_reason='Wait cancelled' WHERE state='pending' AND id=(SELECT reminder_id FROM task_waits WHERE task_id=?)")
         .bind(id).execute(&mut *tx).await?;
     note(
         &mut tx,
         id,
-        "Wait cancelled. The card stays blocked until explicitly resumed.",
+        "Wait cancelled. No automatic resume is scheduled.",
     )
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// A durable wait owns the assignee wake. An unrelated comment must not override
+/// it, and reconciliation may already have dispatched the matching note.
+pub async fn note_resume_owner(pool: &SqlitePool, note: &BotTaskNote) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT owner FROM task_waits WHERE task_id = ? AND
+         (state IN ('waiting','overdue') OR (state = 'resumed' AND note_id = ?))",
+    )
+    .bind(&note.task_id)
+    .bind(&note.id)
+    .fetch_optional(pool)
+    .await?)
 }
 
 /// Only decorate cards already visible to the caller.
@@ -130,10 +158,23 @@ pub async fn decorate(pool: &SqlitePool, cards: &mut [Value]) -> Result<()> {
             .bind(json!(ids).to_string())
             .fetch_all(pool)
             .await?;
-    let mut index:std::collections::HashMap<String,Value>=rows.into_iter().map(|row|{
-        let read=|key:&str|row.get::<Option<String>,_>(key);
-        (row.get("task_id"),json!({"state":read("state"),"waitingFor":read("waiting_for"),"dependencyId":read("dependency_id"),"reviewId":read("review_id"),"reason":read("reason"),"dueAt":read("due_at"),"outcome":read("outcome")}))
-    }).collect();
+    let mut index: std::collections::HashMap<String, Value> = rows
+        .into_iter()
+        .map(|row| {
+            let read = |key: &str| row.get::<Option<String>, _>(key);
+            let wait = json!({
+                "state": read("state"),
+                "waitingFor": read("waiting_for"),
+                "dependencyId": read("dependency_id"),
+                "reviewId": read("review_id"),
+                "reason": read("reason"),
+                "dueAt": read("due_at"),
+                "outcome": read("outcome"),
+                "answered": read("note_id").is_some(),
+            });
+            (row.get("task_id"), wait)
+        })
+        .collect();
     for card in cards {
         if let Some(wait) = card["id"].as_str().and_then(|id| index.remove(id)) {
             card["wait"] = wait;
@@ -144,12 +185,12 @@ pub async fn decorate(pool: &SqlitePool, cards: &mut [Value]) -> Result<()> {
 
 // No model call or write lock while all conditions are still pending.
 const DUE:&str="SELECT w.task_id FROM task_waits w
- JOIN bot_tasks t ON t.id=w.task_id AND t.assigned_agent=w.owner AND t.status='blocked'
+ JOIN bot_tasks t ON t.id=w.task_id AND t.assigned_agent=w.owner AND (t.status='in_progress' OR (t.status='needs_you' AND w.waiting_for='operator'))
  LEFT JOIN bot_tasks d ON d.id=w.dependency_id
  LEFT JOIN document_reviews r ON r.id=w.review_id
  LEFT JOIN agent_messages last ON last.id=t.last_message_id
  WHERE w.state IN ('waiting','overdue') AND (last.state IS NULL OR last.state NOT IN ('processing','pending'))
- AND (w.note_id IS NOT NULL OR d.status='done' OR r.status IN ('approved','changes_requested')
+ AND (w.note_id IS NOT NULL OR d.status='completed' OR r.status IN ('approved','changes_requested')
  OR (w.state='waiting' AND julianday(w.due_at)<=julianday('now'))
  OR NOT EXISTS(SELECT 1 FROM bots WHERE id=w.owner)
  OR (w.waiting_for<>'operator' AND NOT EXISTS(SELECT 1 FROM bots WHERE id=w.waiting_for))
@@ -186,7 +227,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
        OR (w.review_id IS NOT NULL AND r.id IS NULL)
        OR (t.origin_group_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM group_members WHERE group_id=t.origin_group_id AND bot_id=w.owner))) AS invalid,
       julianday(w.due_at)<=julianday('now') AS expired
-      FROM task_waits w JOIN bot_tasks t ON t.id=w.task_id AND t.status='blocked' AND t.assigned_agent=w.owner
+      FROM task_waits w JOIN bot_tasks t ON t.id=w.task_id AND (t.status='in_progress' OR (t.status='needs_you' AND w.waiting_for='operator')) AND t.assigned_agent=w.owner
       LEFT JOIN bots b ON b.id=w.owner LEFT JOIN document_reviews r ON r.id=w.review_id LEFT JOIN bot_tasks d ON d.id=w.dependency_id
       WHERE w.task_id=? AND t.updated_at=? AND w.state IN ('waiting','overdue')
       AND NOT EXISTS(SELECT 1 FROM agent_messages WHERE id=t.last_message_id AND state IN ('pending','processing'))")
@@ -207,7 +248,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
         .map(|s| format!("Review {s}. Check the current revision before acting."))
         .or_else(|| read("note_id").map(|_| "New note from the expected participant.".into()))
         .or_else(|| {
-            (read("dependency_status").as_deref() == Some("done"))
+            (read("dependency_status").as_deref() == Some("completed"))
                 .then(|| "Dependency completed.".into())
         })
     {

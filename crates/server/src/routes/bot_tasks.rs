@@ -17,6 +17,47 @@ use crate::{
     state::AppState,
 };
 
+/// Resolve names only for operator responses. json_each retains each card's array
+/// index, so filtered lists need neither a second lookup nor a fixed bind limit.
+async fn decorate_origins(pool: &sqlx::SqlitePool, items: &mut [Value]) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    // Use the response's normalized labels, even if a concurrent edit changes them.
+    let cards: Vec<_> = items
+        .iter()
+        .map(|item| (&item["id"], &item["labels"]))
+        .collect();
+    let rows = sqlx::query(
+        "SELECT card.key AS idx, g.id AS originGroupId, g.title AS groupName,
+                s.id AS spaceId, s.name AS spaceName
+         FROM json_each(?) card
+         JOIN bot_tasks t ON t.id = json_extract(card.value, '$[0]')
+         LEFT JOIN group_chats g ON g.id = t.origin_group_id
+         LEFT JOIN spaces s ON s.id = COALESCE((
+             SELECT f.space_id
+             FROM json_each(card.value, '$[1]') label
+             JOIN space_files f ON f.id = substr(label.value, length('space-file:') + 1)
+             WHERE label.value GLOB 'space-file:*'
+             ORDER BY label.key LIMIT 1
+         ), g.space_id)
+         WHERE g.id IS NOT NULL OR s.id IS NOT NULL",
+    )
+    .bind(json!(cards).to_string())
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        use sqlx::Row;
+        let item = &mut items[row.try_get::<i64, _>("idx")? as usize];
+        for field in ["originGroupId", "groupName", "spaceId", "spaceName"] {
+            if let Some(value) = row.try_get::<Option<String>, _>(field)? {
+                item[field] = Value::String(value);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn decorate_comment_summaries(
     items: &mut [Value],
     summaries: &std::collections::HashMap<String, TaskCommentSummary>,
@@ -112,9 +153,12 @@ pub async fn list_tasks(
         .await?;
     let mut items: Vec<Value> = items.into_iter().map(|item| json!(item)).collect();
     rushdino_agent::task_waits::decorate(&state.pool(), &mut items).await?;
+    decorate_origins(&state.pool(), &mut items).await?;
+    decorate_evidence(&state.pool(), &mut items).await?;
+    let purged = task_retention::stats(&state.pool(), chrono::Utc::now()).await?;
     let summaries = store.comment_summaries().await?;
     decorate_comment_summaries(&mut items, &summaries);
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(json!({ "items": items,"purged":purged })))
 }
 
 pub async fn create_task(
@@ -191,9 +235,19 @@ pub async fn get_task(
         .get(&id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
+    operator_task(&state, &store, task).await
+}
+
+async fn operator_task(
+    state: &AppState,
+    store: &BotTaskStore,
+    task: BotTask,
+) -> Result<Json<Value>> {
     let mut value = json!(task);
     rushdino_agent::task_waits::decorate(&state.pool(), std::slice::from_mut(&mut value)).await?;
     let summaries = store.comment_summaries().await?;
+    decorate_origins(&state.pool(), std::slice::from_mut(&mut value)).await?;
+    decorate_evidence(&state.pool(), std::slice::from_mut(&mut value)).await?;
     decorate_comment_summaries(std::slice::from_mut(&mut value), &summaries);
     Ok(Json(value))
 }
@@ -202,7 +256,7 @@ pub async fn update_task(
     Path(id): Path<String>,
     State(state): State<AppState>,
     Json(mut payload): Json<UpdateBotTaskInput>,
-) -> Result<Json<BotTask>> {
+) -> Result<Json<Value>> {
     if let Some(agent) = payload
         .assigned_agent
         .as_mut()
@@ -213,7 +267,7 @@ pub async fn update_task(
     let store = BotTaskStore::new(state.pool());
     let task = store.update(&id, payload).await?;
     operator_touched(&state, task.assigned_agent.as_deref()).await?;
-    Ok(Json(task))
+    operator_task(&state, &store, task).await
 }
 
 pub async fn delete_task(
@@ -245,5 +299,81 @@ pub async fn dispatch_task(
     let body = payload.map(|Json(v)| v).unwrap_or_default();
     Ok(Json(
         dispatch_board_task(&state, &id, body.agent_id.as_deref()).await?,
+    ))
+}
+
+pub(super) async fn task_evidence(pool: &sqlx::SqlitePool, id: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT j.value FROM task_evidence e JOIN json_each(e.urls_json) j WHERE e.task_id=?",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?)
+}
+
+async fn decorate_evidence(pool: &sqlx::SqlitePool, cards: &mut [Value]) -> Result<()> {
+    use sqlx::Row;
+    let ids: Vec<_> = cards.iter().map(|v| &v["id"]).collect();
+    let rows=sqlx::query("SELECT k.key AS idx,e.summary,e.urls_json,e.merged_json,c.confirmed_by,c.confirmed_at
+        FROM json_each(?) k LEFT JOIN task_evidence e ON e.task_id=k.value
+        LEFT JOIN bot_task_confirmations c ON c.task_id=k.value WHERE e.task_id IS NOT NULL OR c.confirmed_by IS NOT NULL")
+        .bind(json!(ids).to_string()).fetch_all(pool).await?;
+    for row in rows {
+        let card = &mut cards[row.try_get::<i64, _>("idx")? as usize];
+        for (field, col) in [
+            ("summary", "summary"),
+            ("confirmedBy", "confirmed_by"),
+            ("confirmedAt", "confirmed_at"),
+        ] {
+            if let Some(val) = row.try_get::<Option<String>, _>(col)? {
+                card[field] = json!(val);
+            }
+        }
+        for (field, col) in [("evidence", "urls_json"), ("mergedPrs", "merged_json")] {
+            if let Some(raw) = row.try_get::<Option<String>, _>(col)? {
+                card[field] =
+                    serde_json::from_str(&raw).map_err(|e| AppError::Agent(e.to_string()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct LinkEvidence {
+    url: String,
+}
+pub async fn link_evidence(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(input): Json<LinkEvidence>,
+) -> Result<Json<Value>> {
+    rushdino_agent::task_evidence::record(&state.pool(), &id, None, &[input.url]).await?;
+    Ok(Json(json!({"id":id})))
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct KeepRequest {
+    keep: bool,
+}
+pub async fn keep(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(input): Json<KeepRequest>,
+) -> Result<Json<Value>> {
+    rushdino_agent::task_retention::set_keep(&state.pool(), &id, input.keep).await?;
+    Ok(Json(json!({"id":id,"keep":input.keep})))
+}
+
+use rushdino_agent::task_retention::{self, Policy};
+pub async fn retention(State(state): State<AppState>) -> Result<Json<Policy>> {
+    Ok(Json(task_retention::policy(&state.pool()).await?))
+}
+pub async fn set_retention(
+    State(state): State<AppState>,
+    Json(policy): Json<Policy>,
+) -> Result<Json<Policy>> {
+    Ok(Json(
+        task_retention::set_policy(&state.pool(), policy).await?,
     ))
 }

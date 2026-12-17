@@ -172,7 +172,7 @@ async fn done_task_hands_the_bot_its_most_urgent_backlog_task() {
 }
 
 #[tokio::test]
-async fn unmarked_task_goes_to_review_and_nothing_is_pulled() {
+async fn unmarked_task_stays_in_progress_and_nothing_is_pulled() {
     let f = fixture(TEAM).await;
     let first = f
         .task(
@@ -207,7 +207,7 @@ async fn unmarked_task_goes_to_review_and_nothing_is_pulled() {
     ));
     assert_eq!(
         f.tasks.get(&first.id).await.unwrap().unwrap().status,
-        BotTaskStatus::Review
+        BotTaskStatus::InProgress
     );
     assert!(f.tasks.notes(&first.id).await.unwrap()[0]
         .body
@@ -217,7 +217,7 @@ async fn unmarked_task_goes_to_review_and_nothing_is_pulled() {
             .in_progress_count("00000000-0000-4000-8000-000000000001")
             .await
             .unwrap(),
-        0
+        1
     );
 }
 
@@ -232,7 +232,7 @@ async fn blocked_paused_or_long_streak_stops_the_pull() {
     f.task("B", "00000000-0000-4000-8000-000000000001", "medium", &[])
         .await;
     let msg = f.dispatch(&a, "00000000-0000-4000-8000-000000000003").await;
-    f.mark(&a, "blocked").await;
+    f.mark(&a, "needs_you").await;
     let after = settle_and_pull(
         f.pool.clone(),
         &f.messages,
@@ -475,6 +475,8 @@ fn similar_titles_overlap_without_areas() {
         created_at: String::new(),
         updated_at: String::new(),
         completed_at: None,
+        archived_at: None,
+        keep: false,
         parent_id: None,
         areas: Vec::new(),
     };
@@ -602,7 +604,7 @@ async fn comment_mentions_and_wake_targets_cover_jira_rules() {
     assert_eq!(mentions, vec!["operator".to_owned(), qa.to_owned()]);
 
     let mut task = f.task("Blocked task", dev, "medium", &[]).await;
-    task.status = BotTaskStatus::Blocked;
+    task.status = BotTaskStatus::NeedsYou;
 
     // 1A: Operator plain comment on blocked task wakes assignee and reopens to in_progress.
     assert_eq!(
@@ -633,4 +635,115 @@ async fn comment_mentions_and_wake_targets_cover_jira_rules() {
         resolve_comment_wake_targets(&task, dev, &[qa.to_owned()], None),
         (vec![qa.to_owned()], false)
     );
+}
+
+#[tokio::test]
+async fn blocked_and_review_mentions_wake_teammates_but_wait_resumes_only_once() {
+    use crate::{
+        agent_manager::AgentManager, board_work::BoardWork, task_waits, tool_contract::ToolContext,
+    };
+
+    let f = fixture(&[]).await;
+    let manager = Arc::new(AgentManager::with_pool(
+        f.pool.clone(),
+        f._dir.path().join("agents"),
+    ));
+    manager.hydrate().await.unwrap();
+    let mut dev = crate::agent_manager::default_main_template();
+    dev.id = "dev".into();
+    dev.inbox_enabled = true;
+    manager.save_bot(&dev).await.unwrap();
+    let dev_id = manager.resolve("dev").unwrap();
+    let work = BoardWork::new(
+        f.pool.clone(),
+        Arc::new(AgentMessageStore::new(f.pool.clone())),
+        manager,
+    );
+    let dev_ctx = ToolContext {
+        actor_id: dev_id.clone(),
+        ..Default::default()
+    };
+    let main_ctx = ToolContext {
+        actor_id: f.main_id.clone(),
+        ..Default::default()
+    };
+    let owner = work.for_turn(&dev_ctx).await.unwrap();
+    let main = work.for_turn(&main_ctx).await.unwrap();
+    let task = f.task("Report", &dev_id, "high", &[]).await;
+    let id = Some(task.id.clone());
+    owner
+        .complete(
+            id.clone(),
+            Some("blocked"),
+            Some(format!("@{} need source", f.main_id)),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let messages = || {
+        sqlx::query_scalar::<_, String>("SELECT to_agent FROM agent_messages ORDER BY rowid")
+            .fetch_all(f.pool.as_ref())
+    };
+    assert_eq!(messages().await.unwrap(), [f.main_id.clone()]);
+    assert!(!f.tasks.comment_summaries().await.unwrap()[&task.id].needs_operator_reply);
+    task_waits::arm(
+        &f.pool,
+        &dev_id,
+        &task.id,
+        task_waits::Signal::Note(f.main_id.clone()),
+        "Need source",
+        None,
+    )
+    .await
+    .unwrap();
+    let unrelated = f
+        .tasks
+        .add_note(&task.id, "operator", "Still pending")
+        .await
+        .unwrap();
+    assert_eq!(
+        task_waits::note_resume_owner(&f.pool, &unrelated)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&dev_id)
+    );
+    let mut cards = [serde_json::json!({"id": task.id})];
+    task_waits::decorate(&f.pool, &mut cards).await.unwrap();
+    assert_eq!(cards[0]["wait"]["answered"], false);
+    let answer = main
+        .add_note(id.clone(), Some("@dev source attached".into()), None)
+        .await
+        .unwrap();
+    task_waits::tick(&f.messages).await.unwrap();
+    task_waits::tick(&f.messages).await.unwrap();
+    assert_eq!(
+        task_waits::note_resume_owner(&f.pool, &answer)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&dev_id)
+    );
+    task_waits::decorate(&f.pool, &mut cards).await.unwrap();
+    assert_eq!(cards[0]["wait"]["answered"], true);
+    assert_eq!(messages().await.unwrap(), [f.main_id.clone(), dev_id]);
+    assert_eq!(
+        f.tasks.get(&task.id).await.unwrap().unwrap().status,
+        BotTaskStatus::InProgress
+    );
+    owner
+        .complete(
+            id,
+            Some("review"),
+            Some("@operator approve publication?".into()),
+            vec![],
+        )
+        .await
+        .unwrap();
+    assert!(f.tasks.comment_summaries().await.unwrap()[&task.id].needs_operator_reply);
+    assert_eq!(
+        f.tasks.get(&task.id).await.unwrap().unwrap().status,
+        BotTaskStatus::NeedsYou
+    );
+    assert_eq!(messages().await.unwrap().len(), 2);
 }

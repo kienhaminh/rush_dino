@@ -626,12 +626,19 @@ pub(crate) async fn post_board_comment(
             mentions.clone(),
         )
         .await?;
-    let (targets, should_reopen) = rushdino_agent::team_board::resolve_comment_wake_targets(
+    let (mut targets, mut should_reopen) = rushdino_agent::team_board::resolve_comment_wake_targets(
         &task,
         rushdino_agent::team_ops::OPERATOR_ID,
         &mentions,
         parent_author.as_deref(),
     );
+    // An armed trigger owns the assignee wake. Switching status here would
+    // cancel the wait, even when the comment was for someone else.
+    if let Some(owner) = rushdino_agent::task_waits::note_resume_owner(&state.pool(), &note).await?
+    {
+        targets.retain(|id| id != &owner);
+        should_reopen = false;
+    }
     if should_reopen {
         let _ = store
             .update(

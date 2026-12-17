@@ -10,7 +10,7 @@ fn task(board: &str) -> BotTask {
         id: "task".into(),
         title: "task".into(),
         description: String::new(),
-        status: BotTaskStatus::Backlog,
+        status: BotTaskStatus::Todo,
         priority: BotTaskPriority::Medium,
         assigned_agent: Some(board.into()),
         position: 0,
@@ -21,6 +21,8 @@ fn task(board: &str) -> BotTask {
         created_at: String::new(),
         updated_at: String::new(),
         completed_at: None,
+        archived_at: None,
+        keep: false,
         parent_id: None,
         areas: vec![],
     }

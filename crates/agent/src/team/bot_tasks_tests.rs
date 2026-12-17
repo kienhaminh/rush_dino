@@ -35,7 +35,7 @@ async fn crud_dispatch_and_message_sync_lifecycle() {
         })
         .await
         .unwrap();
-    assert_eq!(created.status, BotTaskStatus::Backlog);
+    assert_eq!(created.status, BotTaskStatus::Todo);
     assert_eq!(created.priority, BotTaskPriority::High);
     assert_eq!(created.assigned_agent.as_deref(), Some("scout"));
     assert_eq!(created.labels, vec!["backend"]);
@@ -48,13 +48,13 @@ async fn crud_dispatch_and_message_sync_lifecycle() {
     assert_eq!(dispatched.last_message_id.as_deref(), Some("msg-123"));
 
     let synced = store
-        .sync_from_message("msg-123", BotTaskStatus::Done)
+        .sync_from_message("msg-123", BotTaskStatus::Completed)
         .await
         .unwrap();
     assert!(synced);
 
     let after = store.get(&created.id).await.unwrap().unwrap();
-    assert_eq!(after.status, BotTaskStatus::Done);
+    assert_eq!(after.status, BotTaskStatus::Completed);
     assert!(after.completed_at.is_some());
 
     // Clearing assignee with empty string and filtering works cleanly.
