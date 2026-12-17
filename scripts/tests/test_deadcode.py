@@ -109,6 +109,19 @@ class WorkspaceScan(unittest.TestCase):
                 self.assertEqual(deadcode.semantic_unused_exports(), expected)
             self.assertEqual(runner.run.call_count, 4)
 
+    def test_serde_callback_does_not_hide_unrelated_functions(self):
+        self.ui.write_text(
+            '#[serde(default, deserialize_with = "decode")]\n'
+            '// #[serde(default = "unused")]\n'
+            'pub fn decode() {}\npub fn unused() {}\n'
+        )
+        ui = str(self.ui.relative_to(self.root))
+        server = str(self.server.relative_to(self.root))
+        definitions = {"ui/decode": (ui, 3, "fn", "decode"), "ui/unused": (ui, 4, "fn", "unused"),
+                       "server/decode": (server, 1, "fn", "decode")}
+        self.assertEqual(deadcode.unused_symbols([ui, server], definitions, set()),
+                         [f"{ui}:4 fn unused", f"{server}:1 fn decode"])
+
     def test_gated_targets_reach_only_their_declared_modules(self):
         manifest = self.desktop / "Cargo.toml"
         manifest.write_text(

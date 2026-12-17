@@ -248,12 +248,26 @@ def semantic_unused_exports():
     return unused_symbols(files, definitions, used)
 
 
+# SCIP misses local callbacks named by Serde derive attributes. Keep these
+# references scoped to the source file so unrelated namesakes still get reported.
+SERDE_ATTRIBUTE = re.compile(r"^\s*#\[\s*serde\s*\(([^\]]*)\)\s*\]", re.M)
+SERDE_CALLBACK = re.compile(r'\b(?:deserialize_with|serialize_with|default)\s*=\s*"(?:self::)?(\w+)"')
+
+
 def unused_symbols(files, definitions, used):
-    # Find implicit format captures once, instead of rescanning the repo per definition.
     captures = set()
+    callbacks = set()
     for path in files:
-        captures.update(re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)[}:]", (ROOT / path).read_text(errors="ignore")))
-    unused = {item for symbol, item in definitions.items() if symbol not in used and item[3] not in captures}
+        text = (ROOT / path).read_text(errors="ignore")
+        captures.update(re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)[}:]", text))
+        if "serde" in text:
+            for attribute in SERDE_ATTRIBUTE.findall(RAW_STRING.sub("", text)):
+                callbacks.update((path, name) for name in SERDE_CALLBACK.findall(attribute))
+    unused = {
+        item for symbol, item in definitions.items()
+        if symbol not in used and item[3] not in captures
+        and not (item[2] == "fn" and (item[0], item[3]) in callbacks)
+    }
     return ["%s:%d %s %s" % item for item in sorted(unused)]
 
 
