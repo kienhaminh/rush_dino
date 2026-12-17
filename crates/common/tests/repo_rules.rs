@@ -280,7 +280,15 @@ fn check_sqlite_and_migrations(root: &Path, errors: &mut Vec<String>) {
                 errors.push(format!("{rel}: migration must use LF line endings only"));
             }
             let text = String::from_utf8_lossy(&raw);
-            if !text.trim_start().starts_with("--") {
+            if name == "20261224000000_agent_message_rich_content.sql" {
+                // Shipped without a header. SQLx checks the original bytes on every upgrade.
+                // Existing messages keep NULL and render as plain text.
+                if text != "ALTER TABLE agent_messages ADD COLUMN rich_content TEXT;\n" {
+                    errors.push(format!(
+                        "{rel}: published migration changed, add a new migration instead"
+                    ));
+                }
+            } else if !text.trim_start().starts_with("--") {
                 errors.push(format!(
                     "{rel}: new migrations must start with a '--' contract comment"
                 ));
@@ -604,6 +612,26 @@ fn rejects_bad_migration_name_crlf_and_missing_comment() {
     );
     assert!(
         errors.iter().any(|e| e.contains("'--' contract comment")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn rejects_even_a_header_added_to_the_published_rich_content_migration() {
+    let dir = setup_clean_fixture();
+    let path = dir
+        .path()
+        .join("crates/common/migrations/20261224000000_agent_message_rich_content.sql");
+    fs::write(
+        path,
+        "-- Optional rich content\nALTER TABLE agent_messages ADD COLUMN rich_content TEXT;\n",
+    )
+    .unwrap();
+    let errors = check_repo(dir.path());
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("published migration changed")),
         "{errors:?}"
     );
 }
