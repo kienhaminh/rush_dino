@@ -76,35 +76,35 @@ fn retired_skills_are_cleaned_during_offline_maintenance() {
     assert!(untracked_avatar.exists());
 }
 
-#[tokio::test]
-async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
-    let source = catalog_skills_dir();
-    let app = Router::new().route(
-        "/*path",
-        get({
-            let source = source.clone();
-            move |AxumPath(rel): AxumPath<String>| {
-                let source = source.clone();
-                async move {
-                    if !is_safe_relative_path(&rel) && rel != "manifest.json" {
-                        return (StatusCode::BAD_REQUEST, Vec::new());
-                    }
-                    match std::fs::read(source.join(&rel)) {
-                        Ok(bytes) => (StatusCode::OK, bytes),
-                        Err(_) => (StatusCode::NOT_FOUND, Vec::new()),
-                    }
-                }
-            }
-        }),
-    );
+async fn serve(app: Router) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        axum::serve(listener, app).await.unwrap();
     });
+    (format!("http://{addr}"), server)
+}
 
+fn catalog_app() -> Router {
+    Router::new().route(
+        "/*path",
+        get(|AxumPath(rel): AxumPath<String>| async move {
+            if rel != "manifest.json" && !is_safe_relative_path(&rel) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            std::fs::read(catalog_skills_dir().join(rel)).map_err(|_| StatusCode::NOT_FOUND)
+        }),
+    )
+}
+
+async fn failing_manifest(status: StatusCode) -> (String, tokio::task::JoinHandle<()>) {
+    serve(Router::new().route("/manifest.json", get(move || async move { status }))).await
+}
+
+#[tokio::test]
+async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
+    let (base_url, server) = serve(catalog_app()).await;
     let home = tempfile::tempdir().unwrap();
-    let base_url = format!("http://{addr}");
     let first = sync_skills_from(home.path(), &base_url).await.unwrap();
     assert_eq!(first.installed, crate::skills::BUNDLED_SKILL_PATHS.len());
     assert_eq!(first.updated, 0);
@@ -112,7 +112,7 @@ async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
     let skill_path = home.path().join("skills/cli-delegation/SKILL.md");
     assert_eq!(
         std::fs::read_to_string(&skill_path).unwrap(),
-        std::fs::read_to_string(source.join("cli-delegation/SKILL.md")).unwrap()
+        std::fs::read_to_string(catalog_skills_dir().join("cli-delegation/SKILL.md")).unwrap()
     );
 
     let visual_path = home.path().join("skills/visual-design/SKILL.md");
@@ -146,16 +146,9 @@ async fn online_sync_rejects_checksum_mismatch() {
             }),
         )
         .route("/demo/SKILL.md", get(|| async { "tampered" }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-
+    let (base_url, server) = serve(app).await;
     let home = tempfile::tempdir().unwrap();
-    let err = sync_skills_from(home.path(), &format!("http://{addr}"))
-        .await
-        .unwrap_err();
+    let err = sync_skills_from(home.path(), &base_url).await.unwrap_err();
     assert!(err.to_string().contains("checksum mismatch"));
     assert!(!home.path().join("skills/demo/SKILL.md").exists());
 
@@ -164,50 +157,12 @@ async fn online_sync_rejects_checksum_mismatch() {
 
 #[tokio::test]
 async fn online_sync_falls_back_when_primary_manifest_returns_404() {
-    let source = catalog_skills_dir();
-    let primary_app = Router::new().route(
-        "/*path",
-        get(|| async { (StatusCode::NOT_FOUND, Vec::<u8>::new()) }),
-    );
-    let fallback_app = Router::new().route(
-        "/*path",
-        get({
-            let source = source.clone();
-            move |AxumPath(rel): AxumPath<String>| {
-                let source = source.clone();
-                async move {
-                    if !is_safe_relative_path(&rel) && rel != "manifest.json" {
-                        return (StatusCode::BAD_REQUEST, Vec::new());
-                    }
-                    match std::fs::read(source.join(&rel)) {
-                        Ok(bytes) => (StatusCode::OK, bytes),
-                        Err(_) => (StatusCode::NOT_FOUND, Vec::new()),
-                    }
-                }
-            }
-        }),
-    );
-
-    let primary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let primary_addr = primary_listener.local_addr().unwrap();
-    let primary_server = tokio::spawn(async move {
-        let _ = axum::serve(primary_listener, primary_app).await;
-    });
-
-    let fallback_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let fallback_addr = fallback_listener.local_addr().unwrap();
-    let fallback_server = tokio::spawn(async move {
-        let _ = axum::serve(fallback_listener, fallback_app).await;
-    });
-
+    let (primary_url, primary_server) = failing_manifest(StatusCode::NOT_FOUND).await;
+    let (fallback_url, fallback_server) = serve(catalog_app()).await;
     let home = tempfile::tempdir().unwrap();
-    let report = sync_skills_with_fallback(
-        home.path(),
-        &format!("http://{primary_addr}"),
-        &format!("http://{fallback_addr}"),
-    )
-    .await
-    .unwrap();
+    let report = sync_skills_with_fallback(home.path(), &primary_url, &fallback_url)
+        .await
+        .unwrap();
     assert_eq!(report.installed, crate::skills::BUNDLED_SKILL_PATHS.len());
     assert!(home.path().join("skills/cli-delegation/SKILL.md").exists());
 
@@ -217,48 +172,12 @@ async fn online_sync_falls_back_when_primary_manifest_returns_404() {
 
 #[tokio::test]
 async fn online_sync_does_not_fall_back_on_non_404_manifest_error() {
-    let source = catalog_skills_dir();
-    let primary_app = Router::new().route(
-        "/manifest.json",
-        get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, Vec::<u8>::new()) }),
-    );
-    let fallback_app = Router::new().route(
-        "/*path",
-        get({
-            let source = source.clone();
-            move |AxumPath(rel): AxumPath<String>| {
-                let source = source.clone();
-                async move {
-                    match std::fs::read(source.join(&rel)) {
-                        Ok(bytes) => (StatusCode::OK, bytes),
-                        Err(_) => (StatusCode::NOT_FOUND, Vec::new()),
-                    }
-                }
-            }
-        }),
-    );
-
-    let primary_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let primary_addr = primary_listener.local_addr().unwrap();
-    let primary_server = tokio::spawn(async move {
-        let _ = axum::serve(primary_listener, primary_app).await;
-    });
-
-    let fallback_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let fallback_addr = fallback_listener.local_addr().unwrap();
-    let fallback_server = tokio::spawn(async move {
-        let _ = axum::serve(fallback_listener, fallback_app).await;
-    });
-
+    let (primary_url, primary_server) = failing_manifest(StatusCode::INTERNAL_SERVER_ERROR).await;
+    let (fallback_url, fallback_server) = serve(catalog_app()).await;
     let home = tempfile::tempdir().unwrap();
-    let primary_url = format!("http://{primary_addr}");
-    let err = sync_skills_with_fallback(
-        home.path(),
-        &primary_url,
-        &format!("http://{fallback_addr}"),
-    )
-    .await
-    .unwrap_err();
+    let err = sync_skills_with_fallback(home.path(), &primary_url, &fallback_url)
+        .await
+        .unwrap_err();
     let message = err.to_string();
     assert!(message.contains("500"), "unexpected error: {message}");
     assert!(

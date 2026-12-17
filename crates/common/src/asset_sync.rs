@@ -19,11 +19,6 @@ pub const DEFAULT_SKILLS_BASE_URL: &str =
 pub const FALLBACK_SKILLS_BASE_URL: &str =
     "https://raw.githubusercontent.com/kienhaminh/rush_dino/dev/crates/catalog/skills";
 
-/// Returns the configured skills base URL (`RUSHDINO_SKILLS_BASE_URL` or default).
-pub fn skills_base_url() -> String {
-    configured_skills_base_url().unwrap_or_else(|| DEFAULT_SKILLS_BASE_URL.to_owned())
-}
-
 fn configured_skills_base_url() -> Option<String> {
     std::env::var("RUSHDINO_SKILLS_BASE_URL")
         .ok()
