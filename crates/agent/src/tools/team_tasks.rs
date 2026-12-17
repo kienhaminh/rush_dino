@@ -214,12 +214,8 @@ impl TeamTasksTool {
                 if let Some(token) = board.review_token(&task).await? {
                     value["review_token"] = json!(token);
                 }
-                if let Some((summary, urls)) = sqlx::query_as::<_, (Option<String>, String)>(
-                    "SELECT summary,urls_json FROM task_evidence WHERE task_id=?",
-                )
-                .bind(&task.id)
-                .fetch_optional(self.pool.as_ref())
-                .await?
+                if let Some((summary, urls)) =
+                    crate::task_evidence::summary_and_urls(&self.pool, &task.id).await?
                 {
                     value["summary"] = json!(summary);
                     value["evidence"] =

@@ -910,12 +910,22 @@ impl BotTaskStore {
     }
 
     pub async fn comment_summaries(&self) -> Result<HashMap<String, TaskCommentSummary>> {
-        let rows = sqlx::query(
+        self.comment_summaries_for(None).await
+    }
+
+    pub async fn comment_summaries_for(
+        &self,
+        task_id: Option<&str>,
+    ) -> Result<HashMap<String, TaskCommentSummary>> {
+        let mut query = QueryBuilder::<Sqlite>::new(
             "SELECT id, task_id, author, body, created_at, seen_at, kind, reply_to_note_id, mentions_json \
-             FROM bot_task_notes WHERE kind = 'comment' ORDER BY created_at ASC, rowid ASC",
-        )
-        .fetch_all(self.pool.as_ref())
-        .await?;
+             FROM bot_task_notes WHERE kind = 'comment'",
+        );
+        if let Some(id) = task_id {
+            query.push(" AND task_id = ").push_bind(id);
+        }
+        query.push(" ORDER BY created_at ASC, rowid ASC");
+        let rows = query.build().fetch_all(self.pool.as_ref()).await?;
         let mut out: HashMap<String, TaskCommentSummary> = HashMap::new();
         for row in rows {
             let note = row_to_note(row);

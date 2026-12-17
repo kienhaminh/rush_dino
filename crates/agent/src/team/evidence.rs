@@ -5,6 +5,27 @@ fn json_error(error: serde_json::Error) -> AppError {
     AppError::Agent(error.to_string())
 }
 
+pub async fn urls(pool: &sqlx::SqlitePool, id: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT j.value FROM task_evidence e JOIN json_each(e.urls_json) j WHERE e.task_id=?",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?)
+}
+
+pub(crate) async fn summary_and_urls(
+    pool: &SqlitePool,
+    id: &str,
+) -> Result<Option<(Option<String>, String)>> {
+    Ok(
+        sqlx::query_as("SELECT summary, urls_json FROM task_evidence WHERE task_id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
 pub fn validate(urls: &[String]) -> Result<()> {
     if urls.len() > 32
         || urls.iter().any(|url| {

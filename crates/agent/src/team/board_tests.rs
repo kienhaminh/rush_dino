@@ -585,6 +585,46 @@ async fn handoff_keeps_the_operator_chat_and_root_run() {
 }
 
 #[tokio::test]
+async fn task_comment_summary_excludes_other_cards_and_system_events() {
+    let f = fixture(TEAM).await;
+    let dev = "00000000-0000-4000-8000-000000000001";
+    let task = f.task("Review", dev, "medium", &[]).await;
+    let other = f.task("Other", dev, "medium", &[]).await;
+    f.tasks
+        .add_note(&other.id, "operator", "Other card")
+        .await
+        .unwrap();
+    f.tasks.add_note(&task.id, "system", "Moved").await.unwrap();
+    let question = f
+        .tasks
+        .add_note_detailed(
+            &task.id,
+            dev,
+            "@operator ready?",
+            "comment",
+            None,
+            vec!["operator".into()],
+        )
+        .await
+        .unwrap();
+    let summaries = f.tasks.comment_summaries_for(Some(&task.id)).await.unwrap();
+    assert_eq!(summaries.len(), 1);
+    let summary = &summaries[&task.id];
+    assert_eq!(summary.comment_count, 1);
+    assert!(summary.needs_operator_reply);
+    assert_eq!(
+        summary.latest_operator_mention.as_ref().unwrap().id,
+        question.id
+    );
+    f.tasks.add_note(&task.id, "operator", "Yes").await.unwrap();
+    let summaries = f.tasks.comment_summaries_for(Some(&task.id)).await.unwrap();
+    let summary = &summaries[&task.id];
+    assert_eq!(summary.comment_count, 2);
+    assert!(!summary.needs_operator_reply);
+    assert!(summary.latest_operator_mention.is_none());
+}
+
+#[tokio::test]
 async fn comment_mentions_and_wake_targets_cover_jira_rules() {
     let f = fixture(&[]).await;
     let dev = "00000000-0000-4000-8000-000000000001";
@@ -684,7 +724,7 @@ async fn blocked_and_review_mentions_wake_teammates_but_wait_resumes_only_once()
         sqlx::query_scalar::<_, String>("SELECT to_agent FROM agent_messages ORDER BY rowid")
             .fetch_all(f.pool.as_ref())
     };
-    assert_eq!(messages().await.unwrap(), [f.main_id.clone()]);
+    assert_eq!(messages().await.unwrap(), std::slice::from_ref(&f.main_id));
     assert!(!f.tasks.comment_summaries().await.unwrap()[&task.id].needs_operator_reply);
     task_waits::arm(
         &f.pool,

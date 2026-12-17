@@ -136,7 +136,7 @@ struct GitHub {
 
 impl GitHub {
     async fn linked(state: &AppState, id: &str, url: &str) -> Result<Self> {
-        let evidence = super::bot_tasks::task_evidence(&state.pool(), id).await?;
+        let evidence = rushdino_agent::task_evidence::urls(&state.pool(), id).await?;
         let api = endpoint(url, &evidence)?;
         let token = std::env::var("RUSHDINO_GITHUB_TOKEN")
             .ok()
@@ -227,7 +227,7 @@ pub async fn merge(
     let pr = github.fetch(&reviewed.url).await?;
     let request = github.merge_request(&pr, &reviewed)?;
     // The task may have been edited or deleted while GitHub was responding.
-    let evidence = super::bot_tasks::task_evidence(&state.pool(), &id).await?;
+    let evidence = rushdino_agent::task_evidence::urls(&state.pool(), &id).await?;
     endpoint(&reviewed.url, &evidence)?;
     let result: MergeResult = send(request).await?;
     if !result.merged {

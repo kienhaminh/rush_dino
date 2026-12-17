@@ -14,7 +14,7 @@ use rushdino_agent::{
     team_ops::{normalize_agent_name, AssignWorkInput},
     AgentLoop, AgentLoopRun, AgentLoopStore, AgentManager, AgentMessage, AgentTemplate,
     BotTaskStore, CreateAgentLoopInput, PersistTeammateInput, Skill, SkillManager,
-    UpdateAgentLoopInput, UpdateBotTaskInput,
+    TaskCommentSummary, UpdateAgentLoopInput, UpdateBotTaskInput,
 };
 use rushdino_common::{AppConfig, AppError, Result};
 
@@ -508,6 +508,118 @@ pub(crate) async fn validate_assigned_agent(state: &AppState, raw: &str) -> Resu
             AppError::NotFound(_) => AppError::Validation(format!("unknown agent: {agent}")),
             error => error,
         })
+}
+
+pub(crate) async fn decorate_board_tasks(
+    pool: &sqlx::SqlitePool,
+    store: &BotTaskStore,
+    items: &mut [Value],
+) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    rushdino_agent::task_waits::decorate(pool, items).await?;
+    decorate_origins(pool, items).await?;
+    decorate_evidence(pool, items).await?;
+    let summaries = match items {
+        [card] => store.comment_summaries_for(card["id"].as_str()).await?,
+        _ => store.comment_summaries().await?,
+    };
+    decorate_comment_summaries(items, &summaries);
+    Ok(())
+}
+
+/// Resolve names only for operator responses. json_each retains each card's array
+/// index, so filtered lists need neither a second lookup nor a fixed bind limit.
+async fn decorate_origins(pool: &sqlx::SqlitePool, items: &mut [Value]) -> Result<()> {
+    // Use the response's normalized labels, even if a concurrent edit changes them.
+    let cards: Vec<_> = items
+        .iter()
+        .map(|item| (&item["id"], &item["labels"]))
+        .collect();
+    let rows = sqlx::query(
+        "SELECT card.key AS idx, g.id AS originGroupId, g.title AS groupName,
+                s.id AS spaceId, s.name AS spaceName
+         FROM json_each(?) card
+         JOIN bot_tasks t ON t.id = json_extract(card.value, '$[0]')
+         LEFT JOIN group_chats g ON g.id = t.origin_group_id
+         LEFT JOIN spaces s ON s.id = COALESCE((
+             SELECT f.space_id
+             FROM json_each(card.value, '$[1]') label
+             JOIN space_files f ON f.id = substr(label.value, length('space-file:') + 1)
+             WHERE label.value GLOB 'space-file:*'
+             ORDER BY label.key LIMIT 1
+         ), g.space_id)
+         WHERE g.id IS NOT NULL OR s.id IS NOT NULL",
+    )
+    .bind(json!(cards).to_string())
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let item = &mut items[row.try_get::<i64, _>("idx")? as usize];
+        for field in ["originGroupId", "groupName", "spaceId", "spaceName"] {
+            if let Some(value) = row.try_get::<Option<String>, _>(field)? {
+                item[field] = Value::String(value);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decorate_comment_summaries(
+    items: &mut [Value],
+    summaries: &HashMap<String, TaskCommentSummary>,
+) {
+    for item in items {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        let Some(id) = obj.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let summary = summaries.get(id);
+        obj.insert(
+            "commentCount".to_owned(),
+            json!(summary.map_or(0, |s| s.comment_count)),
+        );
+        obj.insert(
+            "needsOperatorReply".to_owned(),
+            json!(summary.is_some_and(|s| s.needs_operator_reply)),
+        );
+    }
+}
+
+async fn decorate_evidence(pool: &sqlx::SqlitePool, cards: &mut [Value]) -> Result<()> {
+    let ids: Vec<_> = cards.iter().map(|v| &v["id"]).collect();
+    let rows = sqlx::query(
+        "SELECT k.key AS idx, e.summary, e.urls_json, e.merged_json, c.confirmed_by, c.confirmed_at
+         FROM json_each(?) k
+         LEFT JOIN task_evidence e ON e.task_id = k.value
+         LEFT JOIN bot_task_confirmations c ON c.task_id = k.value
+         WHERE e.task_id IS NOT NULL OR c.confirmed_by IS NOT NULL",
+    )
+    .bind(json!(ids).to_string())
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let card = &mut cards[row.try_get::<i64, _>("idx")? as usize];
+        for (field, col) in [
+            ("summary", "summary"),
+            ("confirmedBy", "confirmed_by"),
+            ("confirmedAt", "confirmed_at"),
+        ] {
+            if let Some(val) = row.try_get::<Option<String>, _>(col)? {
+                card[field] = json!(val);
+            }
+        }
+        for (field, col) in [("evidence", "urls_json"), ("mergedPrs", "merged_json")] {
+            if let Some(raw) = row.try_get::<Option<String>, _>(col)? {
+                card[field] =
+                    serde_json::from_str(&raw).map_err(|e| AppError::Agent(e.to_string()))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn dispatch_board_task(
