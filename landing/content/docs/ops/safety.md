@@ -8,7 +8,7 @@ Because RushDino bots can read files, run commands, and use tools on your host, 
 ## Approval gates
 
 - Bots work autonomously within their configured tools and permissions for routine tasks.
-- When a bot requests elevated access or an action outside its normal boundary, the runtime pauses and surfaces an **approval request** in chat for you to approve or deny.
+- When a bot requests elevated access or an action outside its normal boundary, the runtime pauses and surfaces an **approval request** in Desktop chat. You can approve or deny with the request buttons or by replying directly in that Desktop chat (for example, `"allow"` or `"đồng ý cho chạy"`); external channels cannot grant host approvals via chat text.
 
 ## Scoped access
 

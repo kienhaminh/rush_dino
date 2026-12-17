@@ -9,10 +9,14 @@ use serde_json::Value;
 use tracing::debug;
 
 use rushdino_agent::{
-    action_origin::channel_request_is_from_operator, boundary_review, caller::Turn,
-    channel_turn::channel_of_context, tool_registry::Tool, user_input::input_request_for,
-    InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
-    InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
+    action_origin::channel_request_is_from_operator,
+    boundary_review,
+    caller::Turn,
+    channel_turn::channel_of_context,
+    tool_registry::Tool,
+    user_input::{approval_request_for, bot_display_name, input_request_for},
+    ApprovalKind, ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType, InputRequest,
+    InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, ProviderFailure, Result};
 
@@ -230,12 +234,19 @@ fn review_target(target: &str) -> Result<String> {
     ))
 }
 
-fn private_desktop_question(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
+fn private_desktop_question(
+    ctx: &ToolContext,
+    spec: InputRequestSpec,
+    approval: Option<ApprovalMetadata>,
+) -> Result<InputRequest> {
     let mut private = ctx.clone();
     private.root_chat = None;
     private.session_id = Some(DESKTOP_CONVERSATION_ID.to_owned());
     private.conversation_id = Some(DESKTOP_CONVERSATION_ID.to_owned());
-    let mut request = input_request_for(&private, spec)?;
+    let mut request = match approval {
+        Some(approval) => approval_request_for(&private, spec, approval)?,
+        None => input_request_for(&private, spec)?,
+    };
     request.agent_id = Some(ctx.actor_or_main().to_owned());
     Ok(request)
 }
@@ -339,7 +350,26 @@ impl McpTool {
             }],
             sections: Vec::new(),
         };
-        let ask = private_desktop_question(ctx, spec).map_err(|_| refused())?;
+        let who = bot_display_name(ctx).await;
+        let approval = ApprovalMetadata {
+            kind: ApprovalKind::Connector,
+            bot_name: who,
+            summary: format!("Run connector tool {}", self.full_name),
+            reason: Some(format!("Target: {target}")),
+            paths: Vec::new(),
+            hosts: Vec::new(),
+            command: serde_json::to_string_pretty(args).ok(),
+            warning: None,
+            scope_note: Some("Applies to this single connector call.".to_owned()),
+            field_name: "approval".to_owned(),
+            allow_value: "allow".to_owned(),
+            allow_label: "Allow once".to_owned(),
+            allow_once_value: None,
+            allow_once_label: None,
+            deny_value: "deny".to_owned(),
+            deny_label: "Deny".to_owned(),
+        };
+        let ask = private_desktop_question(ctx, spec, Some(approval)).map_err(|_| refused())?;
         let reply = operator.request_user_input(ask).await?;
         if reply.status == InputRequestStatus::Submitted
             && reply
@@ -460,7 +490,7 @@ impl McpTool {
         for (key, request) in &needed.requests {
             let form = form_for(&asker, key, request).map_err(AppError::Agent)?;
             let ask = if channel.is_some() {
-                private_desktop_question(ctx, form.spec.clone())
+                private_desktop_question(ctx, form.spec.clone(), None)
             } else {
                 input_request_for(ctx, form.spec.clone())
             }

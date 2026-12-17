@@ -684,6 +684,7 @@ mod tests {
         let req = InputRequest {
             request_id: "req-radio".to_owned(),
             computer: None,
+            approval: None,
             agent_id: None,
             session_id: None,
             conversation_id: Some("desktop".to_owned()),

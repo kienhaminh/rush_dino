@@ -149,11 +149,11 @@ pub use runtime_registry::{RuntimeDescriptor, RuntimeKind, RuntimeRegistry, CLOU
 pub use safety::{Safety, SpendBudgetStatus};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    ImageGenerator, InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType,
-    InputFormSection, InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult,
-    InputRequestSpec, InputRequestStatus, SharedImageGenerator, SharedShellExecutor,
-    SharedSystemBroker, SharedUserInputBroker, ShellExecRequest, ShellExecResult, ShellExecutor,
-    ShellLaunch, SystemBroker, UserInputBroker,
+    ApprovalKind, ApprovalMetadata, ImageGenerator, InputFieldCondition, InputFieldOption,
+    InputFieldSpec, InputFieldType, InputFormSection, InputRequest, InputRequestKind,
+    InputRequestPayload, InputRequestResult, InputRequestSpec, InputRequestStatus,
+    SharedImageGenerator, SharedShellExecutor, SharedSystemBroker, SharedUserInputBroker,
+    ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch, SystemBroker, UserInputBroker,
 };
 pub use tool_contract::{
     snake_case_keys, ActionScope, ExecutionTarget, IntoToolOutput, JsonOutput, Tool, ToolCategory,

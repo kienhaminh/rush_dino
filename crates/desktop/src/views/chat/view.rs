@@ -734,6 +734,20 @@ impl ChatView {
         }
     }
 
+    pub(crate) fn toggle_approval_command(&mut self, request_id: &str, cx: &mut Context<Self>) {
+        if let Some(draft) = self.request_drafts.get_mut(request_id) {
+            draft.command_expanded = !draft.command_expanded;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_approval_paths(&mut self, request_id: &str, cx: &mut Context<Self>) {
+        if let Some(draft) = self.request_drafts.get_mut(request_id) {
+            draft.paths_expanded = !draft.paths_expanded;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_form_value(
         &mut self,
         request_id: &str,

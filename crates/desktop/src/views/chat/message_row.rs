@@ -125,6 +125,16 @@ pub(crate) struct MessageAuthor {
     pub badge: Option<SharedString>,
 }
 
+/// Subtle hairline rule separating distinct message groups, inset to align with
+/// `SlackMessageRow`'s avatar left edge and content right edge (`px_2p5`).
+pub(crate) fn message_divider(rush: RushTheme) -> AnyElement {
+    div()
+        .w_full()
+        .px_2p5()
+        .child(div().w_full().h(px(1.0)).bg(rush.hair))
+        .into_any_element()
+}
+
 /// Slack-style full-width workplace message row with avatar/gutter, sender header,
 /// smooth hover tint, compact continuation support, and floating hover action pill.
 #[derive(IntoElement)]

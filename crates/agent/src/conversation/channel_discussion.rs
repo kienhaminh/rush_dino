@@ -91,7 +91,7 @@ pub(crate) async fn recent_discussion(
              (SELECT id FROM channel_messages WHERE agent_message_id=?2 AND channel_id=?1 AND direction='in' LIMIT 1),
              (SELECT mt.inbound_id FROM channel_message_turns mt JOIN channel_messages inbound ON inbound.id=mt.inbound_id
               WHERE mt.agent_message_id=?2 AND inbound.channel_id=?1 LIMIT 1))
-           AND ((m.direction='in' AND m.state IN ('received','routed')) OR
+           AND ((m.direction='in' AND m.state IN ('received','routed','skipped')) OR
                 (m.direction='out' AND m.state='sent')) AND m.error IS NULL
            AND c.platform='telegram' AND c.kind IN ('group','topic') AND c.state='active'
            AND NOT EXISTS (SELECT 1 FROM channel_participants p WHERE p.platform='telegram'

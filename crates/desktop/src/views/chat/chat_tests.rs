@@ -1351,3 +1351,132 @@ fn peer_chat_hides_board_task_wakes_while_keeping_direct_and_bot_handoffs() {
         ]
     );
 }
+
+#[test]
+fn message_divider_separates_non_compact_message_groups_only() {
+    use super::transcript::{TranscriptRow, build_transcript_plan, should_show_message_divider};
+
+    let main_id = "main";
+    let main_agent: AgentSummary = serde_json::from_value(serde_json::json!({
+        "id": main_id,
+        "slug": "main",
+        "name": "Zulius",
+        "isMain": true
+    }))
+    .unwrap();
+    let ethan = make_agent("ethan", "Ethan");
+    let owen = make_agent("owen", "Owen");
+    let agents = vec![main_agent, ethan, owen];
+    let options = build_bot_options(&agents);
+    let main_bot = active_bot_option(&options, Some("main"));
+    let peer_bot = active_bot_option(&options, Some("ethan"));
+
+    let mut u1 = make_msg("u1", ChatRole::User, "Hello");
+    u1.created_at = Some("2026-11-29T10:00:00Z".to_owned());
+    let mut a1 = make_msg("a1", ChatRole::Assistant, "Hi there");
+    a1.created_at = Some("2026-11-29T10:01:00Z".to_owned());
+    let mut u2 = make_msg("u2", ChatRole::User, "First follow-up");
+    u2.created_at = Some("2026-11-29T10:02:00Z".to_owned());
+    let mut u3 = make_msg("u3", ChatRole::User, "Compact follow-up");
+    u3.created_at = Some("2026-11-29T10:04:00Z".to_owned());
+    let mut u4 = make_msg("u4", ChatRole::User, "Later message");
+    u4.created_at = Some("2026-11-29T10:15:00Z".to_owned());
+    let mut handoff_note = make_team_msg("note-1", "main", "ethan", "2026-11-29T10:16:00Z");
+    handoff_note.content = "Check this".to_owned();
+    let mut a2 = make_msg("a2", ChatRole::Assistant, "Done");
+    a2.created_at = Some("2026-11-29T10:17:00Z".to_owned());
+
+    let main_plan = build_transcript_plan(
+        &main_bot,
+        &[u1, a1, u2, u3, u4, a2],
+        &[],
+        &[handoff_note],
+        &agents,
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+
+    let main_dividers: Vec<(&str, bool)> = main_plan
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(ix, row)| {
+            let prev = ix.checked_sub(1).and_then(|i| main_plan.rows.get(i));
+            let label = match row {
+                TranscriptRow::DayDivider(_) => "day",
+                TranscriptRow::MainUserTurn { id, .. } => id.as_str(),
+                TranscriptRow::MainAgentTurn { .. } => "agent",
+                TranscriptRow::AgentNote { .. } => "note",
+                _ => "other",
+            };
+            (label, should_show_message_divider(prev, row))
+        })
+        .collect();
+
+    assert_eq!(
+        main_dividers,
+        vec![
+            ("day", false),
+            ("u1", false),
+            ("agent", true),
+            ("u2", true),
+            ("u3", false),
+            ("u4", true),
+            ("note", false),
+            ("agent", false),
+        ]
+    );
+
+    let peer_op = make_team_msg("p-op", "operator", "ethan", "2026-11-29T10:00:00Z");
+    let peer_b1 = make_team_msg("p-b1", "ethan", "operator", "2026-11-29T10:01:00Z");
+    let peer_handoff = make_team_msg("p-hand", "ethan", "owen", "2026-11-29T10:02:00Z");
+    let peer_b2 = make_team_msg("p-b2", "ethan", "operator", "2026-11-29T10:03:00Z");
+    let peer_b3 = make_team_msg("p-b3", "ethan", "operator", "2026-11-29T10:04:00Z");
+    let peer_b4 = make_team_msg("p-b4", "ethan", "operator", "2026-11-29T10:15:00Z");
+
+    let peer_plan = build_transcript_plan(
+        &peer_bot,
+        &[],
+        &[peer_op, peer_b1, peer_handoff, peer_b2, peer_b3, peer_b4],
+        &[],
+        &agents,
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+
+    let peer_dividers: Vec<(&str, bool)> = peer_plan
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(ix, row)| {
+            let prev = ix.checked_sub(1).and_then(|i| peer_plan.rows.get(i));
+            let label = match row {
+                TranscriptRow::DayDivider(_) => "day",
+                TranscriptRow::PeerOperatorMessage { id, .. } => id.as_str(),
+                TranscriptRow::PeerHandoffNote { id, .. } => id.as_str(),
+                TranscriptRow::PeerBotReply { id, .. } => id.as_str(),
+                _ => "other",
+            };
+            (label, should_show_message_divider(prev, row))
+        })
+        .collect();
+
+    assert_eq!(
+        peer_dividers,
+        vec![
+            ("day", false),
+            ("p-op", false),
+            ("p-b1", true),
+            ("p-hand", false),
+            ("p-b2", false),
+            ("p-b3", false),
+            ("p-b4", true),
+        ]
+    );
+}

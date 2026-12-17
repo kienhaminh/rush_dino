@@ -6,8 +6,9 @@ use crate::{
     caller::Turn,
     shell_runner::NESTED_SANDBOX,
     system_broker::{
-        InputFieldOption, InputFieldSpec, InputFieldType, InputRequestKind, InputRequestSpec,
-        InputRequestStatus, SharedUserInputBroker, ShellExecResult,
+        ApprovalKind, ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType,
+        InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker,
+        ShellExecResult,
     },
     tool_contract::ToolContext,
 };
@@ -97,9 +98,34 @@ pub(crate) async fn ask_operator(
             "the command is too long to show the operator (over {LIFT_GUARD_MAX_CHARS} characters)"
         ));
     }
-    let request =
-        crate::user_input::input_request_for(ctx, lift_guard_spec(&ctx.actor_id, command))
-            .map_err(|_| "this turn has no chat to ask the operator in".to_owned())?;
+    let who = crate::user_input::bot_display_name(ctx).await;
+    let spec = lift_guard_spec(&who, command);
+    let approval = ApprovalMetadata {
+        kind: ApprovalKind::ShellGuardLift,
+        bot_name: who,
+        summary: "Run one command without RushDino's OS shell guard".to_owned(),
+        reason: Some(
+            "The command tried to start its own macOS sandbox, which cannot nest inside the \
+             runtime guard."
+                .to_owned(),
+        ),
+        paths: Vec::new(),
+        hosts: Vec::new(),
+        command: Some(command.to_owned()),
+        warning: Some(
+            "Runs with your account's full local access for this command only.".to_owned(),
+        ),
+        scope_note: Some("Applies once; the next command returns to the shell guard.".to_owned()),
+        field_name: "answer".to_owned(),
+        allow_value: RUN_ONCE.to_owned(),
+        allow_label: "Run once".to_owned(),
+        allow_once_value: None,
+        allow_once_label: None,
+        deny_value: DONT_RUN.to_owned(),
+        deny_label: "Deny".to_owned(),
+    };
+    let request = crate::user_input::approval_request_for(ctx, spec, approval)
+        .map_err(|_| "this turn has no chat to ask the operator in".to_owned())?;
     let answer = operator
         .request_user_input(request)
         .await

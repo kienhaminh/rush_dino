@@ -545,12 +545,14 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('c', '00000000-0000-4000-8000-000000000033', 'lead'), ('c', '00000000-0000-4000-8000-000000000034', 'member')")
         .execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES ('in', 'c', 'in', 'hello', 'received'), ('held', 'c', 'in', 'hello', 'held'), ('legacy', 'c', 'in', 'hello', 'routed'), ('failure', 'c', 'in', 'hello', 'received'), ('single', 'c', 'in', 'hello', 'received'), ('gated', 'c', 'in', 'hello', 'received')")
+    sqlx::query("INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES ('in', 'c', 'in', 'hello', 'received'), ('held', 'c', 'in', 'hello', 'held'), ('legacy', 'c', 'in', 'hello', 'routed'), ('failure', 'c', 'in', 'hello', 'received'), ('single', 'c', 'in', 'hello', 'received'), ('gated', 'c', 'in', 'hello', 'received'), ('skipped-multi', 'c', 'in', 'hello', 'skipped')")
         .execute(pool.as_ref()).await.unwrap();
-    sqlx::query("UPDATE channel_messages SET per_account_turns = 1 WHERE id = 'in'")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE channel_messages SET per_account_turns = 1 WHERE id IN ('in', 'skipped-multi')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
     let store = AgentMessageStore::new(pool.clone());
     let opts = |bot: &str| SendMessageOptions {
         from: "channel-c".into(),
@@ -662,6 +664,23 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
     );
     assert_eq!(row.get::<String, _>("agent_message_id"), "in");
     assert_eq!(row.get::<String, _>("state"), "routed");
+    let skipped_admitted = store
+        .send_channel_once(
+            "skipped-multi",
+            "c",
+            "channel-c",
+            "Channel",
+            opts("00000000-0000-4000-8000-000000000034"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(skipped_admitted.as_deref(), Some("skipped-multi"));
+    let skipped_state: String =
+        sqlx::query_scalar("SELECT state FROM channel_messages WHERE id = 'skipped-multi'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(skipped_state, "routed");
     assert!(store
         .send_channel_once(
             "single",

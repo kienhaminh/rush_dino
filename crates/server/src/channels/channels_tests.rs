@@ -349,3 +349,367 @@ async fn outbox_persists_retry_backoff_and_avoids_head_of_line_starvation() {
     assert_eq!(state, "failed");
     assert_eq!(*stub.delivered.lock().unwrap(), ["ready", "newer"]);
 }
+
+#[tokio::test]
+async fn ambient_group_ingest_routes_through_jev_and_bypasses_mentions() {
+    use async_trait::async_trait;
+    use axum::{extract::State, routing::post, Json, Router};
+    use rushdino_agent::{jev::JevClient, AgentManager, AgentTemplate};
+    use rushdino_common::{
+        config::{AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile},
+        init, AppConfig, CredentialsConfig,
+    };
+    use sqlx::Row;
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::{Arc, Mutex},
+    };
+
+    use super::{
+        ingest_inner,
+        platform::{ChannelPlatform, ChannelPlatformRegistry, DeliveryError},
+        IngestOutcome,
+    };
+
+    struct TestTelegramPlatform {
+        design_id: String,
+    }
+
+    #[async_trait]
+    impl ChannelPlatform for TestTelegramPlatform {
+        fn id(&self) -> &'static str {
+            "telegram"
+        }
+        fn max_message_len(&self) -> usize {
+            4096
+        }
+        fn format_hint(&self) -> String {
+            String::new()
+        }
+        async fn deliver(
+            &self,
+            _bot_id: &str,
+            _chat_id: &str,
+            _thread_id: &str,
+            _reply_to: Option<&str>,
+            _text: &str,
+        ) -> std::result::Result<Option<String>, DeliveryError> {
+            Ok(Some("1".to_owned()))
+        }
+        async fn resolve_bot_usernames(
+            &self,
+            _pool: &sqlx::SqlitePool,
+            bot_ids: &[String],
+        ) -> rushdino_common::Result<HashMap<String, String>> {
+            Ok(bot_ids
+                .iter()
+                .map(|id| {
+                    let username = if id == &self.design_id {
+                        "DesignBot".to_owned()
+                    } else {
+                        "LeadBot".to_owned()
+                    };
+                    (id.clone(), username)
+                })
+                .collect())
+        }
+        async fn is_operator(
+            &self,
+            _pool: &sqlx::SqlitePool,
+            _platform_user_id: &str,
+        ) -> rushdino_common::Result<bool> {
+            Ok(false)
+        }
+        async fn operator_user_ids(
+            &self,
+            _pool: &sqlx::SqlitePool,
+        ) -> rushdino_common::Result<HashSet<String>> {
+            Ok(HashSet::new())
+        }
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    init::ensure_rushdino_dir_at(home.path()).unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&home.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let llm_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let llm_addr = llm_listener.local_addr().unwrap();
+    let llm_server = tokio::spawn(async move {
+        axum::serve(
+            llm_listener,
+            Router::new().route(
+                "/v1/responses",
+                post(|| async {
+                    (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n",
+                    )
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+
+    let config_path = home.path().join("config.toml");
+    let credentials_path = home.path().join("credentials.toml");
+    let mut config = AppConfig::load_from_path(&config_path).unwrap();
+    config.data_dir = home.path().to_path_buf();
+    config.local_clis.discover_system_paths = false;
+    config.profiles = vec![ProviderProfile {
+        id: "offline".to_owned(),
+        name: "offline".to_owned(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: Some(format!("http://{llm_addr}/v1")),
+    }];
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "offline".to_owned(),
+        model: "gpt-6.1-terra".to_owned(),
+    });
+    config.save_to_path(&config_path).unwrap();
+    let credentials = CredentialsConfig {
+        api_secret: Some("secret".to_owned()),
+        profiles: [(
+            "offline".to_owned(),
+            ProfileSecrets {
+                access_token: Some("test-key".to_owned()),
+                ..Default::default()
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    credentials.save_to_path(&credentials_path).unwrap();
+
+    let bot_mgr = AgentManager::with_pool(pool.clone(), home.path().join("agents"));
+    bot_mgr
+        .save_bot(&AgentTemplate {
+            id: "design".to_owned(),
+            slug: "design".to_owned(),
+            is_main: false,
+            display_name: Some("Mica".to_owned()),
+            description: "Design specialist".to_owned(),
+            system_prompt: "Help with UI.".to_owned(),
+            rules: None,
+            icon: None,
+            tools: None,
+            skills: None,
+            color: None,
+            avatar: None,
+            profile_id: None,
+            model: None,
+            model_tier: None,
+            effort: None,
+            inbox_enabled: true,
+            claim_tags: Some("design,ui".to_owned()),
+            temperament: None,
+        })
+        .await
+        .unwrap();
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let design_id = bot_mgr.resolve("design").unwrap();
+
+    sqlx::query(
+        "INSERT INTO channels (id, platform, external_chat_id, external_thread_id, kind, title, state, conversation_id, created_at, updated_at) \
+         VALUES ('ch-jev', 'telegram', '-100', '', 'group', 'Product Group', 'active', 'channel-ch-jev', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO channel_seats (channel_id, bot_id, role) VALUES ('ch-jev', ?1, 'lead'), ('ch-jev', ?2, 'member')",
+    )
+    .bind(&main_id)
+    .bind(&design_id)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let (_app, state) = crate::build_app_with_state(
+        Arc::new(config),
+        Arc::new(credentials),
+        config_path,
+        credentials_path,
+        pool.clone(),
+    )
+    .await
+    .unwrap();
+    crate::refresh_engine_provider(&state).await.unwrap();
+    let mut registry = ChannelPlatformRegistry::new();
+    registry.register(Arc::new(TestTelegramPlatform {
+        design_id: design_id.clone(),
+    }));
+
+    let jev_calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let jev_app = Router::new()
+        .route(
+            "/jev",
+            post({
+                let jev_calls = Arc::clone(&jev_calls);
+                move |State(_): State<()>, Json(req): Json<serde_json::Value>| {
+                    let jev_calls = Arc::clone(&jev_calls);
+                    async move {
+                        let slug = req["state"]["bot"]["slug"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_owned();
+                        let text = req["state"]["current_message"]["text"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_owned();
+                        jev_calls.lock().unwrap().push(format!("{slug}:{text}"));
+                        let answers = if text.contains("haha") {
+                            serde_json::json!({
+                                "needs_bot_response": { "type": "noul", "noul": 0.1 },
+                                "allowed_by_agreements": { "type": "noul", "noul": 0.8 },
+                                "has_relevant_knowledge": { "type": "noul", "noul": 0.5 },
+                                "teammate_better_suited": { "type": "noul", "noul": 0.2 }
+                            })
+                        } else if slug == "design" {
+                            serde_json::json!({
+                                "needs_bot_response": { "type": "noul", "noul": 0.9 },
+                                "allowed_by_agreements": { "type": "noul", "noul": 0.9 },
+                                "has_relevant_knowledge": { "type": "noul", "noul": 0.9 },
+                                "teammate_better_suited": { "type": "noul", "noul": 0.1 }
+                            })
+                        } else {
+                            serde_json::json!({
+                                "needs_bot_response": { "type": "noul", "noul": 0.9 },
+                                "allowed_by_agreements": { "type": "noul", "noul": 0.8 },
+                                "has_relevant_knowledge": { "type": "noul", "noul": 0.2 },
+                                "teammate_better_suited": { "type": "noul", "noul": 0.9 }
+                            })
+                        };
+                        Json(serde_json::json!({ "model": "jev-latest", "answers": answers }))
+                    }
+                }
+            }),
+        )
+        .with_state(());
+    let jev_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let jev_addr = jev_listener.local_addr().unwrap();
+    let jev_server = tokio::spawn(async move { axum::serve(jev_listener, jev_app).await.unwrap() });
+    let jev = JevClient::with_endpoint("test-key", format!("http://{jev_addr}/jev")).unwrap();
+
+    let mk_msg = |bot_id: &str, message_id: &str, text: &str| InboundMessage {
+        platform: "telegram",
+        bot_id: bot_id.to_owned(),
+        chat_id: "-100".to_owned(),
+        thread_id: String::new(),
+        kind: ChannelKind::Group,
+        title: "Product Group".to_owned(),
+        message_id: message_id.to_owned(),
+        sender_user_id: "5".to_owned(),
+        sender_name: "Anna".to_owned(),
+        sender_username: Some("anna".to_owned()),
+        sender_is_operator: false,
+        indirect: false,
+        text: text.to_owned(),
+        mentions: mentioned_usernames(text),
+        reply_to_username: None,
+        reply_to_message_id: None,
+    };
+
+    // 1. Casual banter is skipped by both bots and stays visible in telegram_group_dialogue.
+    assert_eq!(
+        ingest_inner(
+            &state.runtime,
+            &registry,
+            mk_msg(&main_id, "201", "haha ok"),
+            None,
+            Some(&jev),
+        )
+        .await
+        .unwrap(),
+        IngestOutcome::Skipped {
+            bot_id: main_id.clone(),
+        }
+    );
+    assert_eq!(
+        ingest_inner(
+            &state.runtime,
+            &registry,
+            mk_msg(&design_id, "201", "haha ok"),
+            None,
+            Some(&jev),
+        )
+        .await
+        .unwrap(),
+        IngestOutcome::Skipped {
+            bot_id: design_id.clone(),
+        }
+    );
+    let banter_row = sqlx::query(
+        "SELECT state, (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = channel_messages.id) AS turns \
+         FROM channel_messages WHERE channel_id = 'ch-jev' AND platform_message_id = '201'",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(banter_row.get::<String, _>("state"), "skipped");
+    assert_eq!(banter_row.get::<i64, _>("turns"), 0);
+    let in_dialogue: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM telegram_group_dialogue WHERE channel_id = 'ch-jev' AND platform_message_id = '201')",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert!(in_dialogue);
+
+    // 2. Design question skipped by lead, then routed to specialist bot ('skipped' -> 'routed').
+    assert_eq!(
+        ingest_inner(
+            &state.runtime,
+            &registry,
+            mk_msg(&main_id, "202", "Can we adjust the button color?"),
+            None,
+            Some(&jev),
+        )
+        .await
+        .unwrap(),
+        IngestOutcome::Skipped {
+            bot_id: main_id.clone(),
+        }
+    );
+    let routed = ingest_inner(
+        &state.runtime,
+        &registry,
+        mk_msg(&design_id, "202", "Can we adjust the button color?"),
+        None,
+        Some(&jev),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(routed, IngestOutcome::Routed { ref bot_id, .. } if bot_id == &design_id));
+    let q_row = sqlx::query(
+        "SELECT state, (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = channel_messages.id) AS turns \
+         FROM channel_messages WHERE channel_id = 'ch-jev' AND platform_message_id = '202'",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(q_row.get::<String, _>("state"), "routed");
+    assert_eq!(q_row.get::<i64, _>("turns"), 1);
+
+    // 3. Direct @mention bypasses Jev completely (0 extra Jev calls) and routes immediately.
+    let calls_before = jev_calls.lock().unwrap().len();
+    let mention_res = ingest_inner(
+        &state.runtime,
+        &registry,
+        mk_msg(&main_id, "203", "@LeadBot haha ok"),
+        None,
+        Some(&jev),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(mention_res, IngestOutcome::Routed { ref bot_id, .. } if bot_id == &main_id));
+    assert_eq!(jev_calls.lock().unwrap().len(), calls_before);
+
+    jev_server.abort();
+    llm_server.abort();
+}

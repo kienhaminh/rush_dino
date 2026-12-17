@@ -25,7 +25,7 @@ use crate::{
     },
     views::chat::message_row::{
         MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_clock_time,
-        operator_avatar, should_group_consecutive,
+        message_divider, operator_avatar, should_group_consecutive,
     },
     views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
 };
@@ -770,10 +770,15 @@ impl Render for GroupFeed {
                 );
             let row = self.message_row(index, compact, rush, cx);
             if !compact && index > 0 && !show_day && !has_seq_gap {
-                rows.push(div().w_full().pt_1p5().child(row).into_any_element());
-            } else {
-                rows.push(row);
+                rows.push(
+                    div()
+                        .w_full()
+                        .py(px(3.0))
+                        .child(message_divider(rush))
+                        .into_any_element(),
+                );
             }
+            rows.push(row);
             prev_author = Some(message.author.as_str());
             prev_created_at = Some(&message.created_at);
         }

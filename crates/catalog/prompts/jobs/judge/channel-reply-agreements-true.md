@@ -1,0 +1,1 @@
+Replying is required or permitted by `bot`'s agreements: no active policy, rule, self-rule, charter boundary, operator note, or standing instruction forbids `bot` from answering this kind of message, and speaking fits `bot.seat_role` (`lead` or `member`).

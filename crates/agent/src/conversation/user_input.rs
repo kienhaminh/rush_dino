@@ -12,8 +12,8 @@ use rushdino_common::{AppError, Result};
 use crate::{
     input_validation::{validate_field_definition, validate_input_spec, MAX_TITLE_CHARS},
     system_broker::{
-        InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType, InputFormSection,
-        InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec,
+        ApprovalMetadata, InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType,
+        InputFormSection, InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec,
     },
     tool_contract::ToolContext,
 };
@@ -222,6 +222,7 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
     })?;
     Ok(InputRequest {
         computer: None,
+        approval: None,
         request_id: Uuid::new_v4().to_string(),
         agent_id: (direct_peer || ctx.root_chat.is_some()).then(|| ctx.actor_id.clone()),
         session_id,
@@ -230,6 +231,50 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
         payload: InputRequestPayload { spec },
         created_at: Utc::now().to_rfc3339(),
     })
+}
+
+/// Resolves the human-friendly display name of the calling bot from `bots`, falling back to
+/// `"Main"` or the actor identifier when unavailable.
+pub async fn bot_display_name(ctx: &ToolContext) -> String {
+    let actor = ctx.actor_or_main();
+    if let Some(pool) = ctx.run_pool.as_ref() {
+        if let Ok(Some((display_name, slug))) = sqlx::query_as::<_, (Option<String>, String)>(
+            "SELECT display_name, slug FROM bots \
+             WHERE id = ?1 OR slug = ?1 COLLATE NOCASE OR (?2 = 1 AND is_main = 1) \
+             ORDER BY (id = ?1) DESC LIMIT 1",
+        )
+        .bind(actor)
+        .bind(i32::from(ctx.actor_is_main || actor == "main"))
+        .fetch_optional(pool.as_ref())
+        .await
+        {
+            if let Some(name) = display_name
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+            {
+                return name;
+            }
+            if !slug.trim().is_empty() && slug != "main" {
+                return slug;
+            }
+        }
+    }
+    if ctx.actor_is_main || actor == "main" {
+        "Main".to_owned()
+    } else {
+        actor.to_owned()
+    }
+}
+
+/// Attaches server-owned approval metadata to an operator input request in the turn's chat.
+pub fn approval_request_for(
+    ctx: &ToolContext,
+    spec: InputRequestSpec,
+    approval: ApprovalMetadata,
+) -> Result<InputRequest> {
+    let mut request = input_request_for(ctx, spec)?;
+    request.approval = Some(approval);
+    Ok(request)
 }
 
 /// The spec shown to the user for what a bot asked. Refuses secret fields: whatever is typed

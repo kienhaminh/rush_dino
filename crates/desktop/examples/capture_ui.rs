@@ -248,6 +248,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
+        scene("home_approval", setup_home_approval, false),
         scene("home_form", setup_home_form, false),
         // A single choice too long for a segmented control falls back to radio rows.
         scene("home_form_long_choice", setup_home_form_long_choice, false),
@@ -2262,6 +2263,59 @@ fn setup_home_question(state: &mut AppState) {
                             { "label": "RushDino-bots (3e8379)", "value": "3e8379" },
                             { "label": "RushDino-selfdev (de84b4)", "value": "de84b4" },
                             { "label": "Both", "value": "both" }
+                        ]
+                    }]
+                }
+            },
+            "createdAt": "2026-11-29T18:02:00Z"
+        }),
+    );
+}
+
+fn setup_home_approval(state: &mut AppState) {
+    short_transcript(state);
+    set_run(state, run("awaiting_input", None, None));
+    set_requests(
+        state,
+        json!({
+            "requestId": "req-approval",
+            "agentId": "ethan",
+            "conversationId": "desktop",
+            "runId": "run-1",
+            "approval": {
+                "kind": "sandbox_widen",
+                "botName": "Ethan",
+                "summary": "Write 6 paths outside the sandbox",
+                "reason": "Allow editing the six assigned Rust files after sandbox write denial.",
+                "paths": [
+                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/task_manager.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/executor.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/connection.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync_tests.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/desktop/src/state.rs"
+                ],
+                "command": "cd /Users/kien.ha/Code/RushDino; python3 -c 'open(\"crates/local-client/src/task_manager.rs\",\"r+\").close()'",
+                "scopeNote": "Saved for Ethan until revoked in Settings → Security.",
+                "fieldName": "answer",
+                "allowValue": "allow",
+                "allowLabel": "Allow",
+                "denyValue": "deny",
+                "denyLabel": "Deny"
+            },
+            "payload": {
+                "spec": {
+                    "kind": "question",
+                    "version": 1,
+                    "title": "Let Ethan widen its sandbox?",
+                    "fields": [{
+                        "name": "answer",
+                        "label": "Answer",
+                        "type": "select",
+                        "required": true,
+                        "options": [
+                            { "label": "Allow", "value": "allow" },
+                            { "label": "Deny", "value": "deny" }
                         ]
                     }]
                 }

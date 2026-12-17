@@ -357,6 +357,7 @@ impl AgentMessageStore {
         // A held message and a routed message created before receipt mapping are final.
         if direction == "in"
             && state != "received"
+            && !(state == "skipped" && per_account_turns)
             && !(state == "routed" && per_account_turns && turns > 0)
         {
             return Ok(None);

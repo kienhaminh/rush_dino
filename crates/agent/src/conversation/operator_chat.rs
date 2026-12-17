@@ -12,7 +12,7 @@ use crate::agent_manager::MAIN_BOT_SLUG;
 
 pub(crate) const EXCERPTS_ID: &str = "operator-chat-excerpts";
 
-pub(crate) fn home_id(actor: &str) -> String {
+pub fn home_id(actor: &str) -> String {
     if actor == MAIN_BOT_SLUG {
         DESKTOP_CONVERSATION_ID.to_owned()
     } else {

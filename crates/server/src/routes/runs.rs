@@ -89,15 +89,48 @@ pub struct SteerRunRequest {
     pub request_id: String,
 }
 
+async fn record_operator_approval_reply(
+    state: &AppState,
+    conv_id: &str,
+    message: &str,
+) -> Result<()> {
+    let conversations = rushdino_agent::conversation::ConversationManager::new(state.pool())
+        .with_commit_notifier(state.runtime.agent_runtime().commit_notifier());
+    conversations
+        .save_message(
+            conv_id,
+            &rushdino_common::models::Message::new(
+                uuid::Uuid::new_v4().to_string(),
+                rushdino_common::models::Role::User,
+                message.trim(),
+            ),
+        )
+        .await
+}
+
 pub async fn steer_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
     Json(payload): Json<SteerRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     crate::input_guard::validate_inbound_text(&payload.message)?;
+    let engine = state.engine()?;
+    let run = state.runtime.agent_runtime().get_run(&run_id).await?;
+    if let Some(conv_id) = run.conversation_id.as_deref() {
+        if crate::approval_reply::try_resolve_conversation_approval(
+            &state,
+            conv_id,
+            &payload.message,
+        )
+        .await?
+        .is_some()
+        {
+            record_operator_approval_reply(&state, conv_id, &payload.message).await?;
+            return Ok(Json(state.runtime.agent_runtime().get_run(&run_id).await?));
+        }
+    }
     Ok(Json(
-        state
-            .engine()?
+        engine
             .steer_run(&run_id, &payload.request_id, &payload.message)
             .await?,
     ))
@@ -108,6 +141,75 @@ pub async fn create_run(
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     let started = std::time::Instant::now();
+    let conv_id = payload
+        .conversation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(rushdino_common::models::DESKTOP_CONVERSATION_ID);
+    if !payload.message.trim().is_empty()
+        && state
+            .input_gate
+            .list_pending_for_conversation(conv_id)
+            .iter()
+            .any(|req| req.approval.is_some())
+    {
+        crate::input_guard::validate_inbound_text(&payload.message)?;
+        let engine = state.engine()?;
+        engine
+            .get_owned_conversation(
+                rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID,
+                conv_id,
+            )
+            .await?;
+        if let Some((resolved_req, _)) = crate::approval_reply::try_resolve_conversation_approval(
+            &state,
+            conv_id,
+            &payload.message,
+        )
+        .await?
+        {
+            record_operator_approval_reply(&state, conv_id, &payload.message).await?;
+            if let Some(rid) = resolved_req.run_id.as_deref() {
+                if let Ok(snapshot) = state.runtime.agent_runtime().get_run(rid).await {
+                    return Ok(Json(snapshot));
+                }
+            }
+            let now = chrono::Utc::now().to_rfc3339();
+            return Ok(Json(RunSnapshot {
+                id: resolved_req
+                    .run_id
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+                kind: RunKind::Assistant,
+                state: RunState::Completed,
+                source: Some("desktop".to_owned()),
+                session_id: Some(resolved_req.session_id),
+                conversation_id: Some(conv_id.to_owned()),
+                title: "Approval reply".to_owned(),
+                input_text: Some(payload.message.trim().to_owned()),
+                output_text: None,
+                provider: String::new(),
+                model: String::new(),
+                fallback_profile_id: None,
+                queue_position: None,
+                active_tool: None,
+                abort_requested: false,
+                policy: Default::default(),
+                error: None,
+                trace_id: None,
+                created_at: now.clone(),
+                started_at: Some(now.clone()),
+                completed_at: Some(now.clone()),
+                updated_at: now,
+                parent_session_id: None,
+                parent_run_id: None,
+                parent_title: None,
+                summary: None,
+                selected_skills: Vec::new(),
+                plan: Vec::new(),
+            }));
+        }
+    }
     // Legacy HTTP normalized selections before admission; command arguments remain strict.
     let mut seen_skills = std::collections::HashSet::new();
     let skill_names = payload

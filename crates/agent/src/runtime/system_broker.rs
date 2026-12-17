@@ -166,11 +166,51 @@ pub struct InputRequestPayload {
     pub spec: InputRequestSpec,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalKind {
+    SandboxWiden,
+    ShellGuardLift,
+    Browser,
+    Connector,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalMetadata {
+    pub kind: ApprovalKind,
+    pub bot_name: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_note: Option<String>,
+    pub field_name: String,
+    pub allow_value: String,
+    pub allow_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_once_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_once_label: Option<String>,
+    pub deny_value: String,
+    pub deny_label: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<crate::ClientTask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ApprovalMetadata>,
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,

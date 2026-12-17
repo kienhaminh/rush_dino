@@ -11,12 +11,14 @@ use gpui_component::{
     v_flex,
 };
 
-use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
+use crate::fonts::MONO_FONT_FAMILY;
+use crate::models::{ApprovalMetadata, InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    ACTION_HEIGHT, EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
-    SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
-    field_control, ghost_button, primary_action,
+    ACTION_HEIGHT, DotTone, EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
+    SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
+    ThemeButton, field_control, ghost_button, primary_action, status_dot,
 };
+use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::form_card::render_form_card;
 use crate::views::chat::helpers::{
     InputRequestCategory, classify_input_request, question_answer_value,
@@ -41,11 +43,13 @@ pub fn request_action_button(id: impl Into<gpui::ElementId>, primary: bool) -> T
     }
 }
 
-/// Local interactive state for a pending question or form request.
+/// Local interactive state for a pending question, approval, or form request.
 pub struct RequestDraft {
     pub selected_options: HashSet<String>,
     pub other_on: bool,
     pub other_input: Option<Entity<InputState>>,
+    pub command_expanded: bool,
+    pub paths_expanded: bool,
     pub form_values: HashMap<String, Value>,
     pub form_inputs: HashMap<String, Entity<InputState>>,
     pub form_textareas: HashMap<String, Entity<TextareaState>>,
@@ -182,45 +186,48 @@ impl RequestDraft {
         let mut selected_options = HashSet::new();
         let mut other_on = false;
         let mut subscriptions = Vec::new();
-        let other_input =
-            if let InputRequestCategory::Question(field) = classify_input_request(request) {
-                let multi = field.field_type == InputFieldType::Multiselect;
-                let seeded = seed_question_defaults(field);
-                selected_options = seeded.selected_options;
-                other_on = seeded.other_on;
-                let seeded_other = seeded.other_text;
-                let input = cx.new(|cx| {
-                    let mut state = InputState::new(window, cx).placeholder("Other…");
-                    if let Some(initial) = seeded_other
-                        && !initial.is_empty()
-                    {
-                        state.set_value(initial, window, cx);
+        let other_input = if request.approval.is_none()
+            && let InputRequestCategory::Question(field) = classify_input_request(request)
+        {
+            let multi = field.field_type == InputFieldType::Multiselect;
+            let seeded = seed_question_defaults(field);
+            selected_options = seeded.selected_options;
+            other_on = seeded.other_on;
+            let seeded_other = seeded.other_text;
+            let input = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder("Other…");
+                if let Some(initial) = seeded_other
+                    && !initial.is_empty()
+                {
+                    state.set_value(initial, window, cx);
+                }
+                state
+            });
+            let req_id_sub = request.request_id.clone();
+            subscriptions.push(cx.subscribe(
+                &input,
+                move |view, input_entity, event: &InputEvent, cx| match event {
+                    InputEvent::Focus => {
+                        view.on_question_other_focused(&req_id_sub, multi, cx);
                     }
-                    state
-                });
-                let req_id_sub = request.request_id.clone();
-                subscriptions.push(cx.subscribe(
-                    &input,
-                    move |view, input_entity, event: &InputEvent, cx| match event {
-                        InputEvent::Focus => {
-                            view.on_question_other_focused(&req_id_sub, multi, cx);
-                        }
-                        InputEvent::Change => {
-                            let has_text = !input_entity.read(cx).value().trim().is_empty();
-                            view.on_question_other_changed(&req_id_sub, multi, has_text, cx);
-                        }
-                        _ => {}
-                    },
-                ));
-                Some(input)
-            } else {
-                None
-            };
+                    InputEvent::Change => {
+                        let has_text = !input_entity.read(cx).value().trim().is_empty();
+                        view.on_question_other_changed(&req_id_sub, multi, has_text, cx);
+                    }
+                    _ => {}
+                },
+            ));
+            Some(input)
+        } else {
+            None
+        };
 
         Self {
             selected_options,
             other_on,
             other_input,
+            command_expanded: false,
+            paths_expanded: false,
             form_values,
             form_inputs,
             form_textareas,
@@ -290,12 +297,427 @@ pub fn render_pending_input_request(
     if let Some(task) = &req.computer {
         return super::client_request::render_client_request(view, req, task, primary, rush, cx);
     }
+    if let Some(approval) = &req.approval {
+        return render_approval_notice(view, req, approval, primary, rush, cx);
+    }
     match classify_input_request(req) {
         InputRequestCategory::Question(field) => {
             render_question_card(view, req, field, primary, rush, cx)
         }
         InputRequestCategory::Form => render_form_card(view, req, primary, rush, cx),
     }
+}
+
+const APPROVAL_COLLAPSED_PATHS: usize = 4;
+
+fn shorten_home_prefix(path: &str) -> String {
+    let trimmed = path.trim();
+    for prefix in ["/Users/", "/home/"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(slash) = rest.find('/') {
+                return format!("~{}", &rest[slash..]);
+            }
+            return "~".to_owned();
+        }
+    }
+    trimmed.to_owned()
+}
+
+fn format_approval_paths(raw_paths: &[String]) -> (Option<String>, Vec<String>) {
+    let shortened: Vec<String> = raw_paths.iter().map(|p| shorten_home_prefix(p)).collect();
+    if shortened.len() < 2 {
+        return (None, shortened);
+    }
+    let split: Vec<Vec<&str>> = shortened.iter().map(|p| p.split('/').collect()).collect();
+    let min_dirs = split
+        .iter()
+        .map(|parts| parts.len().saturating_sub(1))
+        .min()
+        .unwrap_or(0);
+    let mut shared_len = 0usize;
+    for idx in 0..min_dirs {
+        let cand = split[0][idx];
+        if split.iter().all(|parts| parts[idx] == cand) {
+            shared_len = idx + 1;
+        } else {
+            break;
+        }
+    }
+    let non_empty_shared = split[0][..shared_len]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .count();
+    if non_empty_shared < 2 {
+        return (None, shortened);
+    }
+    let prefix = split[0][..shared_len].join("/");
+    let rels: Vec<String> = split
+        .iter()
+        .map(|parts| parts[shared_len..].join("/"))
+        .collect();
+    if prefix.is_empty() || rels.iter().any(|r| r.is_empty()) {
+        return (None, shortened);
+    }
+    (Some(prefix), rels)
+}
+
+fn render_approval_notice(
+    view: &ChatView,
+    req: &InputRequest,
+    approval: &ApprovalMetadata,
+    primary: bool,
+    rush: RushTheme,
+    cx: &mut Context<ChatView>,
+) -> AnyElement {
+    let draft = view.request_draft(&req.request_id);
+    let command_expanded = draft.is_some_and(|d| d.command_expanded);
+    let paths_expanded = draft.is_some_and(|d| d.paths_expanded);
+
+    let agent = req
+        .agent_id
+        .as_deref()
+        .and_then(|id| view.transcript_agents.iter().find(|a| a.matches_id(id)))
+        .or_else(|| view.transcript_agents.iter().find(|a| a.is_main()));
+    let avatar_id = req
+        .agent_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or("main");
+
+    let (shared_root, formatted_paths) = format_approval_paths(&approval.paths);
+    let total_paths = formatted_paths.len();
+    let visible_paths_count = if paths_expanded {
+        total_paths
+    } else {
+        total_paths.min(APPROVAL_COLLAPSED_PATHS)
+    };
+    let hidden_paths_count = total_paths.saturating_sub(visible_paths_count);
+
+    let command_text = approval
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|cmd| !cmd.is_empty())
+        .map(str::to_owned);
+
+    let submit_answer = |value: &str| {
+        let mut obj = serde_json::Map::new();
+        obj.insert(approval.field_name.clone(), Value::String(value.to_owned()));
+        Value::Object(obj)
+    };
+
+    let req_id_paths = req.request_id.clone();
+    let req_id_cmd = req.request_id.clone();
+    let req_id_deny = req.request_id.clone();
+    let req_id_allow = req.request_id.clone();
+    let deny_payload = submit_answer(&approval.deny_value);
+    let allow_payload = submit_answer(&approval.allow_value);
+    let allow_once = approval
+        .allow_once_value
+        .as_deref()
+        .zip(approval.allow_once_label.as_deref())
+        .map(|(val, label)| (req.request_id.clone(), submit_answer(val), label.to_owned()));
+
+    v_flex()
+        .id(SharedString::from(format!(
+            "approval-card-{}",
+            req.request_id
+        )))
+        .w_full()
+        .max_w(CALLOUT_MAX_WIDTH)
+        .p_4()
+        .gap_2p5()
+        .rounded(RADIUS_LG)
+        .bg(rush.item)
+        .border_1()
+        .border_color(rush.border)
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(render_bot_avatar(agent, avatar_id, 24.0, cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .type_size(TYPE_SECONDARY)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rush.text)
+                                .child(approval.bot_name.clone()),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_1p5()
+                        .child(status_dot(DotTone::Attention, &rush))
+                        .child(
+                            div()
+                                .type_size(TYPE_EYEBROW)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text_subtle)
+                                .child("Permission needed"),
+                        ),
+                ),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(
+                    div()
+                        .prose_size(TYPE_BODY)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(approval.summary.clone()),
+                )
+                .when_some(
+                    approval
+                        .reason
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    |this, reason| {
+                        this.child(
+                            div()
+                                .prose_size(TYPE_SECONDARY)
+                                .text_color(rush.text_muted)
+                                .child(reason.to_owned()),
+                        )
+                    },
+                ),
+        )
+        .when(
+            !formatted_paths.is_empty() || !approval.hosts.is_empty(),
+            |this| {
+                this.child(
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .px_2p5()
+                        .py_2()
+                        .rounded(RADIUS_MD)
+                        .bg(rush.surface)
+                        .when_some(shared_root.clone(), |col, root| {
+                            col.child(
+                                div()
+                                    .font_family(MONO_FONT_FAMILY)
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(format!("in {root}/")),
+                            )
+                        })
+                        .children(
+                            formatted_paths
+                                .iter()
+                                .take(visible_paths_count)
+                                .map(|path| {
+                                    div()
+                                        .w_full()
+                                        .font_family(MONO_FONT_FAMILY)
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.text)
+                                        .child(path.clone())
+                                }),
+                        )
+                        .when(hidden_paths_count > 0 || paths_expanded, |col| {
+                            col.child(
+                                h_flex().pt_0p5().child(
+                                    ghost_button(SharedString::from(format!(
+                                        "approval-paths-toggle-{}",
+                                        req.request_id
+                                    )))
+                                    .label(if paths_expanded {
+                                        "Show fewer".to_owned()
+                                    } else {
+                                        format!("+{hidden_paths_count} more")
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_approval_paths(&req_id_paths, cx);
+                                    })),
+                                ),
+                            )
+                        })
+                        .children(approval.hosts.iter().map(|host| {
+                            div()
+                                .w_full()
+                                .font_family(MONO_FONT_FAMILY)
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text)
+                                .child(host.clone())
+                        })),
+                )
+            },
+        )
+        .when_some(approval.warning.as_ref(), |this, warning| {
+            this.child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap_2()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded(RADIUS_SM)
+                    .bg(rush.attention_surface)
+                    .child(
+                        div()
+                            .pt(px(5.0))
+                            .child(status_dot(DotTone::Attention, &rush)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.attention)
+                            .child(warning.clone()),
+                    ),
+            )
+        })
+        .when_some(command_text, |this, cmd| {
+            this.child(
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .child(
+                        h_flex().child(
+                            ghost_button(SharedString::from(format!(
+                                "approval-cmd-toggle-{}",
+                                req.request_id
+                            )))
+                            .icon(if command_expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .label(if command_expanded {
+                                "Hide command"
+                            } else {
+                                "Show command"
+                            })
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.toggle_approval_command(&req_id_cmd, cx);
+                                },
+                            )),
+                        ),
+                    )
+                    .when(command_expanded, |col| {
+                        col.child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "approval-cmd-box-{}",
+                                    req.request_id
+                                )))
+                                .w_full()
+                                .max_h(px(150.0))
+                                .overflow_y_scroll()
+                                .p_2p5()
+                                .rounded(RADIUS_MD)
+                                .bg(rush.surface)
+                                .font_family(MONO_FONT_FAMILY)
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text)
+                                .child(cmd),
+                        )
+                    }),
+            )
+        })
+        .when_some(approval.scope_note.as_ref(), |this, note| {
+            this.child(
+                div()
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child(note.clone()),
+            )
+        })
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .pt_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child("Or reply in chat to allow or deny"),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            ghost_button(SharedString::from(format!(
+                                "approval-deny-{}",
+                                req.request_id
+                            )))
+                            .label(approval.deny_label.clone())
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.resolve_input_request(
+                                        req_id_deny.clone(),
+                                        Some(deny_payload.clone()),
+                                        cx,
+                                    );
+                                },
+                            )),
+                        )
+                        .when_some(
+                            allow_once,
+                            |row, (req_id_once, once_payload, once_label)| {
+                                row.child(
+                                    ThemeButton::secondary(SharedString::from(format!(
+                                        "approval-once-{}",
+                                        req.request_id
+                                    )))
+                                    .small()
+                                    .h(ACTION_HEIGHT)
+                                    .px_3()
+                                    .rounded(RADIUS_MD)
+                                    .type_size(TYPE_SECONDARY)
+                                    .label(once_label)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.resolve_input_request(
+                                            req_id_once.clone(),
+                                            Some(once_payload.clone()),
+                                            cx,
+                                        );
+                                    })),
+                                )
+                            },
+                        )
+                        .child(
+                            request_action_button(
+                                SharedString::from(format!("approval-allow-{}", req.request_id)),
+                                primary,
+                            )
+                            .label(approval.allow_label.clone())
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.resolve_input_request(
+                                        req_id_allow.clone(),
+                                        Some(allow_payload.clone()),
+                                        cx,
+                                    );
+                                },
+                            )),
+                        ),
+                ),
+        )
+        .into_any_element()
 }
 
 fn render_question_card(
@@ -627,5 +1049,29 @@ mod tests {
         let (can_submit, other) = question_submission_state(false, &HashSet::new(), true, "");
         assert!(!can_submit);
         assert_eq!(other, None);
+    }
+
+    #[test]
+    fn approval_paths_shorten_home_and_extract_shared_root() {
+        let paths = vec![
+            "/Users/kien.ha/Code/RushDino/crates/local-client/src/task_manager.rs".to_owned(),
+            "/Users/kien.ha/Code/RushDino/crates/local-client/src/executor.rs".to_owned(),
+            "/Users/kien.ha/Code/RushDino/crates/desktop/src/state.rs".to_owned(),
+        ];
+        let (root, rels) = format_approval_paths(&paths);
+        assert_eq!(root.as_deref(), Some("~/Code/RushDino/crates"));
+        assert_eq!(
+            rels,
+            vec![
+                "local-client/src/task_manager.rs",
+                "local-client/src/executor.rs",
+                "desktop/src/state.rs",
+            ]
+        );
+
+        let single = vec!["/Users/kien.ha/Documents/notes.txt".to_owned()];
+        let (root, rels) = format_approval_paths(&single);
+        assert_eq!(root, None);
+        assert_eq!(rels, vec!["~/Documents/notes.txt"]);
     }
 }

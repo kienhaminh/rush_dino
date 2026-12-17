@@ -33,7 +33,7 @@ use crate::views::chat::helpers::{
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
     MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_clock_time,
-    operator_avatar, should_group_consecutive,
+    message_divider, operator_avatar, should_group_consecutive,
 };
 use crate::views::chat::motion::{EnterMotion, animate_enter};
 use crate::views::chat::presence::{BotPresence, static_presence_avatar};
@@ -48,6 +48,8 @@ use crate::views::chat::view::ChatView;
 const SAME_SENDER_GAP: Pixels = px(2.0);
 /// Extra top space on a non-compact row (sender change or >5m gap), reaching `8px` total.
 const SENDER_CHANGE_EXTRA: Pixels = px(6.0);
+/// Symmetric vertical padding above and below a message-group divider (`5px` each side + `1px` hair).
+const MESSAGE_DIVIDER_GAP: Pixels = px(5.0);
 /// Extra top space before a note (`Messaged …`, `Message from …`), so it sits `12px` from the
 /// bubble above.
 const NOTE_EXTRA: Pixels = px(8.0);
@@ -150,7 +152,7 @@ pub(crate) enum TranscriptRow {
         extra_top: Pixels,
     },
     PendingInputRequest {
-        request: InputRequest,
+        request: Box<InputRequest>,
         primary: bool,
         extra_top: Pixels,
     },
@@ -188,6 +190,33 @@ impl TranscriptRow {
     fn is_note(&self) -> bool {
         matches!(self, Self::AgentNote { .. } | Self::PeerHandoffNote { .. })
     }
+
+    pub(crate) fn is_message(&self) -> bool {
+        matches!(
+            self,
+            Self::MainUserTurn { .. }
+                | Self::MainAgentTurn { .. }
+                | Self::PeerOperatorMessage { .. }
+                | Self::PeerBotReply { .. }
+        )
+    }
+
+    pub(crate) fn is_compact_message(&self) -> bool {
+        match self {
+            Self::MainUserTurn { compact, .. }
+            | Self::MainAgentTurn { compact, .. }
+            | Self::PeerOperatorMessage { compact, .. }
+            | Self::PeerBotReply { compact, .. } => *compact,
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn should_show_message_divider(
+    prev: Option<&TranscriptRow>,
+    curr: &TranscriptRow,
+) -> bool {
+    prev.is_some_and(TranscriptRow::is_message) && curr.is_message() && !curr.is_compact_message()
 }
 
 pub(crate) struct TranscriptPlan {
@@ -654,7 +683,7 @@ pub(crate) fn build_transcript_plan_with_older(
     for (ix, req) in pending_requests.iter().enumerate() {
         keys.push(format!("req:{}", req.request_id));
         rows.push(TranscriptRow::PendingInputRequest {
-            request: req.clone(),
+            request: Box::new(req.clone()),
             primary: ix == 0,
             extra_top: SENDER_CHANGE_EXTRA,
         });
@@ -764,6 +793,7 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
 #[allow(clippy::too_many_arguments)]
 fn render_transcript_row(
     row: &TranscriptRow,
+    show_divider: bool,
     padding: Pixels,
     ix: usize,
     agents: &[AgentSummary],
@@ -1007,6 +1037,8 @@ fn render_transcript_row(
 
     let top_pad = if ix == 0 {
         px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP) + padding
+    } else if show_divider {
+        MESSAGE_DIVIDER_GAP
     } else {
         SAME_SENDER_GAP + row.extra_top()
     };
@@ -1015,6 +1047,14 @@ fn render_transcript_row(
         .w_full()
         .px(padding)
         .pt(top_pad)
+        .when(show_divider, |col| {
+            col.child(
+                div()
+                    .w_full()
+                    .pb(MESSAGE_DIVIDER_GAP)
+                    .child(message_divider(rush)),
+            )
+        })
         .child(v_flex().w_full().min_w_0().child(inner))
         .into_any_element();
 
@@ -1380,11 +1420,14 @@ pub fn render_transcript_area(
                         let Some(row) = rows_arc.get(ix) else {
                             return div().into_any_element();
                         };
+                        let prev = ix.checked_sub(1).and_then(|i| rows_arc.get(i));
+                        let show_divider = should_show_message_divider(prev, row);
                         let agents_ref = agents_arc.clone();
                         let style = md_style.clone();
                         view_entity.update(cx, |this, cx| {
                             render_transcript_row(
                                 row,
+                                show_divider,
                                 padding,
                                 ix,
                                 &agents_ref,

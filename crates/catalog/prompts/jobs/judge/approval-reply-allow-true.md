@@ -1,0 +1,1 @@
+The operator clearly confirms or instructs the bot to proceed, allow, approve, or run the blocked action without asking an open question or expressing hesitation (including natural Vietnamese or English phrases like "đồng ý cho chạy", "ok cứ chạy đi", "cho phép nhé", "yes go ahead", or "approve it").

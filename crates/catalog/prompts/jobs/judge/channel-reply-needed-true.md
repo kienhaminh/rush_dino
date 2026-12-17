@@ -1,0 +1,1 @@
+The message asks a question, requests help or action, reports a problem or update on an open group topic, greets the group when starting a conversation, or continues an active exchange with a bot where an assistant reply would be useful.

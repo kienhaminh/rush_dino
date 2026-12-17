@@ -156,6 +156,45 @@ impl super::AgentEngine {
         .await
     }
 
+    /// Persists an operator direct-chat message that was already handled by the server (e.g. an
+    /// approval-gate reply) as `processed` so it appears in the peer's transcript without queuing a
+    /// duplicate inbox turn.
+    pub async fn record_handled_direct_operator_message(
+        &self,
+        agent_id: &str,
+        message: &str,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        let teammate = self
+            .agent_manager
+            .get(&crate::team_ops::normalize_agent_name(agent_id))
+            .ok_or_else(|| {
+                rushdino_common::AppError::Validation(format!("unknown agent: {agent_id}"))
+            })?;
+        let trimmed = message.trim();
+        let delivered = self
+            .message_store
+            .send_structured(crate::agent_message_store::SendMessageOptions {
+                from: crate::team_ops::OPERATOR_ID.to_owned(),
+                to: teammate.id.clone(),
+                content: trimmed.to_owned(),
+                state: crate::agent_message_store::AgentMessageState::Processed,
+                kind: Some("approval_reply".to_owned()),
+                ..Default::default()
+            })
+            .await?;
+        let peer_conv = crate::operator_chat::home_id(&teammate.id);
+        self.conversation.notify_commit(&peer_conv);
+        Ok(crate::team_ops::AssignmentRecord {
+            assignment_id: delivered.id,
+            agent_id: teammate.id.clone(),
+            agent_name: teammate.label(),
+            conversation_id: peer_conv,
+            from: crate::team_ops::OPERATOR_ID.to_owned(),
+            to: teammate.id,
+            message: trimmed.to_owned(),
+        })
+    }
+
     pub async fn dispatch_board_task(
         &self,
         id: &str,

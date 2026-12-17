@@ -1,0 +1,1 @@
+An active policy (`bot.policies`), rule (`bot.rules`, `bot.self_rules`), `bot.charter`, `channel.operator_notes`, or `channel.standing_instructions` restricts `bot` from speaking on this topic, tells `bot` to stay silent or listen-only, requires escalation without replying publicly, or `bot.seat_role` is `member` for a general greeting or off-scope chatter.

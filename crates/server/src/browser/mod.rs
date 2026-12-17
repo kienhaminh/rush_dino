@@ -23,7 +23,8 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use rushdino_agent::{
-    user_input::input_request_for, InputFieldOption, InputFieldSpec, InputFieldType,
+    user_input::{approval_request_for, bot_display_name},
+    ApprovalKind, ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType,
     InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{
@@ -178,7 +179,6 @@ pub struct BrowserService {
 }
 
 struct BotSession {
-    bot: String,
     name: String,
     last_used: Mutex<Instant>,
     tab: tokio::sync::Mutex<TabState>,
@@ -302,7 +302,7 @@ impl BrowserService {
                 // A "once" covers the visit it was asked for; the next page opened asks again.
                 tab.visit = None;
                 Some(
-                    self.ask(ctx, session, Ask::Visit, &site, &url, "open this page")
+                    self.ask(ctx, Ask::Visit, &site, &url, "open this page")
                         .await?,
                 )
             };
@@ -391,14 +391,7 @@ impl BrowserService {
             return Ok(());
         }
         let approval = self
-            .ask(
-                ctx,
-                session,
-                Ask::Visit,
-                &site,
-                &url,
-                "read the page its tab shows",
-            )
+            .ask(ctx, Ask::Visit, &site, &url, "read the page its tab shows")
             .await?;
         grant(tab, Ask::Visit, site, approval);
         Ok(())
@@ -418,7 +411,7 @@ impl BrowserService {
             return Ok(());
         }
         let what = describe(action, &tab.refs);
-        let approval = self.ask(ctx, session, Ask::Act, &site, &url, &what).await?;
+        let approval = self.ask(ctx, Ask::Act, &site, &url, &what).await?;
         grant(tab, Ask::Act, site, approval);
         Ok(())
     }
@@ -427,14 +420,39 @@ impl BrowserService {
     async fn ask(
         &self,
         ctx: &ToolContext,
-        session: &BotSession,
         ask: Ask,
         site: &str,
         url: &str,
         what: &str,
     ) -> Result<Approval> {
-        let spec = approval_spec(&session.bot, ask, site, url, what);
-        let request = input_request_for(ctx, spec).map_err(|_| {
+        let who = bot_display_name(ctx).await;
+        let spec = approval_spec(&who, ask, site, url, what);
+        let summary = match ask {
+            Ask::Visit => format!("Open {site} in your browser"),
+            Ask::Act => format!("Act on {site} in your browser"),
+        };
+        let approval = ApprovalMetadata {
+            kind: ApprovalKind::Browser,
+            bot_name: who,
+            summary,
+            reason: Some(format!("Wants to {what}: {url}")),
+            paths: Vec::new(),
+            hosts: vec![site.to_owned()],
+            command: None,
+            warning: matches!(ask, Ask::Visit)
+                .then(|| "Sees and interacts with the page signed in as you.".to_owned()),
+            scope_note: Some(format!(
+                "\"Allow on {site}\" stays active until the tab closes."
+            )),
+            field_name: "answer".to_owned(),
+            allow_value: ALLOW_SITE.to_owned(),
+            allow_label: format!("Allow on {site}"),
+            allow_once_value: Some(ALLOW_ONCE.to_owned()),
+            allow_once_label: Some("Allow once".to_owned()),
+            deny_value: DENY.to_owned(),
+            deny_label: "Deny".to_owned(),
+        };
+        let request = approval_request_for(ctx, spec, approval).map_err(|_| {
             let doing = match ask {
                 Ask::Visit => "opening or reading pages on",
                 Ask::Act => "acting on",
@@ -571,7 +589,6 @@ impl BrowserService {
             .entry(bot.to_owned())
             .or_insert_with(|| {
                 Arc::new(BotSession {
-                    bot: bot.to_owned(),
                     name: session_name(bot),
                     last_used: Mutex::new(Instant::now()),
                     tab: tokio::sync::Mutex::new(TabState::default()),

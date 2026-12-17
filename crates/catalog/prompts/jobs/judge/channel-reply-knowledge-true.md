@@ -1,0 +1,1 @@
+`current_message` falls within `bot.mission`, `bot.claim_tags`, `bot.skills`, `bot.seat_notes`, `bot.relevant_knowledge`, or `bot.channel_tasks`; or `bot` already owns the active exchange in the immediately preceding `recent_messages`; or `bot.seat_role` is `lead` handling a general group greeting, coordination request, or open question needing no specialist expertise.

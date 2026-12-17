@@ -116,6 +116,7 @@ async fn discussion_enforces_visibility_delivery_and_channel_scope() {
     let at = "2026-01-01T00:00:00Z";
     for (id, channel, direction, state, author, updated) in [
         ("admitted", "topic", "in", "routed", "alice", at),
+        ("skipped-ok", "topic", "in", "skipped", "alice", at),
         ("sent", "topic", "out", "sent", "bot", at),
         ("blocked", "topic", "in", "routed", "blocked", at),
         ("held", "topic", "in", "held", "alice", at),
@@ -158,7 +159,7 @@ async fn discussion_enforces_visibility_delivery_and_channel_scope() {
         .into_iter()
         .map(|row| row["message_id"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(ids, ["admitted", "sent"]);
+    assert_eq!(ids, ["admitted", "skipped-ok", "sent"]);
     assert!(recent_discussion(&pool, "group", "trigger")
         .await
         .unwrap()

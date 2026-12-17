@@ -382,6 +382,10 @@ impl AgentEngine {
             .unwrap_or_else(|error| error.into_inner())
             .clone()
     }
+
+    pub fn jev(&self) -> Option<Arc<JevClient>> {
+        self.jev.clone()
+    }
 }
 
 impl Drop for AgentEngine {

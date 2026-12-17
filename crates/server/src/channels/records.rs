@@ -189,7 +189,7 @@ pub(super) async fn record_inbound(
     Ok(sqlx::query_scalar(
         "SELECT m.id FROM channel_messages m WHERE m.channel_id=?1 AND m.direction='in' \
          AND m.platform_message_id=?2 AND (m.state='received' OR \
-           (m.state='routed' AND ?3 AND m.per_account_turns=1 AND NOT EXISTS ( \
+           (m.state IN ('routed', 'skipped') AND ?3 AND m.per_account_turns=1 AND NOT EXISTS ( \
               SELECT 1 FROM channel_message_turns t WHERE t.inbound_id=m.id AND t.bot_id=?4)))",
     )
     .bind(channel_id)
@@ -198,6 +198,18 @@ pub(super) async fn record_inbound(
     .bind(&inbound.bot_id)
     .fetch_optional(pool)
     .await?)
+}
+
+pub(super) async fn mark_inbound_skipped(pool: &SqlitePool, message_row_id: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE channel_messages SET state = 'skipped', updated_at = ?2 \
+         WHERE id = ?1 AND direction = 'in' AND state = 'received'",
+    )
+    .bind(message_row_id)
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 #[derive(Default)]

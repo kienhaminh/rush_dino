@@ -2481,6 +2481,7 @@ impl AppState {
         }
         if let Some(bot_id) = self.active_peer_bot_id() {
             let target_bot = bot_id.clone();
+            let peer_feed = self.peer_feed.clone();
             let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
             self.direct_bot_messages.push(TeamMessage {
                 id: optimistic_id.clone(),
@@ -2501,7 +2502,13 @@ impl AppState {
             cx.notify();
             self.spawn_tokio(
                 cx,
-                async move { api.assign_agent_work(&bot_id, &message).await },
+                async move {
+                    let res = api.assign_agent_work(&bot_id, &message).await?;
+                    if let Some(feed) = peer_feed {
+                        feed.refresh().await;
+                    }
+                    Ok::<_, crate::client::ApiError>(res)
+                },
                 move |state, result, cx| match result {
                     Ok(_) => {
                         state.refresh_direct_bot_messages(target_bot, cx);

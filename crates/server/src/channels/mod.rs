@@ -16,6 +16,7 @@ pub(crate) mod profile;
 pub(crate) use profile::ProfileChange;
 pub(crate) mod reaction;
 mod records;
+mod reply_gate;
 mod review;
 mod routing;
 pub(crate) mod schedule;
@@ -105,6 +106,8 @@ pub enum IngestOutcome {
     Observed,
     /// Kept, but no turn runs: the channel is not active, the sender is blocked, or no seat answers.
     Held(String),
+    /// Archived for group dialogue context, but skipped for this bot by Jev's reply gate.
+    Skipped { bot_id: String },
     /// Queued for this bot.
     Routed {
         bot_id: String,
@@ -118,7 +121,7 @@ pub async fn ingest(
     channel_platforms: &ChannelPlatformRegistry,
     inbound: InboundMessage,
 ) -> Result<IngestOutcome> {
-    ingest_inner(runtime, channel_platforms, inbound, None).await
+    ingest_inner(runtime, channel_platforms, inbound, None, None).await
 }
 
 /// Admit a card click only through its existing channel and the sending bot’s current seat.
@@ -128,7 +131,7 @@ pub(crate) async fn ingest_card_click(
     inbound: InboundMessage,
     channel_id: &str,
 ) -> Result<IngestOutcome> {
-    ingest_inner(runtime, channel_platforms, inbound, Some(channel_id)).await
+    ingest_inner(runtime, channel_platforms, inbound, Some(channel_id), None).await
 }
 
 async fn ingest_inner(
@@ -136,6 +139,7 @@ async fn ingest_inner(
     channel_platforms: &ChannelPlatformRegistry,
     inbound: InboundMessage,
     card_channel_id: Option<&str>,
+    jev_override: Option<&rushdino_agent::jev::JevClient>,
 ) -> Result<IngestOutcome> {
     let pool = runtime.pool();
     let pool = pool.as_ref();
@@ -221,9 +225,38 @@ async fn ingest_inner(
     let platform = channel_platforms
         .get(&channel.platform)
         .map(|adapter| adapter.as_ref());
-    if let Some(account) = platform.and_then(|p| p.telegram_account_id(&inbound.bot_id)) {
+    let connection_id = platform
+        .and_then(|p| p.telegram_account_id(&inbound.bot_id))
+        .map(|account| format!("telegram:{account}"));
+    if inbound.kind != ChannelKind::Dm && chosen.attention == routing::Attention::Ambient {
+        let engine_jev = engine.jev();
+        let jev = jev_override.or(engine_jev.as_deref());
+        if let Some(jev) = jev {
+            if reply_gate::evaluate(
+                jev,
+                pool,
+                engine.agent_manager(),
+                &channel,
+                &seats,
+                chosen.seat,
+                &inbound,
+                &role,
+                &message_row_id,
+                connection_id.as_deref(),
+            )
+            .await
+                == reply_gate::GateDecision::Skip
+            {
+                records::mark_inbound_skipped(pool, &message_row_id).await?;
+                return Ok(IngestOutcome::Skipped {
+                    bot_id: chosen.seat.bot_id.clone(),
+                });
+            }
+        }
+    }
+    if let Some(connection_id) = connection_id {
         sqlx::query("INSERT OR IGNORE INTO context_channel_accounts(inbound_id,recipient,connection_id) VALUES (?,?,?)")
-            .bind(&message_row_id).bind(&chosen.seat.bot_id).bind(format!("telegram:{account}")).execute(pool).await?;
+            .bind(&message_row_id).bind(&chosen.seat.bot_id).bind(connection_id).execute(pool).await?;
     }
     let card = card::build(&card::CardInput {
         platform,
