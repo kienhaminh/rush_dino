@@ -1,5 +1,6 @@
 """Regression tests for workspace isolation in the nightly dead-code report."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -84,8 +85,13 @@ class WorkspaceScan(unittest.TestCase):
                 definitions["ui/run"] = ("crates/desktop/src/lib.rs", 1, "fn", "run")
                 used.add("video/run")
 
-        def invoke(command, **_kwargs):
-            Path(command[4]).touch()
+        def invoke(command, *, cwd, **_kwargs):
+            if cwd == self.desktop:
+                config = Path(command[command.index("--config-path") + 1])
+                self.assertIn("visual-snapshot", json.loads(config.read_text())["cargo"]["features"])
+            else:
+                self.assertNotIn("--config-path", command)
+            Path(command[command.index("--output") + 1]).touch()
             return subprocess.CompletedProcess(command, 0, stderr="")
 
         files = deadcode.git_files("crates/*.rs")

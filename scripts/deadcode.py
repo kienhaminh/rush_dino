@@ -212,8 +212,14 @@ def workspace_symbols(workspace, tracked):
     command = shlex.split(os.environ.get("RUST_ANALYZER", "rust-analyzer"))
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         index = Path(temp) / "index.scip"
+        command.extend(["scip", ".", "--output", str(index)])
+        if workspace == ROOT / "crates/desktop":
+            # Include references in the feature-gated GPUI tests and capture examples.
+            config = Path(temp) / "rust-analyzer.json"
+            config.write_text(json.dumps({"cargo": {"features": ["visual-snapshot"]}}))
+            command.extend(["--config-path", str(config)])
         result = subprocess.run(
-            command + ["scip", ".", "--output", str(index)],
+            command,
             cwd=workspace, capture_output=True, text=True,
         )
         if result.returncode or not index.is_file():
