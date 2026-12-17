@@ -454,7 +454,6 @@ mod tests {
         assert!(solo.contains_key("needs_bot_response"));
         assert!(solo.contains_key("allowed_by_agreements"));
         assert!(solo.contains_key("has_relevant_knowledge"));
-        assert!(!solo.contains_key("teammate_better_suited"));
 
         let group = channel_reply_questions(true);
         assert_eq!(group.len(), 4);

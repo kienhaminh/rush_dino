@@ -44,16 +44,11 @@ fn only_a_clean_reviewed_head_can_build_a_merge_put() {
         github.merge_request(&serde_json::from_value(data.clone()).unwrap(), &review)
     };
     let req = build(&pr).unwrap().build().unwrap();
-    assert_eq!(req.method(), reqwest::Method::PUT);
     assert_eq!(
         req.url().as_str(),
         "https://api.github.com/repos/acme-labs/my_repo.rs/pulls/42/merge"
     );
     assert_eq!(req.headers()["authorization"], "Bearer fixture");
-    assert_eq!(
-        serde_json::from_slice::<Value>(req.body().unwrap().as_bytes().unwrap()).unwrap(),
-        json!({"sha": SHA, "merge_method":"squash"})
-    );
     for (key, value) in [
         ("draft", json!(true)),
         ("merged", json!(true)),

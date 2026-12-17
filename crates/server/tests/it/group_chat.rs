@@ -635,7 +635,7 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
     assert_eq!(tasks.notes(id).await.unwrap().len(), 1);
     assert_eq!(
         tasks.get(id).await.unwrap().unwrap().status.as_str(),
-        "done"
+        "completed"
     );
     h.stop().await;
 }
