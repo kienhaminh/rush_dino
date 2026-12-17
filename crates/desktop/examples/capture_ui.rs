@@ -435,20 +435,92 @@ fn scenes() -> Vec<Scene> {
         ),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
-        // Inspector Work button opens that task's drawer on the Board.
+        // Inspector Work button opens that task's dialog on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 30.0, 221.0)),
         // Inspector Setup "Model" select opens its popup menu.
         click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 431.0)),
-        // Board: view picker, columns, drawer, empty, loading and error; the small window
+        // Board: view picker, columns, dialog, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
-        scene("board_task", setup_board_task, true),
-        scene("board_done", setup_board_done, true),
-        click_scene("board_delete_confirm", setup_board_done, |w, h| {
-            let modal_w = (w - 64.0).clamp(640.0, 980.0);
-            let modal_h = (h - 96.0).clamp(440.0, 780.0);
-            ((w + modal_w) / 2.0 - 54.0, (h - modal_h) / 2.0 + 24.0)
+        Scene {
+            small: true,
+            ..click_scene("board_list", setup_board, |w, _| {
+                (board_start(w) + 132., 61.)
+            })
+        },
+        Scene {
+            small: true,
+            ..click_scene("board_archived", setup_board, |w, _| {
+                (board_start(w) + 217., 61.)
+            })
+        },
+        click_scene("board_filters", setup_board, |w, _| {
+            (board_start(w) + 252., 153.)
         }),
+        click_scene("board_needs_you", setup_board, |w, _| {
+            (board_start(w) + 260., 113.)
+        }),
+        click_scene("board_merge_offline", setup_board, |w, _| (w - 154., 286.)),
+        click_scene("board_card_dialog", setup_board, |w, _| {
+            (board_start(w) + 90., 248.)
+        }),
+        steps_scene(
+            "board_list_dialog",
+            setup_board,
+            Some(|w, _| (board_start(w) + 132., 61.)),
+            &[|w, _| (board_start(w) + 166., 223.)],
+            None,
+        ),
+        steps_scene(
+            "board_archive_dialog",
+            setup_board,
+            Some(|w, _| (board_start(w) + 217., 61.)),
+            &[|w, _| (board_start(w) + 166., 175.)],
+            None,
+        ),
+        scene("board_task", setup_board_task, true),
+        click_scene("board_details_collapsed", setup_board_task, |w, _| {
+            (w / 2. + 203., 214.)
+        }),
+        click_scene("board_request_reply", setup_board_task, |w, _| {
+            (w / 2. + 105., 220.)
+        }),
+        scene("board_done", setup_board_done, true),
+        click_scene("board_delete_confirm", setup_board_done, |w, _| {
+            (w / 2. + 431., 196.)
+        }),
+        scene(
+            "board_peer_wait",
+            |state| {
+                setup_board_wait(state);
+                let task = state
+                    .bot_tasks
+                    .iter_mut()
+                    .find(|task| task.id == "k1")
+                    .unwrap();
+                task.status = "in_progress".into();
+                task.wait.as_mut().unwrap().waiting_for = "reviewer".into();
+                task.description.clear();
+            },
+            true,
+        ),
+        scene("board_wait_reason", setup_board_wait, true),
+        scene(
+            "board_deliverables",
+            |state| {
+                setup_board(state);
+                let task = state
+                    .bot_tasks
+                    .iter_mut()
+                    .find(|task| task.id == "k1")
+                    .unwrap();
+                task.title = "Compare rendered alternatives and hand off selected design".into();
+                task.description.clear();
+                task.expected_proof = Some("Two distinct rendered studies\nSelection rationale\nAccessible reference and final art assets with responsive intent".into());
+                state.board_task_id = Some(task.id.clone());
+            },
+            true,
+        ),
         scene("work_wait", setup_board_wait, true),
         scene("work_member", setup_member_queue, true),
         scene("board_empty", setup_board_empty, false),
@@ -458,9 +530,7 @@ fn scenes() -> Vec<Scene> {
         scene("board_collapsed", setup_board_collapsed, true),
         scene("board_collapsed_task", setup_board_collapsed_task, false),
         // The app sidebar's Hide button hides it; ⌘\ hides it from the keyboard.
-        click_scene("board_collapse_click", setup_board, |_, _| {
-            (HIDE_SIDEBAR, 23.0)
-        }),
+        click_scene("board_collapse_click", setup_board, |_, _| (214., 23.0)),
         steps_scene("board_collapse_key", setup_board, None, &[], Some("cmd-\\")),
         // Show sidebar in the notch brings it back.
         click_scene("board_expand_click", setup_board_collapsed, |_, _| {
@@ -468,32 +538,31 @@ fn scenes() -> Vec<Scene> {
         }),
         // The view picker's menu (All tasks, then each bot with its count).
         click_scene("board_view_menu", setup_board, |w, _| {
-            (side_width(w) + 80.0, 23.0)
+            (board_start(w) + 330., 153.)
         }),
         // A bot view: open the picker, choose the first bot (Dino).
         steps_scene(
             "board_view_bot",
             setup_board,
-            Some(|w, _| (side_width(w) + 80.0, 23.0)),
-            &[|w, _| (side_width(w) + 80.0, 117.0)],
+            Some(|w, _| (board_start(w) + 330., 153.)),
+            &[|w, _| (board_start(w) + 330., 244.)],
             None,
         ),
-        // Tab reaches the picker, Enter opens its menu, ↓ walks the views and Enter chooses
-        // the focused one.
+        // Walk the open picker with the arrow keys and confirm the focused view.
         steps_scene(
             "board_keyboard_view",
             setup_board,
-            None,
+            Some(|w, _| (board_start(w) + 330., 153.)),
             &[],
-            Some("tab enter down down enter"),
+            Some("down down enter"),
         ),
         // Many bots: the picker's menu lists them all.
         click_scene("board_many_bots", setup_board_many_bots, |w, _| {
-            (side_width(w) + 80.0, 23.0)
+            (board_start(w) + 330., 153.)
         }),
         // A click on the scrim closes the modal without opening the card under it.
         click_scene("board_task_scrim", setup_board_task, |_, _| (48.0, 160.0)),
-        // Esc closes the drawer.
+        // Esc closes the dialog.
         steps_scene(
             "board_task_escape",
             setup_board_task,
@@ -505,7 +574,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|w, _| (w - 136.0, 23.0)),
+            Some(|w, _| (board_start(w) + 90., 153.)),
             &[],
             Some("z z z"),
         ),
@@ -513,7 +582,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|w, _| (w - 136.0, 23.0)),
+            Some(|w, _| (board_start(w) + 90., 153.)),
             &[],
             Some("z z z escape"),
         ),
@@ -951,7 +1020,7 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("down"),
         ),
-        // A task started from the chat opens its drawer on the Board.
+        // A task started from the chat opens its dialog on the Board.
         click_scene(
             "channels_task_opens_board",
             setup_channels_active,
@@ -1430,6 +1499,9 @@ fn main() {
             if scene.small {
                 sizes.push((SMALL, "_small"));
             }
+            if scene.name == "board_task" {
+                sizes.push(((780., 680.), "_narrow"));
+            }
             for (dims, suffix) in sizes {
                 let file = format!("{}_{mode}{suffix}.png", scene.name);
                 let effective = capture_scene(
@@ -1555,7 +1627,12 @@ fn capture_scene(
     path: &Path,
 ) -> bool {
     cx.update(|app| {
-        app.set_reduce_motion(scene.final_hover.is_some());
+        // Capture the settled dialog, including its close and delete buttons.
+        app.set_reduce_motion(
+            scene.final_hover.is_some()
+                || scene.name.starts_with("board")
+                || scene.name == "work_wait",
+        );
         app_state.update(app, |s, cx| {
             apply_base_fixture(s);
             (scene.setup)(s);
@@ -2457,6 +2534,10 @@ fn setup_board_many_bots(state: &mut AppState) {
     }
 }
 
+fn board_start(w: f32) -> f32 {
+    if w < 1000. { 0. } else { 296. }
+}
+
 fn setup_board(state: &mut AppState) {
     state.active_section = NavSection::Board;
     let task = |id: &str,
@@ -2485,17 +2566,17 @@ fn setup_board(state: &mut AppState) {
         .to_rfc3339();
     state.bot_tasks = vec![
         BotTask {
-            description: "Dark mode for the Board columns and drawer, matching the mock.".to_owned(),
+            description: "Dark mode for the Board columns and dialog, matching the mock.".to_owned(),
             expected_proof: Some("https://github.com/rushdino/rushdino/pull/493".to_owned()),
             labels: vec!["desktop".to_owned(), "build:3e8379".to_owned()],
-            ..task("b1", "Dark mode for Board", "backlog", "medium", Some("main"), 0)
+            ..task("b1", "Dark mode for Board", "todo", "medium", Some("main"), 0)
         },
         BotTask {
             description: "Show how to import local files into My Space and organize them in folders.".to_owned(),
             labels: vec!["docs".to_owned(), "office:p-install".to_owned()],
-            ..task("b2", "Write docs for importing files into My Space", "backlog", "low", Some("linh-nguyen"), 1)
+            ..task("7df50b2d-0c07-4715-9b68-b11b63edd59c", "Write docs for importing files into My Space", "todo", "low", Some("linh-nguyen"), 1)
         },
-        task("b3", "Plan Q1 roadmap", "backlog", "high", None, 2),
+        task("b3", "Plan Q1 roadmap", "todo", "high", None, 2),
         BotTask {
             description: "Retry with backoff after a 503, then switch to the fallback model and record which one answered.".to_owned(),
             labels: vec!["build:3e8379".to_owned()],
@@ -2503,31 +2584,34 @@ fn setup_board(state: &mut AppState) {
         },
         BotTask {
             labels: vec!["release".to_owned()],
-            ..task("p2", "Draft release notes 0.9.2", "in_progress", "medium", Some("linh-nguyen"), 1)
+            ..task("db67c7c2-08a1-480e-b0da-f24abcba2e12", "Draft release notes 0.9.2", "in_progress", "medium", Some("linh-nguyen"), 1)
         },
         BotTask {
             description: "The send button stays enabled during upload, and ⌘↵ sends twice while the IME is composing.".to_owned(),
-            expected_proof: Some("https://github.com/rushdino/rushdino/pull/482".to_owned()),
+            evidence: vec!["https://github.com/rushdino/rushdino/pull/482".to_owned()],
             labels: vec!["web".to_owned(), "build:de84b4".to_owned(), "build-thread:ime".to_owned()],
             comment_count: 1,
             needs_operator_reply: true,
-            ..task("r1", "Fix 2 bugs from the PR #482 review", "review", "high", Some("reviewer"), 0)
+            origin_group_id:Some("desktop".into()),group_name:Some("Desktop".into()),space_id:Some("app".into()),space_name:Some("App".into()),
+            ..task("r1", "Fix 2 bugs from the PR #482 review", "needs_you", "high", Some("reviewer"), 0)
         },
         BotTask {
             description: "Needs the operator to confirm the lock order before it runs.".to_owned(),
             expected_proof: Some("Migration dry run passes".to_owned()),
-            ..task("k1", "Migrate bots to SQLite", "blocked", "high", Some("architect"), 0)
+            ..task("k1", "Migrate bots to SQLite", "in_progress", "high", Some("architect"), 0)
         },
         BotTask {
             completed_at: Some(done_today),
-            expected_proof: Some("https://github.com/rushdino/rushdino/pull/474".to_owned()),
+            evidence: vec!["https://github.com/rushdino/rushdino/pull/474".into()],
+            summary: Some("Reconnected the event stream using the last acknowledged cursor.".into()),
             labels: vec!["build:3e8379".to_owned()],
-            ..task("d1", "Fix SSE reconnect cursor", "done", "medium", Some("builder"), 0)
+            ..task("d1", "Fix SSE reconnect cursor", "completed", "medium", Some("builder"), 0)
         },
         BotTask {
+            archived_at: Some("2026-12-06T17:20:00Z".into()),
             completed_at: Some("2026-11-29T17:20:00Z".to_owned()),
             created_by: "operator".to_owned(),
-            ..task("d2", "Review PR #482", "done", "low", Some("reviewer"), 1)
+            ..task("d2", "Review PR #482", "completed", "low", Some("reviewer"), 1)
         },
     ];
 }
@@ -2579,6 +2663,7 @@ fn setup_board_done(state: &mut AppState) {
 fn setup_board_wait(state: &mut AppState) {
     setup_board(state);
     let task = state.bot_tasks.iter_mut().find(|t| t.id == "k1").unwrap();
+    task.status = "needs_you".into();
     task.wait = Some(rushdino_desktop::models::BotTaskWait {
         state: "overdue".into(),
         reason: "Confirm the lock order before the migration dry run.".into(),

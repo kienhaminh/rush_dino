@@ -62,7 +62,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
         .take(work_visible)
         .enumerate()
         .map(|(index, item)| {
-            let meta = if item.status == "backlog" {
+            let meta = if item.status == "todo" {
                 queued += 1;
                 format!("Queued · #{queued}")
             } else {

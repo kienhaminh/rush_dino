@@ -69,6 +69,8 @@ struct Work {
     id: String,
     title: String,
     status: String,
+    #[serde(default)]
+    archived_at: Option<String>,
     assigned_agent: Option<String>,
 }
 #[derive(Deserialize)]
@@ -604,36 +606,53 @@ impl GroupFeed {
         .into_any_element()
     }
     fn render_board(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let stages: std::collections::HashMap<_, _> = self
+            .app_state
+            .read(cx)
+            .bot_tasks
+            .iter()
+            .map(|task| (task.id.as_str(), task.board_stage()))
+            .collect();
         let columns = crate::models::board::BOARD_COLUMNS
             .iter()
             .map(|column| {
-                let rows = self
-                    .tasks
-                    .iter()
-                    .filter(|t| column.matches(&t.status))
-                    .map(|task| {
-                        v_flex()
-                            .p_3()
-                            .gap_1()
-                            .rounded(RADIUS_LG)
-                            .bg(rush.item)
-                            .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .text_color(rush.text)
-                                    .child(task.title.clone()),
-                            )
-                            .when_some(task.assigned_agent.as_ref(), |v, id| {
-                                v.child(
+                let rows =
+                    self.tasks
+                        .iter()
+                        .filter(|t| {
+                            let stage = stages.get(t.id.as_str()).copied().unwrap_or(
+                                match t.status.as_str() {
+                                    "review" | "blocked" => "in_progress",
+                                    "backlog" => "todo",
+                                    "done" => "completed",
+                                    other => other,
+                                },
+                            );
+                            t.archived_at.is_none() && column.matches(stage)
+                        })
+                        .map(|task| {
+                            v_flex()
+                                .p_3()
+                                .gap_1()
+                                .rounded(RADIUS_LG)
+                                .bg(rush.item)
+                                .child(
                                     div()
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_muted)
-                                        .child(self.name(id, cx)),
+                                        .type_size(TYPE_SECONDARY)
+                                        .text_color(rush.text)
+                                        .child(task.title.clone()),
                                 )
-                            })
-                            .into_any_element()
-                    })
-                    .collect::<Vec<_>>();
+                                .when_some(task.assigned_agent.as_ref(), |v, id| {
+                                    v.child(
+                                        div()
+                                            .type_size(TYPE_MICRO)
+                                            .text_color(rush.text_muted)
+                                            .child(self.name(id, cx)),
+                                    )
+                                })
+                                .into_any_element()
+                        })
+                        .collect::<Vec<_>>();
                 v_flex()
                     .flex_1()
                     .min_w(px(180.0))

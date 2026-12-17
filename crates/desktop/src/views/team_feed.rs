@@ -523,10 +523,10 @@ fn work_items(
                 div()
                     .size(px(6.0))
                     .rounded(RADIUS_PILL)
-                    .bg(match t.status.as_str() {
-                        "done" => rush.success,
-                        "blocked" => rush.danger,
-                        "in_progress" | "review" => rush.accent,
+                    .bg(match t.board_stage() {
+                        "completed" => rush.success,
+                        "needs_you" => rush.attention,
+                        "in_progress" => rush.accent,
                         _ => rush.border_strong,
                     }),
             )
@@ -552,7 +552,7 @@ fn work_items(
                     .w(px(72.0))
                     .type_size(TYPE_MICRO)
                     .text_color(rush.text_subtle)
-                    .child(crate::models::task_status_label(&t.status)),
+                    .child(crate::models::task_status_label(t.board_stage())),
             )
             .into_any_element()
     });

@@ -56,11 +56,46 @@ You can ask Dino to hand work off between bots:
 
 > Read the notes from this week's interviews. Draft a short brief, link each finding to its source, and ask the reviewer to flag anything the notes don't support. Save the draft for me to read.
 
-For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. Active tasks appear on the Board across **To do**, **In progress**, and **Needs you**, while finished (**Done**) tasks leave the board.
+For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. Open **Board** in the sidebar to check progress while bots work.
 
-When a bot marks its assigned task **Done**, its direct manager receives a request to check the result. The manager can inspect the notes and expected proof, ask for corrections or confirm the result. A confirmed task is retained on the server for at least seven days after confirmation before automated hourly/startup cleanup permanently removes eligible tasks and their notes.
+### Track work on the Board
 
-Reopening a task or changing its assignee, title, description or expected proof clears the confirmation. Unconfirmed tasks and tasks without a manager are not expired automatically, and cleanup also preserves cards linked to document reviews, child tasks, active waits or outstanding assignment messages.
+The Board and List show four task statuses.
+
+- **To do** includes tasks ready to start.
+- **In progress** includes work waiting on another bot, a dependency or a document review.
+- **Needs you** shows requests for a decision. Reply on the card to let the bot continue.
+- **Completed** shows recently finished work. Select **Reopen** to return a card to To do.
+
+Use **Today**, **Last 7 days**, **Last 30 days** or **All time** to choose a creation period in UTC. Totals include archived cards and counts of deleted completions. The main columns contain live, unarchived cards. Use **Archived** to find older results. Search by title, task ID, label or description. In List, select a column to sort or group by status, assignee or priority.
+
+Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
+
+### Review evidence and merge a pull request
+
+Select a card to compare **Deliverables** with the **Summary** and **Evidence**. When a bot asks for your input, check the request below the title. Choose **Reply** on a highlighted comment to answer it in context.
+
+Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
+
+For GitHub.com, configure the server environment variable `RUSHDINO_GITHUB_TOKEN` with a token scoped to the intended repositories. Allow pull request reads and repository contents write access for merging. Keep branch protection in place. Restart the server after configuration.
+
+1. Attach the canonical URL, for example `https://github.com/owner/repo/pull/42`.
+2. Select **Merge PR** on the card or beside the evidence link. Review the changes on GitHub and check the source, destination branch and commit in the dialog.
+3. Choose a merge method enabled by the repository and confirm **Merge on GitHub**. If the commit or destination changes, refresh and review again. Drafts, conflicts and pending checks can prevent merging.
+
+Merging and completing a task are separate actions. A bot manager can verify the result and request changes. Reopening or editing the assignment or deliverables clears the confirmation.
+
+### Automatic archiving and cleanup
+
+Configure **Task retention** in **Settings → Server**. The server checks at startup and hourly. The default ages are measured from completion.
+
+| Age | What happens |
+| --- | --- |
+| 7 days | The card moves into Archived with its evidence. |
+| 90 days | Eligible cards lose older activity. The latest comment thread, summary and evidence remain. |
+| 180 days | Eligible cards and their remaining notes are deleted. Daily completion counts remain. |
+
+Choose **Keep** to protect history from automatic cleanup. Kept cards still move into Archived. Cards already completed at upgrade start with Keep enabled. Pending verification, unresolved linked pull requests, disputes, recent activity and dependencies can delay cleanup. The cleanup only removes task records and history. Files in Spaces and work hosted on GitHub remain available.
 
 ## Deleting a teammate
 

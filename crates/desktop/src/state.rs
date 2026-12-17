@@ -226,6 +226,9 @@ struct OptimisticMessage {
     message: ChatMessage,
 }
 
+pub(crate) struct OpenGroupChat(pub String);
+impl gpui::EventEmitter<OpenGroupChat> for AppState {}
+
 /// Shared GPUI application state entity bridging a Tokio runtime to GPUI views.
 pub struct AppState {
     runtime: Arc<tokio::runtime::Runtime>,
@@ -307,13 +310,14 @@ pub struct AppState {
     pub last_error: Option<String>,
     /// Board tasks and attention items behind the inspector's Work list.
     pub bot_tasks: Vec<BotTask>,
+    pub purged_tasks: crate::models::PurgedStats,
     pub attention_items: Vec<AttentionItem>,
     /// Whether the first Work load finished (success or error).
     pub work_loaded: bool,
     // A slower refresh must not put a reassigned card back in the previous queue.
     work_generation: u64,
     pub work_error: Option<String>,
-    /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
+    /// Task whose Board dialog is open; the dialog reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
     pub board_task_notes: HashMap<String, Vec<BotTaskNote>>,
     pub board_task_notes_loading: Option<String>,
@@ -746,6 +750,7 @@ impl AppState {
             feed_error: None,
             last_error: None,
             bot_tasks: Vec::new(),
+            purged_tasks: Default::default(),
             attention_items: Vec::new(),
             work_loaded: false,
             work_generation: 0,
@@ -1417,6 +1422,7 @@ impl AppState {
         self.last_error = None;
         self.work_generation = self.work_generation.wrapping_add(1);
         self.bot_tasks.clear();
+        self.purged_tasks = Default::default();
         self.attention_items.clear();
         self.work_loaded = false;
         self.work_error = None;
@@ -1490,7 +1496,7 @@ impl AppState {
         if self.active_section != section {
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
-            // The drawer belongs to the visit: leaving the Board closes it.
+            // The dialog belongs to the visit: leaving the Board closes it.
             if self.active_section == NavSection::Board {
                 self.board_task_id = None;
             }
@@ -1557,7 +1563,7 @@ impl AppState {
         }
     }
 
-    /// Shows the Board with `task_id`'s drawer open (`None` closes it).
+    /// Shows the Board with `task_id`'s dialog open (`None` closes it).
     pub fn open_board_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
         self.navigate(NavSection::Board, cx);
         self.board_task_id = task_id.clone();
@@ -1619,7 +1625,7 @@ impl AppState {
             cx.notify();
             return;
         };
-        let closing_done = patch.status.as_deref() == Some("done");
+        let closing_done = patch.status.as_deref() == Some("completed");
         let server = self.server_identity();
         self.board_task_busy = Some(id.clone());
         self.board_task_action_error = None;
@@ -1773,6 +1779,11 @@ impl AppState {
         );
     }
 
+    pub(crate) fn open_group_chat(&mut self, id: String, cx: &mut Context<Self>) {
+        self.navigate(NavSection::Groups, cx);
+        cx.emit(OpenGroupChat(id));
+    }
+
     pub(crate) fn open_bot_chat(&mut self, bot_id: String, cx: &mut Context<Self>) {
         self.board_task_id = None;
         self.select_bot(Some(bot_id), cx);
@@ -1785,7 +1796,7 @@ impl AppState {
             || !self
                 .bot_tasks
                 .iter()
-                .any(|t| t.id == id && t.status == "done")
+                .any(|t| t.id == id && t.status == "completed")
         {
             return;
         }
@@ -2173,7 +2184,7 @@ impl AppState {
                 let tasks = tasks_res?;
                 // Attention only feeds Dino's list; a missing route leaves it empty.
                 let attention = attention_res.map(|a| a.items).unwrap_or_default();
-                Ok::<_, crate::client::ApiError>((tasks.items, attention))
+                Ok::<_, crate::client::ApiError>((tasks, attention))
             },
             move |state, result, _| {
                 if generation != state.work_generation {
@@ -2182,10 +2193,11 @@ impl AppState {
                 state.work_loaded = true;
                 match result {
                     Ok((tasks, attention)) => {
-                        state.bot_tasks = tasks;
+                        state.purged_tasks = tasks.purged;
+                        state.bot_tasks = tasks.items;
                         state.attention_items = attention;
                         state.work_error = None;
-                        // The drawer closes once its task is gone from the board.
+                        // The dialog closes once its task is gone from the board.
                         if board_open_task(&state.bot_tasks, state.board_task_id.as_deref())
                             .is_none()
                         {

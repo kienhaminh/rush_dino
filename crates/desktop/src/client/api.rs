@@ -691,6 +691,35 @@ impl ApiClient {
         self.get("/api/agents").await
     }
 
+    pub async fn task_retention(&self) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
+        self.get("/api/tasks/retention").await
+    }
+
+    pub async fn update_task_retention(
+        &self,
+        policy: crate::models::TaskRetentionPolicy,
+    ) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
+        self.send_json(Method::PUT, "/api/tasks/retention", Some(&json!(policy)))
+            .await
+    }
+
+    pub async fn keep_task(&self, id: &str, keep: bool) -> Result<Value, ApiError> {
+        self.send_json(
+            Method::PUT,
+            &format!("/api/tasks/{}/keep", Self::path_segment(id)),
+            Some(&json!({"keep":keep})),
+        )
+        .await
+    }
+
+    pub async fn link_evidence(&self, id: &str, url: &str) -> Result<Value, ApiError> {
+        self.post_json(
+            &format!("/api/tasks/{}/evidence", Self::path_segment(id)),
+            Some(&json!({"url":url})),
+        )
+        .await
+    }
+
     pub async fn list_tasks(&self) -> Result<BotTaskListResponse, ApiError> {
         self.get("/api/tasks").await
     }

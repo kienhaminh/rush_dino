@@ -207,6 +207,9 @@ fn started_work_puts_needs_you_first_with_board_labels_and_links() {
     );
     assert_eq!(rows[2].link(), Some(WorkLink::Task("t1".into())));
     assert_eq!(rows[2].icon(), WorkIcon::Task);
+    let mut decision = (*rows[2]).clone();
+    decision.needs_you = true;
+    assert_eq!(decision.link(), Some(WorkLink::Task("t1".into())));
     assert_eq!(rows[2].byline(), "Ankylo");
     assert_eq!(
         rows[3].chip(),

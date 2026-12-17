@@ -51,6 +51,7 @@ pub struct GroupsView {
     connection: u64,
     _poll: Task<()>,
     _state_sub: Subscription,
+    _open_chat: Subscription,
 }
 
 impl GroupsView {
@@ -87,6 +88,14 @@ impl GroupsView {
             }
             cx.notify();
         });
+        let open_chat = cx.subscribe(
+            &app_state,
+            |this, _, event: &crate::state::OpenGroupChat, cx| {
+                this.selected = Some(event.0.clone());
+                this.board = false;
+                cx.notify();
+            },
+        );
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(5)).await;
@@ -114,6 +123,7 @@ impl GroupsView {
             connection,
             _poll: poll,
             _state_sub: sub,
+            _open_chat: open_chat,
         }
     }
     fn run<T: Send + 'static>(

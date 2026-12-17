@@ -147,7 +147,7 @@ pub fn timeline(chat: &[&ChatMessage], posts: &[TeamPost]) -> Vec<TimelineEntry>
 }
 
 pub fn work_items_done(tasks: &[BotTask]) -> usize {
-    tasks.iter().filter(|t| t.status == "done").count()
+    tasks.iter().filter(|t| t.status == "completed").count()
 }
 
 /// "14:02" today, "26 Nov 14:02" another day, in local time; the raw value when it does not parse.
