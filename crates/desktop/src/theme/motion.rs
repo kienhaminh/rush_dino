@@ -10,18 +10,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Action, AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement,
-    Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, SharedString,
-    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, Interactivity,
+    IntoElement, MouseButton, ParentElement, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window,
 };
 use gpui_base::Easing;
 use gpui_base::motion::{Interpolate, Transition, TransitionId, transition};
 use gpui_component::{
     Colorize as _, Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
-    h_flex,
     menu::DropdownMenu,
-    v_flex,
 };
 
 use super::{MOTION_FAST, motion_allowed};
@@ -85,19 +83,6 @@ pub fn transition_f32(
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
-    if !motion_allowed(cx) {
-        return target;
-    }
-    transition(id, target, interaction_policy(), window, cx)
-}
-
-/// Smoothly interpolates `target` pixel length over [`MOTION_FAST`].
-pub fn transition_px(
-    id: impl Into<TransitionId>,
-    target: Pixels,
-    window: &mut Window,
-    cx: &mut App,
-) -> Pixels {
     if !motion_allowed(cx) {
         return target;
     }
@@ -194,21 +179,8 @@ impl SmoothHoverExt for Stateful<Div> {
             text: ColorChannel::default(),
             border: ColorChannel::default(),
             disabled: false,
-            on_hover_change: None,
         }
     }
-}
-
-pub fn interactive_div(id: impl Into<ElementId>) -> SmoothDiv {
-    div().id(id).smooth()
-}
-
-pub fn interactive_h_flex(id: impl Into<ElementId>) -> SmoothDiv {
-    h_flex().id(id).smooth()
-}
-
-pub fn interactive_v_flex(id: impl Into<ElementId>) -> SmoothDiv {
-    v_flex().id(id).smooth()
 }
 
 /// A `Stateful<Div>` wrapper that smoothly interpolates background, text, and border colors across
@@ -221,7 +193,6 @@ pub struct SmoothDiv {
     text: ColorChannel,
     border: ColorChannel,
     disabled: bool,
-    on_hover_change: Option<HoverCallback>,
 }
 
 impl SmoothDiv {
@@ -249,12 +220,6 @@ impl SmoothDiv {
         self
     }
 
-    pub fn active_text(mut self, color: Hsla) -> Self {
-        self.text.enabled = true;
-        self.text.active = Some(color);
-        self
-    }
-
     /// Animate changes to the element's resting `.text_color(...)`.
     pub fn transition_text(mut self) -> Self {
         self.text.enabled = true;
@@ -267,12 +232,6 @@ impl SmoothDiv {
         self
     }
 
-    pub fn active_border(mut self, color: Hsla) -> Self {
-        self.border.enabled = true;
-        self.border.active = Some(color);
-        self
-    }
-
     /// Animate changes to the element's resting `.border_color(...)`.
     pub fn transition_border(mut self) -> Self {
         self.border.enabled = true;
@@ -281,14 +240,6 @@ impl SmoothDiv {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
-        self
-    }
-
-    pub fn on_hover_change(
-        mut self,
-        handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_hover_change = Some(Rc::new(handler));
         self
     }
 }
@@ -321,12 +272,9 @@ impl From<SmoothDiv> for AnyElement {
 
 impl RenderOnce for SmoothDiv {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let has_hover_reaction = self.bg.hover.is_some()
-            || self.text.hover.is_some()
-            || self.border.hover.is_some()
-            || self.on_hover_change.is_some();
-        let has_active_reaction =
-            self.bg.active.is_some() || self.text.active.is_some() || self.border.active.is_some();
+        let has_hover_reaction =
+            self.bg.hover.is_some() || self.text.hover.is_some() || self.border.hover.is_some();
+        let has_active_reaction = self.bg.active.is_some();
 
         let pointer = if has_hover_reaction || has_active_reaction {
             Some(
@@ -385,8 +333,7 @@ impl RenderOnce for SmoothDiv {
         if let Some(pointer) = pointer {
             if has_hover_reaction {
                 let hover_state = pointer.clone();
-                let extra = self.on_hover_change.clone();
-                self.inner = self.inner.on_hover(move |hovered, window, cx| {
+                self.inner = self.inner.on_hover(move |hovered, _, cx| {
                     let entered = *hovered;
                     hover_state.update(cx, |state, cx| {
                         if state.hovered != entered {
@@ -394,9 +341,6 @@ impl RenderOnce for SmoothDiv {
                             cx.notify();
                         }
                     });
-                    if let Some(extra) = extra.as_ref() {
-                        extra(hovered, window, cx);
-                    }
                 });
             }
             if has_active_reaction && !self.disabled {
@@ -475,11 +419,6 @@ struct ButtonTriple {
     border: Hsla,
 }
 
-struct ButtonTooltip {
-    text: SharedString,
-    action: Option<(Box<dyn Action>, Option<String>)>,
-}
-
 /// Wraps `gpui_component::button::Button` so hover, active/press, and selected transitions
 /// animate smoothly over [`MOTION_FAST`] while keeping all sizing, tooltips, focus rings,
 /// `DropdownMenu`, and `Popover` trigger support intact.
@@ -493,7 +432,7 @@ pub struct ThemeButton {
     open: bool,
     loading: bool,
     user_on_hover: Option<HoverCallback>,
-    tooltip: Option<ButtonTooltip>,
+    tooltip: Option<SharedString>,
 }
 
 impl ThemeButton {
@@ -630,33 +569,7 @@ impl ThemeButton {
     }
 
     pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(ButtonTooltip {
-            text: tooltip.into(),
-            action: None,
-        });
-        self
-    }
-
-    pub fn tooltip_placement(mut self, placement: gpui_component::Placement) -> Self {
-        self.button = self.button.tooltip_placement(placement);
-        self
-    }
-
-    pub fn tooltip_show_delay(mut self, delay: std::time::Duration) -> Self {
-        self.button = self.button.tooltip_show_delay(delay);
-        self
-    }
-
-    pub fn tooltip_with_action(
-        mut self,
-        tooltip: impl Into<SharedString>,
-        action: &dyn gpui::Action,
-        context: Option<&str>,
-    ) -> Self {
-        self.tooltip = Some(ButtonTooltip {
-            text: tooltip.into(),
-            action: Some((action.boxed_clone(), context.map(str::to_owned))),
-        });
+        self.tooltip = Some(tooltip.into());
         self
     }
 
@@ -665,19 +578,9 @@ impl ThemeButton {
         self
     }
 
-    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
-        self.button = self.button.accessibility_id(id);
-        self
-    }
-
     pub fn loading(mut self, loading: bool) -> Self {
         self.loading = loading;
         self.button = self.button.loading(loading);
-        self
-    }
-
-    pub fn loading_icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.button = self.button.loading_icon(icon);
         self
     }
 
@@ -688,36 +591,6 @@ impl ThemeButton {
 
     pub fn rounded(mut self, rounded: impl Into<ButtonRounded>) -> Self {
         self.button = self.button.rounded(rounded);
-        self
-    }
-
-    pub fn outline(mut self) -> Self {
-        self.button = self.button.outline();
-        self
-    }
-
-    pub fn track_focus(mut self, focus_handle: &FocusHandle) -> Self {
-        self.button = self.button.track_focus(focus_handle);
-        self
-    }
-
-    pub fn aria_expanded(mut self, expanded: bool) -> Self {
-        self.button = self.button.aria_expanded(expanded);
-        self
-    }
-
-    pub fn tab_index(mut self, tab_index: isize) -> Self {
-        self.button = self.button.tab_index(tab_index);
-        self
-    }
-
-    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
-        self.button = self.button.tab_stop(tab_stop);
-        self
-    }
-
-    pub fn dropdown_caret(mut self, dropdown_caret: bool) -> Self {
-        self.button = self.button.dropdown_caret(dropdown_caret);
         self
     }
 
@@ -741,13 +614,7 @@ impl ThemeButton {
 
     pub fn into_raw(mut self) -> Button {
         if let Some(tip) = self.tooltip.take() {
-            self.button = match tip.action {
-                Some((action, context)) => {
-                    self.button
-                        .tooltip_with_action(tip.text, action.as_ref(), context.as_deref())
-                }
-                None => self.button.tooltip(tip.text),
-            };
+            self.button = self.button.tooltip(tip);
         }
         self.button
     }
@@ -983,15 +850,9 @@ impl RenderOnce for ThemeButton {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Attach tooltips directly on GPUI interactivity so gpui_component::Button::render does not
         // register managed_tooltip_with's second `.on_hover(...)` alongside ThemeButton's own.
-        if let Some(tip) = self.tooltip.take() {
-            let text = tip.text;
-            let action = tip.action;
+        if let Some(text) = self.tooltip.take() {
             self.button.interactivity().tooltip(move |window, cx| {
-                let mut tooltip = gpui_component::tooltip::Tooltip::new(text.clone());
-                if let Some((act, ctx)) = action.as_ref() {
-                    tooltip = tooltip.action(act.as_ref(), ctx.as_deref());
-                }
-                tooltip.build(window, cx)
+                gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
             });
         }
 

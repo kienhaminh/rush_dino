@@ -140,8 +140,6 @@ pub trait TypeScale: Styled + Sized {
 
 impl<T: Styled> TypeScale for T {}
 
-/// Readable column width for chat transcript and composer (`docs/design.md` §5.1).
-pub const COLUMN_MAX_WIDTH: Pixels = px(768.0);
 /// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
 pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
