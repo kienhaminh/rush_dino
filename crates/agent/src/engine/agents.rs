@@ -175,6 +175,38 @@ impl super::AgentEngine {
         .await
     }
 
+    pub async fn wake_bot_for_board_comment(
+        &self,
+        task_id: &str,
+        target_agent: &str,
+        message: &str,
+        reopen_task: bool,
+    ) -> Result<()> {
+        let Some(bot) = self.agent_manager.get(target_agent) else {
+            return Ok(());
+        };
+        if !(bot.is_main || bot.inbox_enabled) {
+            return Ok(());
+        }
+        let selected = self.background.selected_profile().await.ok();
+        let options = crate::agent_message_store::SendMessageOptions {
+            from: crate::team_board::BOARD_SENDER.to_owned(),
+            to: bot.id,
+            content: message.to_owned(),
+            state: crate::agent_message_store::AgentMessageState::Pending,
+            kind: Some("handoff".to_owned()),
+            assignment_profile_id: selected.as_ref().map(|s| s.profile_id.clone()),
+            assignment_model: selected.as_ref().map(|s| s.provider.model().to_owned()),
+            ..Default::default()
+        };
+        if reopen_task {
+            let _ = self.message_store.send_board_task(task_id, options).await?;
+        } else {
+            let _ = self.message_store.send_structured(options).await?;
+        }
+        Ok(())
+    }
+
     /// Admit one retriable operator assignment with a durable receipt.
     pub async fn assign_work_to_agent_once(
         &self,

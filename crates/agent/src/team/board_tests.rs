@@ -581,3 +581,56 @@ async fn handoff_keeps_the_operator_chat_and_root_run() {
     );
     assert_eq!(sent.root_run_id, message.root_run_id);
 }
+
+#[tokio::test]
+async fn comment_mentions_and_wake_targets_cover_jira_rules() {
+    let f = fixture(&[]).await;
+    let dev = "00000000-0000-4000-8000-000000000001";
+    let qa = "00000000-0000-4000-8000-000000000002";
+    let pm = "00000000-0000-4000-8000-000000000003";
+    sqlx::query("INSERT INTO bots (id, slug, display_name) VALUES (?1, 'dev', 'Dev'), (?2, 'qa', 'QA'), (?3, 'pm', 'PM')")
+        .bind(dev)
+        .bind(qa)
+        .bind(pm)
+        .execute(f.pool.as_ref())
+        .await
+        .unwrap();
+
+    let mentions = parse_comment_mentions(f.pool.as_ref(), "Hey @you and @qa plus @QA!")
+        .await
+        .unwrap();
+    assert_eq!(mentions, vec!["operator".to_owned(), qa.to_owned()]);
+
+    let mut task = f.task("Blocked task", dev, "medium", &[]).await;
+    task.status = BotTaskStatus::Blocked;
+
+    // 1A: Operator plain comment on blocked task wakes assignee and reopens to in_progress.
+    assert_eq!(
+        resolve_comment_wake_targets(&task, "operator", &[], None),
+        (vec![dev.to_owned()], true)
+    );
+
+    // Operator tagging another bot wakes only that bot without reopening assignee.
+    assert_eq!(
+        resolve_comment_wake_targets(&task, "operator", &[qa.to_owned()], None),
+        (vec![qa.to_owned()], false)
+    );
+
+    // Operator replying to assignee's comment reopens and wakes assignee.
+    assert_eq!(
+        resolve_comment_wake_targets(&task, "operator", &[], Some(dev)),
+        (vec![dev.to_owned()], true)
+    );
+
+    // Bot tagging @operator does not wake any bot.
+    assert_eq!(
+        resolve_comment_wake_targets(&task, dev, &["operator".to_owned()], None),
+        (Vec::<String>::new(), false)
+    );
+
+    // Bot tagging a teammate wakes that teammate.
+    assert_eq!(
+        resolve_comment_wake_targets(&task, dev, &[qa.to_owned()], None),
+        (vec![qa.to_owned()], false)
+    );
+}

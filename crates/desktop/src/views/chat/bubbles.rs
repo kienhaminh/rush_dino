@@ -843,9 +843,9 @@ fn render_prose_bubble(
     _copy_prefix: SharedString,
     markdown: SharedString,
     rush: RushTheme,
-    _md_style: TextViewStyle,
+    md_style: TextViewStyle,
 ) -> AnyElement {
-    crate::content_render::markdown::render_markdown(element_id, markdown.as_ref(), rush)
+    crate::content_render::markdown::render_markdown(element_id, markdown.as_ref(), rush, md_style)
 }
 
 fn render_data_table_bubble(
@@ -855,7 +855,7 @@ fn render_data_table_bubble(
     rows: Vec<Vec<String>>,
     raw_markdown: String,
     rush: RushTheme,
-    _md_style: TextViewStyle,
+    md_style: TextViewStyle,
 ) -> AnyElement {
     let row_count = rows.len();
     let card_id = SharedString::from(format!("{element_id}-card"));
@@ -899,7 +899,12 @@ fn render_data_table_bubble(
                                 .type_size(TYPE_SECONDARY)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rush.text)
-                                .child(render_table_cell_content(cell_id, header, rush))
+                                .child(render_table_cell_content(
+                                    cell_id,
+                                    header,
+                                    rush,
+                                    md_style.clone(),
+                                ))
                         })),
                 )
                 .children(rows.iter().enumerate().map(|(row_ix, row)| {
@@ -919,7 +924,12 @@ fn render_data_table_bubble(
                                 .py_1p5()
                                 .type_size(TYPE_SECONDARY)
                                 .text_color(rush.text)
-                                .child(render_table_cell_content(cell_id, cell_value, rush))
+                                .child(render_table_cell_content(
+                                    cell_id,
+                                    cell_value,
+                                    rush,
+                                    md_style.clone(),
+                                ))
                         }))
                 })),
         )
@@ -955,8 +965,13 @@ fn render_data_table_bubble(
     .into_any_element()
 }
 
-fn render_table_cell_content(cell_id: SharedString, value: &str, rush: RushTheme) -> AnyElement {
-    crate::content_render::markdown::render_inline_markdown(cell_id, value, rush)
+fn render_table_cell_content(
+    cell_id: SharedString,
+    value: &str,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+) -> AnyElement {
+    crate::content_render::markdown::render_inline_markdown(cell_id, value, rush, md_style)
 }
 
 fn render_data_block_bubble(

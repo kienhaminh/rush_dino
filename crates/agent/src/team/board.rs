@@ -14,6 +14,9 @@ use crate::{
 /// Maximum lines returned by team_now.
 const TEAM_NOW_LINES: usize = 15;
 
+/// System sender used to wake a bot for a Kanban board task without pretending to be the operator.
+pub const BOARD_SENDER: &str = "system:board";
+
 pub(crate) fn review_request(id: &str) -> String {
     format!(chat_prompt!(teamwork.completion_review), id = id)
 }
@@ -60,7 +63,10 @@ pub fn task_brief_for_card(task: &BotTask, is_group_card: bool) -> String {
     }
     if !is_group_card {
         prompt.push_str(
-            "\n\nWhen you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
+            "\n\nIf questions or blockers come up, post a comment on this card (`team_tasks` action `add_note`) \
+             tagging `@<bot>` to work through it with teammates first; only tag `@operator` when teammates \
+             cannot resolve it or user input is required. \
+             When you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
              (status `done`, or `review` / `blocked` with a short reason) and a one-line result note.",
         );
     }
@@ -365,6 +371,121 @@ pub async fn settle_and_pull(
         next,
         message_id: sent.id,
     })
+}
+
+/// Resolves `@mentions` in a board task comment into canonical targets (`"operator"` or `bot.id`),
+/// preserving first-seen order without duplicates.
+pub async fn parse_comment_mentions(pool: &SqlitePool, body: &str) -> Result<Vec<String>> {
+    use sqlx::Row as _;
+
+    let tokens: Vec<&str> = body
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '@'))
+        .filter_map(|word| word.strip_prefix('@'))
+        .filter(|name| !name.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let bots = sqlx::query("SELECT id, slug, COALESCE(display_name, '') AS display_name FROM bots")
+        .fetch_all(pool)
+        .await?;
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for token in tokens {
+        let canonical = if token.eq_ignore_ascii_case("you")
+            || token.eq_ignore_ascii_case("operator")
+            || token.eq_ignore_ascii_case("user")
+        {
+            Some("operator".to_owned())
+        } else {
+            bots.iter().find_map(|row| {
+                let id: String = row.get("id");
+                let slug: String = row.get("slug");
+                let display_name: String = row.get("display_name");
+                let first_name = display_name
+                    .split(|c: char| c.is_whitespace() || c == '·')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                (token.eq_ignore_ascii_case(&id)
+                    || (!slug.is_empty() && token.eq_ignore_ascii_case(&slug))
+                    || (!first_name.is_empty() && token.eq_ignore_ascii_case(first_name)))
+                .then_some(id)
+            })
+        };
+        if let Some(target) = canonical {
+            if seen.insert(target.clone()) {
+                out.push(target);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Computes which bots (if any) a board comment should wake via `system:board`, and whether an
+/// operator comment should automatically reopen a `blocked` / `review` task back to `in_progress`.
+pub fn resolve_comment_wake_targets(
+    task: &BotTask,
+    author: &str,
+    mentions: &[String],
+    parent_author: Option<&str>,
+) -> (Vec<String>, bool) {
+    let is_operator = author == "operator" || author == "user";
+    let needs_reopen_status = matches!(task.status, BotTaskStatus::Blocked | BotTaskStatus::Review);
+    let assignee = task
+        .assigned_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+
+    let mentioned_bots: Vec<String> = mentions
+        .iter()
+        .filter(|m| m.as_str() != "operator" && m.as_str() != author)
+        .cloned()
+        .collect();
+
+    if !mentioned_bots.is_empty() {
+        let should_reopen = is_operator
+            && needs_reopen_status
+            && assignee.is_some_and(|owner| mentioned_bots.iter().any(|m| m == owner));
+        return (mentioned_bots, should_reopen);
+    }
+
+    if mentions.iter().any(|m| m == "operator") {
+        return (Vec::new(), false);
+    }
+
+    if let Some(parent) = parent_author {
+        if parent != "operator" && parent != "user" && parent != "system" && parent != author {
+            let should_reopen = is_operator && needs_reopen_status && assignee == Some(parent);
+            return (vec![parent.to_owned()], should_reopen);
+        }
+    }
+
+    if is_operator {
+        if let Some(owner) = assignee {
+            return (vec![owner.to_owned()], needs_reopen_status);
+        }
+    }
+
+    (Vec::new(), false)
+}
+
+/// Short `system:board` wake prompt for a new board comment.
+pub fn comment_wake_brief(task: &BotTask, author_label: &str, comment_body: &str) -> String {
+    format!(
+        "[Board comment on: {}]\nTask ID: {}\nFrom: {}\n\n{}\n\n\
+         Check this board task and its comments with `team_tasks` (action `get`). \
+         Reply on the task with `team_tasks` action `add_note`: tag `@<bot>` to discuss and resolve issues with teammates first, \
+         and only tag `@operator` if the team cannot resolve it or needs the user's decision. \
+         Update or complete the task when done.",
+        task.title,
+        task.id,
+        author_label,
+        comment_body.trim(),
+    )
 }
 
 #[cfg(test)]

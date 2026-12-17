@@ -14,7 +14,7 @@ use gpui_component::tooltip::Tooltip;
 mod transition;
 use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, ConversationState};
 use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY};
+use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
 use rushdino_dino::portrait::State;
 pub(super) use transition::{render_presence_avatar, static_presence_avatar};
 
@@ -432,6 +432,78 @@ pub fn render_presence_row(
                 .child(avatar)
                 .when(presence != BotPresence::Idle, |this| this.child(line)),
         )
+        .into_any_element()
+}
+
+/// Compact live status bar pinned directly above the chat input box while a bot is busy.
+#[allow(clippy::too_many_arguments)]
+pub fn render_pinned_status_bar(
+    element_id: impl Into<SharedString>,
+    agent: Option<&AgentSummary>,
+    id_hint: &str,
+    presence: BotPresence,
+    step: Option<&str>,
+    work: Work<'_>,
+    trailing: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let element_id: SharedString = element_id.into();
+    let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
+    let (presence, _) = settle_presence(&element_id, presence);
+    let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
+    let status = SharedString::from(presence.status_line_with_work(step, work, agent));
+    let avatar = if presence.is_busy() {
+        render_presence_avatar("chat-status-face", agent, id_hint, 24.0, presence, work)
+    } else {
+        static_presence_avatar(agent, id_hint, 24.0, presence, cx)
+    };
+    let line = div()
+        .min_w_0()
+        .truncate()
+        .type_size(TYPE_SECONDARY)
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(if presence.needs_you() {
+            rush.attention
+        } else {
+            rush.text_muted
+        })
+        .child(status);
+    let pill = gpui_component::h_flex()
+        .id(element_id)
+        .max_w_full()
+        .min_w_0()
+        .h(px(30.0))
+        .pl(px(5.0))
+        .pr(px(12.0))
+        .items_center()
+        .gap_1p5()
+        .rounded(RADIUS_PILL)
+        .bg(rush.surface)
+        .border_1()
+        .border_color(if presence.needs_you() {
+            rush.attention.opacity(0.45)
+        } else {
+            rush.hair
+        })
+        .shadow(rush.shadow_control())
+        .cursor_default()
+        .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
+        .child(avatar)
+        .when(presence != BotPresence::Idle, |this| this.child(line));
+    gpui_component::h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            gpui_component::h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .child(pill),
+        )
+        .children(trailing)
         .into_any_element()
 }
 

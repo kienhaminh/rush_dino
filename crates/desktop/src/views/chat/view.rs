@@ -5,8 +5,12 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _, px,
+    ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_base::{
+    Easing,
+    motion::{Presence, Transition},
 };
 use gpui_component::{
     Icon, h_flex,
@@ -21,12 +25,19 @@ use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_action};
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
-use crate::views::chat::helpers::{INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE};
+use crate::views::chat::helpers::{
+    INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options,
+};
 use crate::views::chat::input_requests::RequestDraft;
 use crate::views::chat::inspector::render_inspector;
 use crate::views::chat::model_picker::ModelPicker;
-use crate::views::chat::transcript::{TranscriptCacheKey, TranscriptRow, render_transcript_area};
-use crate::views::chat::turn_cards::build_markdown_style;
+use crate::views::chat::motion::StackPushReveal;
+use crate::views::chat::presence::{BotPresence, Work, render_pinned_status_bar};
+use crate::views::chat::transcript::{
+    TranscriptCacheKey, TranscriptRow, is_peer_working, render_transcript_area, run_just_spoke,
+    should_show_active_run_bubble,
+};
+use crate::views::chat::turn_cards::{build_markdown_style, trace_button};
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
 pub(crate) struct BotEditorState {
@@ -44,12 +55,27 @@ pub(crate) struct BotEditorState {
 /// Inspector Work rows per page (web `BotPanelWork`).
 pub(crate) const WORK_PAGE_SIZE: usize = 5;
 
+#[derive(Clone)]
+pub(crate) struct PinnedStatusData {
+    pub element_id: SharedString,
+    pub agent: Option<AgentSummary>,
+    pub bot_id: String,
+    pub presence: BotPresence,
+    pub step: Option<String>,
+    pub work_tool: Option<String>,
+    pub work_replying: bool,
+    pub trace_id: Option<String>,
+}
+
 pub struct ChatView {
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,
     composer: Entity<Composer>,
     window_handle: gpui::AnyWindowHandle,
     pub(crate) composer_height: Pixels,
+    pub(crate) pinned_status_height: Pixels,
+    pinned_status_full_height: Pixels,
+    pub(crate) last_pinned_status: Option<PinnedStatusData>,
     pub(crate) transcript_list: ListState,
     pub(crate) transcript_rows: Arc<Vec<TranscriptRow>>,
     pub(crate) transcript_row_keys: Vec<String>,
@@ -141,7 +167,7 @@ impl ChatView {
             }
         });
 
-        let transcript_list = ListState::new(0, ListAlignment::Bottom, px(300.0));
+        let transcript_list = ListState::new(0, ListAlignment::Top, px(300.0));
         transcript_list.set_follow_mode(FollowMode::Tail);
         let weak_for_scroll = cx.weak_entity();
         let last_following = Rc::new(Cell::new(true));
@@ -161,6 +187,9 @@ impl ChatView {
             composer,
             window_handle: window.window_handle(),
             composer_height: px(0.0),
+            pinned_status_height: px(0.0),
+            pinned_status_full_height: px(40.0),
+            last_pinned_status: None,
             transcript_list,
             transcript_rows: Arc::new(Vec::new()),
             transcript_row_keys: Vec::new(),
@@ -824,9 +853,188 @@ impl Render for ChatView {
             });
         }
 
-        let (transcript, provider_in_center) = render_transcript_area(self, window, cx);
         // With no model to run on, the chat box gives way to the one step that unlocks it.
         let needs_provider = self.app_state.read(cx).needs_model_provider();
+        let current_pinned: Option<PinnedStatusData> = (!needs_provider)
+            .then(|| {
+                let (
+                    is_main,
+                    bot_id,
+                    active_agent,
+                    active_run,
+                    has_live_draft,
+                    draft_run_id,
+                    has_pending_requests,
+                    developer_mode,
+                    run_spoke,
+                    peer_working,
+                ) = {
+                    let state = self.app_state.read(cx);
+                    let bot_options = build_bot_options(&state.agents);
+                    let active_bot =
+                        active_bot_option(&bot_options, state.active_bot_id.as_deref());
+                    let active_agent = state
+                        .agents
+                        .iter()
+                        .find(|a| a.matches_id(&active_bot.id))
+                        .cloned();
+                    let active_run = state
+                        .conversation_state
+                        .as_ref()
+                        .and_then(|s| s.active_run.clone());
+                    let has_pending_requests = !state.selected_input_requests().is_empty();
+                    let has_live_draft = active_bot.is_main
+                        && state
+                            .live_draft
+                            .as_ref()
+                            .is_some_and(|d| !d.text.is_empty() || !d.thinking.is_empty());
+                    let draft_run_id = state.live_draft.as_ref().map(|d| d.run_id.clone());
+                    let run_spoke = active_run
+                        .as_ref()
+                        .is_some_and(|run| run_just_spoke(run, &state.messages));
+                    let peer_working = !active_bot.is_main
+                        && is_peer_working(
+                            &active_bot.id,
+                            active_agent.as_ref(),
+                            &state.direct_bot_messages,
+                        );
+                    (
+                        active_bot.is_main,
+                        active_bot.id,
+                        active_agent,
+                        active_run,
+                        has_live_draft,
+                        draft_run_id,
+                        has_pending_requests,
+                        state.developer_mode,
+                        run_spoke,
+                        peer_working,
+                    )
+                };
+
+                if is_main {
+                    if let Some(run) = active_run.as_ref().filter(|run| {
+                        should_show_active_run_bubble(true, Some(run), has_pending_requests)
+                            && !run_spoke
+                    }) {
+                        let presence = BotPresence::of_run(Some(run), has_live_draft);
+                        let step = run.current_step().map(str::to_owned);
+                        let work_tool = run
+                            .active_tool
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|t| !t.is_empty())
+                            .map(str::to_owned);
+                        let trace_id = run.trace_id.clone().filter(|_| developer_mode);
+                        return Some(PinnedStatusData {
+                            element_id: SharedString::from(format!(
+                                "pinned-run-presence-{}",
+                                run.id
+                            )),
+                            agent: active_agent,
+                            bot_id: "main".to_owned(),
+                            presence,
+                            step,
+                            work_tool,
+                            work_replying: has_live_draft,
+                            trace_id,
+                        });
+                    }
+                    if active_run.is_none() && !has_pending_requests && has_live_draft {
+                        return Some(PinnedStatusData {
+                            element_id: SharedString::from(format!(
+                                "pinned-draft-presence-{}",
+                                draft_run_id.as_deref().unwrap_or("main")
+                            )),
+                            agent: active_agent,
+                            bot_id: "main".to_owned(),
+                            presence: BotPresence::Working,
+                            step: None,
+                            work_tool: None,
+                            work_replying: true,
+                            trace_id: None,
+                        });
+                    }
+                } else if !has_pending_requests && peer_working {
+                    let step = active_agent
+                        .as_ref()
+                        .and_then(|a| a.current_step.as_deref())
+                        .map(str::to_owned);
+                    return Some(PinnedStatusData {
+                        element_id: SharedString::from(format!("pinned-peer-presence-{bot_id}")),
+                        agent: active_agent,
+                        bot_id,
+                        presence: BotPresence::Working,
+                        step,
+                        work_tool: None,
+                        work_replying: false,
+                        trace_id: None,
+                    });
+                }
+                None
+            })
+            .flatten();
+
+        if current_pinned.is_some() {
+            self.last_pinned_status = current_pinned.clone();
+        }
+        let status_duration = if crate::theme::motion_allowed(cx) {
+            crate::theme::MOTION_PANEL
+        } else {
+            std::time::Duration::ZERO
+        };
+        let status_presence =
+            Presence::new("chat-pinned-status-presence", current_pinned.is_some())
+                .transition(Transition::new(status_duration).easing(Easing::EaseOut))
+                .sample(window, cx);
+        if !status_presence.should_render() {
+            self.last_pinned_status = None;
+        }
+        let status_progress = status_presence.progress;
+        self.pinned_status_height = if status_presence.should_render() {
+            self.pinned_status_full_height * status_progress
+        } else {
+            px(0.0)
+        };
+
+        let (transcript, provider_in_center) = render_transcript_area(self, window, cx);
+        let pinned_status: Option<AnyElement> = status_presence
+            .should_render()
+            .then(|| {
+                let data = current_pinned
+                    .as_ref()
+                    .or(self.last_pinned_status.as_ref())?;
+                let trailing = data
+                    .trace_id
+                    .clone()
+                    .map(|trace| trace_button("active-run", trace, cx));
+                let bar = render_pinned_status_bar(
+                    data.element_id.clone(),
+                    data.agent.as_ref(),
+                    &data.bot_id,
+                    data.presence,
+                    data.step.as_deref(),
+                    Work::new(data.work_tool.as_deref(), data.work_replying),
+                    trailing,
+                    cx,
+                );
+                Some(
+                    StackPushReveal::new(
+                        "chat-pinned-status-reveal",
+                        status_progress,
+                        (1.0 - status_progress) * 4.0,
+                        div()
+                            .w_full()
+                            .pt(px(2.0))
+                            .pb(px(8.0))
+                            .opacity(status_progress)
+                            .child(bar)
+                            .into_any_element(),
+                    )
+                    .into_any_element(),
+                )
+            })
+            .flatten();
         let padding = crate::theme::page_content_padding(window);
         let view = cx.weak_entity();
         let composer = (!provider_in_center).then(|| {
@@ -836,25 +1044,49 @@ impl Render for ChatView {
                 .left(padding)
                 .right(padding)
                 .items_center()
-                .on_children_prepainted(move |bounds, window, cx| {
-                    let Some(field) = bounds.first() else { return };
-                    let _ = view.update(cx, |this, cx| {
-                        if this.composer_height != field.size.height {
-                            this.composer_height = field.size.height;
-                            let chat = cx.entity_id();
-                            window.on_next_frame(move |_, cx| cx.notify(chat));
-                        }
-                    });
-                })
                 .child(
-                    div()
+                    v_flex()
                         .w_full()
-                        .block_mouse_except_scroll()
-                        .child(if needs_provider {
-                            render_connect_provider(self.app_state.clone(), cx)
-                        } else {
-                            self.composer.clone().into_any_element()
-                        }),
+                        .on_children_prepainted(move |bounds, window, cx| {
+                            let Some(box_bounds) = bounds.last() else {
+                                return;
+                            };
+                            let status_full_height = (bounds.len() >= 2 && status_progress >= 0.99)
+                                .then(|| bounds[0].size.height)
+                                .filter(|h| *h > px(1.0));
+                            let _ = view.update(cx, |this, cx| {
+                                let mut changed = false;
+                                if let Some(full_h) = status_full_height
+                                    && (f32::from(this.pinned_status_full_height)
+                                        - f32::from(full_h))
+                                    .abs()
+                                        > 0.5
+                                {
+                                    this.pinned_status_full_height = full_h;
+                                    changed = true;
+                                }
+                                if (f32::from(this.composer_height)
+                                    - f32::from(box_bounds.size.height))
+                                .abs()
+                                    > 0.5
+                                {
+                                    this.composer_height = box_bounds.size.height;
+                                    changed = true;
+                                }
+                                if changed {
+                                    let chat = cx.entity_id();
+                                    window.on_next_frame(move |_, cx| cx.notify(chat));
+                                }
+                            });
+                        })
+                        .children(pinned_status)
+                        .child(div().w_full().block_mouse_except_scroll().child(
+                            if needs_provider {
+                                render_connect_provider(self.app_state.clone(), cx)
+                            } else {
+                                self.composer.clone().into_any_element()
+                            },
+                        )),
                 )
         });
         let inspector = render_inspector(self, cx);

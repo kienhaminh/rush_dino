@@ -466,14 +466,29 @@ pub struct AgentNoteGroup {
     pub target_agent_ids: Vec<String>,
 }
 
-pub fn is_human_or_main(actor: &str, main_id: Option<&str>) -> bool {
-    matches!(actor, "operator" | "user" | "main") || main_id == Some(actor)
+pub fn is_human(actor: &str) -> bool {
+    matches!(actor, "operator" | "user")
 }
 
-/// A wake the system queued for a bot (`system:greeting`, `system:process`), not a message
-/// anyone wrote: chats show what the bot answers, never the wake itself.
+pub fn is_main_actor(actor: &str, main_id: Option<&str>) -> bool {
+    actor == "main" || main_id == Some(actor)
+}
+
+pub fn is_human_or_main(actor: &str, main_id: Option<&str>) -> bool {
+    is_human(actor) || is_main_actor(actor, main_id)
+}
+
+/// A wake the system queued for a bot (`system:greeting`, `system:process`, `system:board`), or
+/// a deliverable sent back to a system wake: direct chats show user-facing messages, never
+/// system wakes.
 pub fn is_system_wake(item: &TeamMessage) -> bool {
-    item.from_agent.starts_with("system:")
+    item.from_agent.starts_with("system:") || item.to_agent.starts_with("system:")
+}
+
+/// A board-task dispatch wake (`[Board task: ...]`), kept on the Board rather than in
+/// a bot's direct chat.
+pub fn is_board_task_wake(item: &TeamMessage) -> bool {
+    item.content.trim_start().starts_with("[Board task:")
 }
 
 /// Whether a message went to or came from an outside chat (`channel:<id>`, a Telegram group or
@@ -489,7 +504,39 @@ fn is_outside_chat(actor: &str) -> bool {
 
 /// Whether a message shows in a peer bot's own conversation.
 pub fn shows_in_peer_chat(item: &TeamMessage) -> bool {
-    !is_system_wake(item) && !involves_outside_chat(item)
+    !is_system_wake(item) && !is_board_task_wake(item) && !involves_outside_chat(item)
+}
+
+/// Collects IDs of legacy operator-attributed `[Board task: ...]` dispatches so both the wake
+/// and the peer bot's direct reply to it stay hidden in direct chat.
+pub fn legacy_operator_board_wake_ids<'a>(
+    messages: impl IntoIterator<Item = &'a TeamMessage>,
+) -> HashSet<&'a str> {
+    messages
+        .into_iter()
+        .filter(|item| is_human(&item.from_agent) && is_board_task_wake(item))
+        .map(|item| item.id.as_str())
+        .collect()
+}
+
+pub fn is_visible_peer_chat_item(
+    item: &TeamMessage,
+    legacy_operator_board_ids: &HashSet<&str>,
+) -> bool {
+    shows_in_peer_chat(item)
+        && !(is_human(&item.to_agent)
+            && item
+                .reply_to_message_id
+                .as_deref()
+                .is_some_and(|rid| legacy_operator_board_ids.contains(rid)))
+}
+
+pub fn visible_peer_chat_messages(messages: &[TeamMessage]) -> Vec<&TeamMessage> {
+    let legacy_ids = legacy_operator_board_wake_ids(messages);
+    messages
+        .iter()
+        .filter(|item| is_visible_peer_chat_item(item, &legacy_ids))
+        .collect()
 }
 
 pub fn is_agent_to_agent_dispatch(item: &TeamMessage, main_id: Option<&str>) -> bool {

@@ -222,7 +222,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
             .map(|g| crate::groups::wakes::conversation_id(&g, &owner))
             .or_else(|| old.and_then(|m| m.root_chat_conversation_id.clone()));
         let wake=insert_structured(&mut tx,SendMessageOptions {
-            from:"system:board".into(),
+            from:crate::team_board::BOARD_SENDER.into(),
             to:owner.clone(),
             kind:Some("handoff".into()),
             root_chat_conversation_id:root,
@@ -251,7 +251,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
                 insert_structured(
                     &mut tx,
                     SendMessageOptions {
-                        from: "system:board".into(),
+                        from: crate::team_board::BOARD_SENDER.into(),
                         to,
                         kind: Some("blocker".into()),
                         content: format!(

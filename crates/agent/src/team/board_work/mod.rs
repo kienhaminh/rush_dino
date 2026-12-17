@@ -465,18 +465,84 @@ impl BoardTurn<'_> {
         &self,
         id: Option<String>,
         note: Option<String>,
+        reply_to_note_id: Option<String>,
     ) -> Result<BotTaskNote> {
         let task = self.visible_task(id).await?;
-        self.access().check_edit(&task)?;
         let body = required(note, "note")?;
+        let reply_to = reply_to_note_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let parent_author = match reply_to.as_deref() {
+            Some(parent_id) => Some(
+                self.work
+                    .tasks
+                    .get_note(&task.id, parent_id)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Validation(format!("unknown parent comment: {parent_id}"))
+                    })?
+                    .author,
+            ),
+            None => None,
+        };
+        let mentions = team_board::parse_comment_mentions(self.work.pool.as_ref(), &body).await?;
         let note = self
             .work
             .tasks
-            .add_note(&task.id, &self.actor, &body)
+            .add_note_detailed(
+                &task.id,
+                &self.actor,
+                &body,
+                "comment",
+                reply_to.as_deref(),
+                mentions.clone(),
+            )
             .await?;
         self.work
             .touched_by_other(&self.actor, task.assigned_agent.as_deref())
             .await;
+
+        let (targets, _) = team_board::resolve_comment_wake_targets(
+            &task,
+            &self.actor,
+            &mentions,
+            parent_author.as_deref(),
+        );
+        if !targets.is_empty() {
+            let author_label = self
+                .work
+                .agent_manager
+                .get(&self.actor)
+                .map(|b| b.label())
+                .unwrap_or_else(|| self.actor.clone());
+            let brief = team_board::comment_wake_brief(&task, &author_label, &note.body);
+            for target in targets {
+                let Some(bot) = self.work.agent_manager.get(&target) else {
+                    continue;
+                };
+                if !(bot.is_main || bot.inbox_enabled) {
+                    continue;
+                }
+                let _ = self
+                    .work
+                    .messages
+                    .send_structured(crate::agent_message_store::SendMessageOptions {
+                        from: team_board::BOARD_SENDER.to_owned(),
+                        to: bot.id,
+                        content: brief.clone(),
+                        state: AgentMessageState::Pending,
+                        kind: Some("handoff".to_owned()),
+                        mission_id: self.ctx.mission_id.clone(),
+                        root_chat_conversation_id: self.ctx.conversation_id.clone(),
+                        root_run_id: self.ctx.run_id.clone(),
+                        hop_count: Some(self.ctx.hop_count.saturating_add(1)),
+                        ..Default::default()
+                    })
+                    .await?;
+            }
+        }
         Ok(note)
     }
 

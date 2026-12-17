@@ -29,7 +29,8 @@ use crate::theme::{
     field_control, section_label,
 };
 use crate::views::chat::helpers::{
-    filter_conversations, is_human_or_main, renderable_message_markdown, shows_in_peer_chat,
+    filter_conversations, is_human, is_visible_peer_chat_item, legacy_operator_board_wake_ids,
+    renderable_message_markdown,
 };
 use crate::views::chat::parse_operator_message;
 use crate::views::chat::presence::{
@@ -198,52 +199,70 @@ fn last_peer_message_preview(
     agent: Option<&AgentSummary>,
     team_activity: &[TeamMessage],
     direct_messages: &[TeamMessage],
-    agents: &[AgentSummary],
+    cached_direct: Option<&TeamMessage>,
 ) -> Option<String> {
-    let main_id = agents.iter().find(|a| a.is_main()).map(|a| a.id.as_str());
+    let parse_ts = |raw: &str| {
+        DateTime::parse_from_rfc3339(raw)
+            .ok()
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(i64::MIN)
+    };
+    let legacy_board_ids = legacy_operator_board_wake_ids(
+        team_activity
+            .iter()
+            .chain(direct_messages.iter())
+            .chain(cached_direct),
+    );
     let matches_bot = |id: &str| agent.map_or(id == bot_id, |a| a.matches_id(id));
 
-    let candidates: Vec<(usize, &TeamMessage, bool)> = team_activity
-        .iter()
-        .chain(direct_messages.iter())
-        .filter(|item| {
-            shows_in_peer_chat(item)
-                && (matches_bot(&item.from_agent) || matches_bot(&item.to_agent))
-        })
-        .enumerate()
-        .map(|(ix, item)| {
-            let direct = (matches_bot(&item.to_agent)
-                && is_human_or_main(&item.from_agent, main_id))
-                || (matches_bot(&item.from_agent) && is_human_or_main(&item.to_agent, main_id));
-            (ix, item, direct)
-        })
-        .collect();
-
-    let has_direct = candidates.iter().any(|(_, _, direct)| *direct);
-    let (_, latest, _) = candidates
-        .into_iter()
-        .filter(|(_, _, direct)| !has_direct || *direct)
-        .max_by_key(|(ix, item, _)| {
-            let ts = DateTime::parse_from_rfc3339(&item.created_at)
-                .ok()
-                .map(|dt| dt.timestamp_millis())
-                .unwrap_or(i64::MIN);
-            (ts, *ix)
-        })?;
-
-    if matches!(latest.from_agent.as_str(), "operator" | "user") {
-        return format_operator_preview(&latest.content);
+    let mut candidates: Vec<(i64, usize, &str, &str, Option<&crate::models::RichContent>)> =
+        Vec::new();
+    if let Some(summary) = agent.and_then(|a| a.last_direct_message.as_ref())
+        && (is_human(&summary.from_agent) || is_human(&summary.to_agent))
+        && !summary.content.trim_start().starts_with("[Board task:")
+    {
+        candidates.push((
+            parse_ts(&summary.created_at),
+            0,
+            summary.from_agent.as_str(),
+            summary.content.as_str(),
+            summary.rich_content.as_ref(),
+        ));
     }
 
-    let raw_text = latest
-        .rich_content
-        .as_ref()
+    for (ix, item) in team_activity
+        .iter()
+        .chain(direct_messages.iter())
+        .chain(cached_direct)
+        .filter(|item| {
+            is_visible_peer_chat_item(item, &legacy_board_ids)
+                && ((matches_bot(&item.to_agent) && is_human(&item.from_agent))
+                    || (matches_bot(&item.from_agent) && is_human(&item.to_agent)))
+        })
+        .enumerate()
+    {
+        candidates.push((
+            parse_ts(&item.created_at),
+            ix + 1,
+            item.from_agent.as_str(),
+            item.content.as_str(),
+            item.rich_content.as_ref(),
+        ));
+    }
+
+    let (_, _, from_agent, content, rich_content) = candidates
+        .into_iter()
+        .max_by_key(|(ts, ix, ..)| (*ts, *ix))?;
+
+    if is_human(from_agent) {
+        return format_operator_preview(content);
+    }
+
+    let raw_text = rich_content
         .and_then(|rich| rich.markdown())
         .filter(|md| !md.trim().is_empty())
         .or_else(|| {
-            latest
-                .rich_content
-                .as_ref()
+            rich_content
                 .and_then(|rich| rich.ui_widgets().into_iter().next())
                 .map(|w| {
                     if w.title.trim().is_empty() {
@@ -253,15 +272,8 @@ fn last_peer_message_preview(
                     }
                 })
         })
-        .unwrap_or_else(|| latest.content.clone());
-    let preview = clean_message_preview(&raw_text)?;
-    if matches_bot(&latest.from_agent) {
-        Some(preview)
-    } else {
-        let sender_raw = crate::models::agent_display_name(&latest.from_agent, agents);
-        let (sender_short, _) = split_bot_name_and_role(sender_raw, None, false);
-        Some(format!("{sender_short}: {preview}"))
-    }
+        .unwrap_or_else(|| content.to_owned());
+    clean_message_preview(&raw_text)
 }
 
 /// The clock badge at the avatar's bottom-right: a light danger disc with a danger clock,
@@ -455,7 +467,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                 agent,
                                 &state.team_activity,
                                 &state.direct_bot_messages,
-                                agents,
+                                state.peer_direct_previews.get(id),
                             )
                         };
                         let work = if is_main {
@@ -721,6 +733,7 @@ mod tests {
             pending_approval_count: 0,
             last_completed_at: None,
             last_outcome_at: None,
+            last_direct_message: None,
         }
     }
 
@@ -827,13 +840,19 @@ mod tests {
     }
 
     #[test]
-    fn last_peer_message_preview_picks_latest_across_activity_and_direct_messages() {
-        let agents = vec![
-            make_agent("main-uuid", "Zulius", true, None),
-            make_agent("kit-uuid", "Kit · Frontend Engineer", false, None),
-            make_agent("minh-uuid", "Minh", false, Some("Product Manager")),
-        ];
-        let kit = &agents[1];
+    fn last_peer_message_preview_strictly_filters_to_human_direct_messages() {
+        let mut pip = make_agent("pip-uuid", "Pip", false, Some("Product Marketing"));
+        pip.last_direct_message = Some(crate::models::AgentDirectMessagePreview {
+            id: "srv-pip".to_owned(),
+            from_agent: "pip-uuid".to_owned(),
+            to_agent: "operator".to_owned(),
+            content: "Hi, I'm Pip — Sales & Marketing.".to_owned(),
+            rich_content: None,
+            created_at: "2026-12-16T09:00:00Z".to_owned(),
+        });
+        let kit = make_agent("kit-uuid", "Kit · Frontend Engineer", false, None);
+        let nora = make_agent("nora-uuid", "Nora", false, Some("Code & Security Review"));
+        let minh = make_agent("minh-uuid", "Minh", false, Some("Product Manager"));
 
         let activity = vec![
             make_team_msg(
@@ -850,22 +869,78 @@ mod tests {
                 "Internal sync note",
                 "2026-12-16T10:02:00Z",
             ),
+            make_team_msg(
+                "m-pip-bot",
+                "vale-uuid",
+                "pip-uuid",
+                "Agreed. Your positioning matches.",
+                "2026-12-16T10:30:00Z",
+            ),
         ];
-        let direct = vec![make_team_msg(
-            "m3",
-            "kit-uuid",
-            "operator",
-            "Updated sidebar spacing to 8px.",
-            "2026-12-16T10:05:00Z",
-        )];
+        let direct = vec![
+            make_team_msg(
+                "m3",
+                "kit-uuid",
+                "operator",
+                "Updated sidebar spacing to 8px.",
+                "2026-12-16T10:05:00Z",
+            ),
+            // Bot-to-bot and board wakes loaded in direct_messages while focused must stay hidden.
+            make_team_msg(
+                "m-nora-bot",
+                "nora-uuid",
+                "ethan-uuid",
+                "Đã đọc AGENTS.md và review snaps...",
+                "2026-12-16T10:15:00Z",
+            ),
+            make_team_msg(
+                "m-nora-wake",
+                "operator",
+                "nora-uuid",
+                "[Board task: Legacy audit]",
+                "2026-12-16T10:20:00Z",
+            ),
+            TeamMessage {
+                reply_to_message_id: Some("m-nora-wake".to_owned()),
+                ..make_team_msg(
+                    "m-nora-wake-reply",
+                    "nora-uuid",
+                    "operator",
+                    "Audit done.",
+                    "2026-12-16T10:21:00Z",
+                )
+            },
+        ];
 
         assert_eq!(
-            last_peer_message_preview("kit-uuid", Some(kit), &activity, &direct, &agents)
-                .as_deref(),
+            last_peer_message_preview("kit-uuid", Some(&kit), &activity, &direct, None).as_deref(),
             Some("Updated sidebar spacing to 8px.")
         );
+        // Pip keeps its server-supplied direct preview even when team_activity has newer bot-to-bot chatter.
         assert_eq!(
-            last_peer_message_preview("minh-uuid", Some(&agents[2]), &[], &[], &agents),
+            last_peer_message_preview("pip-uuid", Some(&pip), &activity, &[], None).as_deref(),
+            Some("Hi, I'm Pip — Sales & Marketing.")
+        );
+        // Cached preview also preserves an older direct message when switching focus away.
+        let cached_minh = make_team_msg(
+            "m-minh-cached",
+            "operator",
+            "minh-uuid",
+            "Draft the launch brief",
+            "2026-12-16T08:00:00Z",
+        );
+        assert_eq!(
+            last_peer_message_preview("minh-uuid", Some(&minh), &activity, &[], Some(&cached_minh))
+                .as_deref(),
+            Some("You: Draft the launch brief")
+        );
+        // Nora has only bot-to-bot + board wakes -> None ("No messages yet") whether focused or not.
+        assert_eq!(
+            last_peer_message_preview("nora-uuid", Some(&nora), &activity, &direct, None),
+            None
+        );
+        assert_eq!(
+            last_peer_message_preview("minh-uuid", Some(&minh), &activity, &[], None),
             None
         );
     }

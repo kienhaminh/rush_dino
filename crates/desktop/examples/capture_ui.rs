@@ -444,8 +444,10 @@ fn scenes() -> Vec<Scene> {
         scene("board", setup_board, true),
         scene("board_task", setup_board_task, true),
         scene("board_done", setup_board_done, true),
-        click_scene("board_delete_confirm", setup_board_done, |w, _| {
-            (w - 56.0, 24.0)
+        click_scene("board_delete_confirm", setup_board_done, |w, h| {
+            let modal_w = (w - 64.0).clamp(640.0, 980.0);
+            let modal_h = (h - 96.0).clamp(440.0, 780.0);
+            ((w + modal_w) / 2.0 - 54.0, (h - modal_h) / 2.0 + 24.0)
         }),
         scene("work_wait", setup_board_wait, true),
         scene("work_member", setup_member_queue, true),
@@ -489,10 +491,8 @@ fn scenes() -> Vec<Scene> {
         click_scene("board_many_bots", setup_board_many_bots, |w, _| {
             (side_width(w) + 80.0, 23.0)
         }),
-        // A click on the scrim closes the drawer without opening the card under it.
-        click_scene("board_task_scrim", setup_board_task, |w, _| {
-            (560.0 + shift(w), 200.0)
-        }),
+        // A click on the scrim closes the modal without opening the card under it.
+        click_scene("board_task_scrim", setup_board_task, |_, _| (48.0, 160.0)),
         // Esc closes the drawer.
         steps_scene(
             "board_task_escape",
@@ -2509,6 +2509,8 @@ fn setup_board(state: &mut AppState) {
             description: "The send button stays enabled during upload, and ⌘↵ sends twice while the IME is composing.".to_owned(),
             expected_proof: Some("https://github.com/rushdino/rushdino/pull/482".to_owned()),
             labels: vec!["web".to_owned(), "build:de84b4".to_owned(), "build-thread:ime".to_owned()],
+            comment_count: 1,
+            needs_operator_reply: true,
             ..task("r1", "Fix 2 bugs from the PR #482 review", "review", "high", Some("reviewer"), 0)
         },
         BotTask {
@@ -2542,6 +2544,30 @@ fn setup_board_collapsed_task(state: &mut AppState) {
 
 fn setup_board_task(state: &mut AppState) {
     setup_board(state);
+    state.board_task_notes.insert(
+        "r1".to_owned(),
+        vec![
+            rushdino_desktop::models::BotTaskNote {
+                id: "n-sys".to_owned(),
+                task_id: "r1".to_owned(),
+                author: "system".to_owned(),
+                body: "Dispatched to Reviewer.".to_owned(),
+                created_at: "2026-11-30T08:15:00Z".to_owned(),
+                kind: "system_event".to_owned(),
+                ..Default::default()
+            },
+            rushdino_desktop::models::BotTaskNote {
+                id: "n-rev".to_owned(),
+                task_id: "r1".to_owned(),
+                author: "reviewer".to_owned(),
+                body: "Patched upload guard and IME Enter handling on PR #482. @you please take a final look before merge.".to_owned(),
+                created_at: "2026-11-30T09:10:00Z".to_owned(),
+                kind: "comment".to_owned(),
+                mentions: vec!["operator".to_owned()],
+                ..Default::default()
+            },
+        ],
+    );
     state.board_task_id = Some("r1".to_owned());
 }
 
@@ -5147,6 +5173,7 @@ fn team_message(
         kind: None,
         mission_id: None,
         loop_id: None,
+        rich_content: None,
     }
 }
 
@@ -5569,6 +5596,7 @@ fn fixture_agent(
         pending_approval_count: 0,
         last_completed_at: None,
         last_outcome_at: None,
+        last_direct_message: None,
     }
 }
 

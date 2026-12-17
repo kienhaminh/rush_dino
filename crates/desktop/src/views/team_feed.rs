@@ -324,13 +324,11 @@ fn user_message(
         format!("{prefix}-user-{}", m.id)
     };
     let plain = crate::models::spaces::tags_as_text(operator_text(&m.content));
-    let body = div()
-        .w_full()
-        .min_w_0()
-        .text_color(rush.text)
-        .prose_size(TYPE_BODY)
-        .child(crate::views::links::operator_source_text(&plain))
-        .into_any_element();
+    let body = crate::content_render::markdown::render_selectable_operator_text(
+        SharedString::from(format!("{row_id}-text")),
+        &plain,
+        rush,
+    );
     let mut actions = Vec::new();
     if !plain.trim().is_empty() {
         actions.push(copy_action_button(

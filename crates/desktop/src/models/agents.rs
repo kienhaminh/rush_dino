@@ -57,6 +57,18 @@ pub struct AgentListResponse {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AgentDirectMessagePreview {
+    pub id: String,
+    pub from_agent: String,
+    pub to_agent: String,
+    pub content: String,
+    #[serde(default)]
+    pub rich_content: Option<super::RichContent>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentSummary {
     pub id: String,
     #[serde(default)]
@@ -123,6 +135,8 @@ pub struct AgentSummary {
     pub last_completed_at: Option<String>,
     #[serde(default)]
     pub last_outcome_at: Option<String>,
+    #[serde(default)]
+    pub last_direct_message: Option<AgentDirectMessagePreview>,
 }
 
 impl AgentSummary {

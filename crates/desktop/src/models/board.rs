@@ -29,11 +29,28 @@ pub struct BotTask {
     #[serde(default)]
     pub labels: Vec<String>,
     #[serde(default)]
+    pub areas: Vec<String>,
+    #[serde(default)]
     pub created_by: String,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub wait: Option<BotTaskWait>,
+    #[serde(default)]
+    pub comment_count: usize,
+    #[serde(default)]
+    pub needs_operator_reply: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBotTaskPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -53,6 +70,34 @@ pub struct BotTaskWait {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BotTaskListResponse {
     pub items: Vec<BotTask>,
+}
+
+fn default_note_kind() -> String {
+    "comment".to_owned()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTaskNote {
+    pub id: String,
+    pub task_id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub seen_at: Option<String>,
+    #[serde(default = "default_note_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub reply_to_note_id: Option<String>,
+    #[serde(default)]
+    pub mentions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotTaskNotesResponse {
+    #[serde(default)]
+    pub items: Vec<BotTaskNote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +205,27 @@ pub fn task_status_label(status: &str) -> &'static str {
         "backlog" => "To do",
         "in_progress" => "In progress",
         "review" | "blocked" => "Needs you",
+        "done" => "Done",
+        _ => "Unknown",
+    }
+}
+
+/// Specific reason a task is waiting in the "Needs you" column.
+pub fn task_needs_you_kind(status: &str) -> Option<&'static str> {
+    match status {
+        "review" => Some("Waiting for review"),
+        "blocked" => Some("Blocked"),
+        _ => None,
+    }
+}
+
+/// Specific label for a task status inside the Jira task modal.
+pub fn task_status_detail_label(status: &str) -> &'static str {
+    match status {
+        "backlog" => "To do",
+        "in_progress" => "In progress",
+        "review" => "Waiting for review",
+        "blocked" => "Blocked",
         "done" => "Done",
         _ => "Unknown",
     }
@@ -283,9 +349,10 @@ pub fn board_status_tone(status: &str) -> BoardDotTone {
 
 /// System linkage prefixes (`space-file:<file id>`, …) that are never shown as labels. The
 /// old Space prefixes stay listed: tasks made before folder Spaces still carry them.
-const INTERNAL_LABEL_PREFIXES: [&str; 10] = [
+const INTERNAL_LABEL_PREFIXES: [&str; 17] = [
     "space-file",
     "build",
+    "build-thread",
     "research",
     "office",
     "design",
@@ -294,6 +361,12 @@ const INTERNAL_LABEL_PREFIXES: [&str; 10] = [
     "space",
     "run",
     "loop",
+    "room",
+    "team-room",
+    "group",
+    "thread",
+    "channel",
+    "chat",
 ];
 
 fn label_prefix(label: &str) -> Option<&str> {
@@ -1192,5 +1265,28 @@ mod tests {
             board_empty_column_text(column, &filter),
             "No matching tasks"
         );
+    }
+
+    #[test]
+    fn needs_you_kind_and_task_notes_response_deserialize() {
+        assert_eq!(task_needs_you_kind("review"), Some("Waiting for review"));
+        assert_eq!(task_needs_you_kind("blocked"), Some("Blocked"));
+        assert_eq!(task_needs_you_kind("in_progress"), None);
+        assert_eq!(task_needs_you_kind("backlog"), None);
+
+        let parsed: BotTaskNotesResponse = serde_json::from_value(serde_json::json!({
+            "items": [{
+                "id": "n1",
+                "taskId": "t1",
+                "author": "mica",
+                "body": "Two options ready; confirm direction.",
+                "createdAt": "2026-12-17T01:00:00Z",
+                "seenAt": null
+            }]
+        }))
+        .expect("task notes deserialize");
+        assert_eq!(parsed.items.len(), 1);
+        assert_eq!(parsed.items[0].author, "mica");
+        assert_eq!(parsed.items[0].task_id, "t1");
     }
 }

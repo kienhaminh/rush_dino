@@ -25,7 +25,10 @@ mod view;
 #[cfg(test)]
 mod chat_tests;
 
-pub(crate) use helpers::format_day_label_with_today;
+pub(crate) use helpers::{
+    format_day_label_with_today, is_human, is_visible_peer_chat_item,
+    legacy_operator_board_wake_ids,
+};
 pub(crate) use transcript::render_day_divider;
 pub(crate) use turn_cards::parse_operator_message;
 pub use view::ChatView;
@@ -59,7 +62,12 @@ pub(crate) fn group_bubble(
     use crate::theme::ActiveRushTheme as _;
     let rush = *cx.rush_theme();
     if is_user {
-        turn_cards::render_direct_operator_message(body.to_owned().into(), false, rush)
+        turn_cards::render_direct_operator_message(
+            format!("group-user-msg-{id}").into(),
+            body.to_owned().into(),
+            false,
+            rush,
+        )
     } else {
         turn_cards::render_direct_bot_reply(
             format!("group-message-{id}").into(),

@@ -149,6 +149,14 @@ pub(crate) async fn assign_work_with_root(
             ctx.root_run_id.clone().or_else(|| ctx.run_id.clone()),
             Some(next_hop),
         )
+    } else if matches!(route, AssignmentRoute::Board(_)) {
+        (
+            crate::team_board::BOARD_SENDER.to_owned(),
+            None,
+            direct_root.map(str::to_owned),
+            None,
+            None,
+        )
     } else {
         (
             OPERATOR_ID.to_owned(),

@@ -1,7 +1,4 @@
-use gpui::{
-    AnyElement, App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _,
-    Window, div,
-};
+use gpui::{AnyElement, App, IntoElement, ParentElement as _, RenderOnce, SharedString, Window};
 use gpui_component::clipboard::Clipboard;
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -47,7 +44,9 @@ impl RenderOnce for MermaidCardBubble {
         let kind = infer_diagram_kind(&self.source);
         let toggle_state = show_code_state.clone();
 
-        let header = card_header(KitIcon::Boxes, title, Some(kind.title()), self.rush)
+        let badge = (!title.eq_ignore_ascii_case(kind.title())).then_some(kind.title());
+
+        let header = card_header(KitIcon::Boxes, title, badge, self.rush)
             .child(
                 action_icon(
                     SharedString::from(format!("{}-diag-code", self.element_id)),
@@ -82,19 +81,15 @@ impl RenderOnce for MermaidCardBubble {
                 self.rush,
             )
         } else {
-            div()
-                .w_full()
-                .p_3()
-                .bg(self.rush.canvas)
-                .child(NativeDiagram::new(
-                    SharedString::from(format!("{}-diag-canvas", self.element_id)),
-                    None,
-                    DiagramInput::Mermaid(self.source),
-                    self.rush,
-                    None,
-                    false,
-                ))
-                .into_any_element()
+            NativeDiagram::new(
+                SharedString::from(format!("{}-diag-canvas", self.element_id)),
+                None,
+                DiagramInput::Mermaid(self.source),
+                self.rush,
+                None,
+                false,
+            )
+            .into_any_element()
         };
 
         card_shell(

@@ -1,6 +1,6 @@
 //! Durable Kanban task board (`bot_tasks`) for organizing and dispatching bot work.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -579,7 +579,11 @@ impl BotTaskStore {
     }
 }
 
-/// A note left on a task, usually by a manager, read by the assignee at its next turn.
+fn default_note_kind() -> String {
+    "comment".to_owned()
+}
+
+/// A note or comment left on a task; delivered to the assignee at its next turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BotTaskNote {
@@ -590,6 +594,19 @@ pub struct BotTaskNote {
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen_at: Option<String>,
+    #[serde(default = "default_note_kind")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_note_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TaskCommentSummary {
+    pub comment_count: usize,
+    pub needs_operator_reply: bool,
+    pub latest_operator_mention: Option<BotTaskNote>,
 }
 
 /// How the task behind a finished inbox turn ended.
@@ -727,6 +744,24 @@ impl BotTaskStore {
     }
 
     pub async fn add_note(&self, task_id: &str, author: &str, body: &str) -> Result<BotTaskNote> {
+        let kind = if author == "system" {
+            "system_event"
+        } else {
+            "comment"
+        };
+        self.add_note_detailed(task_id, author, body, kind, None, Vec::new())
+            .await
+    }
+
+    pub async fn add_note_detailed(
+        &self,
+        task_id: &str,
+        author: &str,
+        body: &str,
+        kind: &str,
+        reply_to_note_id: Option<&str>,
+        mentions: Vec<String>,
+    ) -> Result<BotTaskNote> {
         let body = body.trim();
         if body.is_empty() {
             return Err(AppError::Validation("note is required".to_owned()));
@@ -736,6 +771,29 @@ impl BotTaskStore {
                 "note must be at most {MAX_NOTE_CHARS} characters"
             )));
         }
+        let kind = match kind {
+            "system_event" => "system_event",
+            _ => "comment",
+        };
+        if let Some(parent_id) = reply_to_note_id {
+            let exists: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM bot_task_notes WHERE id = ?1 AND task_id = ?2 LIMIT 1",
+            )
+            .bind(parent_id)
+            .bind(task_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?;
+            if exists.is_none() {
+                return Err(AppError::Validation(format!(
+                    "unknown parent comment: {parent_id}"
+                )));
+            }
+        }
+        let mentions_json = if mentions.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&mentions).map_err(|e| AppError::Agent(e.to_string()))?)
+        };
         let note = BotTaskNote {
             id: Uuid::new_v4().to_string(),
             task_id: task_id.to_owned(),
@@ -743,16 +801,22 @@ impl BotTaskStore {
             body: body.to_owned(),
             created_at: now_rfc3339(),
             seen_at: None,
+            kind: kind.to_owned(),
+            reply_to_note_id: reply_to_note_id.map(str::to_owned),
+            mentions,
         };
         let res = sqlx::query(
-            "INSERT INTO bot_task_notes (id, task_id, author, body, created_at) \
-             SELECT ?1, id, ?3, ?4, ?5 FROM bot_tasks WHERE id = ?2",
+            "INSERT INTO bot_task_notes (id, task_id, author, body, created_at, kind, reply_to_note_id, mentions_json) \
+             SELECT ?1, id, ?3, ?4, ?5, ?6, ?7, ?8 FROM bot_tasks WHERE id = ?2",
         )
         .bind(&note.id)
         .bind(task_id)
         .bind(&note.author)
         .bind(&note.body)
         .bind(&note.created_at)
+        .bind(&note.kind)
+        .bind(&note.reply_to_note_id)
+        .bind(&mentions_json)
         .execute(self.pool.as_ref())
         .await?;
         if res.rows_affected() == 0 {
@@ -761,10 +825,22 @@ impl BotTaskStore {
         Ok(note)
     }
 
+    pub async fn get_note(&self, task_id: &str, note_id: &str) -> Result<Option<BotTaskNote>> {
+        let row = sqlx::query(
+            "SELECT id, task_id, author, body, created_at, seen_at, kind, reply_to_note_id, mentions_json \
+             FROM bot_task_notes WHERE id = ?1 AND task_id = ?2 LIMIT 1",
+        )
+        .bind(note_id)
+        .bind(task_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        Ok(row.map(row_to_note))
+    }
+
     pub async fn notes(&self, task_id: &str) -> Result<Vec<BotTaskNote>> {
         let rows = sqlx::query(
-            "SELECT id, task_id, author, body, created_at, seen_at FROM bot_task_notes \
-             WHERE task_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, task_id, author, body, created_at, seen_at, kind, reply_to_note_id, mentions_json \
+             FROM bot_task_notes WHERE task_id = ?1 ORDER BY created_at ASC, rowid ASC",
         )
         .bind(task_id)
         .fetch_all(self.pool.as_ref())
@@ -772,11 +848,34 @@ impl BotTaskStore {
         Ok(rows.into_iter().map(row_to_note).collect())
     }
 
+    pub async fn comment_summaries(&self) -> Result<HashMap<String, TaskCommentSummary>> {
+        let rows = sqlx::query(
+            "SELECT id, task_id, author, body, created_at, seen_at, kind, reply_to_note_id, mentions_json \
+             FROM bot_task_notes WHERE kind = 'comment' ORDER BY created_at ASC, rowid ASC",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        let mut out: HashMap<String, TaskCommentSummary> = HashMap::new();
+        for row in rows {
+            let note = row_to_note(row);
+            let entry = out.entry(note.task_id.clone()).or_default();
+            entry.comment_count += 1;
+            if note.author == "operator" || note.author == "user" {
+                entry.needs_operator_reply = false;
+                entry.latest_operator_mention = None;
+            } else if note.mentions.iter().any(|m| m == "operator") {
+                entry.needs_operator_reply = true;
+                entry.latest_operator_mention = Some(note);
+            }
+        }
+        Ok(out)
+    }
+
     /// Mark only the notes delivered alongside this board assignment.
     pub async fn take_unseen_notes(&self, agent: &str, task: &str) -> Result<Vec<BotTaskNote>> {
         let agent = normalize_agent_name(agent);
         let rows = sqlx::query(
-            "SELECT n.id, n.task_id, n.author, n.body, n.created_at, n.seen_at \
+            "SELECT n.id, n.task_id, n.author, n.body, n.created_at, n.seen_at, n.kind, n.reply_to_note_id, n.mentions_json \
              FROM bot_task_notes n JOIN bot_tasks t ON t.id = n.task_id \
              WHERE t.assigned_agent = ?1 AND n.seen_at IS NULL AND n.author <> ?1 AND t.id = ?2 \
              ORDER BY n.created_at ASC LIMIT 20",
@@ -852,13 +951,33 @@ fn title_similarity(a: &str, b: &str) -> f32 {
 }
 
 fn row_to_note(row: SqliteRow) -> BotTaskNote {
+    let mentions_json: Option<String> = row.try_get("mentions_json").ok().flatten();
+    let mentions = mentions_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+        .unwrap_or_default();
+    let author: String = row.get("author");
+    let kind = row
+        .try_get::<Option<String>, _>("kind")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            if author == "system" {
+                "system_event".to_owned()
+            } else {
+                "comment".to_owned()
+            }
+        });
     BotTaskNote {
         id: row.get("id"),
         task_id: row.get("task_id"),
-        author: row.get("author"),
+        author,
         body: row.get("body"),
         created_at: row.get("created_at"),
         seen_at: row.get("seen_at"),
+        kind,
+        reply_to_note_id: row.try_get("reply_to_note_id").ok().flatten(),
+        mentions,
     }
 }
 

@@ -120,6 +120,7 @@ mod tests {
             pending_approval_count: 0,
             last_completed_at: None,
             last_outcome_at: None,
+            last_direct_message: None,
         }
     }
 

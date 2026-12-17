@@ -194,6 +194,37 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
         });
     }
 
+    // Unanswered board comments mentioning the operator.
+    let task_store = rushdino_agent::BotTaskStore::new(pool.clone());
+    let summaries = task_store.comment_summaries().await?;
+    for (task_id, summary) in summaries {
+        if !summary.needs_operator_reply {
+            continue;
+        }
+        let Some(note) = summary.latest_operator_mention else {
+            continue;
+        };
+        let Some(task) = task_store.get(&task_id).await? else {
+            continue;
+        };
+        if task.status == rushdino_agent::BotTaskStatus::Done {
+            continue;
+        }
+        questions += 1;
+        items.push(AttentionItem {
+            id: format!("task-comment:{}", note.id),
+            kind: "question".to_owned(),
+            severity: "high".to_owned(),
+            title: format!("{} mentioned you on \"{}\"", note.author, task.title),
+            detail: note.body,
+            agent_id: Some(note.author),
+            conversation_id: None,
+            loop_id: None,
+            request_id: None,
+            timestamp: note.created_at,
+        });
+    }
+
     // Recent failed recurring routines (latest run per loop when currently failed).
     let loop_rows = sqlx::query(
         "SELECT id, agent_id, name, last_status, last_error, last_run_at, updated_at \

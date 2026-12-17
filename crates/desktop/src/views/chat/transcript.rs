@@ -27,8 +27,8 @@ use crate::theme::{
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
-    group_agent_notes_by_turn_index, group_messages_into_turns, is_human_or_main, paginate_turns,
-    shows_in_peer_chat,
+    group_agent_notes_by_turn_index, group_messages_into_turns, is_human, paginate_turns,
+    visible_peer_chat_messages,
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
@@ -39,8 +39,8 @@ use crate::views::chat::motion::{EnterMotion, animate_enter};
 use crate::views::chat::presence::{BotPresence, static_presence_avatar};
 use crate::views::chat::turn_cards::{
     parse_operator_message, render_agent_message_note, render_agent_turn,
-    render_direct_operator_message, render_failed_run_notice, render_live_stream_bubble,
-    render_peer_bot_reply, render_working_bubble, trace_button, trace_button_id,
+    render_direct_operator_message, render_failed_run_notice, render_peer_bot_reply,
+    trace_button_id,
 };
 use crate::views::chat::view::ChatView;
 
@@ -145,16 +145,6 @@ pub(crate) enum TranscriptRow {
         ui_widgets: Vec<UiWidgetData>,
         extra_top: Pixels,
     },
-    PeerWorking {
-        extra_top: Pixels,
-    },
-    ActiveRun {
-        run: ConversationRun,
-        live_text: Option<SharedString>,
-        live_len: usize,
-        trace_id: Option<String>,
-        extra_top: Pixels,
-    },
     FailedRun {
         error: Option<String>,
         extra_top: Pixels,
@@ -176,8 +166,6 @@ impl TranscriptRow {
             | Self::PeerHandoffNote { extra_top, .. }
             | Self::PeerOperatorMessage { extra_top, .. }
             | Self::PeerBotReply { extra_top, .. }
-            | Self::PeerWorking { extra_top }
-            | Self::ActiveRun { extra_top, .. }
             | Self::FailedRun { extra_top, .. }
             | Self::PendingInputRequest { extra_top, .. } => *extra_top,
         }
@@ -192,8 +180,6 @@ impl TranscriptRow {
             | Self::PeerHandoffNote { extra_top, .. }
             | Self::PeerOperatorMessage { extra_top, .. }
             | Self::PeerBotReply { extra_top, .. }
-            | Self::PeerWorking { extra_top }
-            | Self::ActiveRun { extra_top, .. }
             | Self::FailedRun { extra_top, .. }
             | Self::PendingInputRequest { extra_top, .. } => Some(extra_top),
         }
@@ -349,7 +335,7 @@ pub(crate) fn build_transcript_plan_with_older(
     let mut rows = Vec::new();
     let mut keys = Vec::new();
     let is_live = active_bot.is_main && active_run.is_some_and(ConversationRun::is_active);
-    let has_pending_requests = !pending_requests.is_empty();
+    let _has_pending_requests = !pending_requests.is_empty();
     let today = Local::now().date_naive();
     let main_id = agents.iter().find(|a| a.is_main()).map(|a| a.id.as_str());
 
@@ -552,10 +538,7 @@ pub(crate) fn build_transcript_plan_with_older(
         let mut prev_day: Option<String> = None;
         let mut prev_side: Option<&'static str> = None;
         let mut prev_created_at: Option<&str> = None;
-        for item in direct_messages
-            .iter()
-            .filter(|item| shows_in_peer_chat(item))
-        {
+        for item in visible_peer_chat_messages(direct_messages) {
             let day = format_day_label_with_today(Some(item.created_at.as_str()), today);
             let show_day = day.is_some() && day != prev_day;
             if let Some(label) = day {
@@ -569,8 +552,8 @@ pub(crate) fn build_transcript_plan_with_older(
             }
             let from_this_bot = item.from_agent == active_bot.id;
             let to_this_bot = item.to_agent == active_bot.id;
-            let is_operator_side = to_this_bot && is_human_or_main(&item.from_agent, main_id);
-            let is_direct_reply = from_this_bot && is_human_or_main(&item.to_agent, main_id);
+            let is_operator_side = to_this_bot && is_human(&item.from_agent);
+            let is_direct_reply = from_this_bot && is_human(&item.to_agent);
             if !is_operator_side && !is_direct_reply {
                 let target_id = if from_this_bot {
                     item.to_agent.clone()
@@ -655,53 +638,9 @@ pub(crate) fn build_transcript_plan_with_older(
                 prev_created_at = Some(item.created_at.as_str());
             }
         }
-        if bot_is_working && !has_pending_requests {
-            keys.push("peer-working".to_owned());
-            rows.push(TranscriptRow::PeerWorking {
-                extra_top: SENDER_CHANGE_EXTRA,
-            });
-        }
     }
-
-    // A reply shows once, complete: the text being written is never streamed into the chat.
-    if let Some(run) = active_run.filter(|run| {
-        should_show_active_run_bubble(active_bot.is_main, active_run, has_pending_requests)
-            && !run_just_spoke(run, combined_messages)
-    }) {
-        keys.push(format!("active-run:{}", run.id));
-        rows.push(TranscriptRow::ActiveRun {
-            run: run.clone(),
-            live_text: None,
-            live_len: 0,
-            trace_id: run.trace_id.clone().filter(|_| developer_mode),
-            extra_top: SENDER_CHANGE_EXTRA,
-        });
-    } else if active_bot.is_main
-        && !has_pending_requests
-        && active_run.is_none()
-        && let Some(draft) = live_draft.filter(|d| !d.text.is_empty() || !d.thinking.is_empty())
-    {
-        keys.push(format!("active-run:{}", draft.run_id));
-        rows.push(TranscriptRow::ActiveRun {
-            run: ConversationRun {
-                id: draft.run_id.clone(),
-                state: "running".to_owned(),
-                error: None,
-                title: None,
-                active_tool: None,
-                provider: None,
-                model: None,
-                conversation_id: None,
-                abort_requested: None,
-                trace_id: None,
-                plan: Vec::new(),
-            },
-            live_text: None,
-            live_len: 0,
-            trace_id: None,
-            extra_top: SENDER_CHANGE_EXTRA,
-        });
-    }
+    // Keep unused live-draft/working args acknowledged; status now renders pinned above Composer.
+    let _ = (active_run, live_draft, bot_is_working);
     if active_bot.is_main && active_run.is_some_and(|r| r.is_failed()) {
         keys.push(format!(
             "failed-run:{}",
@@ -787,20 +726,6 @@ fn hash_row_tail(row: &TranscriptRow, hasher: &mut DefaultHasher) {
             compact.hash(hasher);
             trace_id.is_some().hash(hasher);
         }
-        TranscriptRow::ActiveRun {
-            run,
-            live_len,
-            trace_id,
-            ..
-        } => {
-            run.id.hash(hasher);
-            run.state.hash(hasher);
-            run.active_tool.hash(hasher);
-            run.current_step().hash(hasher);
-            run.title.hash(hasher);
-            live_len.hash(hasher);
-            trace_id.is_some().hash(hasher);
-        }
         TranscriptRow::FailedRun { error, .. } => {
             error.hash(hasher);
         }
@@ -841,11 +766,11 @@ fn render_transcript_row(
     row: &TranscriptRow,
     padding: Pixels,
     ix: usize,
-    total_rows: usize,
     agents: &[AgentSummary],
     view: &ChatView,
     md_style: TextViewStyle,
     rush: RushTheme,
+    window: &mut Window,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let inner = match row {
@@ -897,7 +822,12 @@ fn render_transcript_row(
                     name_muted: false,
                     badge: None,
                 },
-                render_direct_operator_message(content.clone(), false, rush),
+                render_direct_operator_message(
+                    SharedString::from(format!("main-user-msg-{id}")),
+                    content.clone(),
+                    false,
+                    rush,
+                ),
                 rush,
             )
             .compact(*compact)
@@ -1005,7 +935,12 @@ fn render_transcript_row(
                     name_muted: false,
                     badge: None,
                 },
-                render_direct_operator_message(content.clone(), false, rush),
+                render_direct_operator_message(
+                    SharedString::from(format!("peer-op-msg-{id}")),
+                    content.clone(),
+                    false,
+                    rush,
+                ),
                 rush,
             )
             .compact(*compact)
@@ -1064,43 +999,6 @@ fn render_transcript_row(
             .actions(actions)
             .into_any_element()
         }
-        TranscriptRow::PeerWorking { .. } => {
-            let bot_id = view
-                .app_state()
-                .read(cx)
-                .active_bot_id
-                .clone()
-                .unwrap_or_default();
-            let agent = agents.iter().find(|a| a.matches_id(&bot_id));
-            render_working_bubble(agent, &bot_id, cx)
-        }
-        TranscriptRow::ActiveRun {
-            run,
-            live_text,
-            trace_id,
-            ..
-        } => {
-            let agent = agents.iter().find(|a| a.is_main());
-            let bubble = render_live_stream_bubble(
-                run,
-                live_text.as_ref(),
-                agent,
-                "main",
-                md_style,
-                rush,
-                cx,
-            );
-            match trace_id {
-                Some(trace) => v_flex()
-                    .w_full()
-                    .items_start()
-                    .gap_1()
-                    .child(bubble)
-                    .child(trace_button("active-run", trace.clone(), cx))
-                    .into_any_element(),
-                None => bubble,
-            }
-        }
         TranscriptRow::FailedRun { error, .. } => render_failed_run_notice(error.as_deref(), rush),
         TranscriptRow::PendingInputRequest {
             request, primary, ..
@@ -1112,41 +1010,54 @@ fn render_transcript_row(
     } else {
         SAME_SENDER_GAP + row.extra_top()
     };
-    let bottom_pad = if ix + 1 == total_rows {
-        px(16.0)
-    } else {
-        px(0.0)
-    };
 
-    let key = view.transcript_row_keys.get(ix).map(String::as_str);
-    let inner = match (key, EnterMotion::for_row(row)) {
-        (Some(key), Some(motion))
-            if view
-                .transcript_entering
-                .is_entering(key, std::time::Instant::now()) =>
-        {
-            animate_enter(inner, key, motion)
-        }
-        _ => inner,
-    };
-
-    v_flex()
+    let row_el = v_flex()
         .w_full()
         .px(padding)
         .pt(top_pad)
-        .pb(bottom_pad)
         .child(v_flex().w_full().min_w_0().child(inner))
-        .into_any_element()
+        .into_any_element();
+
+    let key = view.transcript_row_keys.get(ix).map(String::as_str);
+    let now = std::time::Instant::now();
+    match (key, EnterMotion::for_row(row)) {
+        (Some(key), Some(motion)) => match view.transcript_entering.entry(key, now) {
+            Some(entry) => animate_enter(row_el, entry, motion, now, window, cx),
+            None => row_el,
+        },
+        _ => row_el,
+    }
 }
 
 /// Whether the newest message in the chat is this run's own: then its status row stays hidden
 /// under it until the bot starts its next tool.
+pub(crate) fn is_peer_working(
+    active_bot_id: &str,
+    active_agent: Option<&AgentSummary>,
+    direct_messages: &[TeamMessage],
+) -> bool {
+    active_agent.is_some_and(|a| {
+        matches!(
+            a.mood,
+            AgentMood::Focused
+                | AgentMood::Researching
+                | AgentMood::Collaborating
+                | AgentMood::WaitingApproval
+        )
+    }) || direct_messages.iter().any(|m| {
+        m.to_agent == active_bot_id && matches!(m.state.as_str(), "pending" | "processing")
+    })
+}
+
 pub(crate) fn run_just_spoke(run: &ConversationRun, messages: &[ChatMessage]) -> bool {
     let has_tool = run
         .active_tool
         .as_deref()
         .is_some_and(|t| !t.trim().is_empty());
-    let Some(run_trace) = run.trace_id.as_deref().filter(|_| !has_tool) else {
+    if has_tool || run.current_step().is_some() {
+        return false;
+    }
+    let Some(run_trace) = run.trace_id.as_deref() else {
         return false;
     };
     messages
@@ -1156,7 +1067,8 @@ pub(crate) fn run_just_spoke(run: &ConversationRun, messages: &[ChatMessage]) ->
             m.role != ChatRole::Tool && !(m.role == ChatRole::Assistant && m.tool_calls.is_some())
         })
         .is_some_and(|m| {
-            m.role == ChatRole::Assistant
+            !m.id.starts_with("notification:")
+                && m.role == ChatRole::Assistant
                 && m.trace_id.as_deref() == Some(run_trace)
                 && !m.display_content().trim().is_empty()
         })
@@ -1193,7 +1105,20 @@ pub fn render_transcript_area(
 ) -> (AnyElement, bool) {
     let rush = *cx.rush_theme();
     let padding = crate::theme::page_content_padding(window);
-    let composer_inset = view.composer_height + padding;
+    let smooth_composer_height =
+        if view.composer_height > px(0.0) && crate::theme::motion_allowed(cx) {
+            px(gpui_base::motion::transition(
+                "chat-composer-box-height",
+                f32::from(view.composer_height),
+                gpui_base::motion::Transition::new(crate::theme::MOTION_PANEL)
+                    .easing(gpui_base::Easing::EaseOut),
+                window,
+                cx,
+            ))
+        } else {
+            view.composer_height
+        };
+    let composer_inset = smooth_composer_height + view.pinned_status_height + padding;
     let visible_turn_limit = view.visible_turn_limit();
     let (
         cache_key,
@@ -1228,24 +1153,18 @@ pub fn render_transcript_area(
                 .as_ref()
                 .is_some_and(|d| !d.text.is_empty() || !d.thinking.is_empty());
         let bot_is_working = !active_bot.is_main
-            && (active_agent.as_ref().is_some_and(|a| {
-                matches!(
-                    a.mood,
-                    AgentMood::Focused
-                        | AgentMood::Researching
-                        | AgentMood::Collaborating
-                        | AgentMood::WaitingApproval
-                )
-            }) || app_state.direct_bot_messages.iter().any(|m| {
-                m.to_agent == active_bot.id && matches!(m.state.as_str(), "pending" | "processing")
-            }));
+            && is_peer_working(
+                &active_bot.id,
+                active_agent.as_ref(),
+                &app_state.direct_bot_messages,
+            );
         let is_empty = if active_bot.is_main {
             app_state.messages.is_empty()
                 && pending_requests.is_empty()
                 && !is_live
                 && !has_live_draft
         } else {
-            !app_state.direct_bot_messages.iter().any(shows_in_peer_chat)
+            visible_peer_chat_messages(&app_state.direct_bot_messages).is_empty()
                 && pending_requests.is_empty()
                 && !bot_is_working
         };
@@ -1370,6 +1289,8 @@ pub fn render_transcript_area(
             view.transcript_sync_key = sync_key;
             // A conversation switch shows history as it is: nothing enters.
             view.transcript_entering.clear();
+            view.last_pinned_status = None;
+            view.pinned_status_height = px(0.0);
             view.transcript_list.reset(plan.rows.len());
             view.transcript_list.set_follow_mode(FollowMode::Tail);
             view.transcript_list.scroll_to_end();
@@ -1431,7 +1352,6 @@ pub fn render_transcript_area(
         view.transcript_cache_key = Some(cache_key);
     }
 
-    let total_rows = view.transcript_rows.len();
     let list_state = view.transcript_list.clone();
     let max_y = list_state.max_offset_for_scrollbar().y;
     let cur_y = -list_state.scroll_px_offset_for_scrollbar().y;
@@ -1456,7 +1376,7 @@ pub fn render_transcript_area(
                 .w_full()
                 .relative()
                 .child(
-                    list(list_state.clone(), move |ix, _window, cx| {
+                    list(list_state.clone(), move |ix, window, cx| {
                         let Some(row) = rows_arc.get(ix) else {
                             return div().into_any_element();
                         };
@@ -1467,17 +1387,17 @@ pub fn render_transcript_area(
                                 row,
                                 padding,
                                 ix,
-                                total_rows,
                                 &agents_ref,
                                 this,
                                 style,
                                 rush,
+                                window,
                                 cx,
                             )
                         })
                     })
                     .size_full()
-                    .pb(composer_inset),
+                    .pb(composer_inset + px(16.0)),
                 )
                 .vertical_scrollbar(&list_state)
                 .when(scrolled_up, |this| {
@@ -1606,13 +1526,18 @@ fn render_transcript_header(
                 };
                 static_presence_avatar(agent, bot_id, 36.0, presence, cx)
             };
+            let (display_name, _) = super::roster::split_bot_name_and_role(
+                bot_name,
+                agent.and_then(|a| a.team_role.as_deref()),
+                bot_id == "main",
+            );
             let name_el = crate::theme::toolbar_title(div())
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .ml_2()
                 .min_w_0()
                 .truncate()
                 .text_color(rush.text)
-                .child(bot_name.to_owned());
+                .child(display_name);
             let run_dot = active_run.filter(|r| r.is_active()).map(|run| {
                 let waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
                 let dot_color = if waiting {

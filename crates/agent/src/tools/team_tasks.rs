@@ -33,7 +33,7 @@ pub enum TeamTaskAction {
     GetAgent,
     /// Your own board, and for a manager the boards of every bot below it.
     MyBoard,
-    /// Leave a note on a task without changing it; the assignee reads it at its next turn.
+    /// Comment on a task (`add_note`): tag `@<bot>` to discuss and resolve issues with teammates first; tag `@operator` only when teammates cannot resolve it or user decision is required.
     AddNote,
     /// Take a task and start it (one holder per task).
     Claim,
@@ -109,8 +109,10 @@ pub struct TeamTasksArgs {
     pub agent: Option<String>,
     /// Search query on `list`
     pub q: Option<String>,
-    /// Note text (`add_note`) or result note (`complete`)
+    /// Note text (`add_note`) or result note (`complete`). Tag `@<bot>` to consult teammates first; tag `@operator` only when teammates cannot resolve it or user input is needed.
     pub note: Option<String>,
+    /// Optional comment id being replied to (`add_note`).
+    pub reply_to_note_id: Option<String>,
     /// Work areas such as `desktop/chat` or a folder (`create`, `update`, `claim`)
     pub areas: Option<Vec<String>>,
     /// `pause_autopull`: true pauses, false resumes
@@ -348,7 +350,11 @@ impl TeamTasksTool {
             TeamTaskAction::MyBoard => Ok(json!(board.my_board().await?)),
             TeamTaskAction::AddNote => {
                 let note = board
-                    .add_note(args.id, args.note.or(args.description))
+                    .add_note(
+                        args.id,
+                        args.note.or(args.description),
+                        args.reply_to_note_id,
+                    )
                     .await?;
                 Ok(json!(note))
             }

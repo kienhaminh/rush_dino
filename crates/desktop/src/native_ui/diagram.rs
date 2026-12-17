@@ -2421,8 +2421,6 @@ impl RenderOnce for NativeDiagram {
             DiagramLayout::Flow { nodes, .. } => hovered_id.as_ref().and_then(|hid| {
                 nodes.iter().find(|n| &n.id == hid).and_then(|n| {
                     let parts: Vec<String> = [
-                        (!n.lines.is_empty()).then(|| n.lines.join(" ")),
-                        (!n.sub_lines.is_empty()).then(|| n.sub_lines.join(" ")),
                         n.detail.clone(),
                         n.action.as_ref().map(|a| format!("Click: {a}")),
                     ]
@@ -2549,9 +2547,20 @@ impl RenderOnce for NativeDiagram {
                             .when(click_action.is_some(), |d| d.cursor_pointer())
                             .on_hover(move |entered, _, cx| {
                                 hs.update(cx, |cur, cx| {
-                                    let next = if *entered { Some(nid.clone()) } else { None };
-                                    if *cur != next {
-                                        *cur = next;
+                                    let changed = if *entered {
+                                        if cur.as_deref() != Some(nid.as_str()) {
+                                            *cur = Some(nid.clone());
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    } else if cur.as_deref() == Some(nid.as_str()) {
+                                        *cur = None;
+                                        true
+                                    } else {
+                                        false
+                                    };
+                                    if changed {
                                         cx.notify();
                                     }
                                 });
@@ -2741,58 +2750,63 @@ impl RenderOnce for NativeDiagram {
                                     }
                                 }
 
-                                // Cubic Bezier edges + arrowheads
-                                for e in &edges_for_canvas {
-                                    let is_hit = hovered_for_canvas
-                                        .as_ref()
-                                        .is_some_and(|hid| &e.from == hid || &e.to == hid);
-                                    let is_dim = hovered_for_canvas.is_some() && !is_hit;
-                                    let color = if is_hit {
-                                        rush.accent
-                                    } else if is_dim {
-                                        rush.text_muted.opacity(0.25)
-                                    } else {
-                                        rush.text_muted.opacity(0.85)
-                                    };
-                                    let sw = match e.style {
-                                        EdgeStyle::Thick => 2.2,
-                                        _ => {
-                                            if is_hit {
-                                                1.9
-                                            } else {
-                                                1.4
-                                            }
+                                // Cubic Bezier edges + arrowheads (non-highlighted first, hovered edges on top)
+                                for draw_hits in [false, true] {
+                                    for e in &edges_for_canvas {
+                                        let is_hit = hovered_for_canvas
+                                            .as_ref()
+                                            .is_some_and(|hid| &e.from == hid || &e.to == hid);
+                                        if is_hit != draw_hits {
+                                            continue;
                                         }
-                                    };
-                                    let mut pb = PathBuilder::stroke(px(sw));
-                                    if e.style == EdgeStyle::Dashed {
-                                        pb = pb.dash_array(&[px(5.0), px(4.0)]);
-                                    }
-                                    let sx = ox + e.sx * zoom;
-                                    let sy = oy + e.sy * zoom;
-                                    let c1x = ox + e.c1x * zoom;
-                                    let c1y = oy + e.c1y * zoom;
-                                    let c2x = ox + e.c2x * zoom;
-                                    let c2y = oy + e.c2y * zoom;
-                                    let ex = ox + e.ex * zoom;
-                                    let ey = oy + e.ey * zoom;
-                                    pb.move_to(point(px(sx), px(sy)));
-                                    pb.cubic_bezier_to(
-                                        point(px(ex), px(ey)),
-                                        point(px(c1x), px(c1y)),
-                                        point(px(c2x), px(c2y)),
-                                    );
-                                    if let Ok(built) = pb.build() {
-                                        window.paint_path(built, color);
-                                    }
-                                    if e.arrow {
-                                        let (dx, dy) = eval_cubic_tangent(
-                                            (sx, sy),
-                                            (c1x, c1y),
-                                            (c2x, c2y),
-                                            (ex, ey),
+                                        let is_dim = hovered_for_canvas.is_some() && !is_hit;
+                                        let color = if is_hit {
+                                            rush.accent
+                                        } else if is_dim {
+                                            rush.text_muted.opacity(0.25)
+                                        } else {
+                                            rush.text_muted.opacity(0.85)
+                                        };
+                                        let sw = match e.style {
+                                            EdgeStyle::Thick => 2.2,
+                                            _ => {
+                                                if is_hit {
+                                                    1.9
+                                                } else {
+                                                    1.4
+                                                }
+                                            }
+                                        };
+                                        let mut pb = PathBuilder::stroke(px(sw));
+                                        if e.style == EdgeStyle::Dashed {
+                                            pb = pb.dash_array(&[px(5.0), px(4.0)]);
+                                        }
+                                        let sx = ox + e.sx * zoom;
+                                        let sy = oy + e.sy * zoom;
+                                        let c1x = ox + e.c1x * zoom;
+                                        let c1y = oy + e.c1y * zoom;
+                                        let c2x = ox + e.c2x * zoom;
+                                        let c2y = oy + e.c2y * zoom;
+                                        let ex = ox + e.ex * zoom;
+                                        let ey = oy + e.ey * zoom;
+                                        pb.move_to(point(px(sx), px(sy)));
+                                        pb.cubic_bezier_to(
+                                            point(px(ex), px(ey)),
+                                            point(px(c1x), px(c1y)),
+                                            point(px(c2x), px(c2y)),
                                         );
-                                        paint_arrow_head(ex, ey, dx, dy, color, window);
+                                        if let Ok(built) = pb.build() {
+                                            window.paint_path(built, color);
+                                        }
+                                        if e.arrow {
+                                            let (dx, dy) = eval_cubic_tangent(
+                                                (sx, sy),
+                                                (c1x, c1y),
+                                                (c2x, c2y),
+                                                (ex, ey),
+                                            );
+                                            paint_arrow_head(ex, ey, dx, dy, color, window);
+                                        }
                                     }
                                 }
                             },
@@ -3200,14 +3214,17 @@ impl RenderOnce for NativeDiagram {
             .bg(rush.sunken)
             .border_b_1()
             .border_color(rush.hair)
-            .child(
+            .child(if !self.show_chrome && self.title.is_none() {
+                div().into_any_element()
+            } else {
                 div()
                     .truncate()
                     .type_size(TYPE_MICRO)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rush.text_muted)
-                    .child(kind_title),
-            )
+                    .child(kind_title)
+                    .into_any_element()
+            })
             .child(
                 h_flex()
                     .items_center()
@@ -3279,28 +3296,37 @@ impl RenderOnce for NativeDiagram {
             .child(toolbar)
             .child(
                 div()
-                    .id(SharedString::from(format!("{}-scroll", self.id)))
+                    .relative()
                     .w_full()
-                    .bg(rush.canvas)
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .child(stage_body),
-            )
-            .when_some(hovered_detail, |d, detail| {
-                d.child(
-                    div()
-                        .w_full()
-                        .px_3()
-                        .py_1p5()
-                        .border_t_1()
-                        .border_color(rush.hair)
-                        .bg(rush.sunken)
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .truncate()
-                        .child(detail),
-                )
-            });
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{}-scroll", self.id)))
+                            .w_full()
+                            .bg(rush.canvas)
+                            .overflow_x_scroll()
+                            .restrict_scroll_to_axis()
+                            .child(stage_body),
+                    )
+                    .when_some(hovered_detail, |d, detail| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom_2()
+                                .left_3()
+                                .max_w(px(360.0))
+                                .px_2p5()
+                                .py_1()
+                                .rounded(RADIUS_SM)
+                                .bg(rush.surface)
+                                .border_1()
+                                .border_color(rush.border)
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_muted)
+                                .truncate()
+                                .child(detail),
+                        )
+                    }),
+            );
 
         content.into_any_element()
     }

@@ -6,16 +6,39 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use rushdino_agent::{
-    team_hierarchy::{HierarchyStore, OPERATOR},
-    BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
+    team_hierarchy::HierarchyStore, BotTask, BotTaskNote, BotTaskStatus, BotTaskStore,
+    CreateBotTaskInput, TaskCommentSummary, UpdateBotTaskInput,
 };
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_workspace_service::{dispatch_board_task, validate_assigned_agent},
+    agent_workspace_service::{dispatch_board_task, post_board_comment, validate_assigned_agent},
     routes::common::DeleteAck,
     state::AppState,
 };
+
+fn decorate_comment_summaries(
+    items: &mut [Value],
+    summaries: &std::collections::HashMap<String, TaskCommentSummary>,
+) {
+    for item in items {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        let Some(id) = obj.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let summary = summaries.get(id);
+        obj.insert(
+            "commentCount".to_owned(),
+            json!(summary.map_or(0, |s| s.comment_count)),
+        );
+        obj.insert(
+            "needsOperatorReply".to_owned(),
+            json!(summary.is_some_and(|s| s.needs_operator_reply)),
+        );
+    }
+}
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ListTasksQuery {
@@ -89,6 +112,8 @@ pub async fn list_tasks(
         .await?;
     let mut items: Vec<Value> = items.into_iter().map(|item| json!(item)).collect();
     rushdino_agent::task_waits::decorate(&state.pool(), &mut items).await?;
+    let summaries = store.comment_summaries().await?;
+    decorate_comment_summaries(&mut items, &summaries);
     Ok(Json(json!({ "items": items })))
 }
 
@@ -123,6 +148,8 @@ pub(super) async fn operator_touched(state: &AppState, bot: Option<&str>) -> Res
 #[serde(rename_all = "camelCase")]
 pub struct AddNoteRequest {
     pub body: String,
+    #[serde(default)]
+    pub reply_to_note_id: Option<String>,
 }
 
 pub async fn list_notes(
@@ -133,15 +160,20 @@ pub async fn list_notes(
     Ok(Json(json!({ "items": items })))
 }
 
-/// POST /api/tasks/:id/notes — the note reaches the bot at its next turn, never mid-turn.
+/// POST /api/tasks/:id/notes — saves a comment, parses @mentions, and wakes targeted bots.
 pub async fn add_note(
     Path(id): Path<String>,
     State(state): State<AppState>,
     Json(payload): Json<AddNoteRequest>,
 ) -> Result<Json<BotTaskNote>> {
-    let store = BotTaskStore::new(state.pool());
-    let note = store.add_note(&id, OPERATOR, &payload.body).await?;
-    let task = store.get(&id).await?;
+    let note = post_board_comment(
+        &state,
+        &id,
+        &payload.body,
+        payload.reply_to_note_id.as_deref(),
+    )
+    .await?;
+    let task = BotTaskStore::new(state.pool()).get(&id).await?;
     operator_touched(
         &state,
         task.as_ref().and_then(|t| t.assigned_agent.as_deref()),
@@ -161,6 +193,8 @@ pub async fn get_task(
         .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
     let mut value = json!(task);
     rushdino_agent::task_waits::decorate(&state.pool(), std::slice::from_mut(&mut value)).await?;
+    let summaries = store.comment_summaries().await?;
+    decorate_comment_summaries(std::slice::from_mut(&mut value), &summaries);
     Ok(Json(value))
 }
 

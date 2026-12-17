@@ -124,7 +124,7 @@ pub use agent_progress::{
 pub use background_scope::BackgroundKind;
 pub use bot_tasks::{
     BotTask, BotTaskNote, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput,
-    TurnTaskOutcome, UpdateBotTaskInput,
+    TaskCommentSummary, TurnTaskOutcome, UpdateBotTaskInput,
 };
 pub use client_gateway::{
     build_client_tools, ClientGateway, DeviceDescriptor, RemoteClientTool, SharedClientGateway,

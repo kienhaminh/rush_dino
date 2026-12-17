@@ -762,12 +762,14 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     assert_eq!(dispatched["task"]["status"], "in_progress");
     assert!(dispatched["messageId"].as_str().is_some());
 
-    let msg_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id = ?1")
-        .bind(dispatched["messageId"].as_str().unwrap())
-        .fetch_one(state.pool().as_ref())
-        .await
-        .unwrap();
+    let (msg_count, from_agent): (i64, String) =
+        sqlx::query_as("SELECT COUNT(*), MAX(from_agent) FROM agent_messages WHERE id = ?1")
+            .bind(dispatched["messageId"].as_str().unwrap())
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
     assert_eq!(msg_count, 1);
+    assert_eq!(from_agent, "system:board");
 
     let (del_status, deleted) =
         send_json(&app, Method::DELETE, &format!("/api/tasks/{task_id}"), None).await;

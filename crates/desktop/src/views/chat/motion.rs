@@ -1,29 +1,29 @@
-//! Enter transitions for transcript rows, modelled on a phone chat: a sent message rises out of
-//! the composer and fades in, the typing bubble fades up, and a reply fades in where the typing
-//! bubble stood. Only rows that arrive while the chat is open animate; history, a conversation
-//! switch and rows scrolled back into view render still. GPUI skips the motion under
-//! `reduce_motion`.
+//! Enter transitions for transcript rows: newly arriving messages expand their layout height
+//! smoothly from `0 -> H` so the bottom-aligned stack pushes upward in sync with `opacity` and a
+//! subtle inner lift. Optimistic-to-server row swaps inherit the active reveal state without
+//! restarting or snapping. GPUI and `theme::motion_allowed` skip motion under `reduce_motion` and
+//! `visual-snapshot` builds.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Point, SharedString,
+    Style, Styled as _, Window, div, px, relative, size,
 };
 
+use crate::theme::motion_allowed;
 use crate::views::chat::transcript::TranscriptRow;
 
 /// How a new row enters the transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnterMotion {
-    /// The operator's own message: rises from the composer.
+    /// The operator's own message: rises smoothly into the stack.
     Sent,
-    /// A bot's reply, note, notice or request: settles in place.
+    /// A bot's reply, note, notice or request: expands smoothly into place.
     Received,
-    /// The typing bubble: a short, small fade up.
-    Typing,
-    /// A day divider: fades in with the message it introduces.
+    /// A day divider: fades and opens gently with the message it introduces.
     Divider,
 }
 
@@ -34,14 +34,6 @@ impl EnterMotion {
             TranscriptRow::DayDivider(_) => Some(Self::Divider),
             TranscriptRow::MainUserTurn { .. } | TranscriptRow::PeerOperatorMessage { .. } => {
                 Some(Self::Sent)
-            }
-            TranscriptRow::PeerWorking { .. } => Some(Self::Typing),
-            TranscriptRow::ActiveRun { live_text, .. } => {
-                Some(if live_text.as_ref().is_some_and(|t| !t.is_empty()) {
-                    Self::Received
-                } else {
-                    Self::Typing
-                })
             }
             TranscriptRow::MainAgentTurn { .. }
             | TranscriptRow::AgentNote { .. }
@@ -54,30 +46,28 @@ impl EnterMotion {
 
     pub(crate) fn duration(self) -> Duration {
         Duration::from_millis(match self {
-            Self::Sent => 200,
-            Self::Received => 280,
-            Self::Typing => 200,
-            Self::Divider => 240,
+            Self::Sent => 240,
+            Self::Received => 260,
+            Self::Divider => 220,
         })
     }
 
-    /// Distance the row travels up while it enters, in px.
+    /// Subtle inner lift inside the expanding clip slot, in px.
     fn rise(self) -> f32 {
         match self {
-            Self::Sent => 12.0,
-            Self::Received => 8.0,
-            Self::Typing => 6.0,
+            Self::Sent => 6.0,
+            Self::Received => 4.0,
             Self::Divider => 0.0,
         }
     }
 
     /// Share of the transition over which opacity reaches 1, so the bubble is solid before it
-    /// stops moving (in the reference the sent bubble is opaque after ~1/3 of its travel).
+    /// finishes expanding.
     fn fade_share(self) -> f32 {
         match self {
-            Self::Sent => 0.4,
-            Self::Received => 0.7,
-            Self::Typing | Self::Divider => 1.0,
+            Self::Sent => 0.45,
+            Self::Received => 0.6,
+            Self::Divider => 1.0,
         }
     }
 
@@ -87,13 +77,38 @@ impl EnterMotion {
         let opacity = (t / self.fade_share()).min(1.0);
         (opacity, (1.0 - t) * self.rise())
     }
+
+    /// `(height_progress, opacity, y_offset, finished)` for `elapsed` time since the row entered.
+    pub(crate) fn sample(self, elapsed: Duration) -> (f32, f32, f32, bool) {
+        let duration_secs = self.duration().as_secs_f32();
+        let raw_t = if duration_secs <= f32::EPSILON {
+            1.0
+        } else {
+            (elapsed.as_secs_f32() / duration_secs).clamp(0.0, 1.0)
+        };
+        let eased = ease_out_quart(raw_t);
+        let (opacity, y_offset) = self.frame(eased);
+        (eased, opacity, y_offset, raw_t >= 1.0)
+    }
 }
 
-/// Keys of rows that appeared since the last sync, with when they appeared. Rows that were
-/// already on screen (same key) never count as new.
+fn ease_out_quart(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv * inv
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EnterEntry {
+    pub(crate) started_at: Instant,
+    pub(crate) reveal_id: u64,
+}
+
+/// Keys of rows that appeared since the last sync, with when they appeared and a stable reveal ID.
+/// Rows that were already on screen (same key) never count as new.
 #[derive(Default)]
 pub(crate) struct EnteringRows {
-    started: HashMap<String, Instant>,
+    started: HashMap<String, EnterEntry>,
+    next_reveal_id: u64,
 }
 
 /// How long a key stays marked after it appears: the longest transition plus slack for the
@@ -103,18 +118,20 @@ const ENTER_WINDOW: Duration = Duration::from_millis(600);
 impl EnteringRows {
     /// Marks keys in `new_keys` that were not in `old_keys`, and forgets marks past their window.
     /// Older history loaded above the rows already shown stays still: only keys after the first
-    /// row that was already on screen count.
+    /// row that was already on screen count. Optimistic rows replaced by server IDs inherit any
+    /// active enter entry seamlessly.
     pub(crate) fn note_sync(&mut self, old_keys: &[String], new_keys: &[String], now: Instant) {
         self.started
-            .retain(|_, at| now.saturating_duration_since(*at) < ENTER_WINDOW);
+            .retain(|_, entry| now.saturating_duration_since(entry.started_at) < ENTER_WINDOW);
         let old: HashSet<&str> = old_keys.iter().map(String::as_str).collect();
         let new_set: HashSet<&str> = new_keys.iter().map(String::as_str).collect();
-        let mut replaced_optimistic: HashMap<&str, usize> = HashMap::new();
+        let mut replaced_optimistic: HashMap<&str, Vec<Option<EnterEntry>>> = HashMap::new();
         for old_key in old_keys {
             if !new_set.contains(old_key.as_str())
                 && let Some((prefix, _)) = old_key.split_once("optimistic-")
             {
-                *replaced_optimistic.entry(prefix).or_insert(0) += 1;
+                let prev = self.started.remove(old_key);
+                replaced_optimistic.entry(prefix).or_default().push(prev);
             }
         }
         let first_kept = new_keys
@@ -124,14 +141,21 @@ impl EnteringRows {
         for key in &new_keys[first_kept..] {
             if !old.contains(key.as_str()) {
                 if !key.contains("optimistic-")
-                    && let Some((_, count)) = replaced_optimistic
+                    && let Some((_, entries)) = replaced_optimistic
                         .iter_mut()
-                        .find(|(prefix, count)| **count > 0 && key.starts_with(**prefix))
+                        .find(|(prefix, entries)| !entries.is_empty() && key.starts_with(**prefix))
                 {
-                    *count -= 1;
+                    if let Some(prev_entry) = entries.remove(0) {
+                        self.started.insert(key.clone(), prev_entry);
+                    }
                     continue;
                 }
-                self.started.entry(key.clone()).or_insert(now);
+                let reveal_id = self.next_reveal_id;
+                self.next_reveal_id = self.next_reveal_id.wrapping_add(1);
+                self.started.entry(key.clone()).or_insert(EnterEntry {
+                    started_at: now,
+                    reveal_id,
+                });
             }
         }
     }
@@ -140,27 +164,174 @@ impl EnteringRows {
         self.started.clear();
     }
 
-    pub(crate) fn is_entering(&self, key: &str, now: Instant) -> bool {
+    pub(crate) fn entry(&self, key: &str, now: Instant) -> Option<EnterEntry> {
         self.started
             .get(key)
-            .is_some_and(|at| now.saturating_duration_since(*at) < ENTER_WINDOW)
+            .copied()
+            .filter(|entry| now.saturating_duration_since(entry.started_at) < ENTER_WINDOW)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_entering(&self, key: &str, now: Instant) -> bool {
+        self.entry(key, now).is_some()
     }
 }
 
-/// Wraps a transcript row so it plays its enter transition once.
-pub(crate) fn animate_enter(row: AnyElement, key: &str, motion: EnterMotion) -> AnyElement {
-    div()
-        .w_full()
-        .child(row)
-        .with_animation(
-            SharedString::from(format!("enter-{key}")),
-            Animation::new(motion.duration()).with_easing(gpui::ease_out_quint()),
-            move |this, t| {
-                let (opacity, offset) = motion.frame(t);
-                this.relative().top(px(offset)).opacity(opacity)
+/// A measured, clipped vertical reveal that expands layout height smoothly (`0 -> H`) without
+/// invoking `layout_as_root` inside GPUI's `request_measured_layout` pass.
+pub(crate) struct StackPushReveal {
+    id: ElementId,
+    progress: f32,
+    slide_y: f32,
+    child: AnyElement,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RevealState {
+    height: Option<Pixels>,
+}
+
+impl StackPushReveal {
+    pub(crate) fn new(
+        id: impl Into<ElementId>,
+        progress: f32,
+        slide_y: f32,
+        child: AnyElement,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            progress: progress.clamp(0.0, 1.0),
+            slide_y,
+            child,
+        }
+    }
+}
+
+impl Element for StackPushReveal {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let height = window.with_element_state(
+            global_id.expect("StackPushReveal must have an id"),
+            |state: Option<RevealState>, _| {
+                let state = state.unwrap_or_default();
+                (state.height, state)
             },
-        )
-        .into_any_element()
+        );
+        let mut style = Style::default();
+        style.size.width = relative(1.0).into();
+        style.size.height = match height {
+            None => px(0.0).into(),
+            Some(h) => (h * self.progress).into(),
+        };
+        (window.request_layout(style, None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let measured = self.child.layout_as_root(
+            size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::MinContent,
+            ),
+            window,
+            cx,
+        );
+        let changed = window.with_element_state(
+            global_id.expect("StackPushReveal must have an id"),
+            |state: Option<RevealState>, _| {
+                let mut state = state.unwrap_or_default();
+                let changed = state.height != Some(measured.height);
+                state.height = Some(measured.height);
+                (changed, state)
+            },
+        );
+        if changed {
+            window.request_animation_frame();
+        }
+        let origin = Point::new(bounds.origin.x, bounds.origin.y + px(self.slide_y));
+        if self.progress < 0.999 {
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                self.child.prepaint_at(origin, window, cx);
+            });
+        } else {
+            self.child.prepaint_at(origin, window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.progress < 0.999 {
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                self.child.paint(window, cx);
+            });
+        } else {
+            self.child.paint(window, cx);
+        }
+    }
+}
+
+/// Wraps a transcript row so its layout height expands smoothly from `0 -> H` while fading and
+/// lifting into place.
+pub(crate) fn animate_enter(
+    row: AnyElement,
+    entry: EnterEntry,
+    motion: EnterMotion,
+    now: Instant,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if !motion_allowed(cx) {
+        return row;
+    }
+    let elapsed = now.saturating_duration_since(entry.started_at);
+    let (height_progress, opacity, slide_y, finished) = motion.sample(elapsed);
+    if finished {
+        return row;
+    }
+    window.request_animation_frame();
+    let wrapped = div()
+        .w_full()
+        .opacity(opacity)
+        .child(row)
+        .into_any_element();
+    StackPushReveal::new(
+        SharedString::from(format!("enter-row-{}", entry.reveal_id)),
+        height_progress,
+        slide_y,
+        wrapped,
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -203,11 +374,13 @@ mod tests {
         let mut entering = EnteringRows::default();
         let t0 = Instant::now();
         entering.note_sync(&keys(&["a"]), &keys(&["a", "b"]), t0);
+        let first = entering.entry("b", t0).unwrap();
         entering.note_sync(
             &keys(&["a"]),
             &keys(&["a", "b"]),
             t0 + Duration::from_millis(100),
         );
+        assert_eq!(entering.entry("b", t0), Some(first));
         assert!(!entering.is_entering("b", t0 + ENTER_WINDOW));
     }
 
@@ -216,7 +389,7 @@ mod tests {
         let (opacity, offset) = EnterMotion::Sent.frame(0.5);
         assert_eq!(opacity, 1.0);
         assert!(offset > 0.0);
-        assert_eq!(EnterMotion::Sent.frame(0.0), (0.0, 12.0));
+        assert_eq!(EnterMotion::Sent.frame(0.0), (0.0, 6.0));
         assert_eq!(EnterMotion::Sent.frame(1.0), (1.0, 0.0));
     }
 
@@ -226,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn optimistic_row_replaced_by_server_id_does_not_reenter() {
+    fn optimistic_row_replaced_by_server_id_inherits_mid_flight_and_skips_after_expiry() {
         let mut entering = EnteringRows::default();
         let t0 = Instant::now();
         entering.note_sync(
@@ -234,15 +407,31 @@ mod tests {
             &keys(&["user:1", "user:optimistic-1"]),
             t0,
         );
-        assert!(entering.is_entering("user:optimistic-1", t0));
+        let opt_entry = entering.entry("user:optimistic-1", t0).unwrap();
 
-        let t1 = t0 + Duration::from_millis(80);
+        // Mid-animation replacement preserves the exact started_at and reveal_id without snapping.
+        let t1 = t0 + Duration::from_millis(40);
         entering.note_sync(
             &keys(&["user:1", "user:optimistic-1"]),
             &keys(&["user:1", "user:2", "working"]),
             t1,
         );
-        assert!(!entering.is_entering("user:2", t1));
+        assert_eq!(entering.entry("user:2", t1), Some(opt_entry));
         assert!(entering.is_entering("working", t1));
+
+        // Replacement after ENTER_WINDOW does not re-enter.
+        let mut late_entering = EnteringRows::default();
+        late_entering.note_sync(
+            &keys(&["user:1"]),
+            &keys(&["user:1", "user:optimistic-2"]),
+            t0,
+        );
+        let t_late = t0 + ENTER_WINDOW;
+        late_entering.note_sync(
+            &keys(&["user:1", "user:optimistic-2"]),
+            &keys(&["user:1", "user:3"]),
+            t_late,
+        );
+        assert_eq!(late_entering.entry("user:3", t_late), None);
     }
 }
