@@ -81,12 +81,10 @@ fn the_question_is_valid_and_picks_the_answer_the_check_points_to() {
         assert_eq!(values, [KEEP_GOING, STOP_HERE]);
         let description = spec.description.unwrap();
         assert!(description.starts_with("Scout (Morning digest) paused after 100 steps."));
+        if verdict == PausedVerdict::Found {
+            assert!(description.ends_with("Three invoices are overdue."));
+        }
     }
-    let found = pause_spec(&card(PausedVerdict::Found));
-    assert!(found
-        .description
-        .unwrap()
-        .ends_with("Three invoices are overdue."));
 }
 
 #[test]
