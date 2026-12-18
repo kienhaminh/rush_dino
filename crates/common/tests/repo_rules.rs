@@ -267,12 +267,20 @@ fn check_sqlite_and_migrations(root: &Path, errors: &mut Vec<String>) {
             .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
             .collect();
         sqls.sort();
+        // SQLx records each migration by its version alone, so a second file with the same
+        // timestamp fails every database upgrade on `_sqlx_migrations.version`.
+        let mut versions = std::collections::HashMap::new();
         for sql_path in sqls {
             let rel = rel_posix(root, &sql_path);
             let name = sql_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if !is_valid_migration_filename(name) {
                 errors.push(format!(
                     "{rel}: migration filename must match YYYYMMDDHHMMSS_description.sql"
+                ));
+            } else if let Some(first) = versions.insert(name[..14].to_owned(), name.to_owned()) {
+                errors.push(format!(
+                    "{rel}: migration version {} is already used by {first}",
+                    &name[..14]
                 ));
             }
             let raw = fs::read(&sql_path).unwrap_or_default();
@@ -612,6 +620,22 @@ fn rejects_bad_migration_name_crlf_and_missing_comment() {
     );
     assert!(
         errors.iter().any(|e| e.contains("'--' contract comment")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn rejects_two_migrations_with_the_same_version() {
+    let dir = setup_clean_fixture();
+    let migrations = dir.path().join("crates/common/migrations");
+    fs::write(migrations.join("20990101000000_first.sql"), "-- first\n").unwrap();
+    fs::write(migrations.join("20990101000000_second.sql"), "-- second\n").unwrap();
+    let errors = check_repo(dir.path());
+    assert!(
+        errors
+            .iter()
+            .any(|e| e
+                .contains("version 20990101000000 is already used by 20990101000000_first.sql")),
         "{errors:?}"
     );
 }
