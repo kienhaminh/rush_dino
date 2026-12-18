@@ -27,8 +27,11 @@ use crate::views::composer::ComposerMessage;
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+#[path = "state_needs_you.rs"]
+mod needs_you;
 #[path = "state_updates.rs"]
 mod update_actions;
+pub(crate) use needs_you::{NeedsYouKind, needs_you_kind};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -280,6 +283,12 @@ pub struct AppState {
     pub api: Option<Arc<ApiClient>>,
     /// Update status, latest releases and the footer popover (`state_updates.rs`).
     pub updates: crate::updates::UpdatesState,
+
+    /// Questions, approvals and paused runs waiting for the user across every chat
+    /// (`state_needs_you.rs`), and whether their sheet is open.
+    pub needs_you: Vec<crate::models::InputRequest>,
+    pub needs_you_open: bool,
+    needs_you_request: u64,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -724,6 +733,9 @@ impl AppState {
             server_status: ServerStatus::Starting,
             health: None,
             updates: Default::default(),
+            needs_you: Vec::new(),
+            needs_you_open: false,
+            needs_you_request: 0,
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -2288,6 +2300,8 @@ impl AppState {
                     if state.server_status.is_ready() {
                         // Open file windows show who is in their file from any page.
                         state.refresh_window_presence(cx);
+                        // Needs you counts what waits in every chat, from any page.
+                        state.refresh_needs_you(cx);
                     }
                     if state.needs_model_provider() {
                         // The chat box comes back once a sign-in lets the server chat.
@@ -2613,10 +2627,11 @@ impl AppState {
                 }
                 Ok::<_, crate::client::ApiError>(res)
             },
-            |state, result, _| {
+            |state, result, cx| {
                 if let Err(err) = result {
                     state.last_error = Some(err.message);
                 }
+                state.refresh_needs_you(cx);
             },
         );
     }

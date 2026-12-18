@@ -102,6 +102,10 @@ pub struct ToolExecutionContext {
     pub cancellation_token: Option<tokio_util::sync::CancellationToken>,
     /// Shared active runtime pin for the turn (`"cloud"`, a `device_id`, or device name).
     pub active_runtime: Arc<RwLock<Option<String>>>,
+    /// Set on a routine run, which nobody watches: at its step limit it pauses and asks the
+    /// user through this whether to keep going (`crate::engine::run_pause`). Never inherited by
+    /// delegated turns.
+    pub pause_operator: Option<crate::system_broker::SharedUserInputBroker>,
 }
 
 impl ToolExecutionContext {

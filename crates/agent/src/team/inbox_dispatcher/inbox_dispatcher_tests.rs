@@ -35,6 +35,7 @@ async fn turn_ctx(
             crate::tracing::TraceStore::disabled(pool.clone()),
             Default::default(),
         ),
+        operator: None,
     }
 }
 

@@ -114,3 +114,4 @@ mod dreaming_evaluators;
 mod dreaming_model_routes;
 mod heartbeat;
 mod routine_chat_delivery;
+mod routine_pause;

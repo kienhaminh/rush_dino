@@ -612,6 +612,11 @@ impl InboxDispatcher {
             turn_model: Some(active_model.to_owned()),
             run_pool,
             cancellation_token,
+            pause_operator: message
+                .loop_id
+                .is_some()
+                .then(|| self.turn.operator.clone())
+                .flatten(),
             ..Default::default()
         };
         child_ctx.channel_group = crate::channel_turn::serves_channel_group(

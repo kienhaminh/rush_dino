@@ -251,6 +251,11 @@ fn scenes() -> Vec<Scene> {
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
         scene("home_approval", setup_home_approval, false),
+        // A routine run at its step limit asks whether to keep going.
+        scene("home_paused_run", setup_home_paused_run, false),
+        scene("home_paused_found", setup_home_paused_found, false),
+        // Needs you: everything waiting, from every chat, in one sheet.
+        scene("home_needs_you", setup_home_needs_you, false),
         scene("home_form", setup_home_form, false),
         // A single choice too long for a segmented control falls back to radio rows.
         scene("home_form_long_choice", setup_home_form_long_choice, false),
@@ -2291,6 +2296,136 @@ fn setup_home_question(state: &mut AppState) {
             "createdAt": "2026-11-29T18:02:00Z"
         }),
     );
+}
+
+fn paused_request(
+    id: &str,
+    verdict: &str,
+    summary: &str,
+    detail: Option<&str>,
+) -> serde_json::Value {
+    let mut paused = json!({
+        "botName": "Scout",
+        "routine": "Morning inbox sweep",
+        "verdict": verdict,
+        "summary": summary,
+        "steps": 100,
+        "fieldName": "choice",
+        "keepGoingValue": "keep_going",
+        "stopValue": "stop"
+    });
+    match (verdict, detail) {
+        ("found", Some(detail)) => paused["found"] = json!(detail),
+        ("looping", Some(detail)) => paused["repeated"] = json!(detail),
+        _ => {}
+    }
+    let title = match verdict {
+        "found" => "Here's what I found",
+        "looping" => "Something's wrong",
+        _ => "Keep going?",
+    };
+    json!({
+        "requestId": id,
+        "agentId": "scout",
+        "conversationId": "desktop",
+        "runId": "run-routine",
+        "paused": paused,
+        "payload": {
+            "spec": {
+                "kind": "question",
+                "version": 1,
+                "title": title,
+                "fields": [{
+                    "name": "choice",
+                    "label": "Answer",
+                    "type": "radio",
+                    "required": true,
+                    "options": [
+                        { "label": "Keep going", "value": "keep_going" },
+                        { "label": "Stop here", "value": "stop" }
+                    ]
+                }]
+            }
+        },
+        "createdAt": "2026-11-29T18:02:00Z"
+    })
+}
+
+fn setup_home_paused_run(state: &mut AppState) {
+    short_transcript(state);
+    set_requests(
+        state,
+        paused_request(
+            "req-paused",
+            "progressing",
+            "Sorted 38 of 52 unread threads; the rest are newsletters and two client threads.",
+            None,
+        ),
+    );
+}
+
+fn setup_home_paused_found(state: &mut AppState) {
+    short_transcript(state);
+    set_requests(
+        state,
+        paused_request(
+            "req-paused-found",
+            "found",
+            "Checked every invoice thread from this week.",
+            Some(
+                "Three invoices are overdue: Acme (12 days), Northwind (5 days) and Globex (2 days). Drafts for all three reminders are ready.",
+            ),
+        ),
+    );
+}
+
+fn setup_home_needs_you(state: &mut AppState) {
+    short_transcript(state);
+    let now = chrono::Utc::now();
+    let at = |mins: i64| (now - chrono::Duration::minutes(mins)).to_rfc3339();
+    let mut paused = paused_request(
+        "req-paused",
+        "looping",
+        "Opened the billing dashboard six times without finding the export.",
+        Some("Clicking Export in the billing dashboard, which returns to the same page."),
+    );
+    paused["createdAt"] = json!(at(2));
+    let approval = json!({
+        "requestId": "req-approval",
+        "agentId": "ethan",
+        "conversationId": "desktop",
+        "runId": "run-1",
+        "approval": {
+            "kind": "connector",
+            "botName": "Ethan",
+            "summary": "Send an email to maria@acme.example from your Gmail",
+            "reason": "Reply to Maria with the signed contract she asked for.",
+            "fieldName": "answer",
+            "allowValue": "allow",
+            "allowLabel": "Allow",
+            "denyValue": "deny",
+            "denyLabel": "Deny"
+        },
+        "payload": { "spec": { "kind": "question", "version": 1, "title": "Let Ethan send this email?",
+            "fields": [{ "name": "answer", "label": "Answer", "type": "select", "required": true,
+                "options": [{ "label": "Allow", "value": "allow" }, { "label": "Deny", "value": "deny" }] }] } },
+        "createdAt": at(14)
+    });
+    let question = json!({
+        "requestId": "req-question",
+        "conversationId": "desktop",
+        "runId": "run-2",
+        "payload": { "spec": { "kind": "question", "version": 1,
+            "title": "Which session should I clean up first?",
+            "fields": [{ "name": "session", "label": "Session", "type": "select", "required": true,
+                "options": [{ "label": "RushDino-bots", "value": "a" }, { "label": "Both", "value": "both" }] }] } },
+        "createdAt": at(70)
+    });
+    state.needs_you = [paused, approval, question]
+        .into_iter()
+        .map(|request| serde_json::from_value(request).expect("valid needs-you fixture"))
+        .collect();
+    state.needs_you_open = true;
 }
 
 fn setup_home_approval(state: &mut AppState) {
@@ -5392,6 +5527,8 @@ fn apply_base_fixture(state: &mut AppState) {
     state.developer_mode = false;
     state.team_activity.clear();
     state.direct_bot_messages.clear();
+    state.needs_you.clear();
+    state.needs_you_open = false;
     state.feed_error = None;
     state.last_error = None;
     state.active_settings_section = SettingsSectionKind::Providers;

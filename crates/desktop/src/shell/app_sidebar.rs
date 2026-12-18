@@ -100,6 +100,10 @@ pub fn render(
         .flex_shrink_0()
         .child(header(chat_view, window))
         .child(navigation(app_state, cx))
+        .children(
+            super::needs_you::nav_row(app_state, cx)
+                .map(|row| div().w_full().flex_shrink_0().px_2().pt(px(2.0)).child(row)),
+        )
         .child(div().h(px(14.0)).flex_shrink_0())
         .child(groups)
         .child(roster)

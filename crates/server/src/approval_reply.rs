@@ -465,6 +465,7 @@ mod tests {
                 },
             },
             approval: Some(approval),
+            paused: None,
             created_at: chrono::Utc::now().to_rfc3339(),
         }
     }

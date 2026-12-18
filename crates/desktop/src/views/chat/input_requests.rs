@@ -300,6 +300,9 @@ pub fn render_pending_input_request(
     if let Some(approval) = &req.approval {
         return render_approval_notice(view, req, approval, primary, rush, cx);
     }
+    if let Some(paused) = &req.paused {
+        return super::paused_run::render_paused_run_card(view, req, paused, primary, rush, cx);
+    }
     match classify_input_request(req) {
         InputRequestCategory::Question(field) => {
             render_question_card(view, req, field, primary, rush, cx)

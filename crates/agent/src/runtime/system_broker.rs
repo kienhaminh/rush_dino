@@ -204,6 +204,43 @@ pub struct ApprovalMetadata {
     pub deny_label: String,
 }
 
+/// How a paused run was going, as the check of its steps at its step limit found it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PausedVerdict {
+    /// It was getting somewhere; more steps would likely finish it.
+    Progressing,
+    /// It has results the user can use now.
+    Found,
+    /// It kept doing the same thing without getting further.
+    Looping,
+}
+
+/// What the card of a paused run shows: a routine run nobody was watching reached its step limit
+/// and waits for the user to keep it going or stop it (`crate::engine::run_pause`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPausedMetadata {
+    pub bot_name: String,
+    /// The routine the run belongs to, when it has a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine: Option<String>,
+    pub verdict: PausedVerdict,
+    /// One line, for the user: how far the run got.
+    pub summary: String,
+    /// The results so far, when `verdict` is `found`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
+    /// What the run kept doing, when `verdict` is `looping`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated: Option<String>,
+    /// Tool steps the run has taken.
+    pub steps: usize,
+    pub field_name: String,
+    pub keep_going_value: String,
+    pub stop_value: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequest {
@@ -211,6 +248,8 @@ pub struct InputRequest {
     pub computer: Option<crate::ClientTask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<RunPausedMetadata>,
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,

@@ -129,6 +129,7 @@ impl InputRequestGate {
             payload,
             computer: None,
             approval: None,
+            paused: None,
             created_at: created_at.to_rfc3339(),
         };
         self.request_input(request).await

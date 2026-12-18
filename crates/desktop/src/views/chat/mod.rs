@@ -13,6 +13,7 @@ mod main_name;
 pub(crate) mod message_row;
 mod model_picker;
 mod motion;
+pub(crate) mod paused_run;
 mod personality;
 pub(crate) mod presence;
 pub(crate) mod roster;

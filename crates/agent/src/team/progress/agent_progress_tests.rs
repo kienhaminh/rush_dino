@@ -7,6 +7,7 @@ fn input_req(conversation_id: &str, title: &str) -> InputRequest {
     InputRequest {
         computer: None,
         approval: None,
+        paused: None,
         request_id: "req-1".to_owned(),
         agent_id: None,
         session_id: conversation_id.to_owned(),
