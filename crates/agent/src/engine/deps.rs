@@ -190,6 +190,7 @@ pub fn build_engine_deps(
             session_ctx: weak.clone(),
             config: config.clone(),
             spans: spans.clone(),
+            operator: Some(system_broker.clone()),
         };
         turn_out = Some(turn_ctx);
         registry.set_disabled(capabilities.disabled_tools);

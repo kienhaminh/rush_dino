@@ -34,6 +34,7 @@ pub(crate) mod present_message;
 pub(crate) mod prompt_cache;
 pub mod react_loop;
 pub(crate) mod react_loop_guard;
+pub(crate) mod run_pause;
 pub(crate) mod run_recovery;
 mod skills;
 pub(crate) mod steering;
@@ -142,6 +143,8 @@ pub struct AgentEngine {
     pub(crate) inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
     inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
     live_stream: std::sync::RwLock<Option<Arc<live_stream::LiveStreamBus>>>,
+    /// Asks the user a question for a run; a routine run asks through it at its step limit.
+    operator: Option<crate::system_broker::SharedUserInputBroker>,
 }
 
 pub(crate) struct AssistantRunJob {
@@ -271,6 +274,7 @@ impl AgentEngine {
                 .with_commit_notifier(runtime.commit_notifier()),
         );
 
+        let operator = deps.turn_ctx.operator.clone();
         let inbox_dispatcher = Arc::new(
             crate::inbox_dispatcher::InboxDispatcher::new(
                 deps.turn_ctx.clone(),
@@ -311,6 +315,7 @@ impl AgentEngine {
             background,
             images: deps.images,
             process_launcher: deps.process_launcher,
+            operator,
         })
     }
 

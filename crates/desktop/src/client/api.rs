@@ -553,6 +553,15 @@ impl ApiClient {
 
     // --- InputRequests ---
 
+    /// The questions, approvals and paused runs waiting for the user, across every chat.
+    pub async fn list_input_requests(&self) -> Result<Vec<crate::models::InputRequest>, ApiError> {
+        #[derive(serde::Deserialize)]
+        struct Pending {
+            items: Vec<crate::models::InputRequest>,
+        }
+        Ok(self.get::<Pending>("/api/input-requests").await?.items)
+    }
+
     pub async fn resolve_input_request(
         &self,
         request_id: &str,

@@ -355,6 +355,8 @@ impl Render for RootShell {
             // The status card floats over the bottom-left of the work area.
             .relative()
             .children(status_banner)
+            // Needs you floats at the right, over every page.
+            .children(super::needs_you::render_sheet(&self.app_state, cx))
             .when_some(
                 cx.try_global::<TrafficLightsGuide>()
                     .filter(|_| !window.is_fullscreen()),

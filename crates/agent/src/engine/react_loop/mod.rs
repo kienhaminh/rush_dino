@@ -226,7 +226,11 @@ async fn drive(
     let mut memory_recheck = false;
     let mut final_step_noted = false;
     let mut iteration = 0;
-    while iteration <= config.max_iterations && !guard.stalled() {
+    // A routine run asks the user at its limit whether to keep going (`run_pause`); keeping
+    // going gives it a fresh allowance from there.
+    let pauses = crate::engine::run_pause::pauses_at_limit(exec_ctx);
+    let mut limit = config.max_iterations;
+    while iteration <= limit && !guard.stalled() {
         if inject_steering(exec_ctx, &mut messages, &archived, false).await? {
             last_sent_user_content = None;
             forget_sent_reply(&turns.sent_reply);
@@ -234,7 +238,27 @@ async fn drive(
         // At the tool limit the bot gets one last step with tools off, to answer from what it
         // has instead of the run ending in an error. A run allowed no tool rounds has nothing
         // to wrap up.
-        let final_step = iteration == config.max_iterations && iteration > 0;
+        let mut final_step = iteration == limit && iteration > 0;
+        if final_step && pauses && !final_step_noted {
+            let check = check_progress(
+                &mut turns,
+                &messages,
+                &tools.definitions(),
+                config,
+                exec_ctx,
+                iteration,
+            )
+            .await;
+            if let Some(trace) = trace {
+                trace.set_attribute("pausedAtLimit", serde_json::Value::from(iteration));
+            }
+            let keep_going = crate::engine::run_pause::ask(exec_ctx, check, iteration).await;
+            crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+            if keep_going {
+                limit = iteration + config.max_iterations;
+                final_step = false;
+            }
+        }
         if final_step && !final_step_noted {
             final_step_noted = true;
             if let Some(trace) = trace {
@@ -433,7 +457,7 @@ async fn drive(
             // Give a skipped write one chance to run. Do not replay an attempted
             // mutation, turn a quote into a request, or persist the draft claim.
             if !memory_recheck
-                && iteration < config.max_iterations
+                && iteration < limit
                 && crate::action_review::needs_memory_recheck(exec_ctx, &response.content)
                 && active_tools.iter().any(|tool| tool.name == "memory")
             {
@@ -474,7 +498,7 @@ async fn drive(
         }
 
         // Tool calls past the limit never run, including any from the tools-off last step.
-        if iteration == config.max_iterations {
+        if iteration == limit {
             break;
         }
 
@@ -753,6 +777,43 @@ fn mark_rolling_cache_breakpoint(messages: &mut [Message]) {
     {
         last.cache_breakpoint = Some(true);
     }
+}
+
+/// How a run at its step limit is going, as its model judges its own steps with tools off. The
+/// check is not kept in the transcript; when it fails, the fallback says how many steps it took.
+async fn check_progress(
+    turns: &mut ModelTurns<'_>,
+    messages: &[Message],
+    defs: &[rushdino_providers::types::ToolDefinition],
+    config: &AgentConfig,
+    exec_ctx: &ToolExecutionContext,
+    iteration: usize,
+) -> crate::engine::run_pause::PauseCheck {
+    let mut check = messages.to_vec();
+    let mut note = Message::new(
+        Uuid::new_v4().to_string(),
+        Role::User,
+        crate::engine::run_pause::CHECK_PROMPT,
+    );
+    note.is_ephemeral = Some(true);
+    check.push(note);
+    let mut request = build_chat_request(check, defs, config, exec_ctx);
+    request.tools_off = true;
+    let call =
+        crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(iteration))
+            .with_context(&request, turns.trace);
+    // The check is for the card, never streamed to a chat.
+    let events = turns.event_tx.take();
+    let response = turns.call(request, &call).await;
+    turns.event_tx = events;
+    match response {
+        Ok(response) => crate::engine::run_pause::parse_check(&response.content),
+        Err(error) => {
+            tracing::warn!(%error, "the progress check of a paused run failed");
+            None
+        }
+    }
+    .unwrap_or_else(|| crate::engine::run_pause::fallback_check(iteration))
 }
 
 fn build_chat_request(

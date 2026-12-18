@@ -13,6 +13,7 @@ You can ask Dino in plain language to set up a recurring check or scheduled task
 - **Destination routing:** Chat-created routines remember where they came from (Desktop or a paired [Telegram](../channels/telegram.md) chat) and deliver results back to the right place.
 - **Updating or cancelling:** Asking Dino to pause, cancel, or change the time of a routine invalidates the older schedule cleanly.
 - **Limits:** A routine runs at most every 15 minutes, and up to 20 routines can be on at once. Each run is a full bot turn on your subscription, so faster loops mostly burn quota. A routine saved with a shorter schedule before this limit keeps running, every 15 minutes.
+- **Long runs pause and ask:** Nobody watches a routine run, so when one uses up its step allowance it pauses and asks in the chat it reports to, and under **Needs you** in the sidebar. The card says how the run was going (**Keep going?**, **Here's what I found**, or **Something's wrong**) and offers **Keep going**, which gives it a fresh allowance, or **Stop here**, which has the bot write its answer from what it has. With no answer within 30 minutes, it stops there and answers. Quiet routines, and routines that report to Telegram, skip the question and answer from what they have.
 
 ## Quiet mode vs. outbound mode
 

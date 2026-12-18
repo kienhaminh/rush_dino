@@ -20,4 +20,6 @@ pub struct AgentTurnCtx {
     pub session_ctx: Weak<SessionToolContext>,
     pub config: AgentConfig,
     pub spans: SpanOpener,
+    /// Asks the user a question for a turn; a routine turn asks through it at its step limit.
+    pub operator: Option<crate::system_broker::SharedUserInputBroker>,
 }

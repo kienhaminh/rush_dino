@@ -222,6 +222,9 @@ impl AgentEngine {
             turn_model: Some(model.to_owned()),
             run_pool: Some(self.pool.clone()),
             cancellation_token: Some(cancellation_token),
+            pause_operator: (routine && !provisional)
+                .then(|| self.operator.clone())
+                .flatten(),
             ..Default::default()
         };
         tool_context.channel_group =

@@ -223,6 +223,7 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
     Ok(InputRequest {
         computer: None,
         approval: None,
+        paused: None,
         request_id: Uuid::new_v4().to_string(),
         agent_id: (direct_peer || ctx.root_chat.is_some()).then(|| ctx.actor_id.clone()),
         session_id,
