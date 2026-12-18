@@ -57,6 +57,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
         .fetch_one(pool)
         .await?
     {
+        forget_misnumbered_cleanup(pool).await?;
         MIGRATOR.run(pool).await?;
         return Ok(());
     }
@@ -75,6 +76,30 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
             .await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// For a few minutes on 2026-12-18, dev shipped the connector-grants cleanup (now
+/// 20270104000000) under 20270103000000, the version of `context_graph` too. SQLx applies a
+/// tie in directory order, so a database may have recorded the cleanup under that version and
+/// never run `context_graph`. Forget that row so both run under their own versions; the
+/// cleanup is a plain DELETE and safe to run again.
+async fn forget_misnumbered_cleanup(pool: &SqlitePool) -> Result<()> {
+    const CLEANUP: i64 = 20270104000000;
+    const SHARED: i64 = 20270103000000;
+    let Some(cleanup) = MIGRATOR
+        .iter()
+        .find(|migration| migration.version == CLEANUP)
+    else {
+        return Ok(());
+    };
+    if migrations_tracked(pool).await? {
+        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?1 AND checksum = ?2")
+            .bind(SHARED)
+            .bind(cleanup.checksum.as_ref())
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 
