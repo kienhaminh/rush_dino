@@ -51,7 +51,7 @@ pub enum SecurityCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List the folders and hosts the sandbox lets bots reach beyond their turn's own
+    /// List the folders, hosts and connector actions bots were granted beyond their turn's own
     Grants {
         /// Only this bot's grants
         #[arg(long)]
@@ -60,17 +60,21 @@ pub enum SecurityCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Remove a folder or host a bot was granted
+    /// Remove a folder, host or connector action a bot was granted
+    #[command(group(clap::ArgGroup::new("grant").required(true)))]
     Revoke {
         /// The bot
         #[arg(long)]
         bot: String,
         /// The folder to take back
-        #[arg(long, conflicts_with = "host", required_unless_present = "host")]
+        #[arg(long, group = "grant")]
         path: Option<String>,
         /// The host to take back (as listed, `*.example.com` included)
-        #[arg(long)]
+        #[arg(long, group = "grant")]
         host: Option<String>,
+        /// The connector action to ask about again (`<server>__<tool>`, as listed)
+        #[arg(long, group = "grant")]
+        connector: Option<String>,
     },
     /// List the snapshots taken before bots' runs changed a repository
     Checkpoints {
@@ -188,7 +192,9 @@ pub async fn run(args: SecurityArgs) -> Result<()> {
             }
             let items = data["items"].as_array().cloned().unwrap_or_default();
             if items.is_empty() {
-                println!("No bot has been granted a folder or host beyond its turn's own.");
+                println!(
+                    "No bot has been granted a folder, host or connector action beyond its turn's own."
+                );
             }
             for grant in &items {
                 println!(
@@ -202,11 +208,19 @@ pub async fn run(args: SecurityArgs) -> Result<()> {
                 );
             }
         }
-        SecurityCommand::Revoke { bot, path, host } => {
-            let (kind, value) = match (path, host) {
-                (Some(path), _) => ("path", path),
-                (None, Some(host)) => ("host", host),
-                (None, None) => unreachable!("clap requires --path or --host"),
+        SecurityCommand::Revoke {
+            bot,
+            path,
+            host,
+            connector,
+        } => {
+            let (kind, value) = match (path, host, connector) {
+                (Some(path), _, _) => ("path", path),
+                (None, Some(host), _) => ("host", host),
+                (None, None, Some(connector)) => ("connector", connector),
+                (None, None, None) => {
+                    unreachable!("clap requires --path, --host or --connector")
+                }
             };
             let query = vec![
                 ("bot", bot.clone()),

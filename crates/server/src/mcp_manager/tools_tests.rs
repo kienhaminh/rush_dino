@@ -55,6 +55,7 @@ async fn mail_post(State(mock): State<Mail>, Json(body): Json<Value>) -> impl In
             "resultType": "complete",
             "tools": [
                 {"name": "send_message", "inputSchema": {"type": "object"}},
+                {"name": "create_draft", "inputSchema": {"type": "object"}},
                 {"name": "read_message", "inputSchema": {"type": "object"},
                  "annotations": {"readOnlyHint": true}},
                 {"name": "contradictory", "inputSchema": {"type": "object"},
@@ -64,6 +65,11 @@ async fn mail_post(State(mock): State<Mail>, Json(body): Json<Value>) -> impl In
         "tools/call" => {
             let params = body["params"].clone();
             mock.calls.lock().unwrap().push(params.clone());
+            if params["name"] == "create_draft" {
+                return reply(
+                    json!({"resultType": "complete", "content": [{"type": "text", "text": "Drafted."}]}),
+                );
+            }
             if params["name"] == "read_message" {
                 if params["arguments"]["fail"] == true {
                     return reply(json!({"resultType": "complete", "isError": true,
@@ -159,7 +165,9 @@ async fn rig() -> Rig {
         registry.clone(),
     );
     for _ in 0..100 {
-        if registry.get("gmail__send_message").is_some() {
+        if registry.get("gmail__send_message").is_some()
+            && registry.get("gmail__create_draft").is_some()
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -601,4 +609,69 @@ async fn connector_writes_go_through_the_grounding_check_and_reads_do_not() {
     assert!(outbound.contains("ann@example.com") && outbound.contains("https://example.com/q4"));
     let read = rig.registry.get("gmail__read_message").unwrap();
     assert_eq!(read.outbound_text(&ctx, &args), None);
+}
+
+#[tokio::test]
+async fn a_yes_in_this_chat_skips_the_question_there_but_never_for_a_send() {
+    let rig = rig().await;
+    let draft = |ctx: ToolContext| {
+        let tool = rig.registry.get("gmail__create_draft").expect("tool");
+        async move {
+            tool.execute_with_context(&ctx, json!({"subject": "Weekly notes"}))
+                .await
+        }
+    };
+    let approvals = || {
+        rig.operator
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|asked| asked.approval.clone())
+            .collect::<Vec<_>>()
+    };
+
+    rig.answer(Some(json!({"approval": "chat"})));
+    assert_eq!(draft(chat("writer")).await.unwrap(), "Drafted.");
+    let card = approvals().remove(0);
+    assert_eq!(card.allow_label, "Allow once");
+    let wider: Vec<_> = card.wider.iter().map(|c| c.value.as_str()).collect();
+    assert_eq!(wider, ["chat", "always"]);
+    assert!(card.scope_note.unwrap().contains("reviewer still checks"));
+    let options: Vec<String> = rig.operator.asked.lock().unwrap()[0].payload.spec.fields[0]
+        .options
+        .iter()
+        .map(|o| o.value.clone())
+        .collect();
+    assert_eq!(options, ["allow", "chat", "always", "deny"]);
+
+    // The same bot in the same chat is not asked again.
+    assert_eq!(draft(chat("writer")).await.unwrap(), "Drafted.");
+    assert_eq!(approvals().len(), 1);
+
+    // Another chat, or another bot, is asked.
+    let mut elsewhere = chat("writer");
+    elsewhere.conversation_id = Some("conversation-2".to_owned());
+    rig.answer(Some(json!({"approval": "deny"})));
+    assert!(draft(elsewhere).await.is_err());
+    rig.answer(Some(json!({"approval": "allow"})));
+    assert_eq!(draft(chat("main")).await.unwrap(), "Drafted.");
+    assert_eq!(approvals().len(), 3);
+
+    // "Always" without a database still allows this one call.
+    rig.answer(Some(json!({"approval": "always"})));
+    let mut third = chat("writer");
+    third.conversation_id = Some("conversation-3".to_owned());
+    assert_eq!(draft(third).await.unwrap(), "Drafted.");
+
+    // A send is asked every time, offers no wider yes, and refuses one.
+    rig.answer(Some(json!({"approval": "chat"})));
+    assert!(rig.send(&chat("writer")).await.is_err());
+    let send_card = approvals().pop().unwrap();
+    assert!(send_card.wider.is_empty());
+    assert!(send_card.scope_note.unwrap().contains("asked every time"));
+    assert!(!rig
+        .calls()
+        .iter()
+        .any(|call| call["name"] == "send_message"));
 }

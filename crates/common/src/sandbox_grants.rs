@@ -1,6 +1,7 @@
 //! What the sandbox lets a bot do beyond its turn's folders and the hosts every bot reaches:
-//! folders its commands may write and hosts they may reach (sandbox plan GĐ2). Every grant and
-//! removal goes in the security log.
+//! folders its commands may write and hosts they may reach (sandbox plan GĐ2), and connector
+//! actions it may run without the operator being asked again. Every grant and removal goes in
+//! the security log.
 use serde::Serialize;
 use sqlx::SqlitePool;
 
@@ -16,6 +17,9 @@ pub enum GrantKind {
     Path,
     /// A host (`api.example.com`, or `*.example.com` for its subdomains) they may reach.
     Host,
+    /// A connector action (`<server>__<tool>`) the operator always allows for the bot when the
+    /// action reviewer is unsure. The reviewer still checks every call.
+    Connector,
 }
 
 impl GrantKind {
@@ -23,6 +27,7 @@ impl GrantKind {
         match self {
             Self::Path => "path",
             Self::Host => "host",
+            Self::Connector => "connector",
         }
     }
 
@@ -30,6 +35,7 @@ impl GrantKind {
         match text {
             "path" => Some(Self::Path),
             "host" => Some(Self::Host),
+            "connector" => Some(Self::Connector),
             _ => None,
         }
     }
@@ -79,6 +85,19 @@ pub async fn values(pool: &SqlitePool, bot: &str, kind: GrantKind) -> Result<Vec
     .bind(kind.as_str())
     .fetch_all(pool)
     .await?)
+}
+
+/// Whether `bot` has a `kind` grant of exactly `value`.
+pub async fn has(pool: &SqlitePool, bot: &str, kind: GrantKind, value: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM sandbox_grants WHERE bot_id = ?1 AND kind = ?2 AND value = ?3",
+    )
+    .bind(bot)
+    .bind(kind.as_str())
+    .bind(value)
+    .fetch_one(pool)
+    .await?
+        > 0)
 }
 
 /// Whether `bot` may reach `host` (lower case, no trailing dot) by a grant, and which one.
