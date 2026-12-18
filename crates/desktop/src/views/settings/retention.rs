@@ -13,7 +13,7 @@ use super::{SettingsView, settings_group, settings_row};
 use crate::models::TaskRetentionPolicy as Policy;
 use crate::theme::{
     Confirm, RushTheme, confirm_dialog, error_line, field_control, field_invalid, form_field,
-    ghost_action, loading_line, plain_reason, primary_action, retry_button, secondary_button,
+    ghost_button, loading_line, plain_reason, primary_button, retry_button, secondary_button,
     section_error,
 };
 
@@ -224,7 +224,7 @@ impl SettingsView {
                         .justify_end()
                         .gap_2()
                         .child(
-                            ghost_action("retention-cancel")
+                            ghost_button("retention-cancel")
                                 .label("Cancel")
                                 .disabled(state.busy)
                                 .on_click(cx.listener(|view, _, _, cx| {
@@ -234,7 +234,7 @@ impl SettingsView {
                                 })),
                         )
                         .child(
-                            primary_action("retention-save")
+                            primary_button("retention-save")
                                 .label(if state.busy { "Saving…" } else { "Save" })
                                 .disabled(state.busy || !ready)
                                 .on_click(cx.listener(|view, _, window, cx| {

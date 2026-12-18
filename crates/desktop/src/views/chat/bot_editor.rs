@@ -7,7 +7,7 @@ use gpui_component::{Disableable as _, WindowExt as _, input::Input, v_flex};
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, DialogWidth, RADIUS_MD, RushTheme, choice_grid,
     dialog_footer, dialog_frame, dialog_title, error_line, field_control, field_invalid,
-    form_field, ghost_action, ghost_button, note, primary_action,
+    form_field, ghost_button, note, primary_button,
 };
 use crate::views::chat::view::ChatView;
 
@@ -96,7 +96,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
         .footer(
             dialog_footer()
                 .child(
-                    ghost_action("bot-editor-cancel")
+                    ghost_button("bot-editor-cancel")
                         .label("Cancel")
                         .disabled(saving)
                         .on_click(move |_, _, cx| {
@@ -104,7 +104,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                         }),
                 )
                 .child(
-                    primary_action("bot-editor-save")
+                    primary_button("bot-editor-save")
                         .loading(saving)
                         .disabled(saving)
                         .label("Create bot")

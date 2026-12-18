@@ -10,7 +10,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_f
 
 use super::{
     RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
-    TypeScale as _, secondary_action, secondary_button,
+    TypeScale as _, secondary_button,
 };
 
 /// The label of every control that asks again after a failure.
@@ -63,7 +63,7 @@ pub enum TagTone {
     Success,
 }
 
-/// A short label beside a name: 18px tall, `sm` corners, 12px text on a tinted face.
+/// A short label beside a name: 18px tall, `RADIUS_SM` corners, 12px text on a tinted face.
 pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
     let (face, ink) = match tone {
         TagTone::Neutral => (rush.fill, rush.text_muted),
@@ -179,15 +179,10 @@ pub fn error_line(message: &str, rush: &RushTheme) -> Div {
         )
 }
 
-/// The one way to ask again after a failure: a Secondary "Try again", `sm` beside an error in
-/// a row ([`section_error`]).
+/// The one way to ask again after a failure: a Secondary "Try again", beside an error in a row
+/// ([`section_error`]), under a page's [`notice`] or in a dialog footer.
 pub fn retry_button(id: impl Into<ElementId>) -> ThemeButton {
     secondary_button(id).label(TRY_AGAIN)
-}
-
-/// [`retry_button`] at `md`: under a page's [`notice`] or in a dialog footer.
-pub fn retry_action(id: impl Into<ElementId>) -> ThemeButton {
-    secondary_action(id).label(TRY_AGAIN)
 }
 
 /// A part of a page that could not load while the rest still works: the error line with
@@ -247,7 +242,7 @@ pub fn load_failed(
     notice(
         title,
         plain_reason(error),
-        Some(retry_action(id).on_click(on_retry).into_any_element()),
+        Some(retry_button(id).on_click(on_retry).into_any_element()),
         rush,
     )
 }

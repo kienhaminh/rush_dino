@@ -230,7 +230,7 @@ impl Render for Review {
             .type_size(theme::TYPE_SECONDARY)
             .text_color(rush.text);
         let mut footer = theme::dialog_footer().child(
-            theme::ghost_action("pr-cancel")
+            theme::ghost_button("pr-cancel")
                 .label(if matches!(self.status, Status::Done(_)) || !connected {
                     "Close"
                 } else {
@@ -249,7 +249,7 @@ impl Render for Review {
         }
         if matches!(self.status, Status::Review(_) | Status::Failed(_)) {
             footer = footer.child(
-                theme::retry_action("pr-refresh")
+                theme::retry_button("pr-refresh")
                     .on_click(cx.listener(|view, _, _, cx| view.request(None, cx))),
             );
         }
@@ -320,11 +320,10 @@ impl Render for Review {
                             })
                         },
                     )
-                    .fill(true)
-                    .size(theme::ControlSize::Md);
+                    .fill(true);
                     content = content.child(theme::form_field("Merge method", methods, &rush));
                     footer = footer.child(
-                        theme::primary_action("pr-merge")
+                        theme::primary_button("pr-merge")
                             .label("Merge…")
                             .on_click(cx.listener(|view, _, window, cx| view.confirm(window, cx))),
                     );

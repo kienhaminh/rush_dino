@@ -21,8 +21,8 @@ use crate::models::evals::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, destructive_button, detail_list,
-    form_field, ghost_button, note, plain_reason, primary_action, secondary_button,
+    RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, detail_list, form_field,
+    ghost_button, note, plain_reason, primary_button, removal_button, secondary_button,
     segmented_control, select_button, tag,
 };
 
@@ -679,7 +679,7 @@ fn render_suites_section(
                             cx.notify();
                         }))
                         .into_any_element(),
-                    destructive_button(("eval-suite-del", idx))
+                    removal_button(("eval-suite-del", idx))
                         .label("Delete")
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1013,7 +1013,7 @@ fn render_models_and_guards_section(
 
     let no_suite = view.evals.selected_suite_id.is_none();
     let header_actions = if let Some(run_id) = active_running {
-        destructive_button("eval-stop-run")
+        removal_button("eval-stop-run")
             .label("Stop run")
             .disabled(busy)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1033,7 +1033,7 @@ fn render_models_and_guards_section(
                     })),
             )
             .child(
-                primary_action("eval-start-run")
+                primary_button("eval-start-run")
                     .label("Start hill-climb")
                     .disabled(busy || no_suite)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1449,7 +1449,7 @@ fn render_versions_section(
                         format!("{} ({})", ver.target_bot, surface_label)
                     };
                     vec![
-                        destructive_button(("eval-ver-rollback", idx))
+                        removal_button(("eval-ver-rollback", idx))
                             .label("Rollback")
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, _, cx| {

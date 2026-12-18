@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::models::{InputRequest, PausedVerdict, RunPausedMetadata};
 use crate::theme::{
     DotTone, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
-    TypeScale as _, ghost_action, status_dot,
+    TypeScale as _, ghost_button, status_dot,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, request_action_button};
@@ -111,7 +111,7 @@ pub(crate) fn render_paused_run_card(
                 .on_click(on_click)
                 .into_any_element()
         } else {
-            ghost_action(id)
+            ghost_button(id)
                 .label(label)
                 .on_click(on_click)
                 .into_any_element()

@@ -22,9 +22,9 @@ use gpui_component::{
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, dialog_footer, dialog_frame,
-    error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_action,
-    ghost_button, primary_action, section_heading, segmented, toolbar_title,
+    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button, dialog_footer, dialog_frame,
+    error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_button,
+    primary_button, section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -499,7 +499,7 @@ impl SettingsView {
             .children(sign_in_instead)
             .child(div().flex_1())
             .child(
-                ghost_action("dialog-key-cancel")
+                ghost_button("dialog-key-cancel")
                     .label("Cancel")
                     .disabled(saving)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -612,7 +612,6 @@ impl SettingsView {
             },
         )
         .fill(true)
-        .size(crate::theme::ControlSize::Md)
         .disabled(busy);
         let auth_note = match auth {
             ServerAuth::None => "It is open, such as a server on this computer.",
@@ -805,7 +804,7 @@ impl SettingsView {
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-remove-cancel", busy, cx))
             .child(
-                destructive_action("dialog-remove-confirm")
+                destructive_button("dialog-remove-confirm")
                     .label(action)
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -847,7 +846,7 @@ impl SettingsView {
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-undo-cancel", busy, cx))
             .child(
-                destructive_action("dialog-undo-confirm")
+                destructive_button("dialog-undo-confirm")
                     .label("Undo run")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -910,7 +909,7 @@ impl SettingsView {
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-eval-rollback-cancel", busy, cx))
             .child(
-                destructive_action("dialog-eval-rollback-confirm")
+                destructive_button("dialog-eval-rollback-confirm")
                     .label("Rollback")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1127,7 +1126,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .children(cli.install_guide.clone().map(|url| {
-                ghost_action("dialog-cli-guide")
+                ghost_button("dialog-cli-guide")
                     .label("Sign-in guide")
                     .icon(IconName::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1137,7 +1136,7 @@ impl SettingsView {
             .child(div().flex_1())
             .when(!running, |footer| {
                 footer.child(
-                    ghost_action("dialog-cli-check")
+                    ghost_button("dialog-cli-check")
                         .label("Check again")
                         .on_click(cx.listener(|this, _, _, cx| this.check_cli_sign_in(cx))),
                 )
@@ -1251,7 +1250,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .children(cli.install_guide.clone().map(|url| {
-                ghost_action("dialog-cli-guide")
+                ghost_button("dialog-cli-guide")
                     .label(guide_label)
                     .icon(IconName::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1310,7 +1309,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .children(setup_url.map(|url| {
-                ghost_action("dialog-client-setup")
+                ghost_button("dialog-client-setup")
                     .label(setup_label)
                     .icon(IconName::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1345,7 +1344,7 @@ impl SettingsView {
     }
 
     fn cancel_button(&self, id: &'static str, busy: bool, cx: &mut Context<Self>) -> ThemeButton {
-        ghost_action(id)
+        ghost_button(id)
             .label("Cancel")
             .disabled(busy)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -1397,7 +1396,7 @@ fn main_button(
     label: impl Into<gpui::SharedString>,
     disabled: bool,
 ) -> ThemeButton {
-    primary_action(id).label(label).disabled(disabled)
+    primary_button(id).label(label).disabled(disabled)
 }
 
 fn dialog_title(logo: AnyElement, title: String) -> AnyElement {

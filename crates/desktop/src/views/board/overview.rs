@@ -414,7 +414,7 @@ impl BoardView {
                 .child(
                     div()
                         .w(px(SEARCH_WIDTH).min(available * 0.30))
-                        .child(field_control_sm(Input::new(&self.search)).cleanable(true)),
+                        .child(field_control(Input::new(&self.search)).cleanable(true)),
                 )
                 .child(self.filters_menu(tasks, cx))
                 .child(picker)

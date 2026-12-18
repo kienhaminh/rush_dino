@@ -5929,16 +5929,9 @@ fn capture_gallery(
         };
         match index {
             0 => {
-                for (i, variant) in [
-                    "primary",
-                    "secondary",
-                    "ghost",
-                    "destructive",
-                    "action",
-                    "removal",
-                ]
-                .iter()
-                .enumerate()
+                for (i, variant) in ["primary", "secondary", "ghost", "destructive", "removal"]
+                    .iter()
+                    .enumerate()
                 {
                     let pos = point(px(202.), px(244. + 56. * i as f32));
                     cx.simulate_mouse_move(window, pos, None, Modifiers::default());

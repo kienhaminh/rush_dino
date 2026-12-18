@@ -16,7 +16,7 @@ use crate::models::{ApprovalMetadata, InputFieldSpec, InputFieldType, InputReque
 use crate::theme::{
     DotTone, EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothDiv,
     SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
-    field_control, ghost_action, ghost_button, primary_action, secondary_action, status_dot,
+    field_control, ghost_button, primary_button, secondary_button, status_dot,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::form_card::render_form_card;
@@ -29,12 +29,12 @@ use crate::views::chat::view::ChatView;
 pub const CALLOUT_MAX_WIDTH: gpui::Pixels = px(560.0);
 
 /// Main action of a pending request: Primary only on the first pending request, so a
-/// transcript never shows two Primary buttons; later requests use matching 32px Secondary.
+/// transcript never shows two Primary buttons; later requests use matching Secondary.
 pub fn request_action_button(id: impl Into<gpui::ElementId>, primary: bool) -> ThemeButton {
     if primary {
-        primary_action(id)
+        primary_button(id)
     } else {
-        secondary_action(id)
+        secondary_button(id)
     }
 }
 
@@ -658,7 +658,7 @@ fn render_approval_notice(
                         .items_center()
                         .gap_2()
                         .child(
-                            ghost_action(SharedString::from(format!(
+                            ghost_button(SharedString::from(format!(
                                 "approval-deny-{}",
                                 req.request_id
                             )))
@@ -677,7 +677,7 @@ fn render_approval_notice(
                             allow_once,
                             |row, (req_id_once, once_payload, once_label)| {
                                 row.child(
-                                    secondary_action(SharedString::from(format!(
+                                    secondary_button(SharedString::from(format!(
                                         "approval-once-{}",
                                         req.request_id
                                     )))
@@ -856,7 +856,7 @@ fn render_question_card(
                 .px_2()
                 .pt_2()
                 .child(
-                    ghost_action(SharedString::from(format!(
+                    ghost_button(SharedString::from(format!(
                         "question-skip-{}",
                         req.request_id
                     )))

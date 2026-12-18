@@ -35,7 +35,7 @@ use crate::models::spaces::{FileKind, ago};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     EmbeddedField, ICON_MD, ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme,
-    SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control_sm,
+    SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control,
     ghost_button, hover_scope, tag,
 };
 
@@ -1206,7 +1206,7 @@ impl FileWindow {
                                     }))
                                     .child(
                                         div().flex_1().child(
-                                            field_control_sm(Input::new(&link_input))
+                                            field_control(Input::new(&link_input))
                                                 .aria_label("Link URL"),
                                         ),
                                     )

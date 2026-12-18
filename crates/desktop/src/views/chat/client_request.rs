@@ -18,7 +18,7 @@ use crate::client::computer::{self, ClientTask};
 use crate::models::InputRequest;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_LG, RushTheme, TYPE_BODY, TYPE_SECONDARY, ghost_action};
+use crate::theme::{RADIUS_LG, RushTheme, TYPE_BODY, TYPE_SECONDARY, ghost_button};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, request_action_button};
 
 pub(crate) fn render_client_request<V: ClientRequestHost>(
@@ -124,7 +124,7 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
                     .justify_end()
                     .gap_2()
                     .child(
-                        ghost_action(SharedString::from(format!(
+                        ghost_button(SharedString::from(format!(
                             "client-decline-{}",
                             req.request_id
                         )))

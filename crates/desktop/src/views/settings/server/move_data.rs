@@ -26,9 +26,8 @@ use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, detail_heading,
-    detail_list, ghost_action, ghost_button, primary_action, secondary_action, secondary_button,
-    segmented_control,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button, detail_heading,
+    detail_list, ghost_button, primary_button, secondary_button, segmented_control,
 };
 
 use crate::theme::TypeScale as _;
@@ -640,12 +639,12 @@ pub(in crate::views::settings) fn move_dialog_content(
             h_flex()
                 .gap_2()
                 .child(
-                    ghost_action("move-data-close")
+                    ghost_button("move-data-close")
                         .label("Close")
                         .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
                 )
                 .child(
-                    crate::theme::retry_action("move-data-retry")
+                    crate::theme::retry_button("move-data-retry")
                         .on_click(cx.listener(|this, _, _, cx| this.retry_move(cx))),
                 )
                 .into_any_element(),
@@ -1046,7 +1045,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
     h_flex()
         .gap_2()
         .child(
-            ghost_action("move-data-cancel")
+            ghost_button("move-data-cancel")
                 .label("Cancel")
                 .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
         )
@@ -1054,7 +1053,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
             let start = if data.merge {
                 main_button("move-data-start").label(format!("Merge into {target}"))
             } else {
-                destructive_action("move-data-start").label(format!("Replace data on {target}"))
+                destructive_button("move-data-start").label(format!("Replace data on {target}"))
             };
             start
                 .disabled(data.linked.is_none() || data.from == data.to)
@@ -1065,7 +1064,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
 
 /// The dialog's main action. Only one shows at a time: start a merge, or close the report.
 fn main_button(id: &'static str) -> ThemeButton {
-    primary_action(id)
+    primary_button(id)
 }
 
 fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> AnyElement {
@@ -1264,7 +1263,7 @@ fn render_report_footer(
         .gap_2()
         .when(offer_switch, |this| {
             this.child(
-                secondary_action("move-data-switch")
+                secondary_button("move-data-switch")
                     .label(format!("Switch to {target}"))
                     .on_click(cx.listener(|this, _, _, cx| this.switch_to_move_target(cx))),
             )

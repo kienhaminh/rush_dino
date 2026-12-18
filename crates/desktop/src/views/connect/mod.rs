@@ -28,8 +28,7 @@ use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, DialogWidth, DotTone, NOTE_HIDE_AFTER, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     TYPE_TITLE, ThemeButton, detail_heading, detail_list, dialog_footer, dialog_frame,
-    dialog_title, field_control, ghost_action, ghost_button, primary_action, secondary_action,
-    secondary_button,
+    dialog_title, field_control, ghost_button, primary_button, secondary_button,
 };
 
 const PAIR_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -669,7 +668,7 @@ impl ServerConnectView {
             });
 
         let app = self.app_state.clone();
-        let back = ghost_action("server-connect-back")
+        let back = ghost_button("server-connect-back")
             .label(if can_close { "Cancel" } else { "Open settings" })
             .disabled(busy)
             .on_click(move |_, _, cx| {
@@ -738,7 +737,7 @@ impl ServerConnectView {
                 .footer(
                     dialog_footer()
                         .child(
-                            secondary_action("connect-other")
+                            secondary_button("connect-other")
                                 .label("Other connections")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.show_recovery = false;
@@ -811,12 +810,12 @@ impl ServerConnectView {
             return frame.footer(
                 dialog_footer()
                     .child(
-                        ghost_action("server-pair-cancel")
+                        ghost_button("server-pair-cancel")
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_pair(cx))),
                     )
                     .child(
-                        secondary_action("server-pair-copy")
+                        secondary_button("server-pair-copy")
                             .label(if copied { "Copied" } else { "Copy command" })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy_approve_command(&code, cx)
@@ -904,7 +903,6 @@ fn method_choices(
         },
     )
     .fill(true)
-    .size(crate::theme::ControlSize::Md)
     .disabled(busy)
 }
 
@@ -983,7 +981,7 @@ fn render_remote_group(
 }
 
 fn connect_button(id: &'static str, label: &'static str, busy: bool) -> ThemeButton {
-    primary_action(id)
+    primary_button(id)
         .label(if busy { "Connecting…" } else { label })
         .disabled(busy)
 }

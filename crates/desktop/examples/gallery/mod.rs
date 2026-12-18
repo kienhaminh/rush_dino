@@ -81,16 +81,9 @@ impl Gallery {
 
     fn buttons(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
         let mut content = v_flex().gap_3();
-        for (i, name) in [
-            "Primary",
-            "Secondary",
-            "Ghost",
-            "Destructive",
-            "Form action",
-            "Removal",
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, name) in ["Primary", "Secondary", "Ghost", "Destructive", "Removal"]
+            .into_iter()
+            .enumerate()
         {
             let make = |state| {
                 let id = ("sample", i * 3 + state);
@@ -99,20 +92,10 @@ impl Gallery {
                     1 => t::secondary_button(id),
                     2 => t::ghost_button(id),
                     3 => t::destructive_button(id),
-                    4 => t::primary_action(id),
-                    _ => t::destructive_action(id),
+                    _ => t::removal_button(id),
                 };
                 button
-                    .label(
-                        [
-                            "Connect",
-                            "Edit",
-                            "Cancel",
-                            "Remove",
-                            "Save changes",
-                            "Disconnect",
-                        ][i],
-                    )
+                    .label(["Connect", "Edit", "Cancel", "Delete", "Remove"][i])
                     .disabled(state == 1)
                     .loading(state == 2)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -169,7 +152,7 @@ impl Gallery {
                 row("Compact", r).child(
                     div()
                         .flex_1()
-                        .child(t::field_control_sm(Input::new(&self.fields[1]))),
+                        .child(t::field_control(Input::new(&self.fields[1]))),
                 ),
             )
             .child(
@@ -340,7 +323,7 @@ impl Gallery {
             )
             .child(
                 row("Confirmation", r).child(
-                    t::destructive_button("confirm")
+                    t::removal_button("confirm")
                         .label("Remove server…")
                         .on_click(|_, window, cx| {
                             t::confirm_dialog(
@@ -450,22 +433,20 @@ impl Gallery {
         settings_group(Some("Workspace"), None, None, rows, r)
     }
 
-    /// Every control at both sizes, then each size where it belongs (`DESIGN_RULES.md` "Sizes").
+    /// Every control at the one size, then the same size in a dialog, a row and a toolbar
+    /// (`DESIGN_RULES.md` "Sizes").
     fn sizes(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
         let choices = [(0, "Day"), (1, "Week"), (2, "Month")];
         let pick = |_: usize, _: &mut Window, _: &mut gpui::App| {};
-        let md_buttons = h_flex()
+        let buttons = h_flex()
             .gap_2()
-            .child(t::primary_action("size-md-primary").label("Save"))
-            .child(t::secondary_action("size-md-secondary").label("Duplicate"))
-            .child(t::ghost_action("size-md-ghost").label("Cancel"))
-            .child(t::destructive_action("size-md-destructive").label("Remove"))
-            .child(
-                t::icon_action("size-md-icon")
-                    .icon(IconName::Copy)
-                    .tooltip("Copy"),
-            );
-        let md_inputs = h_flex()
+            .child(t::primary_button("size-primary").label("Save"))
+            .child(t::secondary_button("size-secondary").label("Duplicate"))
+            .child(t::ghost_button("size-ghost").label("Cancel"))
+            .child(t::destructive_button("size-destructive").label("Delete"))
+            .child(t::removal_button("size-removal").label("Remove"))
+            .child(t::action_icon("size-icon", IconName::Copy, "Copy"));
+        let inputs = h_flex()
             .gap_2()
             .child(
                 div()
@@ -475,32 +456,9 @@ impl Gallery {
             .child(
                 div()
                     .w(px(150.))
-                    .child(t::select_button("size-md-select", self.region, r)),
+                    .child(t::select_button("size-select", self.region, r)),
             )
-            .child(
-                t::segmented("size-md-seg", &choices, self.period, r, pick)
-                    .size(t::ControlSize::Md),
-            );
-        let sm_buttons = h_flex()
-            .gap_2()
-            .child(t::primary_button("size-sm-primary").label("Connect"))
-            .child(t::secondary_button("size-sm-secondary").label("Edit"))
-            .child(t::ghost_button("size-sm-ghost").label("Hide"))
-            .child(t::destructive_button("size-sm-destructive").label("Remove"))
-            .child(t::action_icon("size-sm-icon", IconName::Copy, "Copy"));
-        let sm_inputs = h_flex()
-            .gap_2()
-            .child(
-                div()
-                    .w(px(200.))
-                    .child(t::field_control_sm(Input::new(&self.fields[1]))),
-            )
-            .child(
-                div()
-                    .w(px(150.))
-                    .child(t::select_button_sm("size-sm-select", self.region, r)),
-            )
-            .child(t::segmented("size-sm-seg", &choices, self.period, r, pick));
+            .child(t::segmented("size-seg", &choices, self.period, r, pick));
         let dialog = t::floating_surface(v_flex().w(px(420.)).p_5().gap_3(), r)
             .child(t::toolbar_title(div()).child("Rename workspace"))
             .child(t::form_field(
@@ -510,8 +468,8 @@ impl Gallery {
             ))
             .child(
                 t::dialog_footer()
-                    .child(t::ghost_action("size-dialog-cancel").label("Cancel"))
-                    .child(t::primary_action("size-dialog-save").label("Save")),
+                    .child(t::ghost_button("size-dialog-cancel").label("Cancel"))
+                    .child(t::primary_button("size-dialog-save").label("Save")),
             );
         let list_row = h_flex()
             .w(px(520.))
@@ -535,7 +493,7 @@ impl Gallery {
             .child(
                 div()
                     .w(px(180.))
-                    .child(t::field_control_sm(Input::new(&self.fields[1]))),
+                    .child(t::field_control(Input::new(&self.fields[1]))),
             )
             .child(
                 t::secondary_button("size-toolbar-filters")
@@ -552,14 +510,12 @@ impl Gallery {
         let _ = cx;
         v_flex()
             .gap_3()
-            .child(row("md · 32", r).child(md_buttons))
-            .child(row("", r).child(md_inputs))
-            .child(row("sm · 24", r).child(sm_buttons))
-            .child(row("", r).child(sm_inputs))
-            .child(t::detail_heading("Where each size goes", r))
-            .child(row("Dialog: md", r).child(dialog))
-            .child(row("Row: sm", r).child(list_row))
-            .child(row("Toolbar: sm", r).child(toolbar))
+            .child(row("Buttons · 28", r).child(buttons))
+            .child(row("Inputs · 28", r).child(inputs))
+            .child(t::detail_heading("The same size everywhere", r))
+            .child(row("Dialog", r).child(dialog))
+            .child(row("Row", r).child(list_row))
+            .child(row("Toolbar", r).child(toolbar))
     }
 
     fn foundations(&self, r: &RushTheme) -> Div {
@@ -692,7 +648,7 @@ impl Render for Gallery {
                                     "Status, recovery and confirmation patterns.",
                                     "Inter / Inter Display · Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
-                                    "md in forms, dialogs and empty states; sm in rows, toolbars and cards. One row, one size.",
+                                    "One size, 28px, for every button, field, select and segmented control, wherever it sits.",
                                 ][self.page],
                                 &r,
                             )),

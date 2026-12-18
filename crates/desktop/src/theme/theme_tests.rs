@@ -6,14 +6,11 @@ use super::{
     ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
     ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
     TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance,
-    dialog_surface, field_control, field_control_sm, field_disabled, field_invalid,
-    floating_surface, ghost_button, line_height, motion_tokens, primary_action, primary_button,
-    prose_line_height, secondary_button, select_button, style_field_area,
+    dialog_surface, field_control, field_disabled, field_invalid, floating_surface, ghost_button,
+    line_height, motion_tokens, primary_button, prose_line_height, secondary_button, select_button,
+    style_field_area,
 };
-use super::{
-    CONTROL_HEIGHT_MD, CONTROL_HEIGHT_SM, ControlSize, RADIUS_CONTROL, ghost_action, icon_action,
-    icon_button, secondary_action, select_button_sm,
-};
+use super::{CONTROL_HEIGHT, icon_button};
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
     plain_reason,
@@ -157,10 +154,9 @@ fn light_theme_meets_wcag_contrast_floors() {
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    // Two control corners (one per size) and two container corners, nothing between them
-    // (`DESIGN_RULES.md`).
-    let radii = [RADIUS_SM, RADIUS_CONTROL, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
-    assert_eq!(radii[..4], [px(6.0), px(8.0), px(10.0), px(14.0)]);
+    // One control corner and two container corners, nothing between them (`DESIGN_RULES.md`).
+    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
+    assert_eq!(radii[..3], [px(6.0), px(10.0), px(14.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -301,32 +297,21 @@ fn height_of(style: &gpui::StyleRefinement) -> Option<Pixels> {
 }
 
 #[test]
-fn field_is_md_like_the_form_actions_beside_it() {
+fn a_field_is_as_tall_as_the_buttons_beside_it() {
     let mut field = field_control(ProbeField::default());
     assert_eq!(field.size, Some(gpui_component::Size::Small));
     let style = field.style();
-    assert_eq!(height_of(style), Some(px(32.0)));
+    assert_eq!(height_of(style), Some(px(28.0)));
     assert_eq!(style.padding.left, Some(px(8.0).into()));
     assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.gap.width, Some(gpui::rems(0.375).into()));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL));
-    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_CONTROL));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
+    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_SM));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 
-    // The action beside it is as tall, and shares its corner (`ControlSize::Md`).
-    let mut action = primary_action("probe-save");
+    // The button beside it, in a dialog footer or a toolbar alike, is as tall.
+    let mut action = primary_button("probe-save");
     assert_eq!(height_of(action.style()), height_of(field.style()));
-    assert_eq!(ControlSize::Md.radius(), RADIUS_CONTROL);
-}
-
-#[test]
-fn sm_field_matches_sm_buttons_beside_it() {
-    let mut field = field_control_sm(ProbeField::default());
-    assert_eq!(field.size, Some(gpui_component::Size::XSmall));
-    let style = field.style();
-    assert_eq!(height_of(style), Some(px(24.0)));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
-    assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
 }
 
 #[test]
@@ -568,14 +553,9 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     let rush = RushTheme::light();
     let mut select = select_button("probe-select", "Every day", &rush);
     let style = select.style();
-    assert_eq!(height_of(style), Some(px(32.0)));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL));
-    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
-
-    let mut small = select_button_sm("probe-select-sm", "Daily", &rush);
-    let style = small.style();
-    assert_eq!(height_of(style), Some(CONTROL_HEIGHT_SM));
+    assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
     assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
+    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
 #[test]
@@ -676,46 +656,27 @@ fn smooth_color_fades_transparent_without_dark_fringe_and_avoids_hue_sweep() {
 }
 
 #[test]
-fn every_button_kind_comes_in_both_sizes_with_one_shape() {
-    // `md`: a form's or dialog's buttons, Cancel as tall as the action beside it.
-    for mut btn in [
-        primary_action("probe-primary-md"),
-        secondary_action("probe-secondary-md"),
-        ghost_action("probe-ghost-md"),
-        super::destructive_action("probe-destructive-md"),
-    ] {
-        let style = btn.style();
-        assert_eq!(height_of(style), Some(CONTROL_HEIGHT_MD));
-        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
-        assert_eq!(style.padding.left, Some(px(14.0).into()));
-    }
-    // `sm`: rows, toolbars, inspectors and cards.
+fn every_control_comes_in_one_size() {
+    // Every labelled button kind: dialog footers, toolbars and rows share it.
     for mut btn in [
         primary_button("probe-primary"),
         secondary_button("probe-secondary"),
         ghost_button("probe-ghost"),
         super::destructive_button("probe-destructive"),
+        super::removal_button("probe-removal"),
     ] {
         let style = btn.style();
-        assert_eq!(height_of(style), Some(CONTROL_HEIGHT_SM));
-        assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
-        assert_eq!(style.padding.left, Some(px(10.0).into()));
+        assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+        assert_eq!(style.padding.left, Some(px(12.0).into()));
+        assert_eq!(style.padding.right, style.padding.left);
     }
-    // Icon-only buttons are squares of the same two heights.
+    assert_eq!(CONTROL_HEIGHT, px(28.0));
+    // An icon-only button is a square of the same height.
     assert_eq!(
         height_of(icon_button("probe-icon").style()),
-        Some(CONTROL_HEIGHT_SM)
+        Some(CONTROL_HEIGHT)
     );
-    assert_eq!(
-        height_of(icon_action("probe-icon-md").style()),
-        Some(CONTROL_HEIGHT_MD)
-    );
-
-    // One shape at both sizes: each corner is a quarter of its control's height.
-    for size in [ControlSize::Sm, ControlSize::Md] {
-        assert_eq!(size.radius() * 4.0, size.height(), "{size:?}");
-    }
-    assert!(ControlSize::Sm.height() < ControlSize::Md.height());
 }
 
 #[test]

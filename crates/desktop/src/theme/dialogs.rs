@@ -11,9 +11,9 @@ use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
 use super::TypeScale as _;
 use super::{
-    ActiveRushTheme as _, CONTROL_HEIGHT_MD, FIELD_INSET, RADIUS_CONTROL, RushTheme, TYPE_MICRO,
-    TYPE_SECONDARY, destructive_action, dialog_entrance, dialog_surface, ghost_action,
-    primary_action, section_heading, toolbar_title,
+    ActiveRushTheme as _, CONTROL_HEIGHT, FIELD_INSET, RADIUS_SM, RushTheme, TYPE_MICRO,
+    TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, ghost_button,
+    primary_button, section_heading, toolbar_title,
 };
 
 /// A confirmation or a one-field form.
@@ -128,13 +128,13 @@ pub fn command_field(
 ) -> Div {
     h_flex()
         .w_full()
-        .min_h(CONTROL_HEIGHT_MD)
+        .min_h(CONTROL_HEIGHT)
         .py_1()
         .pl(FIELD_INSET)
         .pr_1()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_CONTROL)
+        .rounded(RADIUS_SM)
         .border_1()
         .border_color(rush.border)
         .child(
@@ -178,9 +178,9 @@ pub fn confirm_dialog(
     window.open_dialog(cx, move |dialog, _, cx| {
         let on_confirm = on_confirm.clone();
         let action = if confirm.destructive {
-            destructive_action("confirm-action")
+            destructive_button("confirm-action")
         } else {
-            primary_action("confirm-action")
+            primary_button("confirm-action")
         };
         dialog_frame(
             dialog.title(dialog_title(confirm.title.clone())),
@@ -191,7 +191,7 @@ pub fn confirm_dialog(
         .footer(
             dialog_footer()
                 .child(
-                    ghost_action("confirm-cancel")
+                    ghost_button("confirm-cancel")
                         .label("Cancel")
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )

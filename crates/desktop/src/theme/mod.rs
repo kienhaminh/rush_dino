@@ -50,10 +50,8 @@ impl AppearancePreference {
 /// Corner radii: four for components (`DESIGN_RULES.md`), then two that are not component
 /// corners. A container that wraps a rounded child with a gap uses the child's corner plus the
 /// gap (the segmented track), so nested corners stay concentric.
-/// Small controls: `sm` buttons and fields, tags, chips, swatches, check marks.
+/// Controls (buttons, fields, selects, segmented), tags, chips, swatches, check marks.
 pub const RADIUS_SM: Pixels = px(6.0);
-/// `md` controls (32px buttons, fields, selects): the same quarter-height shape as `sm`.
-pub const RADIUS_CONTROL: Pixels = px(8.0);
 /// Fields, rows, menus items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
 /// Lists, panels, popovers and dialogs.
@@ -73,61 +71,16 @@ pub const ICON_LG: Pixels = px(16.0);
 /// without a frame). Sized with the pictures it replaces, like avatars, not with icons.
 pub const ICON_TILE: Pixels = px(20.0);
 
-/// Control heights, one per [`ControlSize`]: `sm` 24 in rows and toolbars, `md` 32 in forms,
-/// dialogs and standalone actions. Nothing sits between them.
-pub const CONTROL_HEIGHT_SM: Pixels = px(24.0);
-pub const CONTROL_HEIGHT_MD: Pixels = px(32.0);
+/// The one control height (`DESIGN_RULES.md` "Sizes"): every button, icon button, field,
+/// select and segmented control is 28px tall, with `RADIUS_SM` corners and 13px text, in a
+/// dialog footer, a toolbar or a list row alike. Only frameless inline icons
+/// ([`icon_button_xs`]) are smaller.
+pub const CONTROL_HEIGHT: Pixels = px(28.0);
+/// Side inset of a labelled button.
+const BUTTON_INSET: Pixels = px(12.0);
+/// Label size of every control.
+const CONTROL_TEXT: Pixels = TYPE_SECONDARY;
 
-/// The two sizes every control comes in (`DESIGN_RULES.md` "Sizes"): buttons, icon buttons,
-/// fields, selects and segmented controls share height, corner, text and inset at each size.
-/// The place picks the size, never the control: `Md` in forms, dialogs, empty states and
-/// standalone actions; `Sm` inside list rows, toolbars, inspectors and cards. A row never
-/// mixes the two.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ControlSize {
-    Sm,
-    Md,
-}
-
-impl ControlSize {
-    pub const fn height(self) -> Pixels {
-        match self {
-            Self::Sm => CONTROL_HEIGHT_SM,
-            Self::Md => CONTROL_HEIGHT_MD,
-        }
-    }
-
-    /// Corner of a control at this size: a quarter of its height, so both sizes keep one shape.
-    pub const fn radius(self) -> Pixels {
-        match self {
-            Self::Sm => RADIUS_SM,
-            Self::Md => RADIUS_CONTROL,
-        }
-    }
-
-    pub const fn text(self) -> Pixels {
-        match self {
-            Self::Sm => TYPE_MICRO,
-            Self::Md => TYPE_SECONDARY,
-        }
-    }
-
-    /// Side inset of a labelled button.
-    pub const fn button_inset(self) -> Pixels {
-        match self {
-            Self::Sm => px(10.0),
-            Self::Md => px(14.0),
-        }
-    }
-
-    /// `gpui_component`'s size whose icon and spinner match this one (heights are set apart).
-    fn component(self) -> Size {
-        match self {
-            Self::Sm => Size::XSmall,
-            Self::Md => Size::Small,
-        }
-    }
-}
 /// The gap between a segmented track and the chips inside it.
 const SEGMENT_INSET: Pixels = px(2.0);
 const FIELD_INSET: Pixels = px(8.0);
@@ -376,7 +329,7 @@ pub struct RushTheme {
 
     pub danger: Hsla,
     pub danger_surface: Hsla,
-    /// Solid face of the `md` destructive action (white label), with its hover and press.
+    /// Solid face of the destructive button (white label), with its hover and press.
     pub danger_fill: Hsla,
     pub danger_fill_hover: Hsla,
     pub danger_fill_press: Hsla,
@@ -1160,25 +1113,19 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     }
 }
 
-/// A single-line field or select at a [`ControlSize`], with room for leading and trailing
-/// controls.
-pub fn field_sized<T: Styled + Sizable>(control: T, size: ControlSize) -> T {
+/// Standard single-line field, the one control size: forms, dialogs and toolbars alike.
+pub fn field_control<T: Styled + Sizable>(control: T) -> T {
     control
-        .with_size(size.component())
-        .h(size.height())
+        .with_size(Size::Small)
+        .h(CONTROL_HEIGHT)
         .px(FIELD_INSET)
         .gap_1p5()
-        .rounded(size.radius())
-        .text_size(size.text())
+        .rounded(RADIUS_SM)
+        .text_size(CONTROL_TEXT)
 }
 
-/// Standard single-line field, `md`: forms and dialogs.
-pub fn field_control<T: Styled + Sizable>(control: T) -> T {
-    field_sized(control, ControlSize::Md)
-}
-
-/// The input owns the spacing on both sides of its search icon and clear button. `md`: a search
-/// that heads a list or popover.
+/// The input owns the spacing on both sides of its search icon and clear button: a search that
+/// heads a list or popover.
 pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
     field_control(Input::new(editor))
         .appearance(false)
@@ -1190,38 +1137,14 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         )
 }
 
-/// Single-line field or select, `sm` (24px, 12px text), for rows and toolbars of `sm` buttons.
-pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
-    field_sized(control, ControlSize::Sm)
-}
-
-/// A dropdown inside a form, sized and faced like the fields beside it (`md`, `field_face`,
-/// `hair2` edge): its current choice, then a chevron at the end. Add `.dropdown_menu(..)`. A
-/// menu in a toolbar or among `sm` buttons is [`select_button_sm`] or a ghost button instead.
+/// A dropdown, sized and faced like a field (`field_face`, `hair2` edge): its current choice,
+/// then a chevron at the end. Add `.dropdown_menu(..)`.
 pub fn select_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     rush: &RushTheme,
 ) -> ThemeButton {
-    select_sized(id, label, ControlSize::Md, rush)
-}
-
-/// [`select_button`] at `sm`, for a choice inside a row of `sm` controls.
-pub fn select_button_sm(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    rush: &RushTheme,
-) -> ThemeButton {
-    select_sized(id, label, ControlSize::Sm, rush)
-}
-
-fn select_sized(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    size: ControlSize,
-    rush: &RushTheme,
-) -> ThemeButton {
-    field_sized(ThemeButton::select(id), size).child(
+    field_control(ThemeButton::select(id)).child(
         h_flex()
             .w_full()
             .min_w_0()
@@ -1354,83 +1277,60 @@ pub fn floating_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
         .shadow(rush.shadow_float())
 }
 
-/// Gives a labelled theme button its [`ControlSize`]: height, corner, text and side inset.
-fn sized(button: ThemeButton, size: ControlSize) -> ThemeButton {
+/// Gives a labelled theme button the one control size: height, corner, text and side inset.
+fn sized(button: ThemeButton) -> ThemeButton {
     button
-        .with_size(size.component())
+        .with_size(Size::Small)
         .border_1()
-        .h(size.height())
-        .px(size.button_inset())
-        .rounded(size.radius())
-        .type_size(size.text())
+        .h(CONTROL_HEIGHT)
+        .px(BUTTON_INSET)
+        .rounded(RADIUS_SM)
+        .type_size(CONTROL_TEXT)
 }
 
-// Buttons come in four kinds at two sizes (`DESIGN_RULES.md` "Sizes"). `*_button` is `sm`, for
-// list rows, toolbars, inspectors and cards; `*_action` is `md`, for forms, dialog footers,
-// empty states and standalone actions. Cancel is the ghost of the same size as its action.
+// Buttons come in one size (`DESIGN_RULES.md` "Sizes") and five kinds; the place never picks a
+// size. Cancel is a ghost.
 
-/// Indigo Primary, `sm`. At most one primary per view.
+/// Indigo Primary. At most one primary per view.
 pub fn primary_button(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::primary(id), ControlSize::Sm)
+    sized(ThemeButton::primary(id))
 }
 
-/// Secondary, `sm`: the neutral raised face (`secondary_face`).
+/// Secondary: the neutral raised face (`secondary_face`).
 pub fn secondary_button(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::secondary(id), ControlSize::Sm)
+    sized(ThemeButton::secondary(id))
 }
 
-/// Ghost, `sm` (labelled): `textMuted`, `fill` hover, `selection` press.
+/// Ghost (labelled): `textMuted`, `fill` hover, `selection` press. Cancel is always a ghost.
 pub fn ghost_button(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::ghost(id), ControlSize::Sm)
+    sized(ThemeButton::ghost(id))
 }
 
-/// Destructive, `sm`: `danger` text on `dangerSurface`, for a removal offered inside a row.
+/// Destructive: solid `dangerFill` with white text, at the weight of a primary, for the action
+/// that confirms a removal or anything that loses work.
 pub fn destructive_button(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::danger(id), ControlSize::Sm)
+    sized(ThemeButton::danger_solid(id))
 }
 
-/// Indigo Primary, `md`: the action of a form, a dialog footer or an empty state.
-pub fn primary_action(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::primary(id), ControlSize::Md)
-}
-
-/// Secondary, `md`: a second choice beside a form's or dialog's action.
-pub fn secondary_action(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::secondary(id), ControlSize::Md)
-}
-
-/// Ghost, `md`: Cancel in a form or dialog footer, as tall as the action beside it.
-pub fn ghost_action(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::ghost(id), ControlSize::Md)
-}
-
-/// Destructive, `md`: solid `dangerFill` with white text, at the weight of a primary, for the
-/// action that confirms a removal or anything that loses work.
-pub fn destructive_action(id: impl Into<ElementId>) -> ThemeButton {
-    sized(ThemeButton::danger_solid(id), ControlSize::Md)
+/// Removal: `danger` text on `dangerSurface`, for a removal offered inside a row.
+pub fn removal_button(id: impl Into<ElementId>) -> ThemeButton {
+    sized(ThemeButton::danger(id))
 }
 
 /// The only opacity the UI uses for state: a disabled control's content.
 pub const DISABLED_OPACITY: f32 = 0.45;
 
-/// Square ghost icon button, `sm` (24px, `sm` corners, 14px icon). Add `.icon(..)` and, since it
-/// has no label, `.tooltip(..)`.
+/// Square ghost icon button (28px, `RADIUS_SM` corners, 14px icon), as tall as the buttons
+/// and fields beside it. Add `.icon(..)` and, since it has no label, `.tooltip(..)`.
 pub fn icon_button(id: impl Into<ElementId>) -> ThemeButton {
     ThemeButton::ghost(id)
         .small()
-        .size(CONTROL_HEIGHT_SM)
-        .rounded(ControlSize::Sm.radius())
+        .size(CONTROL_HEIGHT)
+        .rounded(RADIUS_SM)
 }
 
-/// Square ghost icon button, `md` (32px): an icon-only action beside `md` buttons or fields.
-pub fn icon_action(id: impl Into<ElementId>) -> ThemeButton {
-    ThemeButton::ghost(id)
-        .small()
-        .size(CONTROL_HEIGHT_MD)
-        .rounded(ControlSize::Md.radius())
-}
-
-/// The 20px icon button of a dense row: a tree's disclosure chevron, a message's trace link.
+/// The 20px frameless icon inside a line of text or a dense row: a tree's disclosure chevron, a
+/// message's trace link, a chip's dismiss. Never beside labelled buttons.
 pub fn icon_button_xs(id: impl Into<ElementId>) -> ThemeButton {
     ThemeButton::ghost(id).xsmall().rounded(RADIUS_SM)
 }
@@ -1550,8 +1450,8 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
         )
 }
 
-/// Segmented control: a `tonal` track as tall as the controls beside it (`sm` 24 by default,
-/// `.size(ControlSize::Md)` in a form or dialog) with 2px padding; the chosen segment sits on
+/// Segmented control: a `tonal` track as tall as the controls beside it (`CONTROL_HEIGHT`) with
+/// 2px padding; the chosen segment sits on
 /// `segment_selected` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
 /// choose a segment.
 pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
@@ -1599,7 +1499,6 @@ pub fn segmented_labeled<T: Copy + PartialEq + 'static>(
         rush: *rush,
         disabled: false,
         fill: false,
-        size: ControlSize::Sm,
         on_select: std::rc::Rc::new(on_select),
     }
 }
@@ -1631,7 +1530,6 @@ pub struct SegmentedControl<T: Copy + PartialEq + 'static> {
     rush: RushTheme,
     disabled: bool,
     fill: bool,
-    size: ControlSize,
     on_select: SegmentHandler<T>,
 }
 
@@ -1647,13 +1545,6 @@ impl<T: Copy + PartialEq + 'static> SegmentedControl<T> {
         self.fill = fill;
         self
     }
-
-    /// The track's [`ControlSize`]: `Md` among fields and `md` buttons, `Sm` (the default)
-    /// in rows and toolbars.
-    pub fn size(mut self, size: ControlSize) -> Self {
-        self.size = size;
-        self
-    }
 }
 
 impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
@@ -1663,7 +1554,6 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let rush = self.rush;
         let disabled = self.disabled;
         let fill = self.fill;
-        let size = self.size;
         let focus = window
             .use_keyed_state(ElementId::from(self.id_prefix.clone()), cx, |_, cx| {
                 cx.focus_handle()
@@ -1679,10 +1569,10 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let mut track = h_flex()
             .id((self.id_prefix.clone(), usize::MAX))
             .items_center()
-            .h(size.height())
+            .h(CONTROL_HEIGHT)
             .p(SEGMENT_INSET)
             .gap(SEGMENT_INSET)
-            .rounded(size.radius())
+            .rounded(RADIUS_SM)
             .bg(rush.tonal)
             .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
@@ -1710,12 +1600,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                 .id(seg_id.clone())
                 .items_center()
                 .justify_center()
-                .h(size.height() - SEGMENT_INSET * 2.0)
-                .px(size.button_inset() - SEGMENT_INSET)
+                .h(CONTROL_HEIGHT - SEGMENT_INSET * 2.0)
+                .px(BUTTON_INSET - SEGMENT_INSET)
                 .when(fill, |this| this.flex_1())
-                .rounded(size.radius() - SEGMENT_INSET)
+                .rounded(RADIUS_SM - SEGMENT_INSET)
                 .border_1()
-                .type_size(size.text())
+                .type_size(CONTROL_TEXT)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .bg(if is_selected {
                     rush.segment_selected
