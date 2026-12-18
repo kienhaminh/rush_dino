@@ -28,7 +28,7 @@ const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 const GOOGLE_CLIENT_SETUP_URL: &str = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
 const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.";
 const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.";
-const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
+pub(crate) const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
 /// Registers a GitHub OAuth app. Its callback URL is `http://127.0.0.1/callback`: GitHub lets a
 /// loopback redirect use any port.
 const GITHUB_CLIENT_SETUP_URL: &str = "https://github.com/settings/applications/new";

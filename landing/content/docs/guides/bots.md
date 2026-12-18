@@ -71,17 +71,23 @@ Use **Today**, **Last 7 days**, **Last 30 days** or **All time** to choose a cre
 
 Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
 
-### Review evidence and merge a pull request
+### Review and merge a pull request
 
 Select a card to compare **Deliverables** with the **Summary** and **Evidence**. When a bot asks for your input, check the request below the title. Choose **Reply** on a highlighted comment to answer it in context.
 
 Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
 
-For GitHub.com, configure the server environment variable `RUSHDINO_GITHUB_TOKEN` with a token scoped to the intended repositories. Allow pull request reads and repository contents write access for merging. Keep branch protection in place. Restart the server after configuration.
+The server works on GitHub.com pull requests with one GitHub account. It uses the server environment variable `RUSHDINO_GITHUB_TOKEN` when set, then the GitHub connector in **Settings → Connectors**, then the GitHub CLI signed in on the server's computer (`gh auth login`). Limit that account to the intended repositories and keep branch protection in place.
+
+While a task is not archived, the server reads its linked pull requests from GitHub every minute. The card and the evidence row show the most pressing state, such as **Checks failing**, **Changes requested**, **Needs review** or **Ready to merge**. The task history records when checks fail or pass again, a review arrives, conflicts appear, or the pull request is merged or closed on GitHub.
 
 1. Attach the canonical URL, for example `https://github.com/owner/repo/pull/42`.
-2. Select **Merge PR** on the card or beside the evidence link. Review the changes on GitHub and check the source, destination branch and commit in the dialog.
-3. Choose a merge method enabled by the repository and confirm **Merge on GitHub**. If the commit or destination changes, refresh and review again. Drafts, conflicts and pending checks can prevent merging.
+2. Select the pull request on the card, or **Review** beside the evidence link. The dialog shows the description, checks, changed files and conversation. Choose **Open on GitHub** to read the full diff.
+3. Write a note and choose **Comment**, **Request changes** or **Approve**. GitHub does not let an account approve or request changes on a pull request it opened. When bots push with the same account, comment or merge instead.
+4. Choose **Ready for review** for a draft, or **Update branch** when the pull request is behind its base.
+5. Choose a merge method enabled by the repository and confirm **Merge on GitHub**. Merging appears once GitHub reports the pull request open and clean, with required reviews and checks done. If the commit or destination changes, refresh and review again.
+
+Each action is recorded in the task history.
 
 Merging and completing a task are separate actions. A bot manager can verify the result and request changes. Reopening or editing the assignment or deliverables clears the confirmation.
 

@@ -313,11 +313,26 @@ api_routes! {
     "/api/tasks/:id/evidence" {
         POST routes::bot_tasks::link_evidence [body crate::routes::bot_tasks::LinkEvidence] => "Attach an evidence URL to a task",
     }
+    "/api/tasks/pull-requests" {
+        GET routes::task_github::statuses => "Statuses of the GitHub pull requests linked to tasks, as of the last refresh",
+    }
     "/api/tasks/:id/pull-request" {
-        GET routes::task_github::inspect => "Inspect a linked GitHub pull request",
+        GET routes::task_github::inspect => "Inspect a linked GitHub pull request: status, description, checks, reviews, comments and files",
     }
     "/api/tasks/:id/pull-request/merge" {
         POST routes::task_github::merge [body crate::routes::task_github::MergeRequest] => "Merge a reviewed GitHub pull request at the approved SHA",
+    }
+    "/api/tasks/:id/pull-request/review" {
+        POST routes::task_github::review [body crate::routes::task_github::ReviewRequest] => "Approve, request changes on or review a linked GitHub pull request at the reviewed SHA",
+    }
+    "/api/tasks/:id/pull-request/comment" {
+        POST routes::task_github::comment [body crate::routes::task_github::CommentRequest] => "Comment on a linked GitHub pull request",
+    }
+    "/api/tasks/:id/pull-request/ready" {
+        POST routes::task_github::ready [body crate::routes::task_github::ReadyRequest] => "Mark a linked draft GitHub pull request ready for review",
+    }
+    "/api/tasks/:id/pull-request/update-branch" {
+        POST routes::task_github::update_branch [body crate::routes::task_github::UpdateBranchRequest] => "Update a linked GitHub pull request's branch with its base, if it still ends at the seen SHA",
     }
     "/api/tasks/board-grants" {
         GET routes::bot_tasks::list_board_grants => "Inspect temporary board grants",

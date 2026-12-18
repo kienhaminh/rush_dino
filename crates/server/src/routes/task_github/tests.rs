@@ -3,13 +3,21 @@ use super::*;
 const URL: &str = "https://github.com/acme-labs/my_repo.rs/pull/42";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
+fn no_redirects() -> Client {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .unwrap()
+}
+
 #[test]
 fn only_exact_evidence_can_select_a_github_endpoint() {
     assert_eq!(
-        endpoint(URL, &[URL.into()]).unwrap(),
-        "https://api.github.com/repos/acme-labs/my_repo.rs/pulls/42"
+        linked_pull(URL, &[URL.into()]).unwrap().rest_path(),
+        "/repos/acme-labs/my_repo.rs/pulls/42"
     );
-    assert!(endpoint(URL, &[format!("{URL}0")]).is_err());
+    assert!(linked_pull(URL, &[format!("{URL}0")]).is_err());
     for url in [
         "http://github.com/a/b/pull/42",
         "https://github.com@evil.test/a/b/pull/42",
@@ -21,15 +29,30 @@ fn only_exact_evidence_can_select_a_github_endpoint() {
         "https://github.com/a/b/pull/+1",
         "https://github.com/a/b/pull/1#foo",
     ] {
-        assert!(endpoint(url, &[url.into()]).is_err(), "{url}");
+        assert!(linked_pull(url, &[url.into()]).is_err(), "{url}");
     }
+}
+
+#[test]
+fn quotes_in_history_are_cut_short() {
+    assert_eq!(with_quote("Done.".into(), Some("  ")), "Done.");
+    assert_eq!(
+        with_quote("Done.".into(), Some(" Fix it ")),
+        "Done.\n\nFix it"
+    );
+    let long = with_quote("Done.".into(), Some(&"x".repeat(QUOTE_MAX_CHARS + 5)));
+    assert!(long.ends_with('…'));
+    assert!(long.chars().count() < QUOTE_MAX_CHARS + 10);
 }
 
 #[test]
 fn only_a_clean_reviewed_head_can_build_a_merge_put() {
     let github = GitHub {
         client: Client::new(),
-        api: endpoint(URL, &[URL.into()]).unwrap(),
+        api: format!(
+            "https://api.github.com{}",
+            linked_pull(URL, &[URL.into()]).unwrap().rest_path()
+        ),
         token: "fixture".into(),
     };
     let mut pr = json!({
@@ -95,7 +118,7 @@ async fn github_redirects_and_conflicts_fail_without_forwarding_upstream_details
             get(|| async { (axum::http::StatusCode::CONFLICT, "private details") }),
         );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = GitHub::client_builder().no_proxy().build().unwrap();
+    let client = no_redirects();
     let redirect = send::<Value>(client.get(format!("http://{addr}/redirect"))).await;
     assert!(matches!(redirect, Err(AppError::Provider(_))));
     let conflict = send::<Value>(client.get(format!("http://{addr}/conflict")))
@@ -114,7 +137,7 @@ async fn reviewed_pr_merges_through_mock_github() {
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let github = GitHub {
-        client: GitHub::client_builder().no_proxy().build().unwrap(),
+        client: no_redirects(),
         api: format!("http://{}/pulls/42", listener.local_addr().unwrap()),
         token: "fixture".into(),
     };

@@ -331,6 +331,8 @@ pub struct AppState {
     // A slower refresh must not put a reassigned card back in the previous queue.
     work_generation: u64,
     pub work_error: Option<String>,
+    /// GitHub status of the pull requests linked to tasks. A failed load keeps the last one.
+    pub board_pulls: crate::models::TrackedPulls,
     /// Task whose Board dialog is open; the dialog reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
     pub board_task_notes: HashMap<String, Vec<BotTaskNote>>,
@@ -772,6 +774,7 @@ impl AppState {
             work_loaded: false,
             work_generation: 0,
             work_error: None,
+            board_pulls: Default::default(),
             board_task_id: None,
             board_task_notes: HashMap::new(),
             board_task_notes_loading: None,
@@ -1443,6 +1446,7 @@ impl AppState {
         self.attention_items.clear();
         self.work_loaded = false;
         self.work_error = None;
+        self.board_pulls = Default::default();
         self.board_task_id = None;
         self.board_task_notes.clear();
         self.board_task_notes_loading = None;
@@ -2196,12 +2200,16 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let (tasks_res, attention_res) =
-                    tokio::join!(api.list_tasks(), api.get_attention());
+                let (tasks_res, attention_res, pulls_res) = tokio::join!(
+                    api.list_tasks(),
+                    api.get_attention(),
+                    api.task_pull_requests()
+                );
                 let tasks = tasks_res?;
                 // Attention only feeds Dino's list; a missing route leaves it empty.
                 let attention = attention_res.map(|a| a.items).unwrap_or_default();
-                Ok::<_, crate::client::ApiError>((tasks, attention))
+                // Pull request status only adds to cards; a failure keeps the last one.
+                Ok::<_, crate::client::ApiError>((tasks, attention, pulls_res.ok()))
             },
             move |state, result, _| {
                 if generation != state.work_generation {
@@ -2209,10 +2217,13 @@ impl AppState {
                 }
                 state.work_loaded = true;
                 match result {
-                    Ok((tasks, attention)) => {
+                    Ok((tasks, attention, pulls)) => {
                         state.purged_tasks = tasks.purged;
                         state.bot_tasks = tasks.items;
                         state.attention_items = attention;
+                        if let Some(pulls) = pulls {
+                            state.board_pulls = pulls;
+                        }
                         state.work_error = None;
                         // The dialog closes once its task is gone from the board.
                         if board_open_task(&state.bot_tasks, state.board_task_id.as_deref())

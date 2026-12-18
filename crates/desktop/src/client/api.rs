@@ -733,6 +733,11 @@ impl ApiClient {
         self.get("/api/tasks").await
     }
 
+    /// The status of every GitHub pull request linked to a task, as the server last saw it.
+    pub async fn task_pull_requests(&self) -> Result<crate::models::TrackedPulls, ApiError> {
+        self.get("/api/tasks/pull-requests").await
+    }
+
     pub async fn delete_completed_task(&self, id: &str) -> Result<(), ApiError> {
         let path = format!("/api/tasks/{}/completed", Self::path_segment(id));
         self.send_json::<Value>(Method::DELETE, &path, None).await?;

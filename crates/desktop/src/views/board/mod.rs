@@ -1,8 +1,8 @@
 //! Shared task overview, sortable list, archive and task detail dialog.
 mod evidence;
 mod list;
-mod merge;
 mod overview;
+mod pull_request;
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle,
     Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -18,6 +18,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 use overview::{Page, Progress};
+#[cfg(feature = "visual-snapshot")]
+pub use pull_request::snapshot as pull_request_snapshot;
 
 use crate::models::{
     AgentSummary, BOARD_COLUMNS, BoardDotTone, BoardFilter, BoardLoad, BoardPriority, BoardProof,
@@ -607,7 +609,7 @@ impl BoardView {
                     ),
                 )
             })
-            .when_some(self.card_pr(task), |card, pr| card.child(pr))
+            .when_some(self.card_pr(task, rush, cx), |card, pr| card.child(pr))
             .when_some(reason, |card, text| {
                 card.child(
                     div()

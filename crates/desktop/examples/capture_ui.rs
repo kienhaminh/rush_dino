@@ -45,9 +45,9 @@ use rushdino_desktop::views::settings::snapshot::{
     SettingsFixture,
 };
 use rushdino_desktop::views::{
-    channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
-    chat::routines::snapshot as routines_snapshot, chat::telegram::snapshot as telegram_snapshot,
-    connect::snapshot as connect_snapshot,
+    board::pull_request_snapshot, channels::snapshot as channels_snapshot,
+    chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
+    chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
@@ -468,7 +468,7 @@ fn scenes() -> Vec<Scene> {
         click_scene("board_needs_you", setup_board, |w, _| {
             (board_start(w) + 260., 113.)
         }),
-        click_scene("board_merge_offline", setup_board, |w, _| (w - 154., 286.)),
+        click_scene("board_merge_offline", setup_board, |w, _| (w - 158., 320.)),
         click_scene("board_card_dialog", setup_board, |w, _| {
             (board_start(w) + 90., 248.)
         }),
@@ -492,6 +492,13 @@ fn scenes() -> Vec<Scene> {
         }),
         click_scene("board_request_reply", setup_board_task, |w, _| {
             (w / 2. + 105., 220.)
+        }),
+        // A linked pull request: its review dialog from the task's Evidence.
+        click_scene("board_pr_dialog", setup_board_pr, |w, _| {
+            (w / 2. + 102., 430.)
+        }),
+        click_scene("board_pr_ready", setup_board_pr_ready, |w, _| {
+            (w / 2. + 102., 430.)
         }),
         scene("board_done", setup_board_done, true),
         click_scene("board_delete_confirm", setup_board_done, |w, _| {
@@ -2824,6 +2831,79 @@ fn setup_board(state: &mut AppState) {
             ..task("d2", "Review PR #482", "completed", "low", Some("reviewer"), 1)
         },
     ];
+    state.board_pulls = serde_json::from_value(board_pulls()).expect("valid pull request fixture");
+}
+
+/// GitHub status for the pull requests linked to the board's tasks.
+fn board_pulls() -> serde_json::Value {
+    json!({
+        "account": {"login": "rushdino-dev", "source": "github_cli"},
+        "pulls": {
+            "https://github.com/rushdino/rushdino/pull/482": {
+                "url": "https://github.com/rushdino/rushdino/pull/482", "number": 482,
+                "title": "Guard uploads and IME Enter in the composer", "stage": "open",
+                "checks": "failing", "review": "review_required", "merge": "blocked",
+                "author": "rushdino-dev", "yours": true, "base": "dev", "head": "fix/ime-enter"
+            },
+            "https://github.com/rushdino/rushdino/pull/474": {
+                "url": "https://github.com/rushdino/rushdino/pull/474", "number": 474,
+                "title": "Reconnect SSE from the last cursor", "stage": "merged",
+                "author": "rushdino-dev", "yours": true, "base": "dev", "head": "fix/sse-cursor"
+            }
+        }
+    })
+}
+
+/// The task with PR #482 open, its review dialog seeded with what GitHub answered.
+fn setup_board_pr(state: &mut AppState) {
+    setup_board_task(state);
+    pull_request_snapshot::set(Some(pull_482()));
+}
+
+/// The same pull request opened by someone else, approved and ready to merge.
+fn setup_board_pr_ready(state: &mut AppState) {
+    setup_board_task(state);
+    let mut pr = pull_482();
+    pr["mergeableState"] = json!("clean");
+    pr["canReview"] = json!(true);
+    pr["status"]["yours"] = json!(false);
+    pr["status"]["author"] = json!("linh-nguyen");
+    pr["status"]["checks"] = json!("passing");
+    pr["status"]["review"] = json!("approved");
+    pr["status"]["merge"] = json!("ready");
+    pr["checkRuns"][0]["state"] = json!("passing");
+    pr["reviews"] = json!([
+        {"author": "reviewer", "state": "approved", "body": "", "at": "2026-11-30T10:02:00Z"}
+    ]);
+    pull_request_snapshot::set(Some(pr));
+}
+
+/// What GitHub answers for PR #482 in the board fixture.
+fn pull_482() -> serde_json::Value {
+    let status = board_pulls()["pulls"]["https://github.com/rushdino/rushdino/pull/482"].clone();
+    json!({
+        "url": "https://github.com/rushdino/rushdino/pull/482", "number": 482,
+        "title": "Guard uploads and IME Enter in the composer",
+        "state": "open", "base": "dev", "head": "fix/ime-enter", "sha": "9f3c2a17b84e5d06c1a2f3e4d5c6b7a8091a2b3c",
+        "merged": false, "draft": false, "mergeable": true, "mergeableState": "blocked",
+        "status": status, "viewer": "rushdino-dev", "canReview": false,
+        "body": "<!-- template -->\nThe send button stays disabled while files upload, and **⌘↵** no longer sends twice while the IME is composing.\n\n- Disable Send during upload\n- Ignore Enter while composing",
+        "additions": 86, "deletions": 14, "changedFiles": 3,
+        "files": [
+            {"path": "crates/desktop/src/views/composer/mod.rs", "additions": 54, "deletions": 9, "change": "modified"},
+            {"path": "crates/desktop/src/views/composer/upload.rs", "additions": 21, "deletions": 5, "change": "modified"},
+            {"path": "crates/desktop/tests/composer_ime.rs", "additions": 11, "deletions": 0, "change": "added"}
+        ],
+        "checkRuns": [
+            {"name": "check / desktop", "state": "failing", "url": "https://github.com/rushdino/rushdino/actions/runs/1"},
+            {"name": "check / server", "state": "passing", "url": null},
+            {"name": "check / scripts", "state": "passing", "url": null}
+        ],
+        "reviews": [],
+        "comments": [
+            {"author": "reviewer", "body": "Patched upload guard and IME Enter handling. Please take a final look before merge.", "at": "2026-11-30T09:10:00Z"}
+        ]
+    })
 }
 
 fn setup_board_collapsed(state: &mut AppState) {
@@ -5513,6 +5593,7 @@ fn apply_base_fixture(state: &mut AppState) {
     channels_snapshot::set(None);
     settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
+    pull_request_snapshot::set(None);
     state.show_server_connect = false;
     state.api = None;
     state.updates = Default::default();
