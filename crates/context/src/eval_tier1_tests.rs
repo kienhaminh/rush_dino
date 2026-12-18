@@ -557,61 +557,61 @@ async fn tier1_causal_lineage_lifecycle_and_backfill_invariants() {
     .unwrap();
     assert_eq!(blocked_active, 0);
 
-    // Check exact degree parity before & after recompute_degrees
-    let before_degrees: Vec<(String, i64)> =
-        sqlx::query_as("SELECT id, degree FROM kg_nodes ORDER BY id ASC")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    recompute_degrees(&pool).await.unwrap();
-    let after_degrees: Vec<(String, i64)> =
-        sqlx::query_as("SELECT id, degree FROM kg_nodes ORDER BY id ASC")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(before_degrees, after_degrees);
+    assert_degree_parity(&pool).await;
 
     // Delete node T-15 and check degree consistency
     let mut tx3 = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     delete_node_in(&mut tx3, "task:T-15").await.unwrap();
     tx3.commit().await.unwrap();
 
-    let after_delete: Vec<(String, i64)> =
-        sqlx::query_as("SELECT id, degree FROM kg_nodes ORDER BY id ASC")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    recompute_degrees(&pool).await.unwrap();
-    let after_delete_recompute: Vec<(String, i64)> =
-        sqlx::query_as("SELECT id, degree FROM kg_nodes ORDER BY id ASC")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(after_delete, after_delete_recompute);
+    assert_degree_parity(&pool).await;
 
-    // Backfill idempotency test
-    let r1 = backfill_all(&pool).await.unwrap();
-    let count_1: (i64, i64) = (
-        sqlx::query_scalar("SELECT COUNT(*) FROM kg_nodes")
-            .fetch_one(&pool)
+    let first = backfill_all(&pool).await.unwrap();
+    let counts = graph_counts(&pool).await;
+    assert_eq!(first, backfill_all(&pool).await.unwrap());
+    assert_eq!(counts, graph_counts(&pool).await);
+}
+
+async fn assert_degree_parity(pool: &sqlx::SqlitePool) {
+    let degrees = || {
+        sqlx::query_as::<_, (String, i64)>("SELECT id, degree FROM kg_nodes ORDER BY id")
+            .fetch_all(pool)
+    };
+    let before = degrees().await.unwrap();
+    recompute_degrees(pool).await.unwrap();
+    assert_eq!(before, degrees().await.unwrap());
+}
+
+async fn graph_counts(pool: &sqlx::SqlitePool) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM kg_nodes), (SELECT COUNT(*) FROM kg_edges WHERE active = 1)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn degree_counts_active_edges_once_per_endpoint() {
+    let pool = memory_pool().await.unwrap();
+    sqlx::query("INSERT INTO kg_nodes (id, kind, layer, summary, scope_kind, event_at, updated_at)
+        VALUES ('a','task','operational','','global','t','t'), ('b','task','operational','','global','t','t')")
+        .execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO kg_edges (src, dst, rel, edge_class, weight, provenance, active, created_at)
+        VALUES ('a','b','first','causal',1,'runtime',1,'t'),
+               ('a','b','second','causal',1,'runtime',1,'t'),
+               ('a','a','loop','causal',1,'runtime',1,'t'),
+               ('b','a','retired','causal',1,'runtime',0,'t')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    recompute_degrees(&pool).await.unwrap();
+    let degrees: Vec<i64> =
+        sqlx::query_scalar("SELECT degree FROM kg_nodes WHERE id IN ('a','b') ORDER BY id")
+            .fetch_all(&pool)
             .await
-            .unwrap(),
-        sqlx::query_scalar("SELECT COUNT(*) FROM kg_edges WHERE active = 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-    );
-    let r2 = backfill_all(&pool).await.unwrap();
-    let count_2: (i64, i64) = (
-        sqlx::query_scalar("SELECT COUNT(*) FROM kg_nodes")
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-        sqlx::query_scalar("SELECT COUNT(*) FROM kg_edges WHERE active = 1")
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-    );
-    assert_eq!(r1, r2);
-    assert_eq!(count_1, count_2);
+            .unwrap();
+    assert_eq!(degrees, [3, 2]);
 }

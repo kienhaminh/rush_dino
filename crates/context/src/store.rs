@@ -239,13 +239,11 @@ pub async fn delete_node_in(conn: &mut SqliteConnection, node_id: &str) -> Resul
 
 pub async fn recompute_degrees(pool: &SqlitePool) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Separate lookups use the active src and dst indexes. Count a self-loop only once.
     sqlx::query(
         "UPDATE kg_nodes
-         SET degree = (
-             SELECT COUNT(*)
-             FROM kg_edges e
-             WHERE e.active = 1 AND (e.src = kg_nodes.id OR e.dst = kg_nodes.id)
-         )",
+         SET degree = (SELECT COUNT(*) FROM kg_edges WHERE active = 1 AND src = kg_nodes.id)
+                    + (SELECT COUNT(*) FROM kg_edges WHERE active = 1 AND dst = kg_nodes.id AND src <> dst)",
     )
     .execute(&mut *tx)
     .await?;
