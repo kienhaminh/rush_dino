@@ -56,6 +56,9 @@ pub(crate) struct DispatchContext<'a> {
     pub observer: Option<&'a crate::tool_call_metrics::ToolCallObserver>,
     pub provider: Option<Arc<Provider>>,
     pub exec_ctx: &'a ToolExecutionContext,
+    /// The conversation the model saw before these calls: the sources a send to other people is
+    /// checked against.
+    pub history: &'a [Message],
 }
 
 pub(crate) struct DispatchOutcome {
@@ -81,19 +84,33 @@ pub(crate) async fn dispatch_tool_calls(
         observer,
         provider,
         exec_ctx,
+        history,
     } = ctx;
     let mut messages = Vec::new();
     let mut refused: Vec<(ToolCall, crate::react_loop_guard::Refusal)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
+    let mut evidence: Option<String> = None;
 
     for call in calls {
-        let max_per_turn = registry
-            .get(&call.name)
-            .and_then(|tool| tool.max_calls_per_turn());
-        match guard.refusal(&call, max_per_turn) {
-            Some(refusal) => refused.push((call, refusal)),
-            None => allowed.push(call),
+        let tool = registry.get(&call.name);
+        let max_per_turn = tool.as_ref().and_then(|tool| tool.max_calls_per_turn());
+        if let Some(refusal) = guard.refusal(&call, max_per_turn) {
+            refused.push((call, refusal));
+            continue;
         }
+        let outbound = tool
+            .as_ref()
+            .and_then(|tool| tool.outbound_text(exec_ctx, &call.arguments));
+        if let Some(text) = outbound {
+            let evidence =
+                evidence.get_or_insert_with(|| crate::safety::grounding::evidence(history));
+            let unsupported = crate::safety::grounding::unsupported(&text, evidence);
+            if let Some(refusal) = guard.hold_unsupported(&call.name, &unsupported) {
+                refused.push((call, refusal));
+                continue;
+            }
+        }
+        allowed.push(call);
     }
 
     let redactor = trace

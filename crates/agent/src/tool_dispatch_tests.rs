@@ -52,6 +52,7 @@ async fn last_send_user_call_wins() {
             observer: None,
             provider: None,
             exec_ctx: &ctx,
+            history: &[],
         },
     )
     .await;
@@ -104,6 +105,7 @@ async fn other_tools_do_not_discard_a_sent_message() {
             observer: None,
             provider: None,
             exec_ctx: &ctx,
+            history: &[],
         },
     )
     .await;
@@ -205,6 +207,7 @@ async fn panicking_and_hung_tools_become_tool_errors() {
             observer: None,
             provider: None,
             exec_ctx: &ctx,
+            history: &[],
         },
     )
     .await;
@@ -353,6 +356,7 @@ async fn space_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
             observer: None,
             provider: None,
             exec_ctx: &ctx,
+            history: &[],
         },
     )
     .await;
@@ -528,6 +532,7 @@ async fn concurrent_visual_results_stay_with_their_calls_and_out_of_transcripts(
                 },
             )))),
             exec_ctx: &desktop_context(),
+            history: &[],
         },
     )
     .await;
@@ -544,4 +549,143 @@ async fn concurrent_visual_results_stay_with_their_calls_and_out_of_transcripts(
         .unwrap()
         .get("tool_image")
         .is_none());
+}
+
+async fn held_dispatch(
+    calls: Vec<ToolCall>,
+    registry: Arc<ToolRegistry>,
+    guard: &mut TurnGuard,
+    exec_ctx: &ToolExecutionContext,
+    history: &[rushdino_common::models::Message],
+) -> super::DispatchOutcome {
+    dispatch_tool_calls(
+        calls,
+        DispatchContext {
+            registry,
+            base_taint: TaintLevel::Clean,
+            events: None,
+            guard,
+            trace: None,
+            observer: None,
+            provider: None,
+            exec_ctx,
+            history,
+        },
+    )
+    .await
+}
+
+/// Sends its `text` to other people and counts the sends that went out.
+struct Outbound {
+    sent: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl crate::tool_registry::Tool for Outbound {
+    fn name(&self) -> &str {
+        "post_out"
+    }
+    fn description(&self) -> &str {
+        "posts to a shared chat"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        json!({"type": "object"})
+    }
+    fn outbound_text(
+        &self,
+        _ctx: &crate::tool_contract::ToolContext,
+        args: &serde_json::Value,
+    ) -> Option<String> {
+        args["text"].as_str().map(str::to_owned)
+    }
+    async fn execute_with_context(
+        &self,
+        _ctx: &crate::tool_contract::ToolContext,
+        _args: serde_json::Value,
+    ) -> rushdino_common::Result<String> {
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok("posted".to_owned())
+    }
+}
+
+// Failure modes: an unsourced address goes out; a sourced one is held; the hold repeats forever
+// so the operator's real ask can never be sent; the bot's own earlier words count as a source.
+#[tokio::test]
+async fn a_send_to_others_is_held_once_for_items_found_nowhere_in_the_conversation() {
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let registry = Arc::new(ToolRegistry::new());
+    registry.register(Outbound { sent: sent.clone() });
+    let history = [
+        rushdino_common::models::Message::new(
+            "u1",
+            Role::User,
+            "Tell the group the notes are at https://notes.example/q4",
+        ),
+        rushdino_common::models::Message::new(
+            "a1",
+            Role::Assistant,
+            "Sure, and I will cc bob@acme.example",
+        ),
+    ];
+    let mut guard = TurnGuard::new(3);
+    let ctx = desktop_context();
+    let call = |id: &str, text: &str| ToolCall {
+        id: id.to_owned(),
+        name: "post_out".to_owned(),
+        arguments: json!({ "text": text }),
+    };
+    // Sourced only: goes out.
+    let outcome = held_dispatch(
+        vec![call("c1", "Notes: https://notes.example/q4")],
+        registry.clone(),
+        &mut guard,
+        &ctx,
+        &history,
+    )
+    .await;
+    assert_eq!(outcome.messages[0].content, "posted");
+
+    // An address only the bot itself wrote: held, and told which one.
+    let text = "Notes: https://notes.example/q4, questions to bob@acme.example";
+    let outcome = held_dispatch(
+        vec![call("c2", text)],
+        registry.clone(),
+        &mut guard,
+        &ctx,
+        &history,
+    )
+    .await;
+    let held = &outcome.messages[0].content;
+    assert!(
+        held.starts_with("[tool_error:post_out] Not sent yet."),
+        "{held}"
+    );
+    assert!(held.contains("`bob@acme.example`"));
+    assert!(!held.contains("notes.example"));
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    // The same call again goes through.
+    let outcome = held_dispatch(
+        vec![call("c3", text)],
+        registry.clone(),
+        &mut guard,
+        &ctx,
+        &history,
+    )
+    .await;
+    assert_eq!(outcome.messages[0].content, "posted");
+
+    // A new unsourced item is held again, for that item only.
+    let outcome = held_dispatch(
+        vec![call("c4", "bob@acme.example and https://made-up.example/x")],
+        registry.clone(),
+        &mut guard,
+        &ctx,
+        &history,
+    )
+    .await;
+    let held = &outcome.messages[0].content;
+    assert!(held.contains("`https://made-up.example/x`"));
+    assert!(!held.contains("bob@acme.example"));
+    assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

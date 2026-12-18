@@ -5,6 +5,7 @@ mod auto_pause;
 pub mod boundary_review;
 mod budget;
 pub mod caller;
+pub mod grounding;
 pub mod input_validation;
 mod maintenance;
 

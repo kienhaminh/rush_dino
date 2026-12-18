@@ -584,3 +584,56 @@ async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts()
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn posts_to_shared_chats_are_checked_and_the_operators_dm_is_not() {
+    let (dir, pool) = pool_with_channels().await;
+    let tool = ChannelSendTool::new(
+        pool,
+        dir.path().into(),
+        Default::default(),
+        Default::default(),
+    );
+    let post = json!({
+        "text": "Notes: https://notes.example/q4",
+        "caption": "call +84901234567",
+        "media": {"url": "https://cdn.example/a.png"},
+        "buttons": [[{"text": "Docs", "url": "https://docs.example"}, {"text": "Yes", "value": "yes"}]],
+        "poll_options": ["Mail ann@example.com", "Skip"]
+    });
+    let outbound = Tool::outbound_text(&tool, &channel_turn("sales", "vip"), &post).unwrap();
+    for part in [
+        "https://notes.example/q4",
+        "+84901234567",
+        "https://cdn.example/a.png",
+        "https://docs.example",
+        "ann@example.com",
+    ] {
+        assert!(outbound.contains(part), "{part} missing from {outbound}");
+    }
+    // Into a named channel from anywhere, including the desktop.
+    let mut named = post.clone();
+    named["channel_id"] = json!("vip");
+    assert!(Tool::outbound_text(&tool, &office_turn("sales"), &named).is_some());
+    // The operator's own paired DM, by name or as the current chat, is not checked.
+    let mut dm = post.clone();
+    dm["channel_id"] = json!("paired_dm");
+    assert_eq!(
+        Tool::outbound_text(&tool, &channel_turn("sales", "vip"), &dm),
+        None
+    );
+    let dm_turn = ToolExecutionContext {
+        conversation_id: Some("inbox-sales@telegram-dm:sales:1:777".to_owned()),
+        ..office_turn("sales")
+    };
+    assert_eq!(Tool::outbound_text(&tool, &dm_turn, &post), None);
+    // Nothing to show: nothing to check.
+    assert_eq!(
+        Tool::outbound_text(
+            &tool,
+            &channel_turn("sales", "vip"),
+            &json!({"pin_message_id": "9"})
+        ),
+        None
+    );
+}

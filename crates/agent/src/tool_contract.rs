@@ -258,6 +258,13 @@ pub trait Tool: Send + Sync {
         self.metadata().source.is_external()
     }
 
+    /// The part of this call that goes to people other than the operator (a post into a shared
+    /// chat, an email, a calendar invite), for the grounding check in
+    /// [`crate::safety::grounding`]. `None` when the call sends nothing to anyone else.
+    fn outbound_text(&self, _ctx: &ToolContext, _args: &Value) -> Option<String> {
+        None
+    }
+
     /// Maximum number of times this tool may be called within a single react
     /// loop (one user turn). `None` means unlimited.
     fn max_calls_per_turn(&self) -> Option<usize> {
@@ -358,6 +365,11 @@ pub trait TypedTool: Send + Sync {
         self.metadata().source.is_external()
     }
 
+    /// See [`Tool::outbound_text`].
+    fn outbound_text(&self, _ctx: &ToolContext, _args: &Value) -> Option<String> {
+        None
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output>;
 }
 
@@ -393,6 +405,10 @@ impl<T: TypedTool> Tool for T {
 
     fn returns_outside_content(&self, args: &Value) -> bool {
         TypedTool::returns_outside_content(self, args)
+    }
+
+    fn outbound_text(&self, ctx: &ToolContext, args: &Value) -> Option<String> {
+        TypedTool::outbound_text(self, ctx, args)
     }
 
     fn max_calls_per_turn(&self) -> Option<usize> {

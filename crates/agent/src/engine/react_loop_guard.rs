@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use rushdino_common::models::ToolCall;
 
@@ -103,6 +103,9 @@ pub(crate) struct TurnGuard {
     repeats: RepeatGuard,
     call_counts: HashMap<String, usize>,
     shut_out: HashMap<String, String>,
+    /// Unsourced items a send to other people was already held for once (`tool` NUL `item`).
+    #[serde(default)]
+    held: BTreeSet<String>,
 }
 
 impl TurnGuard {
@@ -111,6 +114,7 @@ impl TurnGuard {
             repeats: RepeatGuard::new(repeat_limit),
             call_counts: HashMap::new(),
             shut_out: HashMap::new(),
+            held: BTreeSet::new(),
         }
     }
 
@@ -156,6 +160,31 @@ impl TurnGuard {
         }
         *count += 1;
         None
+    }
+
+    /// Holds a send to other people once for `unsupported` items (see
+    /// [`crate::safety::grounding`]): the first time an item comes up the call is refused and the
+    /// bot is told; the same item sent again by the same tool goes through.
+    pub(crate) fn hold_unsupported(
+        &mut self,
+        tool: &str,
+        unsupported: &[String],
+    ) -> Option<Refusal> {
+        let new: Vec<String> = unsupported
+            .iter()
+            .filter(|item| !self.held.contains(&format!("{tool}\0{item}")))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return None;
+        }
+        for item in &new {
+            self.held.insert(format!("{tool}\0{item}"));
+        }
+        Some(Refusal {
+            kind: "unsourced",
+            message: crate::safety::grounding::hold_message(&new),
+        })
     }
 
     /// Shuts `tool` out for the rest of the turn when `kind` will not clear within it.

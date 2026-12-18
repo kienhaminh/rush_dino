@@ -39,7 +39,13 @@ async fn channel_send_cards_reach_group_and_paired_dm() {
         let messages = body["messages"].as_array()?;
         let last = messages.last()?;
         if last["role"] == "tool" {
-            return None;
+            // A post held by the grounding check: the bot confirms by sending it again.
+            if !support::text_of(last).contains("Not sent yet") {
+                return None;
+            }
+            let call = &messages[messages.len() - 2]["tool_calls"][0]["function"];
+            let args: Value = serde_json::from_str(call["arguments"].as_str()?).ok()?;
+            return Some(json!({"tool": call["name"], "args": args}));
         }
         let input = support::text_of(last);
         if input.contains("Group question") && input.contains("selected") {
@@ -79,6 +85,25 @@ async fn channel_send_cards_reach_group_and_paired_dm() {
         "group card missing: {group:?}"
     );
     let group_request = provider_request(&tg, GROUP, false).await;
+    // The docs link was in nothing the group or the bot had read, so the post was held once and
+    // went out when the bot sent it again; the operator's paired DM is never checked.
+    let holds: Vec<String> = tg
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|request| request["messages"].as_array()?.last().cloned())
+        .filter(|last| last["role"] == "tool")
+        .map(|last| support::text_of(&last))
+        .filter(|text| text.contains("Not sent yet"))
+        .collect();
+    assert!(
+        !holds.is_empty()
+            && holds
+                .iter()
+                .all(|hold| hold.contains("`https://example.com/docs`")),
+        "{holds:?}"
+    );
     // How to offer choices travels with `channel_send` itself, not with the turn's text.
     assert!(
         group_request["tools"]
