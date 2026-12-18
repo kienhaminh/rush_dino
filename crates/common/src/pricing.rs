@@ -93,7 +93,8 @@ pub fn is_free_for_provider(provider: &str, model: &str) -> Option<bool> {
     provider_price(provider, model).map(|p| p.input == 0.0 && p.output == 0.0)
 }
 
-fn lookup(provider: &str, model: &str) -> Option<ModelPrice> {
+/// Look up token pricing rates for `model` under `provider`, falling back across known providers.
+pub fn lookup(provider: &str, model: &str) -> Option<ModelPrice> {
     if let Some(price) = provider_price(provider, model) {
         return Some(price);
     }

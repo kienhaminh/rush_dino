@@ -31,6 +31,7 @@ mod conversation_updates;
 mod devices;
 mod dream_schedule;
 mod egress;
+mod eval_tuning_service;
 mod host_metrics;
 mod idle_compaction;
 mod image_artifacts;

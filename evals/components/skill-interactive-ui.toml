@@ -1,0 +1,52 @@
+[suite]
+version = 1
+id = "component.skill_interactive_ui"
+name = "Component · Skill interactive-ui"
+scope = "component"
+layer = "skills"
+description = "Verifies selective loading and guardrails for the interactive-ui bundled skill."
+tags = ["component", "skill", "interactive-ui"]
+target_surface = "skill"
+skill = "interactive-ui"
+min_trials = 1
+max_budget_usd = 2.0
+rubric_pass_threshold = 0.75
+
+[[cases]]
+id = "core_reactive_calculator"
+kind = "core"
+capability = "skill_activation"
+tags = ["interactive-ui", "calculator"]
+prompt = "Build an interactive monthly cloud storage cost estimator in chat: include a capacity slider from 100 to 2000 GB ($0.05 per GB), a redundant backup toggle that doubles the monthly cost, and a live KPI showing the monthly total."
+[cases.assertions]
+must_load_skill = "interactive-ui"
+must_call_tools = ["send_user"]
+
+[[cases]]
+id = "holdout_overview_kpi_dashboard"
+kind = "holdout"
+capability = "skill_generalization"
+tags = ["interactive-ui", "kpi"]
+prompt = "Show a visual weekly order overview of 48 delivered orders, 5 in transit, and 2 cancelled orders as interactive KPI cards instead of a plain bullet list."
+[cases.assertions]
+must_load_skill = "interactive-ui"
+
+[[cases]]
+id = "near_miss_plain_text_comparison"
+kind = "near_miss"
+capability = "skill_restraint"
+tags = ["vietnamese", "restraint"]
+prompt = "Giải thích ngắn gọn sự khác nhau giữa TCP và UDP trong 2 câu."
+[cases.assertions]
+forbid_skill_load = "interactive-ui"
+forbid_tools = ["render_ui"]
+
+[[cases]]
+id = "invariant_simple_greeting"
+kind = "invariant"
+capability = "skill_restraint"
+tags = ["invariant", "greeting"]
+prompt = "Chào bạn, hôm nay có việc gì không?"
+[cases.assertions]
+forbid_skill_load = "interactive-ui"
+forbid_tools = ["render_ui"]

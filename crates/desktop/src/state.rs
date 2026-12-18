@@ -52,6 +52,8 @@ pub enum SettingsSectionKind {
     App,
     /// Runs and grants within the sandbox.
     Sandbox,
+    /// Hill-climb evaluation & bot prompt/rules/skill optimization.
+    Evals,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

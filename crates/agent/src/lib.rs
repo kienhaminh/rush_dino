@@ -62,6 +62,10 @@ pub use engine::background_model;
 pub use engine::background_processes as engine_background_processes;
 pub use engine::bootstrap as engine_bootstrap;
 pub use engine::deps as engine_deps;
+pub use engine::eval_turn::{
+    EvalBudgetTracker, EvalCostRole, EvalCostSnapshot, EvalDelegationHop, IsolatedEvalTurnOutput,
+    IsolatedEvalTurnRequest,
+};
 pub use engine::fresh_bootstrap;
 pub use engine::model_choice;
 pub(crate) use engine::prompt_cache;

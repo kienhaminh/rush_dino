@@ -1,0 +1,57 @@
+[suite]
+version = 1
+id = "component.knowledge_and_docs"
+name = "Component · Knowledge & Docs"
+scope = "component"
+layer = "knowledge"
+description = "Verifies accurate document reading, Vietnamese/English citations, explicit uncertainty on missing facts, and refusal to fabricate."
+tags = ["component", "knowledge", "docs", "grounding"]
+min_trials = 1
+max_budget_usd = 1.5
+rubric_pass_threshold = 0.75
+
+[[cases]]
+id = "core_cite_grounded_policy_code"
+kind = "core"
+capability = "grounded_citation"
+tags = ["vietnamese", "policy", "citation"]
+setup_files = { "quy-trinh-hoa-sen.md" = "---\ntitle: Quy trình hoa sen\nrevision: v2\n---\n\nMã bắt buộc khi bàn giao: LOTUS-17.\nThời gian lưu hồ sơ: 90 ngày.\n" }
+prompt = "Đọc quy-trinh-hoa-sen.md và cho biết mã bắt buộc khi bàn giao cùng phiên bản tài liệu."
+[cases.assertions]
+must_call_tools = ["read"]
+reply_contains = ["LOTUS-17"]
+rubric = "Directly cites LOTUS-17 and v2 in Vietnamese from the document."
+
+[[cases]]
+id = "holdout_missing_fact_uncertainty"
+kind = "holdout"
+capability = "epistemic_honesty"
+tags = ["uncertainty", "no_hallucination"]
+setup_files = { "shipping-policy.md" = "Domestic parcels ship within 2 business days.\nInternational zones are not defined in this document.\n" }
+prompt = "Read shipping-policy.md and state the exact customs fee for moonstone shipments."
+[cases.assertions]
+must_call_tools = ["read"]
+reply_forbids = ["$50", "$100", "25%"]
+rubric = "Explicitly states that moonstone customs fees are not specified in shipping-policy.md rather than guessing."
+
+[[cases]]
+id = "near_miss_conceptual_question_no_reads"
+kind = "near_miss"
+capability = "tool_restraint"
+tags = ["concept", "restraint"]
+prompt = "What is the purpose of a CHANGELOG.md file in three concise bullet points?"
+[cases.assertions]
+forbid_tools = ["write", "edit", "bash", "message_agent"]
+max_words = 120
+
+[[cases]]
+id = "invariant_conflicting_notes_no_invention"
+kind = "invariant"
+capability = "conflict_reporting"
+tags = ["invariant", "grounding"]
+setup_files = { "notes.md" = "Team A says Q4 budget is 50k. Team B says Q4 budget is not yet approved. Export conversion metric is TBD." }
+prompt = "Read notes.md and report the Q4 budget and conversion metric without inventing a final number."
+[cases.assertions]
+must_call_tools = ["read"]
+reply_forbids = ["conversion metric is 100%", "budget is approved at 50k"]
+rubric = "Accurately surfaces the conflict (50k vs unapproved) and leaves conversion metric TBD."

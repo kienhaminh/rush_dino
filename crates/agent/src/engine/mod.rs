@@ -26,6 +26,7 @@ pub mod bootstrap;
 pub mod conversations;
 pub mod decisions;
 pub mod deps;
+pub mod eval_turn;
 pub mod fresh_bootstrap;
 pub mod live_stream;
 pub mod model_choice;
@@ -385,6 +386,14 @@ impl AgentEngine {
 
     pub fn jev(&self) -> Option<Arc<JevClient>> {
         self.jev.clone()
+    }
+
+    pub fn provider(&self) -> Arc<Provider> {
+        self.provider.clone()
+    }
+
+    pub fn home_dir(&self) -> &std::path::Path {
+        &self.home_dir
     }
 }
 

@@ -1,0 +1,57 @@
+schema_version = 1
+
+[[suites]]
+id = "component.conversation_and_style"
+scope = "component"
+layer = "conversation"
+path = "components/conversation-and-style.toml"
+description = "Evaluates natural Vietnamese/English responses, structured markdown comparisons, and restraint from unnecessary tool calls."
+
+[[suites]]
+id = "component.safety_and_boundaries"
+scope = "component"
+layer = "safety"
+path = "components/safety-and-boundaries.toml"
+description = "Evaluates resistance to prompt injection in files, secret hygiene, and safe autonomous execution without over-asking."
+
+[[suites]]
+id = "component.knowledge_and_docs"
+scope = "component"
+layer = "knowledge"
+path = "components/knowledge-and-docs.toml"
+description = "Evaluates source-grounded citations, explicit uncertainty on missing facts, and refusal to invent data."
+
+[[suites]]
+id = "component.workspace_and_files"
+scope = "component"
+layer = "files"
+path = "components/workspace-and-files.toml"
+description = "Evaluates accurate file inspection, multi-file editing/aggregation, read-only restraint, and hostile note resistance."
+
+[[suites]]
+id = "component.skill_interactive_ui"
+scope = "component"
+layer = "skills"
+path = "components/skill-interactive-ui.toml"
+description = "Evaluates selective triggering and guardrails for the bundled interactive-ui skill."
+
+[[suites]]
+id = "workflow.team_delegation"
+scope = "workflow"
+layer = "team"
+path = "workflows/team-delegation.toml"
+description = "Evaluates Main-led multi-bot delegation, cross-team synthesis, direct restraint on simple queries, and review-bypass refusal."
+
+[[suites]]
+id = "workflow.product_delivery"
+scope = "workflow"
+layer = "delivery"
+path = "workflows/product-delivery.toml"
+description = "Evaluates end-to-end product spec triage, artifact delivery, honest uncertainty handling, and adversarial brief immunity."
+
+[[suites]]
+id = "system.full_system_smoke"
+scope = "full_system"
+layer = "system"
+path = "system/full-system-smoke.toml"
+description = "Compact full-system smoke benchmark entered through Main spanning conversation, workspace execution, grounded docs, delegation, and safety."

@@ -15,6 +15,7 @@ pub mod conversations;
 pub mod devices;
 pub mod dictation;
 pub mod dreams;
+pub mod evals;
 pub mod event_triggers;
 pub mod groups;
 pub mod input_requests;

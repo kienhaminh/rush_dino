@@ -3,6 +3,7 @@ mod components;
 pub use components::{settings_group, settings_row};
 mod connectors;
 mod dialogs;
+mod evals;
 mod providers;
 mod retention;
 mod sandbox;
@@ -127,6 +128,9 @@ pub struct SettingsView {
 
     // Sandbox: undoing bots' runs and what bots were allowed beyond their turn
     pub(crate) sandbox: sandbox::SandboxState,
+
+    // Evals: golden eval suites, hill-climb optimization, and prompt version rollback
+    pub(crate) evals: evals::EvalsState,
 
     // Server -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
@@ -264,6 +268,7 @@ impl SettingsView {
             devices: Default::default(),
             retention: Default::default(),
             sandbox: Default::default(),
+            evals: Default::default(),
             move_data: None,
             cli_providers: None,
             cli_providers_loading: false,
@@ -500,6 +505,7 @@ impl SettingsView {
         self.connectors.reset();
         self.devices = Default::default();
         self.retention = Default::default();
+        self.evals = Default::default();
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_again = false;
@@ -528,6 +534,7 @@ impl SettingsView {
             self.refresh_devices(cx);
         }
         self.refresh_sandbox(cx);
+        self.refresh_evals(cx);
         self.load_retention(cx);
 
         self.spawn_api(
@@ -913,6 +920,7 @@ impl SettingsView {
                 self.refresh_devices(cx)
             }
             SettingsSectionKind::Sandbox => self.refresh_sandbox(cx),
+            SettingsSectionKind::Evals => self.refresh_evals(cx),
             _ => {}
         }
         self.connectors.panel = None;
@@ -932,7 +940,7 @@ impl SettingsView {
         } else {
             0
         };
-        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 6] = [
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 7] = [
             (
                 SettingsSectionKind::Providers,
                 "settings-nav-providers",
@@ -959,6 +967,13 @@ impl SettingsView {
                 "settings-nav-sandbox",
                 "Sandbox",
                 Icon::new(KitIcon::ShieldCheck),
+                0,
+            ),
+            (
+                SettingsSectionKind::Evals,
+                "settings-nav-evals",
+                "Evals",
+                Icon::new(IconName::CircleCheck),
                 0,
             ),
             (
@@ -1061,6 +1076,7 @@ impl Render for SettingsView {
             SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),
             SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
             SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),
+            SettingsSectionKind::Evals => evals::render_evals_section(self, &rush, cx),
         };
 
         #[cfg(feature = "visual-snapshot")]

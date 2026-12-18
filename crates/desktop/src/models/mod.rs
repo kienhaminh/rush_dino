@@ -3,6 +3,7 @@ pub mod board;
 pub mod brain;
 pub mod canvas;
 pub mod chat;
+pub mod evals;
 pub mod settings;
 pub mod setup;
 pub mod song;

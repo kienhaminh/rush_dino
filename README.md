@@ -128,7 +128,7 @@ Follow the pairing instructions printed in the terminal. This mode uses a separa
 | Run server and desktop watchers separately | `./scripts/run.sh --server` · `./scripts/run.sh --desktop` |
 | Inspect the last ten runs in a disposable database | `RUSHDINO_HOME=/path/to/test-home scripts/sanity/inspect.sh runs 10` opens SQLite read-only. The script also accepts `messages` and `spans`. |
 | Scan both Rust workspaces for unused code | `python3 scripts/deadcode.py --full` exits with status 1 for findings. Check that both indexes finished and no checks were skipped. |
-| Compare agent runs and Dreaming with a scripted provider | `python3 scripts/eval.py demo` runs the scripted evaluation suite. |
+| Validate the canonical root eval pack (`evals/`) | `RUSTC_WRAPPER="" cargo test -p rushdino-dreaming --lib golden_eval` validates schema v1, and **Settings › Evals** runs suites via Main. |
 | Preview the landing and docs site locally | `cd landing && bun run dev` |
 
 ### Where to look

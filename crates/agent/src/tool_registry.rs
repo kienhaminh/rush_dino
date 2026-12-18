@@ -422,6 +422,15 @@ impl SessionToolContext {
         }
     }
 
+    /// Appends `extra` tools, replacing any existing tool with the same name.
+    pub fn with_added_tools(mut self, extra: Vec<Arc<dyn Tool>>) -> Self {
+        let mut combined = self.tools;
+        combined.extend(extra);
+        self.tools = dedup_tools(combined);
+        self.cached_base_defs = OnceLock::new();
+        self
+    }
+
     pub fn with_tool_metrics(
         mut self,
         store: Arc<crate::tool_call_metrics::ToolCallMetricsStore>,
