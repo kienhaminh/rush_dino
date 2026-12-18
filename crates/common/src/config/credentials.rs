@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{AuthMethod, McpOAuthClient, McpOAuthGrant, ProfileSecrets, Provider, ProviderProfile};
+use super::{McpOAuthClient, McpOAuthGrant, ProfileSecrets};
 use crate::{error::Result, init, AppError};
 
 static CREDENTIALS_WRITE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -42,28 +42,6 @@ pub struct CredentialsConfig {
     /// MCP connector sign-ins, by connector name. Only the connector routes write them.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub mcp_oauth: HashMap<String, McpOAuthGrant>,
-}
-
-impl CredentialsConfig {
-    /// The secret `method` uses for `kind`: the first matching profile's.
-    pub fn secret_for<'a>(
-        &'a self,
-        profiles: &[ProviderProfile],
-        kind: &Provider,
-        method: &AuthMethod,
-    ) -> Option<&'a str> {
-        profiles
-            .iter()
-            .filter(|profile| profile.provider_kind == *kind && profile.auth_method == *method)
-            .find_map(|profile| {
-                let secrets = self.profiles.get(&profile.id)?;
-                non_empty(match method {
-                    AuthMethod::ApiKey => secrets.api_key.as_ref(),
-                    AuthMethod::OAuth => secrets.access_token.as_ref(),
-                    AuthMethod::Cli => None,
-                })
-            })
-    }
 }
 
 /// The variable that supplies the operator's HMAC secret when `credentials.toml` has none; agent

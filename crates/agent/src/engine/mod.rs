@@ -396,10 +396,6 @@ impl AgentEngine {
     pub fn provider(&self) -> Arc<Provider> {
         self.provider.clone()
     }
-
-    pub fn home_dir(&self) -> &std::path::Path {
-        &self.home_dir
-    }
 }
 
 impl Drop for AgentEngine {

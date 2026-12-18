@@ -730,47 +730,6 @@ pub async fn synthesize_candidate_for_diagnosis(
     ))
 }
 
-/// Backwards-compatible wrapper running Phase 1 + Phase 2 + Phase 3 on one known target.
-#[allow(clippy::too_many_arguments)]
-pub async fn synthesize_candidate(
-    provider: &Provider,
-    model: &str,
-    surface: TargetSurface,
-    baseline: &str,
-    cases: &[GoldenCase],
-    results: &[CaseResult],
-    ctx: &SurroundingContext,
-    taboo: &[TabooAttempt],
-) -> Result<SynthesisOutcome> {
-    let roster = vec![WorkspaceBotOverview {
-        id: ctx.bot_slug.clone(),
-        slug: ctx.bot_slug.clone(),
-        display_name: ctx.display_name.clone(),
-        is_main: true,
-        description: ctx.bot_description.clone(),
-    }];
-    let (diag, diag_cost, _) = analyze_system_bottleneck(
-        provider,
-        model,
-        &roster,
-        &[],
-        cases,
-        results,
-        &[],
-        Some((ctx.bot_slug.clone(), surface, None)),
-    )
-    .await?;
-    let (mut outcome, _) = synthesize_candidate_for_diagnosis(
-        provider, model, surface, baseline, cases, ctx, &diag, taboo,
-    )
-    .await?;
-    match &mut outcome {
-        SynthesisOutcome::Proposed { cost_usd, .. }
-        | SynthesisOutcome::GuardRejected { cost_usd, .. } => *cost_usd += diag_cost,
-    }
-    Ok(outcome)
-}
-
 /// Evaluates an eval case's semantic `rubric` using the configured judge model.
 pub async fn score_rubric(
     provider: &Provider,

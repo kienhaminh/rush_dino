@@ -2619,7 +2619,6 @@ dependencies = [
  "sqlx",
  "tokio",
  "toml",
- "tracing",
  "uuid",
 ]
 
