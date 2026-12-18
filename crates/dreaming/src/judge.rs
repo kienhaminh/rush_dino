@@ -203,6 +203,7 @@ impl<'a> DreamJudge<'a> {
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
+            tools_off: false,
         };
         let response = self.ask_model(request).await?;
         if let Some((pool, id, _)) = self.budget {

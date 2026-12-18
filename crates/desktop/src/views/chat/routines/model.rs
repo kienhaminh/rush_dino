@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 const NAME_MISSING: &str = "Name the routine.";
 const PROMPT_MISSING: &str = "Write the routine's prompt.";
 const INTERVAL_NOT_NUMBER: &str = "Enter the interval as a whole number.";
-const INTERVAL_TOO_SMALL: &str = "Enter an interval of at least 1.";
+const INTERVAL_TOO_SMALL: &str = "Routines run at most every 15 minutes.";
 const INTERVAL_TOO_LONG: &str = "That interval is too long.";
 const CRON_MISSING: &str = "Enter a cron expression.";
 
@@ -255,8 +255,9 @@ pub struct RoutineDraft {
     pub quiet_if_empty: bool,
 }
 
-/// A new custom interval starts at 5 minutes.
-const DEFAULT_INTERVAL_SECS: i64 = 300;
+/// A new custom interval starts at 15 minutes, the shortest the server takes.
+const DEFAULT_INTERVAL_SECS: i64 = 900;
+const MIN_INTERVAL_SECS: i64 = 900;
 
 impl RoutineDraft {
     pub fn new() -> Self {
@@ -314,12 +315,12 @@ impl RoutineDraft {
                     .trim()
                     .parse()
                     .map_err(|_| INTERVAL_NOT_NUMBER)?;
-                if count < 1 {
-                    return Err(INTERVAL_TOO_SMALL);
-                }
                 let secs = count
                     .checked_mul(self.interval_unit.secs())
                     .ok_or(INTERVAL_TOO_LONG)?;
+                if secs < MIN_INTERVAL_SECS {
+                    return Err(INTERVAL_TOO_SMALL);
+                }
                 body.insert("intervalSecs".into(), json!(secs));
             }
             cadence => {

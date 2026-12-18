@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    schedule::{format_utc, validate_schedule},
+    schedule::{format_utc, stored_schedule},
     AgentLoop, AgentLoopStore,
 };
 
@@ -299,7 +299,7 @@ impl AgentLoopStore {
                 .bind(&loop_item.id).bind(&loop_item.next_run_at).bind(&msg.id).execute(&mut *tx).await?;
         }
         let next = if loop_item.enabled {
-            validate_schedule(loop_item.interval_secs, loop_item.cron_expr.as_deref())
+            stored_schedule(loop_item.interval_secs, loop_item.cron_expr.as_deref())
                 .ok()
                 .map(|s| format_utc(s.next_after_in_tz(now, loop_item.timezone.as_deref())))
         } else {

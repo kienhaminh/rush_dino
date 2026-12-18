@@ -94,6 +94,197 @@ fn is_fence_close(line: &str, fence_char: char, min_len: usize) -> bool {
     len >= min_len && rest[len..].trim().is_empty()
 }
 
+/// The host a web address points at, for labels: `https://me@cdn.x.com:8443/a.png` -> `cdn.x.com`.
+pub(crate) fn web_host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.rsplit_once(':') {
+        Some((name, port))
+            if !name.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            name
+        }
+        _ => host,
+    };
+    host.to_ascii_lowercase()
+}
+
+fn is_web_url(url: &str) -> bool {
+    let lower = url
+        .trim_start_matches('<')
+        .get(..8)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// Web images in Markdown become links to them. The app never loads a web image (fetching one
+/// would tell its host that the message was opened), so a link gives the reader something to
+/// open in the browser instead of an empty box. Code spans and fenced code stay as written.
+pub(crate) fn web_images_as_links(source: &str) -> std::borrow::Cow<'_, str> {
+    if !source.contains("![") {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut changed = false;
+    let mut fence: Option<(char, usize)> = None;
+    for line in source.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        if let Some((fence_char, len)) = fence {
+            if is_fence_close(bare, fence_char, len) {
+                fence = None;
+            }
+            out.push_str(line);
+            continue;
+        }
+        if let Some(open) = parse_fence_open(bare) {
+            fence = Some(open);
+            out.push_str(line);
+            continue;
+        }
+        changed |= web_images_as_links_in_line(line, &mut out);
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(source)
+    }
+}
+
+fn web_images_as_links_in_line(line: &str, out: &mut String) -> bool {
+    let bytes = line.as_bytes();
+    let mut copied = 0;
+    let mut i = 0;
+    let mut changed = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
+                i = closing_backticks(bytes, i + run, run).unwrap_or(i + run);
+            }
+            b'!' if bytes.get(i + 1) == Some(&b'[') => {
+                let Some(image) = parse_web_image(line, i) else {
+                    i += 1;
+                    continue;
+                };
+                out.push_str(&line[copied..i]);
+                let inside_link = i > 0
+                    && bytes[i - 1] == b'['
+                    && (i < 2 || bytes[i - 2] != b'!')
+                    && line[image.end..].starts_with("](");
+                let label = if image.alt.trim().is_empty() {
+                    format!("Image from {}", web_host(image.url))
+                } else if inside_link {
+                    image.alt.trim().to_owned()
+                } else {
+                    format!("Image: {}", image.alt.trim())
+                };
+                let label = label.replace('[', "\\[");
+                if inside_link {
+                    out.push_str(&label);
+                } else {
+                    out.push('[');
+                    out.push_str(&label);
+                    out.push_str("](");
+                    out.push_str(image.target);
+                    out.push(')');
+                }
+                i = image.end;
+                copied = i;
+                changed = true;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&line[copied.min(line.len())..]);
+    changed
+}
+
+/// The end of the code span that a run of `run` backticks opened at `from`.
+fn closing_backticks(bytes: &[u8], from: usize, run: usize) -> Option<usize> {
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let len = bytes[i..].iter().take_while(|b| **b == b'`').count();
+            if len == run {
+                return Some(i + len);
+            }
+            i += len;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn with_web_images_as_links(source: String) -> String {
+    let rewritten = match web_images_as_links(&source) {
+        std::borrow::Cow::Owned(rewritten) => Some(rewritten),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
+    rewritten.unwrap_or(source)
+}
+
+struct WebImage<'a> {
+    alt: &'a str,
+    /// The destination and optional title, as written between the parentheses.
+    target: &'a str,
+    url: &'a str,
+    end: usize,
+}
+
+/// An inline `![alt](https://… "title")` starting at `start`, when its address is on the web.
+fn parse_web_image(line: &str, start: usize) -> Option<WebImage<'_>> {
+    let bytes = line.as_bytes();
+    let alt_start = start + 2;
+    let alt_end = alt_start + line[alt_start..].find(']')?;
+    if bytes.get(alt_end + 1) != Some(&b'(') {
+        return None;
+    }
+    let target_start = alt_end + 2;
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut i = target_start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match (quote, b) {
+            (Some(q), _) if b == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'\\') => i += 1,
+            (None, b'"' | b'\'') if bytes[i - 1].is_ascii_whitespace() => quote = Some(b),
+            (None, b'(') => depth += 1,
+            (None, b')') if depth == 0 => break,
+            (None, b')') => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+    let target = line[target_start..i].trim();
+    let url = target
+        .strip_prefix('<')
+        .and_then(|rest| rest.split_once('>'))
+        .map_or_else(
+            || target.split_whitespace().next().unwrap_or(""),
+            |(url, _)| url,
+        );
+    if !is_web_url(url) {
+        return None;
+    }
+    Some(WebImage {
+        alt: &line[alt_start..alt_end],
+        target,
+        url,
+        end: i + 1,
+    })
+}
+
 fn strip_blockquote_marker(line: &str) -> Option<&str> {
     let rest = strip_up_to_three_spaces(line)?;
     let after_gt = rest.strip_prefix('>')?;
@@ -290,7 +481,7 @@ fn rush_prose_text_view(
         .prose_size(TYPE_BODY)
         .text_color(rush.text)
         .child(
-            TextView::markdown(element_id, source)
+            TextView::markdown(element_id, with_web_images_as_links(source))
                 .selectable(true)
                 .style(style)
                 .inline_code_style(
@@ -424,7 +615,7 @@ pub fn render_inline_markdown(
         .w_full()
         .min_w_0()
         .child(
-            TextView::markdown(element_id, trimmed.to_owned())
+            TextView::markdown(element_id, web_images_as_links(trimmed).into_owned())
                 .selectable(true)
                 .style(style)
                 .inline_code_style(
@@ -470,6 +661,46 @@ pub fn render_selectable_operator_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_images_become_links_and_local_images_stay() {
+        assert_eq!(
+            web_images_as_links("Look at ![chart](https://example.com/a.png) here."),
+            "Look at [Image: chart](https://example.com/a.png) here."
+        );
+        assert_eq!(
+            web_images_as_links("![](HTTPS://Me@CDN.example.com:8443/x.png?s=1)"),
+            "[Image from cdn.example.com](HTTPS://Me@CDN.example.com:8443/x.png?s=1)"
+        );
+        assert_eq!(
+            web_images_as_links(r#"![a](https://x.com/it's(1).png "Title")!"#),
+            r#"[Image: a](https://x.com/it's(1).png "Title")!"#
+        );
+        // A badge inside a link keeps the outer link and shows its alt text.
+        assert_eq!(
+            web_images_as_links("[![ci](https://img.shields.io/b.svg)](https://example.com/ci)"),
+            "[ci](https://example.com/ci)"
+        );
+        for kept in [
+            "![shot](~/Desktop/shot.png) and ![local](file:///tmp/a.png)",
+            "Inline `![x](https://a.com/b.png)` code",
+            "```md\n![x](https://a.com/b.png)\n```",
+            "Escaped \\![x](https://a.com/b.png)",
+            "Broken ![x](https://a.com/b.png",
+        ] {
+            assert!(
+                matches!(web_images_as_links(kept), std::borrow::Cow::Borrowed(_)),
+                "{kept:?} should stay as written"
+            );
+        }
+    }
+
+    #[test]
+    fn web_host_drops_scheme_user_port_and_path() {
+        assert_eq!(web_host("https://me@cdn.x.com:8443/a.png"), "cdn.x.com");
+        assert_eq!(web_host("http://Example.COM"), "example.com");
+        assert_eq!(web_host("https://[::1]:8080/a.png"), "[::1]");
+    }
 
     #[test]
     fn contiguous_prose_paragraphs_stay_in_single_selectable_chunk() {

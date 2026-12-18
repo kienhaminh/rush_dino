@@ -167,6 +167,9 @@ pub async fn run_react_loop(
     Ok((response, messages, timing))
 }
 
+/// The error of a run that hit its tool limit and could not answer in its tools-off last step.
+const TOOL_LIMIT_REASON: &str = "Agent reached its tool-call limit";
+
 #[allow(clippy::too_many_arguments)]
 async fn drive(
     provider: &Arc<Provider>,
@@ -221,11 +224,28 @@ async fn drive(
     let mut compaction_stuck = false;
     let mut output_continuations = 0;
     let mut memory_recheck = false;
+    let mut final_step_noted = false;
     let mut iteration = 0;
     while iteration <= config.max_iterations && !guard.stalled() {
         if inject_steering(exec_ctx, &mut messages, &archived, false).await? {
             last_sent_user_content = None;
             forget_sent_reply(&turns.sent_reply);
+        }
+        // At the tool limit the bot gets one last step with tools off, to answer from what it
+        // has instead of the run ending in an error.
+        let final_step = iteration == config.max_iterations;
+        if final_step && !final_step_noted {
+            final_step_noted = true;
+            if let Some(trace) = trace {
+                trace.set_attribute("maxIterationsReached", serde_json::Value::Bool(true));
+            }
+            let mut note = Message::new(
+                Uuid::new_v4().to_string(),
+                Role::User,
+                include_str!("../../../../catalog/prompts/recovery/final-step.md"),
+            );
+            note.is_ephemeral = Some(true);
+            messages.push(note);
         }
         if let Some(observer) = tool_observer.as_mut() {
             observer.task = tool_assessment_task(&messages);
@@ -296,6 +316,7 @@ async fn drive(
             }
             let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
             let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
+            request.tools_off = final_step;
             if !continuation_messages.is_empty() {
                 request.messages.extend(continuation_messages.clone());
                 mark_rolling_cache_breakpoint(&mut request.messages);
@@ -306,7 +327,18 @@ async fn drive(
             )
             .with_context(&request, trace);
             prepare.finish();
-            let mut response = turns.call(request, &call).await?;
+            let mut response = match turns.call(request, &call).await {
+                Ok(response) => response,
+                // A provider that refuses the tools-off request ends the run as it did before.
+                Err(AppError::ProviderFailed(failure))
+                    if final_step
+                        && failure.kind == rushdino_common::ProviderErrorKind::Rejected =>
+                {
+                    tracing::warn!(error = %failure.message, "tools-off final step was refused");
+                    return Err(AppError::Agent(TOOL_LIMIT_REASON.to_owned()));
+                }
+                Err(err) => return Err(err),
+            };
             crate::runtime::check_active_execution(Some(exec_ctx)).await?;
             // A provider may discard malformed arguments but still signal a tool turn.
             // Nothing in this batch was dispatched. Never infer a call from free text.
@@ -440,8 +472,8 @@ async fn drive(
             ));
         }
 
-        // The last tool round still needs a response, but cannot authorize more tools.
-        if iteration == config.max_iterations {
+        // Tool calls from the tools-off last step never run.
+        if final_step {
             break;
         }
 
@@ -529,7 +561,7 @@ async fn drive(
     let (attribute, reason) = if guard.stalled() {
         ("loopStall", "Agent stopped after repeated tool calls")
     } else {
-        ("maxIterationsReached", "Agent reached its tool-call limit")
+        ("maxIterationsReached", TOOL_LIMIT_REASON)
     };
     if let Some(trace) = trace {
         trace.set_attribute(attribute, serde_json::Value::Bool(true));
@@ -751,6 +783,7 @@ fn build_chat_request(
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
     crate::prompt_cache::prepare_chat_request(&mut req, Some(exec_ctx));
     req

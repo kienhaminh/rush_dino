@@ -140,7 +140,13 @@ fn convert_request(body: Value) -> Result<Value, String> {
         }
     }
     let mut result = Map::new();
-    for name in ["model", "stream", "temperature", "prompt_cache_key"] {
+    for name in [
+        "model",
+        "stream",
+        "temperature",
+        "prompt_cache_key",
+        "tool_choice",
+    ] {
         if let Some(value) = object.get(name) {
             result.insert(name.to_owned(), value.clone());
         }

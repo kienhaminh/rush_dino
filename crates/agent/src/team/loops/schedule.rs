@@ -2,8 +2,12 @@ use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Timelike, Utc};
 
 use rushdino_common::{AppError, Result};
 
-const MIN_INTERVAL_SECS: i64 = 1;
+/// Routines run at most every 15 minutes. Each run is a full bot turn on the user's
+/// subscription; a faster loop spends quota on results nobody reads in time.
+pub(crate) const MIN_INTERVAL_SECS: i64 = 15 * 60;
 const MAX_INTERVAL_SECS: i64 = 365 * 24 * 3600;
+/// Routines that can be on at once, across all bots.
+pub(crate) const MAX_ENABLED_ROUTINES: i64 = 20;
 
 pub(super) fn format_utc(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -22,12 +26,18 @@ impl LoopSchedule {
         timezone: Option<&str>,
     ) -> DateTime<Utc> {
         match self {
-            Self::Interval(secs) => after + Duration::seconds(*secs),
+            // A routine saved before the 15-minute floor keeps running, at the floor.
+            Self::Interval(secs) => after + Duration::seconds((*secs).max(MIN_INTERVAL_SECS)),
             Self::Cron(cron) => {
-                if timezone.is_some_and(|tz| tz.eq_ignore_ascii_case("local")) {
-                    cron.next_after_local(after)
+                let from = if cron.min_gap_secs() < MIN_INTERVAL_SECS {
+                    after + Duration::seconds(MIN_INTERVAL_SECS) - Duration::minutes(1)
                 } else {
-                    cron.next_after(after)
+                    after
+                };
+                if timezone.is_some_and(|tz| tz.eq_ignore_ascii_case("local")) {
+                    cron.next_after_local(from)
+                } else {
+                    cron.next_after(from)
                 }
             }
         }
@@ -49,7 +59,31 @@ pub(super) fn normalize_timezone(raw: Option<&str>) -> Result<Option<String>> {
     }
 }
 
+/// A schedule being saved: it must not run more often than every 15 minutes.
 pub(super) fn validate_schedule(
+    interval_secs: Option<i64>,
+    cron_expr: Option<&str>,
+) -> Result<LoopSchedule> {
+    let schedule = stored_schedule(interval_secs, cron_expr)?;
+    match &schedule {
+        LoopSchedule::Interval(secs) if *secs < MIN_INTERVAL_SECS => {
+            Err(AppError::Validation(format!(
+                "intervalSecs must be between {MIN_INTERVAL_SECS} (15 minutes) and {MAX_INTERVAL_SECS}"
+            )))
+        }
+        LoopSchedule::Cron(cron) if cron.min_gap_secs() < MIN_INTERVAL_SECS => {
+            Err(AppError::Validation(format!(
+                "cronExpr can run {} min apart; routines run at most every 15 minutes",
+                cron.min_gap_secs() / 60
+            )))
+        }
+        _ => Ok(schedule),
+    }
+}
+
+/// A schedule as saved. One saved before the 15-minute floor still parses, and
+/// [`LoopSchedule::next_after_in_tz`] runs it at the floor.
+pub(super) fn stored_schedule(
     interval_secs: Option<i64>,
     cron_expr: Option<&str>,
 ) -> Result<LoopSchedule> {
@@ -62,9 +96,9 @@ pub(super) fn validate_schedule(
             "either intervalSecs or cronExpr is required".to_owned(),
         )),
         (Some(secs), None) => {
-            if !(MIN_INTERVAL_SECS..=MAX_INTERVAL_SECS).contains(&secs) {
+            if !(1..=MAX_INTERVAL_SECS).contains(&secs) {
                 return Err(AppError::Validation(format!(
-                    "intervalSecs must be between {MIN_INTERVAL_SECS} and {MAX_INTERVAL_SECS}"
+                    "intervalSecs must be between {MIN_INTERVAL_SECS} (15 minutes) and {MAX_INTERVAL_SECS}"
                 )));
             }
             Ok(LoopSchedule::Interval(secs))
@@ -188,6 +222,30 @@ impl CronSchedule {
             month: CronField::parse(fields[3], 1, 12, false)?,
             dow: CronField::parse(fields[4], 0, 7, true)?,
         })
+    }
+
+    /// The shortest time between two runs. Minutes and hours set it; days only spread runs
+    /// further apart, so an hour that is followed by an allowed hour counts as followed.
+    pub fn min_gap_secs(&self) -> i64 {
+        let minutes: Vec<u32> = (0..60).filter(|m| self.minute.matches(*m)).collect();
+        let (Some(first), Some(last)) = (minutes.first(), minutes.last()) else {
+            return i64::MAX;
+        };
+        let mut gap = minutes
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .min()
+            .unwrap_or(u32::MAX);
+        let next_hour_runs =
+            (0..24).any(|h| self.hour.matches(h) && self.hour.matches((h + 1) % 24));
+        if next_hour_runs {
+            gap = gap.min(60 - last + first);
+        }
+        if gap == u32::MAX {
+            i64::MAX
+        } else {
+            i64::from(gap) * 60
+        }
     }
 
     pub fn next_after(&self, after: DateTime<Utc>) -> DateTime<Utc> {

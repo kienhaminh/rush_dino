@@ -38,6 +38,7 @@ fn simple_request(content: &str) -> ChatRequest {
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     }
 }
 

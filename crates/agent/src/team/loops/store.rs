@@ -10,7 +10,9 @@ use crate::{
 };
 
 use super::{
-    schedule::{format_utc, normalize_timezone, validate_schedule},
+    schedule::{
+        format_utc, normalize_timezone, stored_schedule, validate_schedule, MAX_ENABLED_ROUTINES,
+    },
     AgentLoop, AgentLoopRun, AgentLoopStore, AgentLoopUsage, CreateAgentLoopInput,
     UpdateAgentLoopInput,
 };
@@ -119,6 +121,9 @@ impl AgentLoopStore {
         let quiet_if_empty = input.quiet_if_empty.unwrap_or(false);
 
         let enabled = input.enabled.unwrap_or(true);
+        if enabled {
+            self.ensure_room_for_enabled().await?;
+        }
         let next_run_at =
             enabled.then(|| format_utc(schedule.next_after_in_tz(now, timezone.as_deref())));
         let now_str = format_utc(now);
@@ -195,7 +200,14 @@ impl AgentLoopStore {
                 .map(str::to_owned),
             None => current.cron_expr,
         };
-        let schedule = validate_schedule(interval_secs, cron_expr.as_deref())?;
+        // A schedule saved before the 15-minute floor may stay as it is (it runs at the floor);
+        // a changed one must meet it.
+        let schedule = if interval_secs == current.interval_secs && cron_expr == previous_cron_expr
+        {
+            stored_schedule(interval_secs, cron_expr.as_deref())?
+        } else {
+            validate_schedule(interval_secs, cron_expr.as_deref())?
+        };
         let model_tier = match input.model_tier {
             Some(val) => val
                 .as_deref()
@@ -212,6 +224,9 @@ impl AgentLoopStore {
         };
         let quiet_if_empty = input.quiet_if_empty.unwrap_or(current.quiet_if_empty);
         let enabled = input.enabled.unwrap_or(current.enabled);
+        if enabled && !current.enabled {
+            self.ensure_room_for_enabled().await?;
+        }
         let schedule_changed = interval_secs != current.interval_secs
             || cron_expr != previous_cron_expr
             || timezone != previous_timezone
@@ -250,6 +265,20 @@ impl AgentLoopStore {
         self.get(id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))
+    }
+
+    /// Refuses to turn on one more routine once [`MAX_ENABLED_ROUTINES`] are on.
+    async fn ensure_room_for_enabled(&self) -> Result<()> {
+        let enabled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_loops WHERE enabled = 1")
+            .fetch_one(self.pool.as_ref())
+            .await?;
+        if enabled >= MAX_ENABLED_ROUTINES {
+            return Err(AppError::Validation(format!(
+                "{enabled} routines are already on, and at most {MAX_ENABLED_ROUTINES} can be; \
+                 turn one off or delete one first"
+            )));
+        }
+        Ok(())
     }
 
     pub async fn delete(&self, id: &str) -> Result<()> {
@@ -399,7 +428,7 @@ impl AgentLoopStore {
         now: DateTime<Utc>,
     ) -> Result<AgentLoop> {
         let next_run_at = if loop_item.enabled {
-            validate_schedule(loop_item.interval_secs, loop_item.cron_expr.as_deref())
+            stored_schedule(loop_item.interval_secs, loop_item.cron_expr.as_deref())
                 .ok()
                 .map(|schedule| {
                     format_utc(schedule.next_after_in_tz(now, loop_item.timezone.as_deref()))

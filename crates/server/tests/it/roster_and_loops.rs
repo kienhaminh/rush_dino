@@ -364,7 +364,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
             "agentId": scout_id,
             "name": "Release tracker",
             "prompt": "Check upstream release notes.",
-            "intervalSecs": 120,
+            "intervalSecs": 1200,
             "modelTier": "fast"
         })),
     )
@@ -373,7 +373,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let loop_id = created["id"].as_str().unwrap().to_owned();
     assert_eq!(created["agentId"], scout_id);
     assert_eq!(created["enabled"], true);
-    assert_eq!(created["intervalSecs"], 120);
+    assert_eq!(created["intervalSecs"], 1200);
 
     // List loops.
     let (status, listed) = send_json(&app, Method::GET, "/api/agent-loops", None).await;

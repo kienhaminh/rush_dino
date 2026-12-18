@@ -245,6 +245,8 @@ fn scenes() -> Vec<Scene> {
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
         scene("home_table", setup_home_table, false),
+        // Web images are never fetched: a standalone one is a card, an inline one a link.
+        scene("home_web_image", setup_home_web_image, false),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
@@ -2160,6 +2162,25 @@ Các bot đang chạy:\n\n\
 | Architect | claude-opus-5-5 | 3 | 05:12 | 182,340 | 12,904 | $4.21 |\n\
 | Builder | gpt-5.5-codex | 7 | 05:20 | 96,118 | 30,552 | $1.87 |",
             "2026-12-13T05:40:20Z",
+        ),
+    ]);
+}
+
+fn setup_home_web_image(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "w1",
+            ChatRole::User,
+            "Show me the build chart",
+            "2026-12-18T07:40:00Z",
+        ),
+        message(
+            "w2",
+            ChatRole::Assistant,
+            "Here is the chart from the CI dashboard:\n\n\
+![Build times, last 30 days](https://ci.example.com/charts/build-times.png)\n\n\
+The badge ![status](https://img.shields.io/badge/ci-passing-green.svg) says the last run passed.",
+            "2026-12-18T07:40:20Z",
         ),
     ]);
 }

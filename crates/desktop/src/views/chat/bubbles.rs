@@ -22,7 +22,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_SM, RADIUS_LG, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
+    ICON_LG, ICON_SM, RADIUS_LG, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, action_icon, transition_f32,
 };
 
@@ -1201,19 +1201,18 @@ fn render_image_bubble(
 ) -> AnyElement {
     let openable = is_openable_message_link(&source);
     let show_caption = alt.is_some();
-    let resolved = resolve_image_target(&source);
     let fallback_source = source.clone();
-    let element = match resolved {
-        ResolvedImageTarget::Local(path) => img(path),
-        ResolvedImageTarget::Remote(url) => img(url),
+    let media = match resolve_image_target(&source) {
+        ResolvedImageTarget::Local(path) => img(path)
+            .max_w_full()
+            .max_h(px(360.0))
+            .when(show_caption, |el| el.rounded_t(RADIUS_LG))
+            .when(!show_caption, |el| el.rounded(RADIUS_LG))
+            .object_fit(ObjectFit::Contain)
+            .with_fallback(move || render_image_fallback(&fallback_source, rush))
+            .into_any_element(),
+        ResolvedImageTarget::Remote(url) => render_web_image_card(&element_id, url, rush),
     };
-    let media = element
-        .max_w_full()
-        .max_h(px(360.0))
-        .when(show_caption, |el| el.rounded_t(RADIUS_LG))
-        .when(!show_caption, |el| el.rounded(RADIUS_LG))
-        .object_fit(ObjectFit::Contain)
-        .with_fallback(move || render_image_fallback(&fallback_source, rush));
     let caption_label = alt.unwrap_or_else(|| source.clone());
     let link_href = source;
     let card_id = SharedString::from(format!("{element_id}-card"));
@@ -1266,6 +1265,58 @@ fn render_image_bubble(
         }
     })
     .into_any_element()
+}
+
+/// A web image stays a card with its host and an Open in browser button: the app never fetches
+/// it, since loading it would tell that host the message was opened (and hand it anything a bot
+/// put in the address).
+fn render_web_image_card(element_id: &SharedString, url: String, rush: RushTheme) -> AnyElement {
+    let host = crate::content_render::markdown::web_host(&url);
+    let title = if host.is_empty() {
+        "Image from the web".to_owned()
+    } else {
+        format!("Image from {host}")
+    };
+    h_flex()
+        .w(px(360.0))
+        .max_w_full()
+        .px_3()
+        .py_2p5()
+        .gap_3()
+        .items_center()
+        .child(
+            Icon::new(KitIcon::Image)
+                .size(ICON_LG)
+                .text_color(rush.icon),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .type_size(TYPE_SECONDARY)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_subtle)
+                        .child("Not loaded in the app"),
+                ),
+        )
+        .child(
+            crate::theme::secondary_button(SharedString::from(format!(
+                "{element_id}-open-web-image"
+            )))
+            .label("Open in browser")
+            .on_click(move |_, _, cx| crate::views::links::open_message_link(&url, cx)),
+        )
+        .into_any_element()
 }
 
 fn render_image_fallback(source: &str, rush: RushTheme) -> AnyElement {

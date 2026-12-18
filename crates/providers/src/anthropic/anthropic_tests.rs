@@ -25,6 +25,7 @@ fn tool_result_image_is_nested_with_metadata_and_preserves_ids() {
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
     for oauth in [false, true] {
         let body = to_anthropic_body(req.clone(), "claude-sonnet-4-6".into(), false, oauth);
@@ -92,6 +93,7 @@ fn anthropic_body_system_layers_forward_merging() {
         system_layers: Some(vec![l1, l2, l3]),
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
 
     let body = to_anthropic_body(req, "claude-3-7-sonnet".into(), false, false);
@@ -149,6 +151,7 @@ fn anthropic_body_rolling_history_and_ephemeral() {
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
 
     let body = to_anthropic_body(req, "claude-3-7-sonnet".into(), false, false);
@@ -191,6 +194,7 @@ fn anthropic_body_haiku_threshold_2048() {
         system_layers: Some(vec![l1]),
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
 
     // For sonnet (min 1024), gets breakpoint
@@ -245,6 +249,7 @@ async fn stream_chat_emits_http_errors_as_failed_stream_chunk() {
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
+            tools_off: false,
         })
         .await
         .expect("stream_chat should return receiver and emit HTTP error on stream");
@@ -469,4 +474,29 @@ fn non_oauth_attaches_ttl_cache_control_to_tools_and_system() {
     assert_eq!(body["tools"][1]["cache_control"]["ttl"], "1h");
     assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
     assert_eq!(body["system"][0]["cache_control"]["ttl"], "1h");
+}
+
+#[test]
+fn tools_off_keeps_tools_and_sets_tool_choice_none() {
+    use crate::types::ToolDefinition;
+
+    let request = |tools_off: bool| ChatRequest {
+        messages: vec![rushdino_common::models::Message::new(
+            "u1",
+            rushdino_common::models::Role::User,
+            "hello",
+        )],
+        tools: Some(vec![ToolDefinition {
+            name: "bash".into(),
+            description: "Run".into(),
+            parameters: json!({"type":"object"}),
+        }]),
+        tools_off,
+        ..Default::default()
+    };
+    let off = to_anthropic_body(request(true), "claude-sonnet-4-6".into(), true, false);
+    assert_eq!(off["tools"][0]["name"], "bash");
+    assert_eq!(off["tool_choice"], json!({"type": "none"}));
+    let on = to_anthropic_body(request(false), "claude-sonnet-4-6".into(), true, false);
+    assert!(on.get("tool_choice").is_none(), "{on}");
 }

@@ -116,7 +116,13 @@ fn invalid_drafts_are_refused_before_sending() {
     d.interval = "0".to_owned();
     assert_eq!(
         d.create_body("main").unwrap_err(),
-        "Enter an interval of at least 1."
+        "Routines run at most every 15 minutes."
+    );
+    d.interval = "14".to_owned();
+    d.interval_unit = IntervalUnit::Minutes;
+    assert_eq!(
+        d.create_body("main").unwrap_err(),
+        "Routines run at most every 15 minutes."
     );
     d.interval = "abc".to_owned();
     assert!(d.create_body("main").is_err());
