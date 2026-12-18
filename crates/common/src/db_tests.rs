@@ -646,3 +646,50 @@ async fn task_status_upgrade_preserves_dependencies_and_operator_questions() {
         ("in_progress".into(), "overdue".into(), "4".into())
     );
 }
+
+#[tokio::test]
+async fn a_database_that_ran_the_misnumbered_cleanup_still_gets_the_context_graph() {
+    use std::borrow::Cow;
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    // The bad build: migrations up to 20270102000000, then the cleanup under 20270103000000.
+    let mut earlier: Vec<_> = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version < 20270103000000)
+        .cloned()
+        .collect();
+    let mut cleanup = MIGRATOR
+        .iter()
+        .find(|migration| migration.version == 20270104000000)
+        .unwrap()
+        .clone();
+    cleanup.version = 20270103000000;
+    earlier.push(cleanup);
+    let bad = sqlx::migrate::Migrator {
+        migrations: Cow::Owned(earlier),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    bad.run(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let graph: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kg_nodes')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(graph, "context_graph ran under its own version");
+    let applied: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT version, checksum FROM _sqlx_migrations WHERE version >= 20270103000000 ORDER BY version",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let expected: Vec<(i64, Vec<u8>)> = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version >= 20270103000000)
+        .map(|migration| (migration.version, migration.checksum.to_vec()))
+        .collect();
+    assert_eq!(applied, expected);
+    // A healthy database is left alone on the next start.
+    run_migrations(&pool).await.unwrap();
+}
