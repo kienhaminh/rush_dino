@@ -1,0 +1,68 @@
+name: context_map
+description: >-
+  Navigate the frozen Context Map without replacing team_tasks, memory, or group_chat.
+  Use `inspect` to read full details (notes, evidence, waits, messages) for 1..=5 map node IDs,
+  `expand` to zoom 1..=2 hops around a node (`causes`, `effects`, or `neighbors`), or `find` to
+  run a unified graph-connected search across tasks, messages, and memories.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      description: Navigation action (`inspect`, `expand`, or `find`).
+      enum:
+        - inspect
+        - expand
+        - find
+      type: string
+    hops:
+      description: Hop depth for `expand` (1 or 2, default 1).
+      format: int64
+      type:
+        - integer
+        - 'null'
+    id:
+      description: Target canonical node ID for `expand` (e.g. `task:T-11`).
+      type:
+        - string
+        - 'null'
+    ids:
+      description: Up to 5 canonical node IDs for `inspect` (e.g. `["task:T-14", "gmsg:g12"]`).
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    limit:
+      description: Maximum result seeds for `find` (1..=20, default 8).
+      format: int64
+      type:
+        - integer
+        - 'null'
+    mode:
+      anyOf:
+        - enum:
+            - causes
+            - effects
+            - neighbors
+          type: string
+        - type: 'null'
+      description: Traversal direction for `expand` (`causes`, `effects`, or `neighbors`).
+    query:
+      description: Search terms for `find`.
+      type:
+        - string
+        - 'null'
+  required:
+    - action
+  type: object
+discovery:
+  summary: Inspect, expand, or search linked nodes on the Context Map.
+  aliases:
+    - inspect context map
+    - expand context graph
+    - map inspect
+  keywords: context map knowledge graph inspect expand find causal chain blocker dependencies
+  examples:
+    - inspect nodes on the context map
+    - expand causal blockers around a task
+    - search linked context across tasks and memory

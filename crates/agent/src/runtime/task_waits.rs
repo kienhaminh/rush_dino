@@ -93,8 +93,22 @@ pub(crate) async fn arm(
         .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT OR REPLACE INTO task_waits(task_id,owner,waiting_for,dependency_id,review_id,reason,due_at,state,created_at) VALUES(?,?,?,?,?,?,?,'waiting',?)")
-        .bind(id).bind(owner).bind(&peer).bind(&dependency).bind(&review).bind(reason).bind(&due).bind(now).execute(&mut *tx).await?;
+        .bind(id).bind(owner).bind(&peer).bind(&dependency).bind(&review).bind(reason).bind(&due).bind(&now).execute(&mut *tx).await?;
     note(&mut tx, id, &format!("Waiting for {peer}: {reason}")).await?;
+    rushdino_context::sync_task_wait_in(
+        &mut tx,
+        &rushdino_context::TaskWaitGraphRecord {
+            task_id: id.to_owned(),
+            owner: owner.to_owned(),
+            waiting_for: peer.clone(),
+            dependency_id: dependency.clone(),
+            review_id: review.clone(),
+            reason: reason.to_owned(),
+            state: "waiting".to_owned(),
+            created_at: now,
+        },
+    )
+    .await?;
     tx.commit().await?;
     Ok(
         json!({"state":"waiting","waiting_for":peer,"dependency_id":dependency,"review_id":review,"due_at":due}),
@@ -128,6 +142,20 @@ pub(crate) async fn cancel(pool: &SqlitePool, owner: &str, id: &str) -> Result<(
         &mut tx,
         id,
         "Wait cancelled. No automatic resume is scheduled.",
+    )
+    .await?;
+    rushdino_context::sync_task_wait_in(
+        &mut tx,
+        &rushdino_context::TaskWaitGraphRecord {
+            task_id: id.to_owned(),
+            owner: owner.to_owned(),
+            waiting_for: String::new(),
+            dependency_id: None,
+            review_id: None,
+            reason: "Cancelled by assignee".to_owned(),
+            state: "cancelled".to_owned(),
+            created_at: Utc::now().to_rfc3339(),
+        },
     )
     .await?;
     tx.commit().await?;
@@ -243,6 +271,20 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
             "Wait cancelled. Check membership and review availability before resuming.",
         )
         .await?;
+        rushdino_context::sync_task_wait_in(
+            &mut tx,
+            &rushdino_context::TaskWaitGraphRecord {
+                task_id: id.to_owned(),
+                owner: owner.clone(),
+                waiting_for: String::new(),
+                dependency_id: None,
+                review_id: None,
+                reason: "Participant or review unavailable".to_owned(),
+                state: "cancelled".to_owned(),
+                created_at: Utc::now().to_rfc3339(),
+            },
+        )
+        .await?;
     } else if let Some(outcome) = read("decision")
         .filter(|s| s != "pending")
         .map(|s| format!("Review {s}. Check the current revision before acting."))
@@ -282,6 +324,49 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
             .await?;
         BotTaskStore::mark_dispatched_in(&mut tx, id, &owner, &wake.id).await?;
         note(&mut tx, id, &outcome).await?;
+        let now_ts = Utc::now().to_rfc3339();
+        if let (Some(rev_id), Some(decision)) = (
+            read("review_id"),
+            read("decision").filter(|s| s != "pending"),
+        ) {
+            if let Some((space_id, path, reviewer, comment)) =
+                sqlx::query_as::<_, (String, String, String, Option<String>)>(
+                    "SELECT space_id, path, reviewer, comment FROM document_reviews WHERE id = ?1",
+                )
+                .bind(&rev_id)
+                .fetch_optional(&mut *tx)
+                .await?
+            {
+                rushdino_context::sync_document_review_in(
+                    &mut tx,
+                    &rushdino_context::DocumentReviewGraphRecord {
+                        id: rev_id,
+                        space_id,
+                        path,
+                        task_id: id.to_owned(),
+                        reviewer,
+                        status: decision,
+                        comment,
+                        event_at: now_ts.clone(),
+                    },
+                )
+                .await?;
+            }
+        }
+        rushdino_context::sync_task_wait_in(
+            &mut tx,
+            &rushdino_context::TaskWaitGraphRecord {
+                task_id: id.to_owned(),
+                owner: owner.clone(),
+                waiting_for: String::new(),
+                dependency_id: None,
+                review_id: None,
+                reason: outcome,
+                state: "resumed".to_owned(),
+                created_at: now_ts,
+            },
+        )
+        .await?;
     } else if read("state").as_deref() == Some("waiting")
         && row.get::<Option<bool>, _>("expired") == Some(true)
     {

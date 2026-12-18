@@ -197,8 +197,17 @@ pub(super) async fn enqueue(
             sqlx::query("UPDATE agent_messages SET state='failed',failure_reason='bot inbox is disabled' WHERE id=?")
                 .bind(&id).execute(&mut *conn).await?;
         }
+        let wake_ts = chrono::Utc::now().to_rfc3339();
         sqlx::query("INSERT INTO group_wakes(message_id,group_id,group_message_id,bot_id,root_operator_id,created_at) VALUES(?,?,?,?,?,?)")
-            .bind(id).bind(group).bind(post).bind(bot).bind(root).bind(chrono::Utc::now().to_rfc3339()).execute(&mut *conn).await?;
+            .bind(&id).bind(group).bind(post).bind(bot).bind(root).bind(&wake_ts).execute(&mut *conn).await?;
+        rushdino_context::link_wake_origin_in(
+            conn,
+            &rushdino_context::msg_node_id(&id),
+            "woke_from",
+            &rushdino_context::gmsg_node_id(post),
+            &wake_ts,
+        )
+        .await?;
         count += 1;
     }
     Ok(())

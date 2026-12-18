@@ -311,9 +311,8 @@ impl BotTaskStore {
         .bind(group)
         .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
 
-        Ok(BotTask {
+        let task = BotTask {
             id,
             title,
             description,
@@ -332,7 +331,21 @@ impl BotTaskStore {
             keep: false,
             parent_id,
             areas,
-        })
+        };
+        let extractor = rushdino_context::AnchorExtractor::default();
+        rushdino_context::sync_bot_task_in(
+            &mut tx,
+            &task_to_graph_record(
+                &task,
+                group.map(str::to_owned),
+                input.origin_channel_id.clone(),
+            ),
+            &extractor,
+        )
+        .await?;
+        tx.commit().await?;
+
+        Ok(task)
     }
 
     pub async fn update(&self, id: &str, input: UpdateBotTaskInput) -> Result<BotTask> {
@@ -367,15 +380,36 @@ impl BotTaskStore {
         .await?;
         crate::task_evidence::record_in(&mut tx, id, summary, evidence).await?;
         if let Some(body) = summary {
+            let note_id = Uuid::new_v4().to_string();
             sqlx::query(
                 "INSERT INTO bot_task_notes(id,task_id,author,body,created_at) VALUES(?,?,?,?,?)",
             )
-            .bind(Uuid::new_v4().to_string())
+            .bind(&note_id)
             .bind(id)
             .bind(author)
             .bind(body)
             .bind(&updated.updated_at)
             .execute(&mut *tx)
+            .await?;
+            let extractor = rushdino_context::AnchorExtractor::default();
+            rushdino_context::sync_task_note_in(
+                &mut tx,
+                &rushdino_context::TaskNoteGraphRecord {
+                    id: note_id,
+                    task_id: id.to_owned(),
+                    author: author.to_owned(),
+                    body: body.to_owned(),
+                    kind: if author == "system" {
+                        "system_event"
+                    } else {
+                        "comment"
+                    }
+                    .to_owned(),
+                    reply_to_note_id: None,
+                    created_at: updated.updated_at.clone(),
+                },
+                &extractor,
+            )
             .await?;
         }
         tx.commit().await?;
@@ -390,13 +424,14 @@ impl BotTaskStore {
         let row = sqlx::query(
             "SELECT id, title, description, status, priority, assigned_agent, position, \
              last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
-             completed_at, archived_at, keep, parent_id, areas_json, origin_group_id FROM bot_tasks WHERE id = ?1",
+             completed_at, archived_at, keep, parent_id, areas_json, origin_group_id, origin_channel_id FROM bot_tasks WHERE id = ?1",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("unknown task: {id}")))?;
         let group: Option<String> = row.try_get("origin_group_id")?;
+        let origin_channel: Option<String> = row.try_get("origin_channel_id")?;
         let existing = row_to_task(row)?;
         if let (Some(group), Some(assigned)) = (
             group.as_deref(),
@@ -486,7 +521,7 @@ impl BotTaskStore {
         .execute(&mut *tx)
         .await?;
 
-        Ok(BotTask {
+        let updated = BotTask {
             id: existing.id,
             title,
             description,
@@ -507,14 +542,27 @@ impl BotTaskStore {
             keep: existing.keep,
             parent_id: existing.parent_id,
             areas,
-        })
+        };
+        let extractor = rushdino_context::AnchorExtractor::default();
+        rushdino_context::sync_bot_task_in(
+            tx,
+            &task_to_graph_record(&updated, group, origin_channel),
+            &extractor,
+        )
+        .await?;
+        Ok(updated)
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let res = sqlx::query("DELETE FROM bot_tasks WHERE id = ?1")
             .bind(id)
-            .execute(self.pool.as_ref())
+            .execute(&mut *tx)
             .await?;
+        if res.rows_affected() > 0 {
+            rushdino_context::delete_node_in(&mut tx, &rushdino_context::task_node_id(id)).await?;
+        }
+        tx.commit().await?;
         Ok(res.rows_affected() > 0)
     }
 
@@ -537,6 +585,7 @@ impl BotTaskStore {
                 None => AppError::NotFound(format!("unknown task: {id}")),
             });
         }
+        rushdino_context::delete_node_in(&mut tx, &rushdino_context::task_node_id(id)).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -606,6 +655,27 @@ impl BotTaskStore {
         .bind(&now)
         .execute(&mut *conn)
         .await?;
+        if let Some(row) = sqlx::query(
+            "SELECT id, title, description, status, priority, assigned_agent, position, \
+             last_message_id, expected_proof, labels_json, created_by, created_at, updated_at, \
+             completed_at, archived_at, keep, parent_id, areas_json, origin_group_id, origin_channel_id \
+             FROM bot_tasks WHERE id = ?1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        {
+            let grp: Option<String> = row.try_get("origin_group_id")?;
+            let ch: Option<String> = row.try_get("origin_channel_id")?;
+            let task = row_to_task(row)?;
+            let extractor = rushdino_context::AnchorExtractor::default();
+            rushdino_context::sync_bot_task_in(
+                conn,
+                &task_to_graph_record(&task, grp, ch),
+                &extractor,
+            )
+            .await?;
+        }
         Ok(())
     }
 
@@ -866,6 +936,7 @@ impl BotTaskStore {
             reply_to_note_id: reply_to_note_id.map(str::to_owned),
             mentions,
         };
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let res = sqlx::query(
             "INSERT INTO bot_task_notes (id, task_id, author, body, created_at, kind, reply_to_note_id, mentions_json) \
              SELECT ?1, id, ?3, ?4, ?5, ?6, ?7, ?8 FROM bot_tasks WHERE id = ?2",
@@ -878,11 +949,27 @@ impl BotTaskStore {
         .bind(&note.kind)
         .bind(&note.reply_to_note_id)
         .bind(&mentions_json)
-        .execute(self.pool.as_ref())
+        .execute(&mut *tx)
         .await?;
         if res.rows_affected() == 0 {
             return Err(AppError::NotFound(format!("unknown task: {task_id}")));
         }
+        let extractor = rushdino_context::AnchorExtractor::default();
+        rushdino_context::sync_task_note_in(
+            &mut tx,
+            &rushdino_context::TaskNoteGraphRecord {
+                id: note.id.clone(),
+                task_id: note.task_id.clone(),
+                author: note.author.clone(),
+                body: note.body.clone(),
+                kind: note.kind.clone(),
+                reply_to_note_id: note.reply_to_note_id.clone(),
+                created_at: note.created_at.clone(),
+            },
+            &extractor,
+        )
+        .await?;
+        tx.commit().await?;
         Ok(note)
     }
 
@@ -1133,6 +1220,29 @@ fn row_to_task(row: SqliteRow) -> Result<BotTask> {
         parent_id: row.get("parent_id"),
         areas: serde_json::from_str(&row.get::<String, _>("areas_json")).unwrap_or_default(),
     })
+}
+
+fn task_to_graph_record(
+    task: &BotTask,
+    origin_group_id: Option<String>,
+    origin_channel_id: Option<String>,
+) -> rushdino_context::TaskGraphRecord {
+    rushdino_context::TaskGraphRecord {
+        id: task.id.clone(),
+        title: task.title.clone(),
+        description: task.description.clone(),
+        status: task.status.as_str().to_owned(),
+        assigned_agent: task.assigned_agent.clone(),
+        parent_id: task.parent_id.clone(),
+        origin_group_id,
+        origin_channel_id,
+        last_message_id: task.last_message_id.clone(),
+        areas: task.areas.clone(),
+        labels: task.labels.clone(),
+        mission_id: None,
+        created_at: task.created_at.clone(),
+        updated_at: task.updated_at.clone(),
+    }
 }
 
 #[cfg(test)]

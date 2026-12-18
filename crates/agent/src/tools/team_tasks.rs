@@ -223,6 +223,12 @@ impl TeamTasksTool {
                 }
                 value["notes"] = json!(notes);
                 crate::task_waits::decorate(&self.pool, std::slice::from_mut(&mut value)).await?;
+                crate::tools::context_map::record_passive_read(
+                    &self.pool,
+                    ctx,
+                    &rushdino_context::task_node_id(&task.id),
+                )
+                .await;
                 Ok(value)
             }
             TeamTaskAction::WaitFor | TeamTaskAction::CancelWait => {

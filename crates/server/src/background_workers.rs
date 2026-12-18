@@ -50,6 +50,31 @@ impl AppState {
                     .spawn_cancellable(move |cancel| async move { egress.run(cancel).await })
                     .await;
 
+                if !cfg!(test) {
+                    let pool_bg = pool.clone();
+                    tokio::spawn(async move {
+                        let empty: bool =
+                            sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM kg_nodes)")
+                                .fetch_one(pool_bg.as_ref())
+                                .await
+                                .unwrap_or(false);
+                        if empty {
+                            match rushdino_context::backfill_all(pool_bg.as_ref()).await {
+                                Ok(report) => tracing::info!(
+                                    tasks = report.tasks,
+                                    messages = report.agent_messages,
+                                    group_messages = report.group_messages,
+                                    derived_records = report.derived_records,
+                                    "backfilled context graph on startup"
+                                ),
+                                Err(error) => {
+                                    tracing::warn!(%error, "startup context graph backfill skipped");
+                                }
+                            }
+                        }
+                    });
+                }
+
                 if !cfg!(test) && std::env::var_os("RUSHDINO_SKIP_ONLINE_SKILL_SYNC").is_none() {
                     let data_dir = self.config().data_dir.clone();
                     tokio::spawn(async move {

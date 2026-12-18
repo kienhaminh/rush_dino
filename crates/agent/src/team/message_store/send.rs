@@ -88,6 +88,14 @@ impl AgentMessageStore {
             &message.id,
         )
         .await?;
+        rushdino_context::link_wake_origin_in(
+            &mut tx,
+            &rushdino_context::task_node_id(task),
+            "spawned_by",
+            &rushdino_context::msg_node_id(&message.id),
+            &message.created_at,
+        )
+        .await?;
         tx.commit().await?;
         if message.state == AgentMessageState::Pending {
             self.notify_pending();
@@ -574,8 +582,27 @@ pub(crate) async fn insert_structured(
                 .flatten(),
         )
         .bind(&rich_content_json)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
+
+    let extractor = rushdino_context::AnchorExtractor::default();
+    rushdino_context::sync_agent_message_in(
+        conn,
+        &rushdino_context::AgentMessageGraphRecord {
+            id: id.clone(),
+            from_agent: opts.from.clone(),
+            to_agent: opts.to.clone(),
+            content: opts.content.clone(),
+            kind: kind.clone(),
+            reply_to_message_id: opts.reply_to_message_id.clone(),
+            mission_id: mission_id.clone(),
+            artifact_refs: opts.artifact_refs.clone(),
+            root_chat_conversation_id: root_chat_conversation_id.clone(),
+            created_at: now.clone(),
+        },
+        &extractor,
+    )
+    .await?;
 
     Ok(AgentMessage {
         id,

@@ -137,6 +137,20 @@ pub async fn write(pool: &SqlitePool, author: &str, input: &WriteNote) -> Result
         .bind(serde_json::to_string(&input.source_ids).map_err(|e| AppError::Validation(e.to_string()))?).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO context_handoff_operations(operation_id,author,payload,revision_id) VALUES(?,?,?,?)")
         .bind(&input.operation_id).bind(author).bind(payload).bind(&revision).execute(&mut *tx).await?;
+    rushdino_context::sync_handoff_revision_in(
+        &mut tx,
+        &rushdino_context::HandoffGraphRecord {
+            revision_id: revision.clone(),
+            parent_revision: input.parent_revision.clone(),
+            recipient: input.recipient.clone(),
+            author: author.to_owned(),
+            scope_kind: input.scope_kind.clone(),
+            scope_id: input.scope_id.clone(),
+            content: input.content.clone(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        },
+    )
+    .await?;
     tx.commit().await?;
     Ok(revision)
 }

@@ -36,6 +36,7 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [channel_send](tools/channel_send.yaml) | [ChannelSendTool](../server/src/agent_tools/channel_send.rs) |
 | [context_handoff](tools/context_handoff.yaml) | [ContextHandoffTool](../agent/src/tools/context_handoff.rs) |
 | [context_handoff_read](tools/context_handoff_read.yaml) | [ContextHandoffReadTool](../agent/src/tools/context_handoff.rs) |
+| [context_map](tools/context_map.yaml) | [ContextMapTool](../agent/src/tools/context_map.rs) |
 | [context_source](tools/context_source.yaml) | [ContextSource](../server/src/agent_tools/context_source.rs) |
 | [edit](tools/edit.yaml) | [FileEditTool](../agent/src/tools/file_edit.rs) |
 | [follow_up](tools/follow_up.yaml) | [FollowUpTool](../agent/src/tools/follow_up.rs) |

@@ -39,6 +39,7 @@ mod versions;
 use std::sync::Arc;
 
 use rushdino_common::{config::DreamingConfig, Result};
+use rushdino_context::MaintenanceReport;
 use serde_json::json;
 use sqlx::SqlitePool;
 use uuid::Uuid;
@@ -195,6 +196,9 @@ impl Dreamer {
         }
         flush_staged_changes(&self.pool, settings.idle_commit_cooldown_minutes).await?;
         collect_task_signals(&self.pool).await?;
+        if let Err(error) = maintain_context_graph(&self.pool).await {
+            tracing::warn!(%error, "context graph maintenance deferred");
+        }
         issues::sync_changes(&self.pool).await?;
         learning::monitor(&self.pool, &self.home, id).await?;
         let queued = issues::pending(&self.pool).await?;
@@ -531,4 +535,8 @@ async fn latest_observation(pool: &SqlitePool) -> Result<i64> {
             .fetch_one(pool)
             .await?,
     )
+}
+
+pub async fn maintain_context_graph(pool: &SqlitePool) -> Result<MaintenanceReport> {
+    rushdino_context::maintain_context_graph(pool, 5, 0.05).await
 }

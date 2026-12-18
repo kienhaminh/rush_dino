@@ -2483,6 +2483,7 @@ dependencies = [
  "rushdino-catalog",
  "rushdino-client-rpc",
  "rushdino-common",
+ "rushdino-context",
  "rushdino-providers",
  "rushdino-security",
  "rushdino-workspace-hack",
@@ -2605,6 +2606,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rushdino-context"
+version = "0.1.5"
+dependencies = [
+ "aho-corasick",
+ "chrono",
+ "regex",
+ "rushdino-common",
+ "rushdino-workspace-hack",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "toml",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "rushdino-dreaming"
 version = "0.1.5"
 dependencies = [
@@ -2614,6 +2633,7 @@ dependencies = [
  "reqwest",
  "rushdino-agent",
  "rushdino-common",
+ "rushdino-context",
  "rushdino-providers",
  "rushdino-security",
  "rushdino-workspace-hack",
@@ -2735,6 +2755,7 @@ dependencies = [
  "rushdino-auth",
  "rushdino-client-rpc",
  "rushdino-common",
+ "rushdino-context",
  "rushdino-dreaming",
  "rushdino-local-client",
  "rushdino-providers",

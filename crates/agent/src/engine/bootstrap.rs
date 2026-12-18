@@ -13,27 +13,6 @@ use crate::{
     skill_manager::LoadedSkill, system_prompt::runtime_prompt, tool_registry::SessionToolContext,
 };
 
-/// A fresh, bounded view for direct operator turns. Titles are board data, never instructions.
-async fn current_work(pool: &SqlitePool, bot: &str) -> Result<Option<Message>> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT status, substr(title, 1, 160) || COALESCE((SELECT ', ' || w.state || ' for ' || w.waiting_for || ': ' || substr(w.reason,1,120) FROM task_waits w WHERE w.task_id=bot_tasks.id AND w.state IN ('waiting','overdue')), '') FROM bot_tasks WHERE assigned_agent = ? \
-         AND status IN ('in_progress','needs_you') ORDER BY updated_at DESC, id LIMIT 6",
-    )
-    .bind(bot)
-    .fetch_all(pool)
-    .await?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let mut data = Message::new(
-        format!("board:{bot}"),
-        Role::User,
-        format!(chat_prompt!(teamwork.board), serde_json::json!(rows)),
-    );
-    data.is_ephemeral = Some(true);
-    Ok(Some(data))
-}
-
 async fn team_roster(pool: &SqlitePool, bot: &str) -> Result<Option<Message>> {
     let has_peers: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bots WHERE is_main = 0)")
         .fetch_one(pool)
@@ -128,6 +107,67 @@ pub(crate) enum Audience {
     DesktopMain,
 }
 
+fn map_audience(audience: &Audience) -> rushdino_context::AudienceKind {
+    match audience {
+        Audience::Outside => rushdino_context::AudienceKind::Outside,
+        Audience::Team => rushdino_context::AudienceKind::Team,
+        Audience::Personal => rushdino_context::AudienceKind::Personal,
+        Audience::DesktopMain => rushdino_context::AudienceKind::DesktopMain,
+    }
+}
+
+async fn prepare_context_map(
+    pool: &SqlitePool,
+    bot: &str,
+    scope: &TurnScope<'_>,
+    history: &[Message],
+) -> Result<Option<rushdino_context::store::MapSnapshotRecord>> {
+    if scope.event.trim().is_empty() {
+        return Ok(None);
+    }
+    if let Some(existing) = rushdino_context::get_snapshot(pool, scope.event, bot).await? {
+        return Ok(Some(existing));
+    }
+    let audience = map_audience(&scope.audience);
+    let viewer =
+        rushdino_context::ViewerScope::load_for_turn(pool, bot, audience, scope.mission).await?;
+    let trigger_text = history
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::User && m.is_ephemeral != Some(true))
+        .map(|m| m.content.clone())
+        .unwrap_or_default();
+    let now = chrono::Utc::now().to_rfc3339();
+    let input = rushdino_context::WakeBuildInput {
+        event_key: scope.event.to_owned(),
+        viewer_bot: bot.to_owned(),
+        trigger_node_id: scope.receipt.map(rushdino_context::msg_node_id),
+        trigger_text,
+        mission_id: scope.mission.map(str::to_owned),
+        now_rfc3339: now.clone(),
+        memory_seed_ids: Vec::new(),
+    };
+    let built = rushdino_context::build_context_map(
+        pool,
+        &input,
+        &viewer,
+        &rushdino_context::MapConfig::default(),
+    )
+    .await?;
+    let snap = rushdino_context::store::MapSnapshotRecord {
+        event_key: scope.event.to_owned(),
+        bot_id: bot.to_owned(),
+        algo_version: built.manifest.algo_version.clone(),
+        rendered_text: built.rendered_text,
+        manifest: built.manifest,
+        token_estimate: built.token_estimate,
+        build_us: built.build_us,
+        created_at: now,
+    };
+    rushdino_context::save_snapshot(pool, &snap).await?;
+    Ok(Some(snap))
+}
+
 /// Identifiers come from admission. Main and inbox use different event namespaces.
 pub(crate) struct TurnScope<'a> {
     pub event: &'a str,
@@ -204,9 +244,6 @@ impl TurnContext<'_> {
                             "role",
                             &format!(chat_prompt!(teamwork.role), self.bot.description.trim()),
                         );
-                    }
-                    if let Some(work) = current_work(pool, bot).await? {
-                        history.push(work);
                     }
                     if let Some(roster) = team_roster(pool, bot).await? {
                         prefix_ephemeral.push(roster);
@@ -293,6 +330,34 @@ impl TurnContext<'_> {
         }
         if !prefix_ephemeral.is_empty() {
             history.splice(0..0, prefix_ephemeral);
+        }
+        match prepare_context_map(pool, bot, scope, history).await {
+            Ok(Some(snap)) => {
+                let inject = !snap.manifest.node_ids.is_empty() && !snap.rendered_text.is_empty();
+                tracing::debug!(
+                    target: "context_map",
+                    event = scope.event,
+                    bot,
+                    tokens = snap.token_estimate,
+                    build_us = snap.build_us,
+                    nodes = snap.manifest.node_ids.len(),
+                    injected = inject,
+                    "context map snapshot ready"
+                );
+                if inject {
+                    let mut map_msg = Message::new(
+                        format!("context-map:{}", scope.event),
+                        Role::User,
+                        snap.rendered_text,
+                    );
+                    map_msg.is_ephemeral = Some(true);
+                    history.push(map_msg);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, event = scope.event, bot, "context map snapshot failed");
+            }
         }
         tracing::debug!(
             catalog_revision = 2,

@@ -377,6 +377,11 @@ impl TypedTool for MemoryTool {
                 if let Some(cid) = args.conversation_id {
                     forward.insert("conversationId".to_owned(), Value::String(cid));
                 }
+                let passive_msg_id = if matches!(args.action, MemoryAction::GetHistory) {
+                    args.message_id.clone()
+                } else {
+                    None
+                };
                 if let Some(mid) = args.message_id {
                     forward.insert("messageId".to_owned(), Value::String(mid));
                 }
@@ -389,9 +394,18 @@ impl TypedTool for MemoryTool {
                 if let Some(before) = args.before {
                     forward.insert("before".to_owned(), Value::Object(before));
                 }
-                HistoryRecall::new(self.pool.clone())
+                let recalled = HistoryRecall::new(self.pool.clone())
                     .run(ctx, Value::Object(forward))
-                    .await
+                    .await?;
+                if let Some(mid) = passive_msg_id.as_deref() {
+                    crate::tools::context_map::record_passive_read(
+                        &self.pool,
+                        ctx,
+                        &rushdino_context::msg_node_id(mid),
+                    )
+                    .await;
+                }
+                Ok(recalled)
             }
             MemoryAction::Inbox => {
                 TeamInbox::new(self.message_store.clone(), self.agent_manager.clone())

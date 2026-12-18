@@ -157,14 +157,17 @@ impl ObservationStore {
 
     /// Appends `observation`, or returns the record its `source_id` already produced.
     pub async fn append(&self, observation: NewObservation) -> Result<Observation> {
-        insert(self.pool.as_ref(), &observation, None).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        insert(&mut tx, &observation, None).await?;
         let row = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
         ))
         .bind(&observation.source_id)
-        .fetch_one(self.pool.as_ref())
+        .fetch_one(&mut *tx)
         .await?;
-        map_row(&row)
+        let obs = map_row(&row)?;
+        tx.commit().await?;
+        Ok(obs)
     }
 
     /// The records `dream_id` extracted, oldest first.
@@ -334,14 +337,16 @@ pub async fn append_in(
     observation: &NewObservation,
     dream_id: &str,
 ) -> Result<bool> {
-    insert(&mut **tx, observation, Some(dream_id)).await
+    insert(tx, observation, Some(dream_id)).await
 }
 
-async fn insert<'c>(
-    executor: impl sqlx::Executor<'c, Database = Sqlite>,
+async fn insert(
+    conn: &mut sqlx::SqliteConnection,
     observation: &NewObservation,
     dream_id: Option<&str>,
 ) -> Result<bool> {
+    let obs_id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
     let evidence = serde_json::to_string(&observation.evidence)
         .map_err(|error| AppError::Agent(error.to_string()))?;
     let inserted = sqlx::query(
@@ -349,18 +354,37 @@ async fn insert<'c>(
          (id,source_id,provenance,kind,signal,content,evidence_json,created_at,dream_id) \
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
     )
-    .bind(Uuid::new_v4().to_string())
+    .bind(&obs_id)
     .bind(&observation.source_id)
     .bind(observation.provenance.as_str())
     .bind(observation.kind.as_str())
     .bind(&observation.signal)
     .bind(&observation.content)
     .bind(evidence)
-    .bind(Utc::now().to_rfc3339())
+    .bind(&now)
     .bind(dream_id)
-    .execute(executor)
+    .execute(&mut *conn)
     .await?;
-    Ok(inserted.rows_affected() > 0)
+    let changed = inserted.rows_affected() > 0;
+    if changed {
+        let extractor = rushdino_context::AnchorExtractor::default();
+        rushdino_context::sync_observation_in(
+            conn,
+            &rushdino_context::ObservationGraphRecord {
+                id: obs_id,
+                provenance: observation.provenance.as_str().to_owned(),
+                kind: observation.kind.as_str().to_owned(),
+                content: observation.content.clone(),
+                agent_id: observation.evidence.agent_id.clone(),
+                message_id: observation.evidence.message_id.clone(),
+                third_party_quotes: observation.evidence.third_party_quotes.clone(),
+                created_at: now,
+            },
+            &extractor,
+        )
+        .await?;
+    }
+    Ok(changed)
 }
 
 /// A search hit, ordered by matching terms, then by recency.

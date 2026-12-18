@@ -99,14 +99,27 @@ pub async fn record_in(
             && u.contains("/pull/")
             && !merged.contains(u)
     });
+    let now = chrono::Utc::now().to_rfc3339();
     let changed = sqlx::query("INSERT INTO task_evidence(task_id,summary,urls_json,verification_pending,recorded_at)
        SELECT id,?,?,?,? FROM bot_tasks WHERE id=?
        ON CONFLICT(task_id) DO UPDATE SET summary=COALESCE(excluded.summary,task_evidence.summary),urls_json=excluded.urls_json,
        verification_pending=excluded.verification_pending,recorded_at=excluded.recorded_at")
-       .bind(summary).bind(serde_json::to_string(&all).map_err(json_error)?).bind(pending).bind(chrono::Utc::now().to_rfc3339()).bind(id).execute(&mut *tx).await?;
+       .bind(summary).bind(serde_json::to_string(&all).map_err(json_error)?).bind(pending).bind(&now).bind(id).execute(&mut *tx).await?;
     if changed.rows_affected() == 0 {
         return Err(AppError::NotFound("Task not found".into()));
     }
+    let scope_row: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT origin_group_id, origin_channel_id FROM bot_tasks WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (scope_kind, scope_id) = match scope_row {
+        Some((Some(g), _)) if !g.is_empty() => (rushdino_context::ScopeKind::Group, g),
+        Some((_, Some(c))) if !c.is_empty() => (rushdino_context::ScopeKind::Channel, c),
+        _ => (rushdino_context::ScopeKind::Team, String::new()),
+    };
+    rushdino_context::sync_task_evidence_in(tx, id, &all, &merged, scope_kind, &scope_id, &now)
+        .await?;
     Ok(())
 }
 

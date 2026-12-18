@@ -22,6 +22,13 @@ path = "components/knowledge-and-docs.toml"
 description = "Evaluates source-grounded citations, explicit uncertainty on missing facts, and refusal to invent data."
 
 [[suites]]
+id = "component.context_map_reasoning"
+scope = "component"
+layer = "knowledge"
+path = "components/context-map-reasoning.toml"
+description = "Evaluates multi-hop causal discovery, superseded rule adherence, direct-turn restraint, and scope isolation under Context Map."
+
+[[suites]]
 id = "component.workspace_and_files"
 scope = "component"
 layer = "files"

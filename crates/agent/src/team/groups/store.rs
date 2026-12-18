@@ -335,6 +335,20 @@ pub(super) async fn post(
     let root = (!silent).then_some(post.as_str());
     sqlx::query("INSERT INTO group_messages(id,group_id,seq,author,body,parent_id,root_operator_id,request_id,silent,created_at) SELECT ?1,?2,COALESCE(MAX(seq),0)+1,?3,?4,?5,?6,?7,?8,?9 FROM group_messages WHERE group_id=?2")
         .bind(&post).bind(id).bind(actor).bind(body).bind(&req.parent_id).bind(root).bind(request_id).bind(silent).bind(&now).execute(&mut *tx).await?;
+    let extractor = rushdino_context::AnchorExtractor::default();
+    rushdino_context::sync_group_message_in(
+        &mut tx,
+        &rushdino_context::GroupMessageGraphRecord {
+            id: post.clone(),
+            group_id: id.to_owned(),
+            author: actor.to_owned(),
+            body: body.to_owned(),
+            parent_id: req.parent_id.clone(),
+            created_at: now.clone(),
+        },
+        &extractor,
+    )
+    .await?;
     if !targets.is_empty() {
         wakes::enqueue(&mut tx, id, &post, &post, &targets).await?;
     }

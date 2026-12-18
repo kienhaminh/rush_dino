@@ -4,6 +4,7 @@ pub mod bash;
 pub mod channel_delivery;
 pub mod computer;
 pub mod context_handoff;
+pub mod context_map;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;
@@ -51,6 +52,7 @@ use background_process::BackgroundProcessTool;
 use bash::ShellExecTool;
 use channel_delivery::ChannelDeliveryTool;
 use context_handoff::{ContextHandoffReadTool, ContextHandoffTool};
+use context_map::ContextMapTool;
 use file_edit::FileEditTool;
 use file_read::FileReadTool;
 use file_write::FileWriteTool;
@@ -165,6 +167,7 @@ impl ToolContributor for BuiltinToolContributor {
                 self.agent_manager.clone(),
             )),
             Arc::new(ContextHandoffReadTool::new(self.pool.clone())),
+            Arc::new(ContextMapTool::new(self.pool.clone())),
             Arc::new(MessageAgentTool::new(
                 self.message_store.clone(),
                 self.agent_manager.clone(),
@@ -242,6 +245,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<channel_delivery::ChannelDeliveryTool>();
     check_schema::<context_handoff::ContextHandoffTool>();
     check_schema::<context_handoff::ContextHandoffReadTool>();
+    check_schema::<context_map::ContextMapTool>();
     check_schema::<file_edit::FileEditTool>();
     check_schema::<follow_up::FollowUpTool>();
     check_schema::<generate_image::GenerateImageTool>();
