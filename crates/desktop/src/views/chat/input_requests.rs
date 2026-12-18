@@ -420,21 +420,6 @@ fn render_approval_notice(
         .as_deref()
         .zip(approval.allow_once_label.as_deref())
         .map(|(val, label)| (req.request_id.clone(), submit_answer(val), label.to_owned()));
-    let wider: Vec<(usize, String, Value, String)> = approval
-        .wider
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(idx, choice)| {
-            (
-                idx,
-                req.request_id.clone(),
-                submit_answer(&choice.value),
-                choice.label.clone(),
-            )
-        })
-        .collect();
-    let has_wider = !wider.is_empty();
 
     v_flex()
         .id(SharedString::from(format!(
@@ -658,34 +643,23 @@ fn render_approval_notice(
             )
         })
         .child(
-            // With more than one kind of yes the buttons take their own line, wrapping when the
-            // card is narrow, and the reply hint goes under them.
-            div()
+            h_flex()
                 .w_full()
-                .flex()
-                .when(has_wider, |row| row.flex_col_reverse().gap_2())
-                .when(!has_wider, |row| {
-                    row.items_center().justify_between().gap_3()
-                })
+                .items_center()
+                .justify_between()
+                .gap_3()
                 .pt_1()
                 .child(
                     div()
-                        .when(!has_wider, |hint| hint.flex_1())
+                        .flex_1()
                         .min_w_0()
                         .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
-                        .child(if has_wider {
-                            "Or reply in chat to allow once or deny"
-                        } else {
-                            "Or reply in chat to allow or deny"
-                        }),
+                        .child("Or reply in chat to allow or deny"),
                 )
                 .child(
                     h_flex()
                         .flex_shrink_0()
-                        .when(has_wider, |buttons| {
-                            buttons.w_full().justify_end().flex_wrap()
-                        })
                         .items_center()
                         .gap_2()
                         .child(
@@ -704,27 +678,6 @@ fn render_approval_notice(
                                 },
                             )),
                         )
-                        .children(wider.into_iter().map(
-                            |(idx, req_id_wider, wider_payload, wider_label)| {
-                                request_action_button(
-                                    SharedString::from(format!(
-                                        "approval-wider-{idx}-{}",
-                                        req.request_id
-                                    )),
-                                    false,
-                                )
-                                .label(wider_label)
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.resolve_input_request(
-                                            req_id_wider.clone(),
-                                            Some(wider_payload.clone()),
-                                            cx,
-                                        );
-                                    },
-                                ))
-                            },
-                        ))
                         .when_some(
                             allow_once,
                             |row, (req_id_once, once_payload, once_label)| {

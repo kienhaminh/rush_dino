@@ -123,7 +123,6 @@ pub(crate) async fn ask_operator(
         allow_once_label: None,
         deny_value: DONT_RUN.to_owned(),
         deny_label: "Deny".to_owned(),
-        wider: Vec::new(),
     };
     let request = crate::user_input::approval_request_for(ctx, spec, approval)
         .map_err(|_| "this turn has no chat to ask the operator in".to_owned())?;

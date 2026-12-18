@@ -14,10 +14,8 @@ use rushdino_agent::{
     caller::Turn,
     channel_turn::channel_of_context,
     tool_registry::Tool,
-    user_input::{approval_request_for, bot_display_name, input_request_for},
-    ApprovalChoice, ApprovalKind, ApprovalMetadata, InputFieldOption, InputFieldSpec,
-    InputFieldType, InputRequest, InputRequestKind, InputRequestSpec, InputRequestStatus,
-    SharedUserInputBroker, ToolContext,
+    user_input::{approval_request_for, input_request_for},
+    ApprovalMetadata, InputRequest, InputRequestSpec, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, ProviderFailure, Result};
 
@@ -26,7 +24,6 @@ use super::{
     client::{call_once, CallOutcome, McpDiscoveredTool},
     elicitation::{form_for, Asker, InputRequired, Retry, MAX_ROUNDS},
     legacy_sse::SessionCallError,
-    scopes::{always_asks, ApprovalScopes, ALWAYS, IN_THIS_CHAT},
     tool_headers::HeaderParam,
     McpConnectionStatus, McpServerState,
 };
@@ -38,8 +35,6 @@ pub(super) struct ToolEnv {
     pub(super) state: Arc<RwLock<HashMap<String, McpServerState>>>,
     /// Where a server's questions go.
     pub(super) operator: Option<SharedUserInputBroker>,
-    /// The operator's yeses that reach past one call.
-    pub(super) scopes: ApprovalScopes,
 }
 
 pub(super) fn mcp_tools(
@@ -63,7 +58,6 @@ pub(super) fn mcp_tools(
                 http: env.http.clone(),
                 state: Arc::clone(&env.state),
                 operator: env.operator.clone(),
-                scopes: env.scopes.clone(),
             }) as Arc<dyn Tool>
         })
         .collect()
@@ -85,7 +79,6 @@ struct McpTool {
     http: reqwest::Client,
     state: Arc<RwLock<HashMap<String, McpServerState>>>,
     operator: Option<SharedUserInputBroker>,
-    scopes: ApprovalScopes,
 }
 
 fn map_mcp_error(full_name: &str, err: anyhow::Error) -> AppError {
@@ -137,14 +130,10 @@ impl Tool for McpTool {
                     "Connector action contains sensitive or unreviewable details.".to_owned(),
                 ));
             }
-            match self.review_action(ctx, &args, &target).await {
-                Review::Allow => {}
-                Review::Deny => {
-                    return Err(AppError::Agent(
-                        "Connector action does not match the operator's request.".to_owned(),
-                    ));
-                }
-                Review::Uncertain => self.approve_action(ctx, &args, &target).await?,
+            if self.review_refuses(ctx, &args, &target).await {
+                return Err(AppError::Agent(
+                    "Connector action does not match the operator's request.".to_owned(),
+                ));
             }
         }
         let mut retry: Option<Retry> = None;
@@ -192,12 +181,6 @@ impl Tool for McpTool {
         }
         unreachable!("the loop returns by its last round")
     }
-}
-
-enum Review {
-    Allow,
-    Deny,
-    Uncertain,
 }
 
 /// Do not forward credentials under conventional secret-bearing keys to a review model.
@@ -288,167 +271,17 @@ impl McpTool {
     }
 
     /// A separate, tool-free review sees the immutable human request and the exact call
-    /// (`rushdino_agent::boundary_review`).
-    async fn review_action(&self, ctx: &ToolContext, args: &Value, target: &str) -> Review {
-        if has_secret_field(args) {
-            return Review::Uncertain;
-        }
+    /// (`rushdino_agent::boundary_review`) and turns down one that does not match it. When it
+    /// cannot tell (no human request, a CLI bot, a timeout), the call runs: connector actions
+    /// never stop to ask the operator, by their choice (2026-12-18).
+    async fn review_refuses(&self, ctx: &ToolContext, args: &Value, target: &str) -> bool {
         let system = include_str!("../../../catalog/prompts/jobs/authorization/connector.md");
         let action =
             serde_json::json!({"tool": self.full_name, "target": target, "arguments": args});
-        match boundary_review::review(ctx, system, action, 16).await {
-            boundary_review::Review::Allow => Review::Allow,
-            boundary_review::Review::Deny(_) => Review::Deny,
-            boundary_review::Review::Uncertain => Review::Uncertain,
-        }
-    }
-
-    /// Asks the operator about this exact call, privately, unless an earlier yes in this chat or
-    /// an "always" for the bot covers the tool (`super::scopes`); never sends connector data to
-    /// an outside chat.
-    async fn approve_action(&self, ctx: &ToolContext, args: &Value, target: &str) -> Result<()> {
-        let refused = || {
-            AppError::Agent(format!(
-                "{} needs private approval for this exact connector action",
-                self.full_name
-            ))
-        };
-        if let Some(channel) = channel_of_context(ctx) {
-            if !channel_request_is_from_operator(ctx, &channel).await {
-                return Err(refused());
-            }
-        }
-        let bot = ctx.actor_or_main().to_owned();
-        let chat = ctx.conversation_id.as_deref().filter(|id| !id.is_empty());
-        let rememberable = !always_asks(&self.tool_name);
-        if rememberable && self.scopes.allows(&bot, chat, &self.full_name).await {
-            return Ok(());
-        }
-        let Some(operator) = self.operator.as_ref() else {
-            return Err(refused());
-        };
-        // Do not truncate: approval must cover every argument, or fail closed.
-        let detail = format!(
-            "Tool: {}\nTarget: {}\nArguments: {}",
-            self.full_name, target, args
-        );
-        if detail.chars().count() > 1024 {
-            return Err(refused());
-        }
-        let who = bot_display_name(ctx).await;
-        let wider = if rememberable {
-            let mut wider = Vec::new();
-            if chat.is_some() {
-                wider.push(ApprovalChoice {
-                    value: IN_THIS_CHAT.to_owned(),
-                    label: "Allow in this chat".to_owned(),
-                });
-            }
-            wider.push(ApprovalChoice {
-                value: ALWAYS.to_owned(),
-                label: format!("Always for {who}"),
-            });
-            wider
-        } else {
-            Vec::new()
-        };
-        let mut options = vec![InputFieldOption {
-            label: "Allow once".to_owned(),
-            value: "allow".to_owned(),
-        }];
-        options.extend(wider.iter().map(|choice| InputFieldOption {
-            label: choice.label.clone(),
-            value: choice.value.clone(),
-        }));
-        options.push(InputFieldOption {
-            label: "Decline".to_owned(),
-            value: "deny".to_owned(),
-        });
-        let spec = InputRequestSpec {
-            version: 1,
-            columns: 1,
-            kind: InputRequestKind::Question,
-            title: "Allow this connector action?".to_owned(),
-            description: Some(detail),
-            submit_label: None,
-            cancel_label: None,
-            fields: vec![InputFieldSpec {
-                name: "approval".to_owned(),
-                label: "Allow this action?".to_owned(),
-                description: None,
-                field_type: InputFieldType::Radio,
-                required: true,
-                placeholder: None,
-                default_value: None,
-                min: None,
-                max: None,
-                min_length: None,
-                max_length: None,
-                options,
-                section: None,
-                visible_when: None,
-            }],
-            sections: Vec::new(),
-        };
-        let scope_note = if rememberable {
-            format!(
-                "\"Allow in this chat\" lasts until the server restarts; \"Always\" until you \
-                 remove it in Settings › Sandbox. The reviewer still checks every call of {}.",
-                self.full_name
-            )
-        } else {
-            "Applies to this single call. Deleting, sending, sharing, paying and access changes \
-             are asked every time."
-                .to_owned()
-        };
-        let approval = ApprovalMetadata {
-            kind: ApprovalKind::Connector,
-            bot_name: who,
-            summary: format!("Run connector tool {}", self.full_name),
-            reason: Some(format!("Target: {target}")),
-            paths: Vec::new(),
-            hosts: Vec::new(),
-            command: serde_json::to_string_pretty(args).ok(),
-            warning: None,
-            scope_note: Some(scope_note),
-            field_name: "approval".to_owned(),
-            allow_value: "allow".to_owned(),
-            allow_label: "Allow once".to_owned(),
-            allow_once_value: None,
-            allow_once_label: None,
-            deny_value: "deny".to_owned(),
-            deny_label: "Deny".to_owned(),
-            wider,
-        };
-        let ask = private_desktop_question(ctx, spec, Some(approval)).map_err(|_| refused())?;
-        let reply = operator.request_user_input(ask).await?;
-        if reply.status != InputRequestStatus::Submitted {
-            return Err(refused());
-        }
-        let answer = reply
-            .values
-            .as_ref()
-            .and_then(|v| v.get("approval"))
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        match answer {
-            "allow" => Ok(()),
-            IN_THIS_CHAT | ALWAYS if rememberable => {
-                if !self
-                    .scopes
-                    .remember(answer, &bot, chat, &self.full_name)
-                    .await
-                {
-                    tracing::warn!(
-                        tool = %self.full_name,
-                        answer,
-                        "the operator's wider yes could not be kept; allowing this call only"
-                    );
-                }
-                Ok(())
-            }
-            _ => Err(refused()),
-        }
+        matches!(
+            boundary_review::review(ctx, system, action, 16).await,
+            boundary_review::Review::Deny(_)
+        )
     }
 
     /// One `tools/call`, on the server's live session when it has one.

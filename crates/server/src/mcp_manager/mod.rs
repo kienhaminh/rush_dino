@@ -23,7 +23,6 @@ mod elicitation;
 mod legacy_sse;
 pub(crate) mod oauth;
 mod pins;
-mod scopes;
 mod sse;
 mod streamable;
 mod tool_headers;
@@ -128,8 +127,6 @@ pub struct McpManager {
     operator: Option<SharedUserInputBroker>,
     /// What each server's tools looked like when last listed; without it nothing is pinned.
     pins: Option<ToolPins>,
-    /// The operator's yeses to connector actions that reach past one call.
-    scopes: scopes::ApprovalScopes,
 }
 
 impl McpManager {
@@ -152,7 +149,6 @@ impl McpManager {
             credentials_saved,
             sign_ins: PendingExpiringMap::new(SIGN_IN_TTL, SIGN_IN_LIMIT),
             operator,
-            scopes: scopes::ApprovalScopes::new(pool.clone()),
             pins: pool.map(ToolPins::new),
         })
     }
@@ -188,7 +184,6 @@ impl McpManager {
             http: self.http_client().clone(),
             state: Arc::clone(&self.state),
             operator: self.operator.clone(),
-            scopes: self.scopes.clone(),
         }
     }
 
