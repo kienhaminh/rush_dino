@@ -464,3 +464,35 @@ fn rejects_copied_helpers_retry_labels_bare_dialogs_and_prompts() {
         );
     }
 }
+
+/// The app gives gpui no HTTP client, so `img()` and Markdown never fetch a web address: a
+/// fetched image would tell its host that a message was opened, and hand it anything a bot put
+/// in the address. Web images show as a card or a link that opens the browser instead
+/// (`render_web_image_card` in chat bubbles, `web_images_as_links` in Markdown).
+#[test]
+fn desktop_never_gives_gpui_an_http_client() {
+    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    collect_rs_files(&desktop_root.join("src"), &mut files);
+    let needles = [
+        concat!("set_", "http_client("),
+        concat!("with_", "http_client("),
+    ];
+    let offenders: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            let text = fs::read_to_string(path).unwrap_or_default();
+            needles.iter().any(|needle| text.contains(needle))
+        })
+        .map(|path| {
+            path.strip_prefix(desktop_root)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "an HTTP client for gpui would make web images in chat load by themselves: {offenders:?}"
+    );
+}

@@ -56,6 +56,7 @@ async fn claude_oauth_supports_current_models_on_chat_and_streaming() {
                 ]),
                 mcp_bridge: None,
                 cli_sandbox: Default::default(),
+                tools_off: false,
             };
             let text = if streaming {
                 let mut stream = provider.stream_chat(request).await.unwrap();
@@ -216,6 +217,7 @@ async fn tool_round_preserves_native_blocks_and_result_ids() {
                 system_layers: None,
                 mcp_bridge: None,
                 cli_sandbox: Default::default(),
+                tools_off: false,
             })
             .await
             .unwrap();

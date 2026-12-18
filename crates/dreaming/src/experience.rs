@@ -129,6 +129,7 @@ impl Distiller<'_> {
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
+            tools_off: false,
         };
         let response =
             crate::telemetry::chat(&route.choice.provider, request, "experience", None).await?;

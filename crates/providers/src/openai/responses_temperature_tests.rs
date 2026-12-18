@@ -66,6 +66,7 @@ async fn custom_responses_endpoint_receives_requested_temperature() {
                 system_layers: None,
                 mcp_bridge: None,
                 cli_sandbox: Default::default(),
+                tools_off: false,
             })
             .await
             .unwrap();

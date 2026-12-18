@@ -507,6 +507,7 @@ pub async fn analyze_system_bottleneck(
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
     let resp = provider.chat(req).await?;
     let (cost, tokens) = estimate_usage_cost_usd(provider.label(), model, resp.usage.as_ref());
@@ -624,6 +625,7 @@ async fn draft_candidate(
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
     let resp = provider.chat(req).await?;
     let (cost, tokens) = estimate_usage_cost_usd(provider.label(), model, resp.usage.as_ref());
@@ -810,6 +812,7 @@ pub async fn score_rubric(
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
     let resp = provider.chat(req).await?;
     let (cost, tokens) = estimate_usage_cost_usd(provider.label(), model, resp.usage.as_ref());

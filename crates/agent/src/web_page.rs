@@ -388,6 +388,7 @@ async fn extract_with_llm(
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
 
     let response = crate::tracing::traced::chat_with_context(

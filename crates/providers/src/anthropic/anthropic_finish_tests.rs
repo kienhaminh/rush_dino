@@ -33,6 +33,7 @@ async fn collected_stream_preserves_anthropic_stop_reason() {
                 system_layers: None,
                 mcp_bridge: None,
                 cli_sandbox: Default::default(),
+                tools_off: false,
             })
             .await
             .unwrap();

@@ -434,6 +434,7 @@ impl Proposer<'_> {
                 system_layers: None,
                 mcp_bridge: None,
                 cli_sandbox: Default::default(),
+                tools_off: false,
             };
             let id = Uuid::new_v4().to_string();
             let source_ids: Vec<_> = observations.iter().map(|o| o.id.clone()).collect();

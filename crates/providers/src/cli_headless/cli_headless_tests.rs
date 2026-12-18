@@ -94,6 +94,7 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage"
                 tool_names: vec!["memory".to_owned()],
             }),
             cli_sandbox: CliSandbox::ChannelRestricted,
+            tools_off: false,
         })
         .await
         .expect("claude shim chat succeeds");
@@ -184,6 +185,7 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"OK\n
                 tool_names: vec!["bash".to_owned()],
             }),
             cli_sandbox: CliSandbox::ReadOnly,
+            tools_off: false,
         })
         .await
         .expect("agy shim chat succeeds");

@@ -166,6 +166,7 @@ impl Investigator<'_> {
                     system_layers: None,
                     mcp_bridge: None,
                     cli_sandbox: Default::default(),
+                    tools_off: false,
                 };
                 let stage = if sample {
                     "exploration"

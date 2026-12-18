@@ -62,6 +62,9 @@ pub(super) fn request_body(
 
     if let Some(tools) = &request.tools {
         body["tools"] = json!(convert_tools(tools, compat));
+        if request.tools_off {
+            body["tool_choice"] = json!("none");
+        }
     }
 
     if let Some(effort) = &stream_opts.reasoning_effort {

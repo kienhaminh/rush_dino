@@ -80,6 +80,7 @@ async fn sent(prompt_cache_key: Option<&str>) -> String {
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
     let _ = provider.chat(request).await;
     server.await.unwrap()
@@ -113,6 +114,7 @@ fn request_body_prefers_system_layers_over_system_message() {
         system_layers: Some(vec!["layer one".into(), "layer two".into()]),
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     });
     assert_eq!(body["model"], "gpt-6.3-astra");
     assert_eq!(body["reasoning"]["effort"], "max");
@@ -161,6 +163,7 @@ async fn codex_profile_resolves_token_from_token_provider() {
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
+            tools_off: false,
         })
         .await;
     let raw = server.await.unwrap();
@@ -180,4 +183,23 @@ fn extract_account_id_caches_by_token_hash_and_distinguishes_tokens() {
     assert_eq!(extract_account_id(&tok_a).unwrap(), "acct-a");
     assert_eq!(extract_account_id(&tok_b).unwrap(), "acct-b");
     assert!(extract_account_id("malformed").is_err());
+}
+
+#[test]
+fn tools_off_keeps_tools_and_sets_tool_choice_none() {
+    let provider = CodexResponsesProvider::new(crate::catalog::DEFAULT_MAIN_MODEL.into(), token());
+    let request = |tools_off: bool| ChatRequest {
+        messages: vec![Message::new("u", Role::User, "hi")],
+        tools: Some(vec![crate::types::ToolDefinition {
+            name: "bash".into(),
+            description: "Run".into(),
+            parameters: serde_json::json!({"type":"object"}),
+        }]),
+        tools_off,
+        ..Default::default()
+    };
+    let off = provider.request_body(request(true));
+    assert_eq!(off["tool_choice"], "none");
+    assert_eq!(off["tools"].as_array().map(Vec::len), Some(1));
+    assert_eq!(provider.request_body(request(false))["tool_choice"], "auto");
 }

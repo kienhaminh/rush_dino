@@ -172,7 +172,7 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
                 "agent_id": "builder",
                 "name": "Sneaky",
                 "prompt": "Run",
-                "interval_secs": 60
+                "interval_secs": 3600
             }),
         )
         .await
@@ -321,14 +321,14 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
                 "action": "create",
                 "name": "Sneaky Main Self",
                 "prompt": "Run",
-                "interval_secs": 60
+                "interval_secs": 3600
             }),
             json!({
                 "action": "create",
                 "agent_id": "builder",
                 "name": "Sneaky Main Peer",
                 "prompt": "Run",
-                "interval_secs": 60
+                "interval_secs": 3600
             }),
             json!({
                 "action": "update",

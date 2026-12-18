@@ -340,7 +340,7 @@ async fn scheduled_occurrence_is_single_and_manual_runs_are_distinct() {
                 agent_id: reviewer.clone(),
                 name: "check".into(),
                 prompt: "check".into(),
-                interval_secs: Some(60),
+                interval_secs: Some(900),
                 cron_expr: None,
                 enabled: Some(true),
                 model_tier: None,
@@ -351,7 +351,7 @@ async fn scheduled_occurrence_is_single_and_manual_runs_are_distinct() {
         )
         .await
         .unwrap();
-    let due = now + Duration::seconds(61);
+    let due = now + Duration::seconds(901);
     let (a, b) = tokio::join!(
         loops.dispatch_due(&agents, &messages, &pause, None, due),
         loops.dispatch_due(&agents, &messages, &pause, None, due),
@@ -596,7 +596,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
                 agent_id: reviewer.clone(),
                 name: "private".into(),
                 prompt: "secret routine prompt".into(),
-                interval_secs: Some(60),
+                interval_secs: Some(900),
                 cron_expr: None,
                 enabled: Some(true),
                 model_tier: None,

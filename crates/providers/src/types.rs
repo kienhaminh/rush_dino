@@ -193,6 +193,11 @@ pub struct ChatRequest {
     /// providers that are not local CLIs.
     #[serde(skip)]
     pub cli_sandbox: CliSandbox,
+    /// Keep the tools defined but let the model call none of them (`tool_choice` none): the
+    /// last step of a run at its tool limit, where the bot answers from what it has. The tools
+    /// stay in the request because a history holding tool calls needs them.
+    #[serde(skip)]
+    pub tools_off: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

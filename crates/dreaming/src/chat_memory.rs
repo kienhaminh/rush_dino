@@ -318,6 +318,7 @@ impl Tidier<'_> {
             system_layers: None,
             mcp_bridge: None,
             cli_sandbox: Default::default(),
+            tools_off: false,
         };
         let response =
             crate::telemetry::chat(&route.choice.provider, request, "chat_memory", None).await?;
