@@ -232,8 +232,9 @@ async fn drive(
             forget_sent_reply(&turns.sent_reply);
         }
         // At the tool limit the bot gets one last step with tools off, to answer from what it
-        // has instead of the run ending in an error.
-        let final_step = iteration == config.max_iterations;
+        // has instead of the run ending in an error. A run allowed no tool rounds has nothing
+        // to wrap up.
+        let final_step = iteration == config.max_iterations && iteration > 0;
         if final_step && !final_step_noted {
             final_step_noted = true;
             if let Some(trace) = trace {
@@ -472,8 +473,8 @@ async fn drive(
             ));
         }
 
-        // Tool calls from the tools-off last step never run.
-        if final_step {
+        // Tool calls past the limit never run, including any from the tools-off last step.
+        if iteration == config.max_iterations {
             break;
         }
 
