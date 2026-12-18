@@ -1,4 +1,4 @@
-//! Operator CRUD and manual/webhook-fire routes for event triggers.
+//! Operator CRUD, manual/webhook-fire and condition-test routes for event triggers.
 
 use axum::{
     extract::{Path, Query, State},
@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use rushdino_agent::{
     CreateEventTriggerInput, EventTrigger, EventTriggerDelivery, FireEventTriggerInput,
-    FireEventTriggerOutcome, UpdateEventTriggerInput,
+    FireEventTriggerOutcome, TestEventTriggerInput, TestEventTriggerOutcome,
+    UpdateEventTriggerInput,
 };
 use rushdino_common::Result;
 
@@ -86,6 +87,15 @@ pub async fn fire_trigger(
 ) -> Result<Json<FireEventTriggerOutcome>> {
     let engine = state.engine()?;
     Ok(Json(engine.fire_event_trigger(&id, input).await?))
+}
+
+pub async fn test_trigger(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(input): Json<TestEventTriggerInput>,
+) -> Result<Json<TestEventTriggerOutcome>> {
+    let engine = state.engine()?;
+    Ok(Json(engine.test_event_trigger(&id, input).await?))
 }
 
 pub async fn list_deliveries(

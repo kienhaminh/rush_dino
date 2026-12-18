@@ -94,6 +94,7 @@ pub(crate) use runtime::registry as runtime_registry;
 pub use runtime::sessions;
 pub use runtime::system_broker;
 pub use runtime::task_waits;
+pub(crate) use runtime::trigger_condition;
 pub mod skills;
 #[path = "team/evidence.rs"]
 pub mod task_evidence;
@@ -141,9 +142,11 @@ pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
 pub use engine::background::list_background_actions_in;
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput, ChannelTurnInput};
 pub use event_triggers::{
-    CreateEventTriggerInput, EventTrigger, EventTriggerDelivery, EventTriggerStore,
-    FireEventTriggerInput, FireEventTriggerOutcome, UpdateEventTriggerInput,
+    ConditionTestResult, CreateEventTriggerInput, EventTrigger, EventTriggerDelivery,
+    EventTriggerStore, FireEventTriggerInput, FireEventTriggerOutcome, TestEventTriggerInput,
+    TestEventTriggerOutcome, UpdateEventTriggerInput,
 };
+pub use runtime::trigger_condition::{ConditionJudge, ConditionVerdict, SharedConditionJudge};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,

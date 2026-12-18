@@ -35,6 +35,7 @@ mod dreaming_measurement;
 mod dreaming_research;
 mod dreaming_runs;
 mod dreaming_skill_proposals;
+mod event_trigger_conditions;
 mod event_triggers;
 mod fresh_home;
 mod group_chat;
