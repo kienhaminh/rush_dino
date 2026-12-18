@@ -1,5 +1,5 @@
 //! Same-run operator input. The inbox and closing barrier share SQLite's writer lock.
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use rushdino_common::{
     error::RefusalKind,
@@ -7,6 +7,8 @@ use rushdino_common::{
     AppError, Result,
 };
 use sqlx::{Row, SqlitePool};
+
+use crate::runtime_context::{OperatorMessage, ToolExecutionContext};
 
 fn conflict(message: &str) -> AppError {
     AppError::Refused {
@@ -122,6 +124,76 @@ async fn admit_with_source(
             .await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// The run and store of a turn that takes same-run operator messages: Main's own top-level
+/// turn. Delegated and teammate turns never do.
+pub(crate) fn steerable(context: &ToolExecutionContext) -> Option<(&str, &Arc<SqlitePool>)> {
+    if !context.is_main() || context.delegation_depth != 0 {
+        return None;
+    }
+    Some((context.run_id.as_deref()?, context.run_pool.as_ref()?))
+}
+
+/// The operator messages of this run not in `seen`, recorded as the turn's operator input.
+/// `close` also stops admission when none is pending (see [`boundary`]). Returns nothing for
+/// a turn that is not [`steerable`].
+pub(crate) async fn take(
+    context: &ToolExecutionContext,
+    seen: &HashSet<&str>,
+    close: bool,
+) -> Result<Vec<Message>> {
+    let Some((run, pool)) = steerable(context) else {
+        return Ok(Vec::new());
+    };
+    let pending = boundary(pool, run, seen, close).await?;
+    if context.turn == crate::caller::Turn::Main {
+        if let Some(conversation_id) = &context.conversation_id {
+            record_operator_messages(context, pool, conversation_id, &pending).await?;
+        }
+    }
+    Ok(pending)
+}
+
+async fn record_operator_messages(
+    context: &ToolExecutionContext,
+    pool: &SqlitePool,
+    conversation_id: &str,
+    pending: &[Message],
+) -> Result<()> {
+    let mut admitted = Vec::new();
+    for message in pending {
+        let text = if context.workspace_fenced
+            || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
+        {
+            sqlx::query_scalar::<_, String>(
+                "SELECT content FROM operator_message_sources WHERE message_id=?",
+            )
+            .bind(&message.id)
+            .fetch_optional(pool)
+            .await?
+        } else {
+            Some(message.content.clone())
+        };
+        if let Some(text) = text {
+            admitted.push(OperatorMessage {
+                id: message.id.clone(),
+                text,
+                conversation_id: conversation_id.to_owned(),
+                said_at: message.created_at,
+            });
+        }
+    }
+    // Missing raw Space text must not leave an earlier CLI grant active.
+    if context.desktop_turn && pending.last().map(|m| &m.id) != admitted.last().map(|m| &m.id) {
+        let _ = context.desktop_cli_closed.set(());
+    }
+    context
+        .operator_messages
+        .write()
+        .map_err(|_| AppError::Agent("operator message context unavailable".into()))?
+        .extend(admitted);
     Ok(())
 }
 

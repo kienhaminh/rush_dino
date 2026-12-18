@@ -15,6 +15,8 @@ The connected server checks its own CLI installations and sign-ins. When using a
 
 Auto prefers a direct subscription for the selected provider over its CLI. A bot pinned to a specific profile keeps that choice. On a remote server, select a CLI explicitly to use it as a fallback. A CLI and a direct sign-in can belong to different accounts. Use the menu on the corresponding subscription row to sign in again.
 
+You can message Dino while it works through a server CLI. The CLI gets your message with the result of the next RushDino tool it uses and carries on with it in mind. If the CLI finishes before it sees the message, RushDino runs it once more with your message, and you get one answer that covers both.
+
 ### Add another subscription
 
 In **Settings → Providers**, select **+ Add account** beside OpenAI or Anthropic. Give the account a distinct name such as *Work* or *Personal* and sign in with the intended account in your browser. Follow the instructions in Desktop to finish. The new profile appears after sign-in succeeds.

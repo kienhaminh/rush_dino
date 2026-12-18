@@ -595,6 +595,9 @@ async fn drive(
     Err(AppError::Agent(reason.to_owned()))
 }
 
+/// One stateless CLI call per round. On Main's own turn the user's messages sent meanwhile
+/// reach the CLI in RushDino tool results; any still unseen when it answers start one more
+/// round, whose prompt holds the unshown answer and those messages.
 #[allow(clippy::too_many_arguments)]
 async fn drive_cli_headless(
     provider: &Arc<Provider>,
@@ -607,47 +610,91 @@ async fn drive_cli_headless(
     tool_observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
     turns: &mut ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
     let active_tools = session_ctx.offered_definitions(exec_ctx);
-    let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
-    let allowed_tools = request.tools.take().unwrap_or_default();
-    let bridge = if allowed_tools.is_empty() {
-        None
-    } else {
-        Some(
-            crate::mcp_bridge::McpToolBridge::start(
-                registry,
-                exec_ctx.clone(),
-                compute_base_taint(&messages),
-                tool_events.cloned(),
-                turns.trace.cloned(),
-                tool_observer.cloned(),
-                provider.clone(),
-                allowed_tools,
-                Arc::clone(&turns.sent_reply),
+    let mut all_timing = Vec::new();
+    let mut ui_widgets = Vec::new();
+    let mut round = 0;
+    loop {
+        let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
+        let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
+        let allowed_tools = request.tools.take().unwrap_or_default();
+        let bridge = if allowed_tools.is_empty() {
+            None
+        } else {
+            Some(
+                crate::mcp_bridge::McpToolBridge::start(
+                    registry.clone(),
+                    exec_ctx.clone(),
+                    compute_base_taint(&messages),
+                    tool_events.cloned(),
+                    turns.trace.cloned(),
+                    tool_observer.cloned(),
+                    provider.clone(),
+                    allowed_tools,
+                    Arc::clone(&turns.sent_reply),
+                    messages.iter().map(|message| message.id.clone()).collect(),
+                )
+                .await?,
             )
-            .await?,
-        )
-    };
-    request.cli_sandbox = cli_sandbox(exec_ctx, bridge.is_some());
-    if let Some(bridge) = &bridge {
-        request.mcp_bridge = Some(bridge.endpoint());
-    }
-    let call = crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(0))
-        .with_context(&request, turns.trace);
-    prepare.finish();
+        };
+        request.cli_sandbox = cli_sandbox(exec_ctx, bridge.is_some());
+        if let Some(bridge) = &bridge {
+            request.mcp_bridge = Some(bridge.endpoint());
+            if crate::steering::steerable(exec_ctx).is_some() {
+                request.messages.push(Message::new(
+                    Uuid::new_v4().to_string(),
+                    Role::System,
+                    include_str!("../../../../catalog/prompts/recovery/steering-cli.md"),
+                ));
+            }
+        }
+        let call =
+            crate::tracing::LlmCall::start(&request, crate::tracing::purpose::of_iteration(round))
+                .with_context(&request, turns.trace);
+        prepare.finish();
 
-    let call_result = turns.call(request, &call).await;
-    let (timing, presented, ui_widgets) = match bridge {
-        Some(bridge) => bridge.close().await,
-        None => (Vec::new(), None, Vec::new()),
-    };
-    let response = call_result?;
-    crate::runtime::check_active_execution(Some(exec_ctx)).await?;
-    let response = turns
-        .conclude(response, presented, ui_widgets, &mut messages)
-        .await?;
-    Ok((response, messages, timing))
+        let call_result = turns.call(request, &call).await;
+        let outcome = match bridge {
+            Some(bridge) => bridge.close().await,
+            None => Default::default(),
+        };
+        all_timing.extend(outcome.timing);
+        ui_widgets.extend(outcome.ui_widgets);
+        // Handed over in tool results: the CLI's answer already saw them.
+        messages.extend(outcome.steering);
+        let response = call_result?;
+        crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+
+        let seen = messages.iter().map(|message| message.id.as_str()).collect();
+        let pending = crate::steering::take(exec_ctx, &seen, true).await?;
+        if pending.is_empty() {
+            let response = turns
+                .conclude(response, outcome.presented, ui_widgets, &mut messages)
+                .await?;
+            return Ok((response, messages, all_timing));
+        }
+        // As in the native loop, the answer written before these messages is not shown.
+        forget_sent_reply(&turns.sent_reply);
+        if let Some(tx) = tool_events {
+            let _ = tx.send(StreamingEvent::DraftReset).await;
+        }
+        let mut unshown = Message::new(
+            Uuid::new_v4().to_string(),
+            Role::Assistant,
+            response.content,
+        );
+        unshown.is_ephemeral = Some(true);
+        messages.push(unshown);
+        messages.extend(pending);
+        let mut note = Message::new(
+            Uuid::new_v4().to_string(),
+            Role::User,
+            include_str!("../../../../catalog/prompts/recovery/steering-follow-up.md"),
+        );
+        note.is_ephemeral = Some(true);
+        messages.push(note);
+        round += 1;
+    }
 }
 
 /// Artifact chats and external channels disable the provider's own shell, even
@@ -676,59 +723,13 @@ async fn inject_steering(
     archived: &[Message],
     close: bool,
 ) -> Result<bool> {
-    if !context.is_main() || context.delegation_depth != 0 {
-        return Ok(false);
-    }
-    let (Some(run), Some(pool)) = (context.run_id.as_deref(), context.run_pool.as_ref()) else {
-        return Ok(false);
-    };
     let seen = messages
         .iter()
         .chain(archived)
         .map(|message| message.id.as_str())
         .collect();
-    let pending = crate::steering::boundary(pool, run, &seen, close).await?;
+    let pending = crate::steering::take(context, &seen, close).await?;
     let changed = !pending.is_empty();
-    if context.turn == crate::caller::Turn::Main {
-        if let Some(conversation_id) = &context.conversation_id {
-            let mut admitted = Vec::new();
-            for message in &pending {
-                let text = if context.workspace_fenced
-                    || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
-                {
-                    sqlx::query_scalar::<_, String>(
-                        "SELECT content FROM operator_message_sources WHERE message_id=?",
-                    )
-                    .bind(&message.id)
-                    .fetch_optional(pool.as_ref())
-                    .await?
-                } else {
-                    Some(message.content.clone())
-                };
-                if let Some(text) = text {
-                    admitted.push(crate::runtime_context::OperatorMessage {
-                        id: message.id.clone(),
-                        text,
-                        conversation_id: conversation_id.clone(),
-                        said_at: message.created_at,
-                    });
-                }
-            }
-            // Missing raw Space text must not leave an earlier CLI grant active.
-            if context.desktop_turn
-                && pending.last().map(|m| &m.id) != admitted.last().map(|m| &m.id)
-            {
-                let _ = context.desktop_cli_closed.set(());
-            }
-            context
-                .operator_messages
-                .write()
-                .map_err(|_| {
-                    rushdino_common::AppError::Agent("operator message context unavailable".into())
-                })?
-                .extend(admitted);
-        }
-    }
     messages.extend(pending);
     Ok(changed)
 }
