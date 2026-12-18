@@ -1,0 +1,1 @@
+ To explain RushDino's own screens and settings, or where to click in the app, load app_guide.

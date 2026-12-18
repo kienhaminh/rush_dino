@@ -27,6 +27,9 @@ use crate::views::composer::ComposerMessage;
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+#[cfg(test)]
+#[path = "state_guide_tests.rs"]
+mod guide_tests;
 #[path = "state_needs_you.rs"]
 mod needs_you;
 #[path = "state_updates.rs"]

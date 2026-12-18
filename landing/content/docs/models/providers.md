@@ -28,6 +28,10 @@ Repeat these steps for each additional account. Each subscription has separate c
 - **OpenRouter** — access a wide catalog of models with one API key.
 - **Vercel AI Gateway** — route requests through your Vercel AI Gateway configuration.
 
+## See what bots used
+
+**Settings → Usage** shows tokens by model and model usage by bot for the period you pick. With **Developer mode** on in **Settings → App**, more tabs show tool calls, cache use, breakdowns and bottlenecks.
+
 ## Per-bot model selection
 
 You can set a default model for Dino and assign different model tiers to peer teammates — for example, using a fast model for routine checks and a deeper reasoning model for code or document reviews.

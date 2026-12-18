@@ -35,7 +35,7 @@ The sidebar ends with **Configuration** (Personality, Telegram, and Model when a
 
 ## Creating a teammate
 
-Each bot in your roster has four core settings:
+Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create the teammate for you. Each bot in your roster has four core settings:
 
 1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*.
 2. **Instructions** — plain-language rules describing what the bot owns and how it should respond. Teammates can also maintain persistent self-rules learned from recurring lessons across turns.

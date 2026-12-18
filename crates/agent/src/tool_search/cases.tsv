@@ -121,3 +121,6 @@ render_ui	Build an interactive seat calculator widget with live controls inside 
 render_ui	Render a native chart and sortable table widget inside desktop chat.
 render_ui	Illustrate a clickable architecture diagram widget in the chat bubble.
 render_ui	Create a tabbed comparison mockup widget with live interactive sliders.
+app_guide	Explain how to connect Gmail from the desktop app settings.
+app_guide	Where in the app do I change which model a bot uses?
+app_guide	Walk the user through the Board page and what its columns mean.

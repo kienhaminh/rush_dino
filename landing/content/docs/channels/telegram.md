@@ -8,7 +8,7 @@ RushDino lets you message your bots over Telegram so you can ask questions, chec
 ## Pair your Telegram account
 
 1. Create a bot token via [@BotFather](https://t.me/BotFather) on Telegram.
-2. Open **Settings → Channels → Telegram** in RushDino Desktop and paste the bot token.
+2. In RushDino Desktop, select the bot on **Home** and open its details panel. Under **Configuration**, choose **Connect** beside **Telegram** and paste the bot token.
 3. RushDino validates the token and generates a **one-time 6-character pairing code** (valid for 10 minutes).
 4. Open a private DM with your bot on Telegram and send:
 
@@ -17,6 +17,10 @@ RushDino lets you message your bots over Telegram so you can ask questions, chec
 ```
 
 Once paired, only your authorized Telegram chat is bound to that bot.
+
+## Review chats on the Channels page
+
+Open **Channels** in the sidebar to see the outside Telegram chats your bots meet, without reading their transcripts. A new chat waits as pending: review it, then use the **Pending** menu to choose **Active**, **Paused** or **Blocked**. The chosen chat shows its context, the work it started, the latest lesson the bots learned there and who is in it. Write rules for the bots in that chat and choose **Save notes**.
 
 ## Tips for using Telegram
 

@@ -50,9 +50,13 @@ See [Models & Providers](../models/providers.md) for full details on model selec
 ## 4. Try your first task in a Space
 
 1. Open **My Space** in RushDino Desktop.
-2. Click **+ New → Upload files** and pick a short text or Markdown file (for example, meeting notes).
+2. Click **New → Copy files here…** and pick a short text or Markdown file (for example, meeting notes).
 3. Open the file and ask in its chat:
 
 > Turn these notes into a checklist. Save it as `checklist.md` in this Space and leave the original untouched.
 
 4. Open `checklist.md` in **My Space** to review it alongside your original notes.
+
+## Desktop app settings
+
+**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces and diagnostic tabs.

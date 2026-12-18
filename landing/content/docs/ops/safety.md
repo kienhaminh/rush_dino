@@ -10,6 +10,10 @@ Because RushDino bots can read files, run commands, and use tools on your host, 
 - Bots work autonomously within their configured tools and permissions for routine tasks.
 - When a bot requests elevated access or an action outside its normal boundary, the runtime pauses and surfaces an **approval request** in Desktop chat. You can approve or deny with the request buttons or by replying directly in that Desktop chat (for example, `"allow"` or `"đồng ý cho chạy"`); external channels cannot grant host approvals via chat text.
 
+## Undo a bot's run
+
+Before a bot first changes a git repository in a run, the server takes a snapshot of it. **Settings → Sandbox** lists those **Runs**: **Undo run** puts the changed files back and removes the files the run added. **Allowed beyond the turn** lists the folders and hosts you allowed a bot to use past one turn; **Remove** takes one away.
+
 ## Checking what goes to other people
 
 Before a bot posts into a shared Telegram chat or runs a connector action that changes something (sending an email, creating an invite or a document), the runtime looks up the links, email addresses, UUIDs and long numbers in it. Each one must appear somewhere the conversation has read or been given: your messages, the bot's instructions, or tool results. The bot's own earlier words do not count. If any are found nowhere, the step is held once and the bot is told which items to check. Sending the same items again goes through, so the check never blocks something you really asked for. Messages to you, including your paired Telegram DM, are not checked. Bots that run on a coding agent CLI read with their own tools, which the runtime cannot see, so their sends are not checked.

@@ -3,6 +3,7 @@ crates/desktop/
 web/
 macos/
 landing/
+!landing/content/docs
 dist/
 docs/
 scripts/tests/
