@@ -46,7 +46,10 @@ pub async fn chat_with_context(
     };
     let mut call = LlmCall::start(&request, purpose).with_context(&request, parent.as_ref());
     // One scheduled dream can issue requests on several provider profiles.
-    if matches!(purpose, Purpose::Dreaming | Purpose::Heartbeat) {
+    if matches!(
+        purpose,
+        Purpose::Dreaming | Purpose::Heartbeat | Purpose::TriggerCheck
+    ) {
         call.identity = Some(crate::background_model::trace_identity(
             provider,
             provider.label(),

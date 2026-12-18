@@ -414,12 +414,42 @@ impl super::AgentEngine {
             .await
     }
 
+    /// The trigger store, checking conditions with each target bot's own model.
+    fn judged_event_triggers(&self) -> crate::EventTriggerStore {
+        let spans = crate::tracing::SpanOpener::new(
+            self.tracer.clone(),
+            crate::background_model::trace_identity(
+                &self.provider,
+                &self.provider_name,
+                self.provider.model(),
+            ),
+        );
+        crate::EventTriggerStore::new(self.pool.clone()).with_judge(std::sync::Arc::new(
+            crate::runtime::trigger_condition::ModelConditionJudge {
+                background: self.background.clone(),
+                agent_manager: self.agent_manager.clone(),
+                usage_metrics: self.usage_metrics.clone(),
+                spans,
+            },
+        ))
+    }
+
+    pub async fn test_event_trigger(
+        &self,
+        id: &str,
+        input: crate::TestEventTriggerInput,
+    ) -> Result<crate::TestEventTriggerOutcome> {
+        self.judged_event_triggers()
+            .test_condition(id, input, &self.safety)
+            .await
+    }
+
     pub async fn fire_event_trigger(
         &self,
         id: &str,
         input: crate::FireEventTriggerInput,
     ) -> Result<crate::FireEventTriggerOutcome> {
-        crate::EventTriggerStore::new(self.pool.clone())
+        self.judged_event_triggers()
             .fire(
                 id,
                 input,

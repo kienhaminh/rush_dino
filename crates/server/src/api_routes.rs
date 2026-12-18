@@ -276,6 +276,9 @@ api_routes! {
     "/api/event-triggers/:id/fire" {
         POST routes::event_triggers::fire_trigger [body rushdino_agent::FireEventTriggerInput] => "Fire an event trigger and wake the target bot if actionable",
     }
+    "/api/event-triggers/:id/test" {
+        POST routes::event_triggers::test_trigger [body rushdino_agent::TestEventTriggerInput] => "Check a trigger's condition against its latest events without waking the bot",
+    }
     "/api/event-triggers/:id/deliveries" {
         GET routes::event_triggers::list_deliveries => "List recent deliveries for an event trigger",
     }

@@ -12,6 +12,8 @@ pub enum Purpose {
     Heartbeat,
     BotAdmin,
     Dreaming,
+    /// Whether one event meets an event trigger's plain-words condition.
+    TriggerCheck,
 }
 
 impl Purpose {
@@ -26,6 +28,7 @@ impl Purpose {
             Self::Heartbeat => "heartbeat",
             Self::BotAdmin => "bot_admin",
             Self::Dreaming => "dreaming",
+            Self::TriggerCheck => "trigger_check",
         }
     }
 
@@ -33,7 +36,12 @@ impl Purpose {
     pub fn shares_prefix(self) -> bool {
         !matches!(
             self,
-            Self::Compaction | Self::WebFetch | Self::Dreaming | Self::Heartbeat | Self::BotAdmin
+            Self::Compaction
+                | Self::WebFetch
+                | Self::Dreaming
+                | Self::Heartbeat
+                | Self::BotAdmin
+                | Self::TriggerCheck
         )
     }
 }
