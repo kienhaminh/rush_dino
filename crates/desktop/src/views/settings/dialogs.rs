@@ -23,8 +23,8 @@ use crate::brand_logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _,
     TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, dialog_footer, dialog_frame,
-    error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_button,
-    primary_action, section_heading, segmented, toolbar_title,
+    error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_action,
+    ghost_button, primary_action, section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -499,7 +499,7 @@ impl SettingsView {
             .children(sign_in_instead)
             .child(div().flex_1())
             .child(
-                ghost_button("dialog-key-cancel")
+                ghost_action("dialog-key-cancel")
                     .label("Cancel")
                     .disabled(saving)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -612,6 +612,7 @@ impl SettingsView {
             },
         )
         .fill(true)
+        .size(crate::theme::ControlSize::Md)
         .disabled(busy);
         let auth_note = match auth {
             ServerAuth::None => "It is open, such as a server on this computer.",
@@ -1126,7 +1127,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .children(cli.install_guide.clone().map(|url| {
-                ghost_button("dialog-cli-guide")
+                ghost_action("dialog-cli-guide")
                     .label("Sign-in guide")
                     .icon(IconName::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1136,7 +1137,7 @@ impl SettingsView {
             .child(div().flex_1())
             .when(!running, |footer| {
                 footer.child(
-                    ghost_button("dialog-cli-check")
+                    ghost_action("dialog-cli-check")
                         .label("Check again")
                         .on_click(cx.listener(|this, _, _, cx| this.check_cli_sign_in(cx))),
                 )
@@ -1250,7 +1251,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .children(cli.install_guide.clone().map(|url| {
-                ghost_button("dialog-cli-guide")
+                ghost_action("dialog-cli-guide")
                     .label(guide_label)
                     .icon(IconName::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1309,7 +1310,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .children(setup_url.map(|url| {
-                ghost_button("dialog-client-setup")
+                ghost_action("dialog-client-setup")
                     .label(setup_label)
                     .icon(IconName::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1344,7 +1345,7 @@ impl SettingsView {
     }
 
     fn cancel_button(&self, id: &'static str, busy: bool, cx: &mut Context<Self>) -> ThemeButton {
-        ghost_button(id)
+        ghost_action(id)
             .label("Cancel")
             .disabled(busy)
             .on_click(cx.listener(|this, _, window, cx| {

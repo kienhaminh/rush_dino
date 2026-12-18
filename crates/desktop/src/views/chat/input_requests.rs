@@ -6,7 +6,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex,
+    Disableable as _, Icon, IconName, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -14,9 +14,9 @@ use gpui_component::{
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::{ApprovalMetadata, InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::{
-    ACTION_HEIGHT, DotTone, EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
-    SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
-    ThemeButton, field_control, ghost_button, primary_action, status_dot,
+    DotTone, EmbeddedField, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothDiv,
+    SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
+    field_control, ghost_action, ghost_button, primary_action, secondary_action, status_dot,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::form_card::render_form_card;
@@ -34,12 +34,7 @@ pub fn request_action_button(id: impl Into<gpui::ElementId>, primary: bool) -> T
     if primary {
         primary_action(id)
     } else {
-        ThemeButton::secondary(id)
-            .small()
-            .h(ACTION_HEIGHT)
-            .px_4()
-            .rounded(RADIUS_MD)
-            .type_size(TYPE_SECONDARY)
+        secondary_action(id)
     }
 }
 
@@ -663,7 +658,7 @@ fn render_approval_notice(
                         .items_center()
                         .gap_2()
                         .child(
-                            ghost_button(SharedString::from(format!(
+                            ghost_action(SharedString::from(format!(
                                 "approval-deny-{}",
                                 req.request_id
                             )))
@@ -682,15 +677,10 @@ fn render_approval_notice(
                             allow_once,
                             |row, (req_id_once, once_payload, once_label)| {
                                 row.child(
-                                    ThemeButton::secondary(SharedString::from(format!(
+                                    secondary_action(SharedString::from(format!(
                                         "approval-once-{}",
                                         req.request_id
                                     )))
-                                    .small()
-                                    .h(ACTION_HEIGHT)
-                                    .px_3()
-                                    .rounded(RADIUS_MD)
-                                    .type_size(TYPE_SECONDARY)
                                     .label(once_label)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.resolve_input_request(
@@ -866,7 +856,7 @@ fn render_question_card(
                 .px_2()
                 .pt_2()
                 .child(
-                    ghost_button(SharedString::from(format!(
+                    ghost_action(SharedString::from(format!(
                         "question-skip-{}",
                         req.request_id
                     )))

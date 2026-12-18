@@ -985,7 +985,7 @@ impl Render for UsagePanel {
                     LOAD_ERROR_TITLE,
                     crate::theme::plain_reason(&message),
                     Some(
-                        crate::theme::retry_button("metrics-retry")
+                        crate::theme::retry_action("metrics-retry")
                             .disabled(!ready || self.load.loading)
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
                             .into_any_element(),

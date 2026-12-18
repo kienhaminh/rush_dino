@@ -180,7 +180,7 @@ impl BoardView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(field_control(Input::new(&self.evidence_input))),
+                                .child(field_control_sm(Input::new(&self.evidence_input))),
                         )
                         .child(
                             theme::secondary_button("save-evidence")

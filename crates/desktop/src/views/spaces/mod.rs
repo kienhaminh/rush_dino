@@ -27,7 +27,7 @@ use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, field_control, primary_button, secondary_button,
+    TYPE_SECONDARY, action_icon, field_control_sm, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -686,7 +686,7 @@ impl Render for SpacesView {
             .when(space.is_some(), |row| {
                 row.child(
                     div().w(px(220.0)).flex_shrink_0().child(
-                        field_control(Input::new(&self.library_search))
+                        field_control_sm(Input::new(&self.library_search))
                             .cleanable(true)
                             .prefix(
                                 Icon::new(IconName::Search)

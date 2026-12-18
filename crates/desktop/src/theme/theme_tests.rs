@@ -11,6 +11,10 @@ use super::{
     prose_line_height, secondary_button, select_button, style_field_area,
 };
 use super::{
+    CONTROL_HEIGHT_MD, CONTROL_HEIGHT_SM, ControlSize, RADIUS_CONTROL, ghost_action, icon_action,
+    icon_button, secondary_action, select_button_sm,
+};
+use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
     plain_reason,
 };
@@ -153,9 +157,10 @@ fn light_theme_meets_wcag_contrast_floors() {
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    // Four component corners, nothing between them (`DESIGN_RULES.md`).
-    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
-    assert_eq!(radii[..3], [px(5.0), px(10.0), px(14.0)]);
+    // Two control corners (one per size) and two container corners, nothing between them
+    // (`DESIGN_RULES.md`).
+    let radii = [RADIUS_SM, RADIUS_CONTROL, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
+    assert_eq!(radii[..4], [px(6.0), px(8.0), px(10.0), px(14.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -296,17 +301,22 @@ fn height_of(style: &gpui::StyleRefinement) -> Option<Pixels> {
 }
 
 #[test]
-fn field_is_default_height_with_md_corners_and_control_text() {
+fn field_is_md_like_the_form_actions_beside_it() {
     let mut field = field_control(ProbeField::default());
     assert_eq!(field.size, Some(gpui_component::Size::Small));
     let style = field.style();
-    assert_eq!(height_of(style), Some(px(28.0)));
+    assert_eq!(height_of(style), Some(px(32.0)));
     assert_eq!(style.padding.left, Some(px(8.0).into()));
     assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.gap.width, Some(gpui::rems(0.375).into()));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
-    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_MD));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL));
+    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_CONTROL));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+
+    // The action beside it is as tall, and shares its corner (`ControlSize::Md`).
+    let mut action = primary_action("probe-save");
+    assert_eq!(height_of(action.style()), height_of(field.style()));
+    assert_eq!(ControlSize::Md.radius(), RADIUS_CONTROL);
 }
 
 #[test]
@@ -558,9 +568,14 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     let rush = RushTheme::light();
     let mut select = select_button("probe-select", "Every day", &rush);
     let style = select.style();
-    assert_eq!(height_of(style), Some(px(28.0)));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(height_of(style), Some(px(32.0)));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_CONTROL));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+
+    let mut small = select_button_sm("probe-select-sm", "Daily", &rush);
+    let style = small.style();
+    assert_eq!(height_of(style), Some(CONTROL_HEIGHT_SM));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
 }
 
 #[test]
@@ -661,18 +676,79 @@ fn smooth_color_fades_transparent_without_dark_fringe_and_avoids_hue_sweep() {
 }
 
 #[test]
-fn theme_button_preserves_size_and_palette_tokens() {
-    let mut action = primary_action("probe-action");
-    assert_eq!(height_of(action.style()), Some(px(32.0)));
-    assert_eq!(px_of(action.style().text.font_size), Some(TYPE_SECONDARY));
-    assert_eq!(action.style().padding.left, Some(gpui::rems(1.0).into()));
-
+fn every_button_kind_comes_in_both_sizes_with_one_shape() {
+    // `md`: a form's or dialog's buttons, Cancel as tall as the action beside it.
+    for mut btn in [
+        primary_action("probe-primary-md"),
+        secondary_action("probe-secondary-md"),
+        ghost_action("probe-ghost-md"),
+        super::destructive_action("probe-destructive-md"),
+    ] {
+        let style = btn.style();
+        assert_eq!(height_of(style), Some(CONTROL_HEIGHT_MD));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+        assert_eq!(style.padding.left, Some(px(14.0).into()));
+    }
+    // `sm`: rows, toolbars, inspectors and cards.
     for mut btn in [
         primary_button("probe-primary"),
         secondary_button("probe-secondary"),
         ghost_button("probe-ghost"),
+        super::destructive_button("probe-destructive"),
     ] {
-        assert_eq!(height_of(btn.style()), Some(px(24.0)));
-        assert_eq!(btn.style().padding.left, Some(gpui::rems(0.625).into()));
+        let style = btn.style();
+        assert_eq!(height_of(style), Some(CONTROL_HEIGHT_SM));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
+        assert_eq!(style.padding.left, Some(px(10.0).into()));
+    }
+    // Icon-only buttons are squares of the same two heights.
+    assert_eq!(
+        height_of(icon_button("probe-icon").style()),
+        Some(CONTROL_HEIGHT_SM)
+    );
+    assert_eq!(
+        height_of(icon_action("probe-icon-md").style()),
+        Some(CONTROL_HEIGHT_MD)
+    );
+
+    // One shape at both sizes: each corner is a quarter of its control's height.
+    for size in [ControlSize::Sm, ControlSize::Md] {
+        assert_eq!(size.radius() * 4.0, size.height(), "{size:?}");
+    }
+    assert!(ControlSize::Sm.height() < ControlSize::Md.height());
+}
+
+#[test]
+fn raised_buttons_read_on_every_surface_and_keep_their_labels_legible() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        // The solid destructive action carries a white label at primary weight.
+        for face in [
+            rush.danger_fill,
+            rush.danger_fill_hover,
+            rush.danger_fill_press,
+        ] {
+            let ratio = contrast_ratio(gpui::white(), face);
+            assert!(
+                ratio >= 4.5,
+                "white on destructive {ratio:.2} (dark={})",
+                rush.is_dark
+            );
+        }
+        // Secondary: the label reads on each face, hover and press differ, and the edge draws
+        // the button's shape on the page, a dialog and a grey item row.
+        let (rest, hover, press) = rush.secondary_faces();
+        assert_ne!(rest, hover);
+        assert_ne!(hover, press);
+        for surface in [rush.canvas, rush.raised, rush.item] {
+            let face = over(rest, surface);
+            let ratio = contrast_ratio(rush.text, face);
+            assert!(
+                ratio >= 4.5,
+                "secondary label {ratio:.2} (dark={})",
+                rush.is_dark
+            );
+            let edge = contrast_ratio(over(rush.secondary_edge(), face), surface);
+            assert!(edge >= 1.2, "secondary edge {edge:.2} on {surface:?}");
+        }
     }
 }

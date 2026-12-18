@@ -35,7 +35,7 @@ use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, ThemeButton,
-    action_icon, destructive_action, field_control, ghost_button, primary_action,
+    action_icon, destructive_action, field_control, ghost_action, primary_action,
 };
 use crate::theme::{DialogWidth, dialog_frame, dialog_title, field_invalid, form_label};
 use gpui::{
@@ -451,7 +451,7 @@ impl TelegramDialog {
         let Some(status) = self.status.as_ref() else {
             return self.load_error.as_ref().map(|_| {
                 row.justify_end().child(
-                    crate::theme::retry_button("telegram-retry")
+                    crate::theme::retry_action("telegram-retry")
                         .disabled(!ready)
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.load_error = None;
@@ -462,7 +462,7 @@ impl TelegramDialog {
             });
         };
         let cancel = self.panel_button(
-            ghost_button("telegram-cancel").label("Cancel"),
+            ghost_action("telegram-cancel").label("Cancel"),
             Panel::Overview,
             cx,
         );
@@ -471,7 +471,7 @@ impl TelegramDialog {
             Panel::Token => row
                 .when(!status.token_configured, |row| {
                     row.child(
-                        ghost_button("telegram-botfather")
+                        ghost_action("telegram-botfather")
                             .label("Open BotFather")
                             .icon(IconName::ExternalLink)
                             .on_click(|_, _, cx| cx.open_url("https://t.me/BotFather")),

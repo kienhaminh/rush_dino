@@ -1,7 +1,7 @@
 //! Edit the user-authored personality of the selected bot.
 use crate::models::AgentSummary;
 use crate::state::AppState;
-use crate::theme::{ActiveRushTheme as _, field_area, ghost_button, primary_action};
+use crate::theme::{ActiveRushTheme as _, field_area, ghost_action, primary_action};
 use crate::theme::{DialogWidth, dialog_footer, dialog_frame, dialog_title, error_line};
 use gpui::{
     App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window,
@@ -56,7 +56,7 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
         .footer(
             dialog_footer()
                 .child(
-                    ghost_button("cancel-personality")
+                    ghost_action("cancel-personality")
                         .label("Cancel")
                         .disabled(saving)
                         .on_click(|_, window, cx| window.close_dialog(cx)),

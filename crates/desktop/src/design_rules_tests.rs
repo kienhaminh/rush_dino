@@ -193,9 +193,12 @@ fn has_resized_button(text: &str) -> bool {
         "primary_action(",
         "destructive_action(",
         "secondary_button(",
+        "secondary_action(",
         "ghost_button(",
+        "ghost_action(",
         "destructive_button(",
         "icon_button(",
+        "icon_action(",
         "icon_button_xs(",
         "action_icon(",
     ]
@@ -205,17 +208,20 @@ fn has_resized_button(text: &str) -> bool {
     .any(|call| ["small()", "xsmall()", "large()"].contains(&call.as_str()))
 }
 
-/// A `.label("Cancel")` whose nearest button constructor before it is not `ghost_button`: Cancel
-/// is always the ghost button (DESIGN_RULES).
+/// A `.label("Cancel")` whose nearest button constructor before it is not a ghost (`ghost_button`
+/// or `ghost_action`): Cancel is always the ghost button (DESIGN_RULES).
 fn has_non_ghost_cancel(text: &str) -> bool {
-    const KINDS: [&str; 7] = [
+    const KINDS: [&str; 10] = [
         "ghost_button(",
+        "ghost_action(",
         "secondary_button(",
+        "secondary_action(",
         "primary_button(",
         "primary_action(",
         "destructive_action(",
         "destructive_button(",
         "Button::new(",
+        "ThemeButton::",
     ];
     let needle = ".label(\"Cancel\")";
     let mut from = 0;
@@ -226,12 +232,31 @@ fn has_non_ghost_cancel(text: &str) -> bool {
             .iter()
             .filter_map(|kind| before.rfind(kind).map(|pos| (pos, *kind)))
             .max_by_key(|(pos, _)| *pos);
-        if nearest.is_some_and(|(_, kind)| kind != "ghost_button(") {
+        if nearest.is_some_and(|(_, kind)| !kind.starts_with("ghost_")) {
             return true;
         }
         from = at + needle.len();
     }
     false
+}
+
+/// The `sm` button constructors: rows, toolbars, inspectors and cards.
+const SM_BUTTONS: [&str; 4] = [
+    "primary_button(",
+    "secondary_button(",
+    "ghost_button(",
+    "destructive_button(",
+];
+
+/// A `dialog_footer()` that holds an `sm` button: a footer's buttons are all `md` (`*_action`),
+/// so Cancel stands as tall as the action beside it (DESIGN_RULES "Sizes").
+fn has_sm_button_in_footer(text: &str) -> bool {
+    // Paths don't change which helper is called: `theme::dialog_footer()` is the same footer.
+    let text = text.replace("crate::theme::", "").replace("theme::", "");
+    chained_calls(&text, "dialog_footer(")
+        .iter()
+        .flatten()
+        .any(|call| SM_BUTTONS.iter().any(|sm| call.contains(sm)))
 }
 
 fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
@@ -273,7 +298,13 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
 
         if !rel.ends_with("_tests.rs") && has_non_ghost_cancel(&text) {
             errors.push(format!(
-                "{rel}: Cancel must be a ghost_button(); secondary is for actions that do something"
+                "{rel}: Cancel must be a ghost (ghost_button / ghost_action); secondary is for actions that do something"
+            ));
+        }
+
+        if !rel.ends_with("_tests.rs") && has_sm_button_in_footer(&text) {
+            errors.push(format!(
+                "{rel}: dialog footers use md buttons (primary_action / secondary_action / ghost_action / destructive_action)"
             ));
         }
 
@@ -392,9 +423,7 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
         "{errors:?}"
     );
     assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("Cancel must be a ghost_button()")),
+        errors.iter().any(|e| e.contains("Cancel must be a ghost")),
         "{errors:?}"
     );
 }
@@ -406,6 +435,22 @@ fn ghost_cancel_passes() {
     ));
     assert!(has_non_ghost_cancel(
         "secondary_button(\"x\").label(\"Cancel\");"
+    ));
+}
+
+#[test]
+fn a_dialog_footer_holds_only_md_buttons() {
+    assert!(!has_sm_button_in_footer(
+        "dialog_footer().child(ghost_action(\"c\").label(\"Cancel\")).child(primary_action(\"s\").label(\"Save\"))"
+    ));
+    assert!(has_sm_button_in_footer(
+        "dialog_footer().child(ghost_button(\"c\").label(\"Cancel\")).child(primary_action(\"s\").label(\"Save\"))"
+    ));
+    assert!(!has_non_ghost_cancel(
+        "ghost_action(\"c\").label(\"Cancel\")"
+    ));
+    assert!(has_sm_button_in_footer(
+        "theme::dialog_footer().child(theme::ghost_button(\"c\").label(\"Close\"))"
     ));
 }
 

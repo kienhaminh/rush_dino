@@ -54,7 +54,7 @@ use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    detail_heading, detail_list, field_control, ghost_button, list_row, primary_action,
+    detail_heading, detail_list, field_control, ghost_action, list_row, primary_action,
 };
 use crate::theme::{
     DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
@@ -648,7 +648,7 @@ impl RoutinesDialog {
             .child(
                 crate::theme::dialog_footer()
                     .child(
-                        ghost_button("routine-cancel")
+                        ghost_action("routine-cancel")
                             .label("Cancel")
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.close_form(cx))),

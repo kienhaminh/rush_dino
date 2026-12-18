@@ -32,7 +32,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     self, ActiveRushTheme as _, DotTone, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
     RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TagTone,
-    ThemeButton, field_area, field_control, ghost_button,
+    ThemeButton, field_area, field_control_sm, ghost_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::roster::split_bot_name_and_role;
@@ -1311,7 +1311,7 @@ impl BoardView {
                 status_fg,
             )
             .compact()
-            .h(theme::ACTION_HEIGHT)
+            .h(theme::CONTROL_HEIGHT_MD)
             .px_3()
             .rounded(RADIUS_SM)
             .border_1()

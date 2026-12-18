@@ -18,13 +18,14 @@ use rushdino_desktop::theme::{
     TypeScale as _,
 };
 
-pub const PAGES: [&str; 6] = [
+pub const PAGES: [&str; 7] = [
     "Buttons",
     "Fields",
     "Selection",
     "Feedback",
     "Foundations",
     "Details",
+    "Sizes",
 ];
 
 pub struct Gallery {
@@ -449,6 +450,118 @@ impl Gallery {
         settings_group(Some("Workspace"), None, None, rows, r)
     }
 
+    /// Every control at both sizes, then each size where it belongs (`DESIGN_RULES.md` "Sizes").
+    fn sizes(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
+        let choices = [(0, "Day"), (1, "Week"), (2, "Month")];
+        let pick = |_: usize, _: &mut Window, _: &mut gpui::App| {};
+        let md_buttons = h_flex()
+            .gap_2()
+            .child(t::primary_action("size-md-primary").label("Save"))
+            .child(t::secondary_action("size-md-secondary").label("Duplicate"))
+            .child(t::ghost_action("size-md-ghost").label("Cancel"))
+            .child(t::destructive_action("size-md-destructive").label("Remove"))
+            .child(
+                t::icon_action("size-md-icon")
+                    .icon(IconName::Copy)
+                    .tooltip("Copy"),
+            );
+        let md_inputs = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(200.))
+                    .child(t::field_control(Input::new(&self.fields[0]))),
+            )
+            .child(
+                div()
+                    .w(px(150.))
+                    .child(t::select_button("size-md-select", self.region, r)),
+            )
+            .child(
+                t::segmented("size-md-seg", &choices, self.period, r, pick)
+                    .size(t::ControlSize::Md),
+            );
+        let sm_buttons = h_flex()
+            .gap_2()
+            .child(t::primary_button("size-sm-primary").label("Connect"))
+            .child(t::secondary_button("size-sm-secondary").label("Edit"))
+            .child(t::ghost_button("size-sm-ghost").label("Hide"))
+            .child(t::destructive_button("size-sm-destructive").label("Remove"))
+            .child(t::action_icon("size-sm-icon", IconName::Copy, "Copy"));
+        let sm_inputs = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(200.))
+                    .child(t::field_control_sm(Input::new(&self.fields[1]))),
+            )
+            .child(
+                div()
+                    .w(px(150.))
+                    .child(t::select_button_sm("size-sm-select", self.region, r)),
+            )
+            .child(t::segmented("size-sm-seg", &choices, self.period, r, pick));
+        let dialog = t::floating_surface(v_flex().w(px(420.)).p_5().gap_3(), r)
+            .child(t::toolbar_title(div()).child("Rename workspace"))
+            .child(t::form_field(
+                "Name",
+                t::field_control(Input::new(&self.fields[0])),
+                r,
+            ))
+            .child(
+                t::dialog_footer()
+                    .child(t::ghost_action("size-dialog-cancel").label("Cancel"))
+                    .child(t::primary_action("size-dialog-save").label("Save")),
+            );
+        let list_row = h_flex()
+            .w(px(520.))
+            .rounded(t::RADIUS_LG)
+            .bg(r.item)
+            .h(t::LIST_ROW_HEIGHT)
+            .px_4()
+            .gap_3()
+            .items_center()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child("Telegram")
+                    .child(t::note("Chat with this bot", r)),
+            )
+            .child(t::secondary_button("size-row-edit").label("Connect"))
+            .child(t::action_icon("size-row-more", IconName::Ellipsis, "More"));
+        let toolbar = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(180.))
+                    .child(t::field_control_sm(Input::new(&self.fields[1]))),
+            )
+            .child(
+                t::secondary_button("size-toolbar-filters")
+                    .icon(IconName::ListFilter)
+                    .label("Filters"),
+            )
+            .child(t::segmented(
+                "size-toolbar-seg",
+                &choices,
+                self.period,
+                r,
+                pick,
+            ));
+        let _ = cx;
+        v_flex()
+            .gap_3()
+            .child(row("md · 32", r).child(md_buttons))
+            .child(row("", r).child(md_inputs))
+            .child(row("sm · 24", r).child(sm_buttons))
+            .child(row("", r).child(sm_inputs))
+            .child(t::detail_heading("Where each size goes", r))
+            .child(row("Dialog: md", r).child(dialog))
+            .child(row("Row: sm", r).child(list_row))
+            .child(row("Toolbar: sm", r).child(toolbar))
+    }
+
     fn foundations(&self, r: &RushTheme) -> Div {
         let scale = [
             ("Heading", t::TYPE_HEADING),
@@ -498,7 +611,8 @@ impl Render for Gallery {
             2 => self.selection(&r, cx),
             3 => self.feedback(&r, cx),
             4 => self.foundations(&r),
-            _ => self.details(&r, cx),
+            5 => self.details(&r, cx),
+            _ => self.sizes(&r, cx),
         };
         v_flex()
             .size_full()
@@ -578,6 +692,7 @@ impl Render for Gallery {
                                     "Status, recovery and confirmation patterns.",
                                     "Inter / Inter Display · Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
+                                    "md in forms, dialogs and empty states; sm in rows, toolbars and cards. One row, one size.",
                                 ][self.page],
                                 &r,
                             )),

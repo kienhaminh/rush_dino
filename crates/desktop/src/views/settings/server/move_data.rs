@@ -27,7 +27,8 @@ use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
 use crate::theme::{
     RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, detail_heading,
-    detail_list, ghost_button, primary_action, secondary_button, segmented_control,
+    detail_list, ghost_action, ghost_button, primary_action, secondary_action, secondary_button,
+    segmented_control,
 };
 
 use crate::theme::TypeScale as _;
@@ -639,12 +640,12 @@ pub(in crate::views::settings) fn move_dialog_content(
             h_flex()
                 .gap_2()
                 .child(
-                    ghost_button("move-data-close")
+                    ghost_action("move-data-close")
                         .label("Close")
                         .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
                 )
                 .child(
-                    crate::theme::retry_button("move-data-retry")
+                    crate::theme::retry_action("move-data-retry")
                         .on_click(cx.listener(|this, _, _, cx| this.retry_move(cx))),
                 )
                 .into_any_element(),
@@ -1045,7 +1046,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
     h_flex()
         .gap_2()
         .child(
-            ghost_button("move-data-cancel")
+            ghost_action("move-data-cancel")
                 .label("Cancel")
                 .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
         )
@@ -1263,7 +1264,7 @@ fn render_report_footer(
         .gap_2()
         .when(offer_switch, |this| {
             this.child(
-                secondary_button("move-data-switch")
+                secondary_action("move-data-switch")
                     .label(format!("Switch to {target}"))
                     .on_click(cx.listener(|this, _, _, cx| this.switch_to_move_target(cx))),
             )

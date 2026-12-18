@@ -17,7 +17,7 @@ use crate::models::brain::{
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    ghost_button, primary_button, secondary_button, section_label, segmented_control,
+    ghost_action, primary_action, secondary_button, section_label, segmented_control,
 };
 
 use super::parts;
@@ -471,7 +471,7 @@ fn render_agenda(
                     .gap_2()
                     .pt_1()
                     .child(
-                        primary_button("brain-agenda-submit")
+                        primary_action("brain-agenda-submit")
                             .label(if busy { "Queueing…" } else { "Queue gap" })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -496,7 +496,7 @@ fn render_agenda(
                             })),
                     )
                     .child(
-                        ghost_button("brain-agenda-cancel")
+                        ghost_action("brain-agenda-cancel")
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.agenda_form_open = false;

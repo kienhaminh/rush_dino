@@ -401,6 +401,7 @@ enum ThemeButtonKind {
     Secondary,
     Ghost,
     Danger,
+    DangerSolid,
     Select,
     CustomSmooth {
         rest_bg: Hsla,
@@ -506,6 +507,22 @@ impl ThemeButton {
             button: Button::new(id.clone()).danger(),
             id,
             kind: ThemeButtonKind::Danger,
+            disabled: false,
+            selected: false,
+            open: false,
+            loading: false,
+            user_on_hover: None,
+            tooltip: None,
+        }
+    }
+
+    /// Solid red face with a white label: the destructive action at primary weight.
+    pub(crate) fn danger_solid(id: impl Into<ElementId>) -> Self {
+        let id = id.into();
+        Self {
+            button: Button::new(id.clone()).danger(),
+            id,
+            kind: ThemeButtonKind::DangerSolid,
             disabled: false,
             selected: false,
             open: false,
@@ -744,23 +761,29 @@ fn resolve_triples(
                 border: theme.primary,
             },
         )),
-        ThemeButtonKind::Secondary => Some((
-            ButtonTriple {
-                bg: *tokens.button_secondary,
-                fg: theme.button_secondary_foreground,
-                border: theme.border,
-            },
-            ButtonTriple {
-                bg: *tokens.button_secondary_hover,
-                fg: theme.button_secondary_foreground,
-                border: theme.border,
-            },
-            ButtonTriple {
-                bg: *tokens.button_secondary_active,
-                fg: theme.button_secondary_foreground,
-                border: theme.border,
-            },
-        )),
+        ThemeButtonKind::Secondary => {
+            let rush = crate::theme::RushTheme::global(cx);
+            let (rest, hover, press) = rush.secondary_faces();
+            let border = rush.secondary_edge();
+            let fg = theme.button_secondary_foreground;
+            Some((
+                ButtonTriple {
+                    bg: rest,
+                    fg,
+                    border,
+                },
+                ButtonTriple {
+                    bg: hover,
+                    fg,
+                    border,
+                },
+                ButtonTriple {
+                    bg: press,
+                    fg,
+                    border,
+                },
+            ))
+        }
         ThemeButtonKind::Ghost => {
             let hover_bg = if theme.mode.is_dark() {
                 tokens.accent.opacity(0.5)
@@ -802,6 +825,27 @@ fn resolve_triples(
                 border: *tokens.button_danger,
             },
         )),
+        ThemeButtonKind::DangerSolid => {
+            let rush = crate::theme::RushTheme::global(cx);
+            let fg = gpui::white();
+            Some((
+                ButtonTriple {
+                    bg: rush.danger_fill,
+                    fg,
+                    border: rush.danger_fill,
+                },
+                ButtonTriple {
+                    bg: rush.danger_fill_hover,
+                    fg,
+                    border: rush.danger_fill_hover,
+                },
+                ButtonTriple {
+                    bg: rush.danger_fill_press,
+                    fg,
+                    border: rush.danger_fill_press,
+                },
+            ))
+        }
         ThemeButtonKind::Select => Some((
             ButtonTriple {
                 bg: theme.input_background(),
@@ -857,6 +901,29 @@ impl RenderOnce for ThemeButton {
         }
 
         if self.disabled {
+            // A disabled control keeps its resting face and fades whole (`DESIGN_RULES.md`),
+            // rather than the crate's own pale colours, so it still reads as the same button.
+            if matches!(
+                self.kind,
+                ThemeButtonKind::Primary
+                    | ThemeButtonKind::Secondary
+                    | ThemeButtonKind::Danger
+                    | ThemeButtonKind::DangerSolid
+            ) && let Some((rest, _, _)) = resolve_triples(self.kind, cx)
+            {
+                // Each part fades on its own, so an edge the colour of the face would ring it.
+                let edge = if rest.border == rest.bg {
+                    gpui::transparent_black()
+                } else {
+                    rest.border
+                };
+                self.button = self
+                    .button
+                    .bg(rest.bg)
+                    .border_color(edge)
+                    .text_color(rest.fg)
+                    .opacity(crate::theme::DISABLED_OPACITY);
+            }
             if let Some(user_on_hover) = self.user_on_hover {
                 self.button = self
                     .button
@@ -919,6 +986,17 @@ impl RenderOnce for ThemeButton {
             .foreground(fg)
             .hover(bg)
             .active(bg);
+        // Raised kinds sit one step above their surface; the shadow takes their own hue so a
+        // Primary glows faintly indigo instead of casting grey.
+        let lift = match self.kind {
+            ThemeButtonKind::Primary | ThemeButtonKind::DangerSolid => Some(rest.bg),
+            ThemeButtonKind::Secondary => Some(gpui::black()),
+            _ => None,
+        };
+        if let Some(tint) = lift {
+            let rush = crate::theme::RushTheme::global(cx);
+            self.button = self.button.shadow(rush.shadow_button(tint));
+        }
         self.button = self
             .button
             .custom(custom)

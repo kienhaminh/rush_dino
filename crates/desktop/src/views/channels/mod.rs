@@ -1522,7 +1522,7 @@ impl ChannelsView {
                 "Couldn't load Channels",
                 theme::plain_reason(err),
                 Some(
-                    theme::retry_button("channels-retry")
+                    theme::retry_action("channels-retry")
                         .disabled(!ready)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.channels = None;

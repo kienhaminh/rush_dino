@@ -222,7 +222,7 @@ pub(super) fn identity_field(
     hover_scope("identity-edit-name-scope", move |progress, _, _| {
         div().id("identity-edit-name-scope").child(
             ghost_button(id)
-                .h(crate::theme::ACTION_HEIGHT)
+                .h(crate::theme::CONTROL_HEIGHT_MD)
                 .max_w(px(290.))
                 .min_w_0()
                 .child(

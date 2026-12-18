@@ -17,8 +17,8 @@ use serde_json::Value;
 use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control,
-    ghost_button, segmented_control,
+    ControlSize, RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area,
+    field_control, ghost_action, segmented,
 };
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, RequestDraft, request_action_button};
@@ -107,7 +107,7 @@ pub fn render_form_card(
                 .justify_end()
                 .gap_2()
                 .child(
-                    ghost_button(SharedString::from(format!("form-skip-{}", req.request_id)))
+                    ghost_action(SharedString::from(format!("form-skip-{}", req.request_id)))
                         .label(req.payload.spec.cancel_label.as_deref().unwrap_or("Skip"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.resolve_input_request(req_id_skip.clone(), None, cx);
@@ -232,13 +232,16 @@ fn render_form_field(
                     .collect();
                 // Wrapped so the column does not stretch the track to the card's width.
                 h_flex()
-                    .child(segmented_control(
-                        id,
-                        &options,
-                        selected.unwrap_or(usize::MAX),
-                        &rush,
-                        move |index, _, cx| choose(index, cx),
-                    ))
+                    .child(
+                        segmented(
+                            id,
+                            &options,
+                            selected.unwrap_or(usize::MAX),
+                            &rush,
+                            move |index, _, cx| choose(index, cx),
+                        )
+                        .size(ControlSize::Md),
+                    )
                     .into_any_element()
             } else {
                 RadioGroup::vertical(SharedString::from(id))

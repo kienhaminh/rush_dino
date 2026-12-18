@@ -2,8 +2,8 @@
 use super::{Group, GroupsView};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    self, ActiveRushTheme as _, DialogWidth, TYPE_SECONDARY, TypeScale as _, ghost_button,
-    primary_action,
+    self, ActiveRushTheme as _, DialogWidth, TYPE_SECONDARY, TypeScale as _, ghost_action,
+    ghost_button, primary_action,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use gpui::StatefulInteractiveElement as _;
@@ -105,7 +105,7 @@ impl GroupsView {
             .footer(
                 theme::dialog_footer()
                     .child(
-                        ghost_button("group-cancel")
+                        ghost_action("group-cancel")
                             .label("Cancel")
                             .disabled(saving)
                             .on_click(|_, window, cx| window.close_dialog(cx)),

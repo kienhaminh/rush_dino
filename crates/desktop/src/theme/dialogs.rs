@@ -11,8 +11,8 @@ use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
 use super::TypeScale as _;
 use super::{
-    ActiveRushTheme as _, CONTROL_HEIGHT, FIELD_INSET, RADIUS_MD, RushTheme, TYPE_MICRO,
-    TYPE_SECONDARY, destructive_action, dialog_entrance, dialog_surface, ghost_button,
+    ActiveRushTheme as _, CONTROL_HEIGHT_MD, FIELD_INSET, RADIUS_CONTROL, RushTheme, TYPE_MICRO,
+    TYPE_SECONDARY, destructive_action, dialog_entrance, dialog_surface, ghost_action,
     primary_action, section_heading, toolbar_title,
 };
 
@@ -128,13 +128,13 @@ pub fn command_field(
 ) -> Div {
     h_flex()
         .w_full()
-        .min_h(CONTROL_HEIGHT)
+        .min_h(CONTROL_HEIGHT_MD)
         .py_1()
         .pl(FIELD_INSET)
         .pr_1()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_MD)
+        .rounded(RADIUS_CONTROL)
         .border_1()
         .border_color(rush.border)
         .child(
@@ -191,7 +191,7 @@ pub fn confirm_dialog(
         .footer(
             dialog_footer()
                 .child(
-                    ghost_button("confirm-cancel")
+                    ghost_action("confirm-cancel")
                         .label("Cancel")
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
