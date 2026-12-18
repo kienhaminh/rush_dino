@@ -1,0 +1,26 @@
+name: app_guide
+description: >-
+  How the RushDino desktop app works, screen by screen, from its user docs: where a screen is,
+  what it is for, the steps for what the user can do there, and which of your tools can do that
+  work for them. Read it before you explain the app or tell the user where to click. Without
+  `screen` it lists the screens.
+parameters:
+  additionalProperties: false
+  properties:
+    screen:
+      description: A screen's id or name from the list, such as `board`, `Board` or `Settings › Providers`.
+      type:
+        - string
+        - 'null'
+  type: object
+discovery:
+  summary: Explain RushDino's own screens and settings, and how to do things in the desktop app.
+  aliases:
+    - app guide
+    - how do I in the app
+    - where is the setting
+  keywords: app desktop screen page settings sidebar where how help guide explain configure button providers connectors board brain space channels groups usage sandbox evals server
+  examples:
+    - how do I connect Gmail in the app
+    - where do I change a bot's model
+    - explain the Board page

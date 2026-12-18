@@ -83,6 +83,8 @@ RUN --mount=type=cache,id=rushdino-cargo-registry,target=/usr/local/cargo/regist
 
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# rushdino-catalog embeds the user docs that the bots' app guide quotes.
+COPY landing/content/docs ./landing/content/docs
 
 RUN --mount=type=cache,id=rushdino-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=rushdino-cargo-git,target=/usr/local/cargo/git,sharing=locked \

@@ -102,6 +102,10 @@ impl TurnTools {
                 "render_ui",
                 include_str!("../../catalog/prompts/tools/find-render-ui.md"),
             ),
+            (
+                "app_guide",
+                include_str!("../../catalog/prompts/tools/find-app-guide.md"),
+            ),
         ] {
             if search.catalog.iter().any(|tool| tool.name == name) {
                 definition.description.push_str(hint);

@@ -1,3 +1,4 @@
+pub mod app_guide;
 mod arg_types;
 pub mod background_process;
 pub mod bash;
@@ -48,6 +49,7 @@ use crate::{
     tool_registry::{Tool, ToolContributor, ToolSource},
 };
 
+use app_guide::AppGuideTool;
 use background_process::BackgroundProcessTool;
 use bash::ShellExecTool;
 use channel_delivery::ChannelDeliveryTool;
@@ -173,6 +175,7 @@ impl ToolContributor for BuiltinToolContributor {
                 self.agent_manager.clone(),
             )),
             Arc::new(RenderUiTool),
+            Arc::new(AppGuideTool),
             Arc::new(TeamTasksTool::new(
                 self.pool.clone(),
                 self.message_store.clone(),
@@ -240,6 +243,7 @@ where
 #[test]
 fn yaml_matches_tool_arguments() {
     use crate::tool_catalog::check_schema;
+    check_schema::<app_guide::AppGuideTool>();
     check_schema::<background_process::BackgroundProcessTool>();
     check_schema::<bash::ShellExecTool>();
     check_schema::<channel_delivery::ChannelDeliveryTool>();
