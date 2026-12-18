@@ -251,12 +251,6 @@ fn scenes() -> Vec<Scene> {
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
         scene("home_approval", setup_home_approval, false),
-        // A connector action the reviewer was unsure about: once, in this chat, or always.
-        scene(
-            "home_connector_approval",
-            setup_home_connector_approval,
-            false,
-        ),
         // A routine run at its step limit asks whether to keep going.
         scene("home_paused_run", setup_home_paused_run, false),
         scene("home_paused_found", setup_home_paused_found, false),
@@ -2478,57 +2472,6 @@ fn setup_home_approval(state: &mut AppState) {
                         "options": [
                             { "label": "Allow", "value": "allow" },
                             { "label": "Deny", "value": "deny" }
-                        ]
-                    }]
-                }
-            },
-            "createdAt": "2026-11-29T18:02:00Z"
-        }),
-    );
-}
-
-fn setup_home_connector_approval(state: &mut AppState) {
-    short_transcript(state);
-    set_run(state, run("awaiting_input", None, None));
-    set_requests(
-        state,
-        json!({
-            "requestId": "req-connector",
-            "agentId": "ethan",
-            "conversationId": "desktop",
-            "runId": "run-1",
-            "approval": {
-                "kind": "connector",
-                "botName": "Ethan",
-                "summary": "Run connector tool gmail__create_draft",
-                "reason": "Target: https://gmailmcp.googleapis.com (endpoint 3f9c2a1b7d4e6f80)",
-                "command": "{\n  \"subject\": \"Weekly notes\",\n  \"to\": \"team@example.com\"\n}",
-                "scopeNote": "\"Allow in this chat\" lasts until the server restarts; \"Always\" until you remove it in Settings › Sandbox. The reviewer still checks every call of gmail__create_draft.",
-                "fieldName": "approval",
-                "allowValue": "allow",
-                "allowLabel": "Allow once",
-                "denyValue": "deny",
-                "denyLabel": "Deny",
-                "wider": [
-                    { "value": "chat", "label": "Allow in this chat" },
-                    { "value": "always", "label": "Always for Ethan" }
-                ]
-            },
-            "payload": {
-                "spec": {
-                    "kind": "question",
-                    "version": 1,
-                    "title": "Allow this connector action?",
-                    "fields": [{
-                        "name": "approval",
-                        "label": "Allow this action?",
-                        "type": "radio",
-                        "required": true,
-                        "options": [
-                            { "label": "Allow once", "value": "allow" },
-                            { "label": "Allow in this chat", "value": "chat" },
-                            { "label": "Always for Ethan", "value": "always" },
-                            { "label": "Decline", "value": "deny" }
                         ]
                     }]
                 }

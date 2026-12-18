@@ -83,13 +83,12 @@ pub struct BotQuery {
 #[serde(rename_all = "camelCase")]
 pub struct GrantQuery {
     pub bot: String,
-    /// `path`, `host` or `connector`.
+    /// `path` or `host`.
     pub kind: String,
     pub value: String,
 }
 
-/// The folders and hosts the sandbox lets bots reach beyond their turn's own, and the connector
-/// actions bots run without the operator being asked again.
+/// The folders and hosts the sandbox lets bots reach beyond their turn's own.
 pub async fn grants(
     State(state): State<AppState>,
     Query(query): Query<BotQuery>,
@@ -104,7 +103,7 @@ pub async fn revoke_grant(
     Query(query): Query<GrantQuery>,
 ) -> Result<Json<Value>> {
     let kind = GrantKind::parse(&query.kind)
-        .ok_or_else(|| AppError::Validation("kind must be `path`, `host` or `connector`".into()))?;
+        .ok_or_else(|| AppError::Validation("kind must be `path` or `host`".into()))?;
     let removed = sandbox_grants::revoke(
         state.runtime.pool().as_ref(),
         &query.bot,

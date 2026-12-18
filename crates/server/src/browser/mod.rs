@@ -451,7 +451,6 @@ impl BrowserService {
             allow_once_label: Some("Allow once".to_owned()),
             deny_value: DENY.to_owned(),
             deny_label: "Deny".to_owned(),
-            wider: Vec::new(),
         };
         let request = approval_request_for(ctx, spec, approval).map_err(|_| {
             let doing = match ask {

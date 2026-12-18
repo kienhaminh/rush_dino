@@ -388,7 +388,6 @@ fn widen_approval(
         allow_once_label: None,
         deny_value: DONT_ALLOW.to_owned(),
         deny_label: "Deny".to_owned(),
-        wider: Vec::new(),
     }
 }
 

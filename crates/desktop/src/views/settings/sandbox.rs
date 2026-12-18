@@ -1,7 +1,7 @@
 //! Settings › Sandbox: undoing a bot's run from the snapshot taken before it first changed a
 //! repository (`GET /api/security/checkpoints`, `POST /api/security/checkpoints/:id/restore`),
-//! and the folders, hosts and connector actions bots were granted beyond their turn's own (`GET`
-//! and `DELETE /api/security/grants`).
+//! and the folders and hosts bots were granted beyond their turn's own (`GET` and `DELETE
+//! /api/security/grants`).
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
 use gpui_component::{Disableable as _, v_flex};
@@ -33,7 +33,7 @@ pub struct CheckpointEntry {
 #[serde(rename_all = "camelCase")]
 pub struct GrantEntry {
     pub bot_id: String,
-    /// `path`, `host` or `connector`.
+    /// `path` or `host`.
     pub kind: String,
     pub value: String,
     /// `reviewer`, `operator` or `learned`.
@@ -95,10 +95,10 @@ pub fn ago(at: &str, now_secs: i64) -> String {
 
 /// The line under a grant: who has it, what it is and why.
 pub fn grant_detail(grant: &GrantEntry) -> String {
-    let what = match grant.kind.as_str() {
-        "path" => "folder",
-        "connector" => "connector action",
-        _ => "host",
+    let what = if grant.kind == "path" {
+        "folder"
+    } else {
+        "host"
     };
     let by = match grant.granted_by.as_str() {
         "operator" => "allowed by you",
@@ -355,8 +355,7 @@ fn render_grants(
         None => vec![note("Loading…", rush)],
         Some(Err(err)) => vec![load_error(err, rush)],
         Some(Ok(list)) if list.is_empty() => vec![note(
-            "No bot has been allowed more than its own folders, the usual hosts and asking about \
-             connector actions.",
+            "No bot has been allowed more than its own folders and the usual hosts.",
             rush,
         )],
         Some(Ok(list)) => list
@@ -384,8 +383,8 @@ fn render_grants(
         Some("Allowed beyond the turn"),
         None,
         Some(
-            "A bot asks, with a reason, when its sandbox refuses a folder or host, and you can \
-             always allow a connector action from its card. Removing one makes it ask again.",
+            "A bot asks, with a reason, when its sandbox refuses a folder or host. Removing one \
+             makes it ask again.",
         ),
         rows,
         rush,

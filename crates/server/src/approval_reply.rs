@@ -415,7 +415,6 @@ mod tests {
             allow_once_label: allow_once.then(|| "Allow once".to_owned()),
             deny_value: "deny".to_owned(),
             deny_label: "Deny".to_owned(),
-            wider: Vec::new(),
         }
     }
 

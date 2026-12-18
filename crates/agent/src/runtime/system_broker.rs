@@ -202,17 +202,6 @@ pub struct ApprovalMetadata {
     pub allow_once_label: Option<String>,
     pub deny_value: String,
     pub deny_label: String,
-    /// Answers that allow more than this one call (this chat, always for this bot), shown as
-    /// extra buttons. Only a click picks one: a typed "allow" is always the plain allow.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub wider: Vec<ApprovalChoice>,
-}
-
-/// One extra answer on an approval card.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ApprovalChoice {
-    pub value: String,
-    pub label: String,
 }
 
 /// How a paused run was going, as the check of its steps at its step limit found it.
