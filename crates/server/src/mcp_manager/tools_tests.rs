@@ -590,3 +590,15 @@ async fn paired_group_request_routes_both_connector_questions_to_private_desktop
         assert_eq!(card.run_id, ctx.run_id);
     }
 }
+
+#[tokio::test]
+async fn connector_writes_go_through_the_grounding_check_and_reads_do_not() {
+    let rig = rig().await;
+    let ctx = chat("writer");
+    let args = json!({"to": "ann@example.com", "body": "See https://example.com/q4"});
+    let send = rig.registry.get("gmail__send_message").unwrap();
+    let outbound = send.outbound_text(&ctx, &args).expect("a write sends");
+    assert!(outbound.contains("ann@example.com") && outbound.contains("https://example.com/q4"));
+    let read = rig.registry.get("gmail__read_message").unwrap();
+    assert_eq!(read.outbound_text(&ctx, &args), None);
+}

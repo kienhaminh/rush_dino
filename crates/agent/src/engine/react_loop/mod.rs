@@ -527,6 +527,7 @@ async fn drive(
                 observer: tool_observer.as_ref(),
                 provider: Some(provider.clone()),
                 exec_ctx,
+                history: &messages,
             },
         )
         .await;

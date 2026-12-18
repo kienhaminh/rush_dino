@@ -117,6 +117,12 @@ impl Tool for McpTool {
         rushdino_agent::ToolMetadata::mcp(&self.server_name, self.full_name.clone())
     }
 
+    /// A connector action that changes something (an email, an invite, a document) may reach
+    /// other people, so all its arguments go through the grounding check; reads send nothing.
+    fn outbound_text(&self, _ctx: &ToolContext, args: &Value) -> Option<String> {
+        (!self.read_only).then(|| args.to_string())
+    }
+
     async fn execute_with_context(&self, ctx: &ToolContext, args: Value) -> Result<String> {
         let (generation, target) = self.snapshot()?;
         if !self.read_only {
