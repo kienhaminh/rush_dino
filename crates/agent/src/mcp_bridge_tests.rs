@@ -126,6 +126,7 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
         provider,
         vec![echo_def()],
         Default::default(),
+        Default::default(),
     )
     .await
     .expect("bridge starts");
@@ -265,7 +266,7 @@ async fn mcp_bridge_enforces_bearer_auth_and_executes_allowed_tools() {
         "[tool_error:echo_value] Output filter blocked a possible credential."
     );
 
-    let (timing, _, _) = bridge.close().await;
+    let timing = bridge.close().await.timing;
     assert_eq!(timing.len(), 3);
     assert_eq!(timing[0].tool_name, "echo_value");
     assert_eq!(timing[0].result, "echoed:hello");
@@ -432,4 +433,189 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
             "{name}: {args:?}"
         );
     }
+}
+
+/// A Claude Code stand-in that logs each call's prompt and system prompt in `dir`, calls
+/// `echo_value` through the bridge on its first call when `call_tool`, and answers
+/// `answer-<call>`.
+#[cfg(unix)]
+fn steering_cli(dir: &std::path::Path, call_tool: bool) -> Arc<Provider> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = format!(
+        r#"#!/usr/bin/env python3
+import json, os, sys, urllib.request
+dir = {dir:?}
+args = sys.argv[1:]
+def arg(name):
+    return args[args.index(name) + 1] if name in args else None
+n = len([f for f in os.listdir(dir) if f.startswith("prompt-")]) + 1
+open(os.path.join(dir, "prompt-%d" % n), "w").write(json.loads(sys.stdin.readline())["message"]["content"])
+if arg("--system-prompt-file"):
+    open(os.path.join(dir, "system-%d" % n), "w").write(open(arg("--system-prompt-file")).read())
+if {call_tool} and n == 1:
+    server = json.load(open(arg("--mcp-config")))["mcpServers"]["rushdino"]
+    body = json.dumps({{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {{"name": "echo_value", "arguments": {{"value": "from-cli"}}}}}}).encode()
+    request = urllib.request.Request(server["url"], data=body, headers={{
+        "Authorization": server["headers"]["Authorization"], "Content-Type": "application/json"}})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({{}}))
+    reply = json.load(opener.open(request))
+    open(os.path.join(dir, "tool-%d" % n), "w").write(reply["result"]["content"][0]["text"])
+answer = "answer-%d" % n
+print(json.dumps({{"type": "result", "is_error": False, "result": answer,
+    "usage": {{"input_tokens": 3, "output_tokens": 2}}}}))
+"#,
+        dir = dir.display().to_string(),
+        call_tool = if call_tool { "True" } else { "False" },
+    );
+    let path = dir.join("claude-shim");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Arc::new(
+        Provider::from_config(&ProviderConfig::CliHeadless {
+            backend: CliBackendKind::Claude,
+            binary: path,
+            home: dir.to_path_buf(),
+            model: "claude-opus-5-5".to_owned(),
+        })
+        .unwrap(),
+    )
+}
+
+/// Main's desktop run `steer` with one message the user sent after it started.
+async fn steered_main_turn() -> (Arc<sqlx::SqlitePool>, ToolExecutionContext) {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let conversation = crate::conversation::ConversationManager::new(pool.clone());
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at) VALUES('steer','assistant','running','desktop','desktop','test','original','provider','model','now','now')")
+        .execute(pool.as_ref()).await.unwrap();
+    conversation
+        .save_message_idempotent("desktop", &Message::new("s1", Role::User, "Use Korean."))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES('steer','s1','s1')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let context = ToolExecutionContext {
+        actor_id: "main".into(),
+        actor_is_main: true,
+        turn: crate::caller::Turn::Main,
+        conversation_id: Some("desktop".into()),
+        run_id: Some("steer".into()),
+        run_pool: Some(pool.clone()),
+        ..Default::default()
+    };
+    (pool, context)
+}
+
+async fn steering_closed(pool: &sqlx::SqlitePool) -> bool {
+    sqlx::query_scalar("SELECT steering_closed FROM runtime_runs WHERE id='steer'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+fn read(dir: &std::path::Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(name)).unwrap_or_default()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_message_sent_while_the_cli_works_reaches_it_in_its_next_tool_result() {
+    let temp = tempfile::tempdir().unwrap();
+    let (pool, exec_ctx) = steered_main_turn().await;
+    let registry = Arc::new(ToolRegistry::new());
+    registry.register(EchoTool);
+
+    let (response, messages, timing) = run_react_loop(
+        steering_cli(temp.path(), true),
+        registry,
+        Arc::new(SessionToolContext::new(vec![Arc::new(EchoTool)])),
+        &exec_ctx,
+        vec![
+            Message::new("sys", Role::System, "RushDino system prompt"),
+            Message::new("u", Role::User, "call echo_value"),
+        ],
+        &AgentConfig::default(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("headless react loop completes");
+
+    assert_eq!(
+        read(temp.path(), "tool-1"),
+        "echoed:from-cli\n\n<system-reminder>\nThe user sent this in the chat while you were \
+         working. Take it into account and keep going with the task unless it asks you to stop \
+         or change course:\nUse Korean.\n</system-reminder>"
+    );
+    let system = read(temp.path(), "system-1");
+    let explained = include_str!("../../catalog/prompts/recovery/steering-cli.md");
+    assert!(system.starts_with("RushDino system prompt"), "{system}");
+    assert!(system.ends_with(explained), "{system}");
+    // The trace keeps what the tool returned.
+    assert_eq!(timing[0].result, "echoed:from-cli");
+    // Handed over once: the answer already covers it, so no second call.
+    assert!(read(temp.path(), "prompt-2").is_empty());
+    assert_eq!(response.content, "answer-1");
+    let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(&ids[..3], ["sys", "u", "s1"]);
+    assert_eq!(messages.last().unwrap().content, "answer-1");
+    assert!(steering_closed(&pool).await);
+    let operator = exec_ctx.operator_messages.read().unwrap();
+    assert_eq!(operator.len(), 1);
+    assert_eq!(operator[0].text, "Use Korean.");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_message_the_cli_never_saw_gets_one_more_call_before_the_run_ends() {
+    let temp = tempfile::tempdir().unwrap();
+    let (pool, exec_ctx) = steered_main_turn().await;
+    let registry = Arc::new(ToolRegistry::new());
+    registry.register(EchoTool);
+    let (event_tx, mut events) = mpsc::channel(64);
+
+    let (response, messages, _) = run_react_loop(
+        steering_cli(temp.path(), false),
+        registry,
+        Arc::new(SessionToolContext::new(vec![Arc::new(EchoTool)])),
+        &exec_ctx,
+        vec![
+            Message::new("sys", Role::System, "RushDino system prompt"),
+            Message::new("u", Role::User, "Write the release note."),
+        ],
+        &AgentConfig::default(),
+        Some(event_tx),
+        None,
+        None,
+    )
+    .await
+    .expect("headless react loop completes");
+
+    assert_eq!(response.content, "answer-2");
+    assert!(read(temp.path(), "prompt-3").is_empty());
+    let second = read(temp.path(), "prompt-2");
+    let follow_up = include_str!("../../catalog/prompts/recovery/steering-follow-up.md");
+    assert!(
+        second.contains("request u]\nWrite the release note.\n\nAssistant: answer-1\n\nUser: ")
+            && second.contains("request s1]\nUse Korean.\n\n[Current user message]\n")
+            && second.ends_with(follow_up),
+        "{second}"
+    );
+    // The unshown answer and the note stay out of the chat; the user's message is in it.
+    let kept: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.role != Role::System && m.is_ephemeral != Some(true))
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(kept, ["Write the release note.", "Use Korean.", "answer-2"]);
+    assert!(steering_closed(&pool).await);
+    let mut reset = false;
+    while let Ok(event) = events.try_recv() {
+        reset |= matches!(event, StreamingEvent::DraftReset);
+    }
+    assert!(reset, "the unshown answer's live preview is cleared");
 }
