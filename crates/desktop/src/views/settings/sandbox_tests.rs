@@ -44,6 +44,17 @@ fn a_grant_says_who_has_it_and_why() {
         grant_detail(&grant("learned")),
         "scout · host · reached before the sandbox blocked"
     );
+    let always = GrantEntry {
+        bot_id: "writer".into(),
+        kind: "connector".into(),
+        value: "gmail__create_draft".into(),
+        granted_by: "operator".into(),
+        reason: String::new(),
+    };
+    assert_eq!(
+        grant_detail(&always),
+        "writer · connector action · allowed by you"
+    );
 }
 
 #[test]
