@@ -697,8 +697,8 @@ async fn drive_cli_headless(
     }
 }
 
-/// Artifact chats and external channels disable the provider's own shell, even
-/// when no RushDino tools are offered. Other turns require a bridge to write.
+/// Artifact chats and external channels get the CLI's extra isolation, even when no RushDino
+/// tools are offered. Other turns with tools start in their workspace.
 fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
     if crate::channel_turn::channel_of_context(exec_ctx).is_some()
         || exec_ctx.telegram_card_dm_id.is_some()
@@ -707,13 +707,13 @@ fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
         return CliSandbox::ChannelRestricted;
     }
     if !bridge {
-        return CliSandbox::ReadOnly;
+        return CliSandbox::Scratch;
     }
     match &exec_ctx.workspace_override {
         Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
-            CliSandbox::WorkspaceWrite { root: root.clone() }
+            CliSandbox::Workspace { root: root.clone() }
         }
-        _ => CliSandbox::ReadOnly,
+        _ => CliSandbox::Scratch,
     }
 }
 

@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, CliSandbox, ThinkingLevel, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, McpBridgeEndpoint, ThinkingLevel, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -35,34 +35,13 @@ pub(super) async fn stream(
 
     let bridge = request.mcp_bridge.as_ref();
     let restricted = request.cli_sandbox == CliSandbox::ChannelRestricted;
+    let mut settings = json!({ "permissions": own_tools_denied(bridge) });
     if restricted {
-        // agy 1.5.27 has no known per-server MCP deny: mcp(*) would also block our bridge.
-        // When a bridge exists, global MCP servers therefore remain outside this restriction.
-        let mut deny = vec![
-            "read_file(*)",
-            "write_file(*)",
-            "command(*)",
-            "read_url(*)",
-            "execute_url(*)",
-            "download_url(*)",
-        ];
-        if bridge.is_none() {
-            deny.push("mcp(*)");
-        }
-        let allow: Vec<_> = bridge
-            .iter()
-            .map(|bridge| format!("mcp({}/*)", bridge.server_name))
-            .collect();
-        cmd.arg("--settings").arg(
-            json!({
-                "agentMode": "",
-                "toolPermission": "request-review",
-                "allowNonWorkspaceAccess": false,
-                "permissions": {"allow": allow, "deny": deny}
-            })
-            .to_string(),
-        );
+        settings["agentMode"] = json!("");
+        settings["toolPermission"] = json!("request-review");
+        settings["allowNonWorkspaceAccess"] = json!(false);
     }
+    cmd.arg("--settings").arg(settings.to_string());
 
     if let Some(system_prompt) =
         extract_system_prompt(&request).or_else(|| restricted.then(String::new))
@@ -106,6 +85,29 @@ pub(super) async fn stream(
     cmd.arg("-p").arg(prompt);
 
     run_ndjson_cli(cmd, None, Some(temp), AntigravityState::default())
+}
+
+/// agy's own tools are denied on every call (files, commands, URLs), so the model acts through
+/// the bridge's tools, which stay allowed. Deny wins over allow in agy and it has no known
+/// per-server MCP deny (1.5.27): `mcp(*)` would also block the bridge, so the operator's own
+/// global MCP servers stay reachable when a bridge exists and are denied only without one.
+fn own_tools_denied(bridge: Option<&McpBridgeEndpoint>) -> Value {
+    let mut deny = vec![
+        "read_file(*)",
+        "write_file(*)",
+        "command(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "download_url(*)",
+    ];
+    if bridge.is_none() {
+        deny.push("mcp(*)");
+    }
+    let allow: Vec<_> = bridge
+        .iter()
+        .map(|bridge| format!("mcp({}/*)", bridge.server_name))
+        .collect();
+    json!({ "allow": allow, "deny": deny })
 }
 
 fn model_has_effort_suffix(model: &str) -> bool {

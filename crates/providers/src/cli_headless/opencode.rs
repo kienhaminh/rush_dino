@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, CliSandbox, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, McpBridgeEndpoint, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -42,30 +42,27 @@ pub(super) async fn stream(
         }
     }
 
-    if request.mcp_bridge.is_some() || request.cli_sandbox == CliSandbox::ChannelRestricted {
-        let mut opencode_json = json!({
-            "$schema": "https://opencode.ai/config.json",
-            "permissions": own_tools_denied(&request.cli_sandbox)
-        });
-        if let Some(bridge) = &request.mcp_bridge {
-            opencode_json["mcp"] = json!({
-                "servers": {
-                    &bridge.server_name: {
-                        "type": "remote",
-                        "url": &bridge.url,
-                        "headers": {
-                            "Authorization": format!("Bearer {}", bridge.bearer_token)
-                        },
-                        "disabled": false
-                    }
+    let mut opencode_json = json!({
+        "$schema": "https://opencode.ai/config.json",
+        "permissions": own_tools_denied(request.mcp_bridge.as_ref())
+    });
+    if let Some(bridge) = &request.mcp_bridge {
+        opencode_json["mcp"] = json!({
+            "servers": {
+                &bridge.server_name: {
+                    "type": "remote",
+                    "url": &bridge.url,
+                    "headers": {
+                        "Authorization": format!("Bearer {}", bridge.bearer_token)
+                    },
+                    "disabled": false
                 }
-            });
-            // `--auto` approves what is not denied: RushDino's tools on the bridge, never
-            // opencode's own shell or edits.
-            cmd.arg("--auto");
-        }
-        temp.write_secret_file("opencode.json", &opencode_json.to_string())?;
+            }
+        });
+        // `--auto` approves what is not denied: RushDino's tools on the bridge and nothing else.
+        cmd.arg("--auto");
     }
+    temp.write_secret_file("opencode.json", &opencode_json.to_string())?;
 
     let system_prompt = extract_system_prompt(&request);
     let user_prompt = format_conversation_prompt(&request.messages);
@@ -75,31 +72,22 @@ pub(super) async fn stream(
     run_ndjson_cli(cmd, None, Some(temp), OpenCodeState::default())
 }
 
-/// OpenCode has no OS sandbox that could hold its own shell or edits inside the turn's
-/// workspace, so under every [`crate::types::CliSandbox`] they are denied and the bot changes
-/// files through RushDino's tools on the bridge, as on Claude Code. A denied tool is not offered
-/// to the model at all (checked with opencode 2.1.1). Project `policies` are ignored, so a rule
-/// in the operator's own global opencode config that allows them again would still win for normal
-/// turns. Channel turns isolate that config and also deny native reads, searches, other directories
-/// and subagents. Machine-managed policy may still apply.
-fn own_tools_denied(sandbox: &CliSandbox) -> Value {
-    let actions: &[&str] = if *sandbox == CliSandbox::ChannelRestricted {
-        &[
-            "shell",
-            "edit",
-            "read",
-            "glob",
-            "grep",
-            "external_directory",
-            "subagent",
-        ]
-    } else {
-        &["shell", "edit"]
-    };
-    actions
-        .iter()
-        .map(|action| json!({ "action": action, "resource": "*", "effect": "deny" }))
-        .collect()
+/// OpenCode's own tools are denied on every call (`*` covers its shell, reads, edits, searches,
+/// web, subagents, skills and other directories, and the operator's own MCP servers); only the
+/// bridge's tools, named `<server>_<tool>`, are allowed again, since the last matching rule wins.
+/// A denied tool is not offered to the model at all. Project `policies` are ignored, so a rule in
+/// the operator's own global opencode config could still widen a normal turn; channel turns leave
+/// that config out. Machine-managed policy may still apply.
+fn own_tools_denied(bridge: Option<&McpBridgeEndpoint>) -> Value {
+    let mut rules = vec![json!({ "action": "*", "resource": "*", "effect": "deny" })];
+    if let Some(bridge) = bridge {
+        rules.push(json!({
+            "action": format!("{}_*", bridge.server_name),
+            "resource": "*",
+            "effect": "allow"
+        }));
+    }
+    Value::Array(rules)
 }
 
 #[derive(Default)]

@@ -122,6 +122,7 @@ printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage"
         .any(|w| w == ["--setting-sources", ""]));
     assert!(args.contains("disableAllHooks"));
     assert!(args.contains("--strict-mcp-config"));
+    assert!(args.contains("--disallowedTools\nBash,Read,Write,Edit"));
     assert!(args.contains("--restricted"));
     assert!(args.contains("--disable-slash-commands"));
     assert!(args.contains("mcp__rushdino__*"));
@@ -184,7 +185,7 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"OK\n
                 server_name: "rushdino".to_owned(),
                 tool_names: vec!["bash".to_owned()],
             }),
-            cli_sandbox: CliSandbox::ReadOnly,
+            cli_sandbox: CliSandbox::Scratch,
             tools_off: false,
         })
         .await
@@ -199,7 +200,19 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"OK\n
     let args = fs::read_to_string(&args_log).unwrap();
     let lines: Vec<_> = args.lines().collect();
     assert!(!lines.contains(&"--print"));
-    assert!(!lines.contains(&"--settings"));
+    // A normal turn denies agy's own tools too, without the channel-only review mode.
+    let settings = lines
+        .windows(2)
+        .find(|pair| pair[0] == "--settings")
+        .expect("settings on every call")[1];
+    let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+    assert!(settings.get("agentMode").is_none(), "{settings}");
+    assert_eq!(settings["permissions"]["allow"][0], "mcp(rushdino/*)");
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for rule in ["read_file(*)", "write_file(*)", "command(*)", "read_url(*)"] {
+        assert!(deny.iter().any(|value| value == rule), "{rule}: {deny:?}");
+    }
+    assert!(!deny.iter().any(|value| value == "mcp(*)"));
     assert!(lines
         .windows(2)
         .any(|w| w == ["--output-format", "stream-json"]));
@@ -300,10 +313,10 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":7,"cached_inpu
         .contains("hello codex"));
 }
 
-/// Codex's own shell and patch tools follow RushDino's sandbox, never `sandbox_mode` or
-/// `approval_policy` from the operator's `~/.codex/config.toml`.
+/// Codex runs as a model only on every call: its own tools are off, its sandbox is read-only and
+/// the operator's `~/.codex/config.toml` is left out. A turn workspace only decides where it starts.
 #[tokio::test]
-async fn codex_headless_sets_its_own_sandbox_on_every_call() {
+async fn codex_headless_turns_off_its_own_tools_on_every_call() {
     let dir = ShimDir::new("codex-sandbox");
     let args_log = dir.path().join("args.log");
     let cwd_log = dir.path().join("cwd.log");
@@ -348,49 +361,58 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
         })
     };
 
-    // No turn workspace: read-only, started in a throwaway folder.
+    let assert_model_only = |args: &[String]| {
+        assert!(args.iter().any(|a| a == "--ignore-user-config"), "{args:?}");
+        assert!(has(args, &["--sandbox", "read-only", "--cd"]), "{args:?}");
+        assert!(!args
+            .iter()
+            .any(|a| a == "workspace-write" || a == "danger-full-access"));
+        for feature in [
+            "shell_tool",
+            "unified_exec",
+            "view_image",
+            "apps",
+            "plugins",
+            "hooks",
+            "computer_use",
+            "browser_use",
+            "multi_agent",
+        ] {
+            assert!(has(args, &["--disable", feature]), "{feature}: {args:?}");
+        }
+        assert!(has(args, &["-c", "web_search=\"disabled\""]), "{args:?}");
+        assert!(has(args, &["-c", "approval_policy=\"never\""]), "{args:?}");
+    };
+
+    // No turn workspace: started in a throwaway folder.
     provider
         .chat(ChatRequest {
             messages: vec![Message::new("1", Role::User, "summarize")],
             ..Default::default()
         })
         .await
-        .expect("read-only call succeeds");
-    let args = logged_args();
-    assert!(has(&args, &["--sandbox", "read-only", "--cd"]), "{args:?}");
-    assert!(has(&args, &["-c", "approval_policy=\"never\""]), "{args:?}");
-    assert!(!args
-        .iter()
-        .any(|a| a == "workspace-write" || a == "danger-full-access"));
+        .expect("scratch call succeeds");
+    assert_model_only(&logged_args());
     assert_eq!(fs::read_to_string(&cwd_log).unwrap().trim(), "exists");
 
-    // A turn workspace: writes there only, with no extra roots and no network.
+    // A turn workspace: started there, still unable to change it on its own.
     let root = dir.path().join("space");
     fs::create_dir_all(&root).unwrap();
     let root_arg = root.display().to_string();
     provider
         .chat(ChatRequest {
             messages: vec![Message::new("1", Role::User, "edit the notes")],
-            cli_sandbox: CliSandbox::WorkspaceWrite { root: root.clone() },
+            cli_sandbox: CliSandbox::Workspace { root: root.clone() },
             ..Default::default()
         })
         .await
-        .expect("workspace-write call succeeds");
+        .expect("workspace call succeeds");
     let args = logged_args();
+    assert_model_only(&args);
     assert!(
-        has(&args, &["--sandbox", "workspace-write", "--cd", &root_arg]),
+        has(&args, &["--sandbox", "read-only", "--cd", &root_arg]),
         "{args:?}"
     );
-    assert!(has(
-        &args,
-        &["-c", "sandbox_workspace_write.writable_roots=[]"]
-    ));
-    assert!(has(
-        &args,
-        &["-c", "sandbox_workspace_write.network_access=false"]
-    ));
-    assert!(has(&args, &["-c", "approval_policy=\"never\""]));
-    assert!(!args.iter().any(|a| a == "features.shell_tool=false"));
 
     provider
         .chat(ChatRequest {
@@ -401,21 +423,8 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
         .await
         .expect("channel call succeeds");
     let args = logged_args();
-    assert!(has(&args, &["--sandbox", "read-only", "--cd"]));
-    assert!(args.iter().any(|arg| arg == "--ignore-user-config"));
-    for feature in [
-        "shell_tool",
-        "unified_exec",
-        "view_image",
-        "apps",
-        "plugins",
-        "hooks",
-        "computer_use",
-        "browser_use",
-        "multi_agent",
-    ] {
-        assert!(has(&args, &["--disable", feature]), "{feature}: {args:?}");
-    }
+    assert_model_only(&args);
+    assert!(!args.iter().any(|a| a == &root_arg));
 }
 
 #[tokio::test]
@@ -473,17 +482,15 @@ exit 1
     assert!(opencode_json.contains("\"type\":\"remote\""));
     assert!(opencode_json.contains("http://127.0.0.1:43333/mcp"));
     assert!(opencode_json.contains("Bearer oc-secret"));
-    // `--auto` must not approve opencode's own shell or edits, whatever the operator's config says.
+    // `--auto` must approve only the bridge's tools, never opencode's own.
     let config: serde_json::Value = serde_json::from_str(&opencode_json).unwrap();
-    let rules = config["permissions"].as_array().expect("permissions");
-    for action in ["shell", "edit"] {
-        assert!(
-            rules.iter().any(|rule| rule["action"] == action
-                && rule["resource"] == "*"
-                && rule["effect"] == "deny"),
-            "permissions must deny {action}: {rules:?}"
-        );
-    }
+    assert_eq!(
+        config["permissions"],
+        serde_json::json!([
+            { "action": "*", "resource": "*", "effect": "deny" },
+            { "action": "rushdino_*", "resource": "*", "effect": "allow" }
+        ])
+    );
 
     let err_provider = CliHeadlessProvider::new(
         CliBackendKind::OpenCode,
@@ -596,22 +603,115 @@ printf '%s\n' '{{"type":"text","part":{{"text":"ok"}}}}'
         let config: serde_json::Value =
             serde_json::from_slice(&fs::read(&config_log).unwrap()).unwrap();
         let rules = config["permissions"].as_array().unwrap();
-        for action in [
-            "shell",
-            "edit",
-            "read",
-            "glob",
-            "grep",
-            "external_directory",
-            "subagent",
-        ] {
-            assert!(rules.iter().any(|rule| rule["action"] == action
-                && rule["effect"] == "deny"
-                && rule["resource"] == "*"));
-        }
+        assert_eq!(
+            rules[0],
+            serde_json::json!({ "action": "*", "resource": "*", "effect": "deny" })
+        );
+        assert_eq!(
+            rules
+                .iter()
+                .any(|rule| rule["action"] == "rushdino_*" && rule["effect"] == "allow"),
+            with_bridge
+        );
         assert_eq!(
             config["mcp"]["servers"]["rushdino"].is_object(),
             with_bridge
         );
     }
+}
+
+/// A normal turn that offers no RushDino tools leaves the model with no tools at all: each CLI's
+/// own tools stay off without a bridge too.
+#[tokio::test]
+async fn cli_turns_without_a_bridge_keep_their_own_tools_off() {
+    let dir = ShimDir::new("no-bridge");
+    let args_log = dir.path().join("args");
+    let config_log = dir.path().join("config");
+    let claude_bin = dir.write_script(
+        "claude",
+        &format!(
+            r#"printf '%s\n' "$@" > "{args}"
+cat >/dev/null
+printf '%s\n' '{{"type":"result","is_error":false,"result":"ok","usage":{{"input_tokens":1,"output_tokens":1}}}}'
+"#,
+            args = args_log.display()
+        ),
+    );
+    let oc_bin = dir.write_script(
+        "opencode",
+        &format!(
+            r#"printf '%s\n' "$@" > "{args}"
+cp opencode.json "{config}"
+printf '%s\n' '{{"type":"text","part":{{"text":"ok"}}}}'
+"#,
+            args = args_log.display(),
+            config = config_log.display()
+        ),
+    );
+    let agy_bin = dir.write_script(
+        "agy",
+        &format!(
+            r#"printf '%s\n' "$@" > "{args}"
+printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"ok"}}}}'
+"#,
+            args = args_log.display()
+        ),
+    );
+    let request = || ChatRequest {
+        messages: vec![Message::new("1", Role::User, "hello")],
+        ..Default::default()
+    };
+    let logged = || -> Vec<String> {
+        fs::read_to_string(&args_log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let provider = |kind, bin: &PathBuf| {
+        CliHeadlessProvider::new(kind, bin.clone(), dir.path().into(), "model".into())
+    };
+
+    provider(CliBackendKind::Claude, &claude_bin)
+        .chat(request())
+        .await
+        .expect("claude response");
+    let args = logged();
+    assert!(args.windows(2).any(|w| w == ["--tools", ""]), "{args:?}");
+    assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+    assert!(args.iter().any(|a| a == "--disallowedTools"), "{args:?}");
+    assert!(!args.iter().any(|a| a == "--mcp-config"), "{args:?}");
+
+    provider(CliBackendKind::OpenCode, &oc_bin)
+        .chat(request())
+        .await
+        .expect("opencode response");
+    assert!(!logged().iter().any(|a| a == "--auto"));
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(&config_log).unwrap()).unwrap();
+    assert_eq!(
+        config["permissions"],
+        serde_json::json!([{ "action": "*", "resource": "*", "effect": "deny" }])
+    );
+    assert!(config.get("mcp").is_none());
+
+    provider(CliBackendKind::Antigravity, &agy_bin)
+        .chat(request())
+        .await
+        .expect("agy response");
+    let args = logged();
+    let settings = args
+        .windows(2)
+        .find(|pair| pair[0] == "--settings")
+        .expect("settings")[1]
+        .clone();
+    let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for rule in ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"] {
+        assert!(deny.iter().any(|value| value == rule), "{rule}: {deny:?}");
+    }
+    assert!(settings["permissions"]["allow"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
