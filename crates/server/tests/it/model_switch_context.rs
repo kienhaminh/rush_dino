@@ -69,6 +69,11 @@ fn user_texts(request: &Value) -> Vec<String> {
         .expect("messages")
         .iter()
         .filter(|m| m["role"] == "user" && !support::is_runtime_context(m))
+        .filter(|m| {
+            !m["content"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("Teammate roster"))
+        })
         .filter_map(|m| {
             m["content"]
                 .as_str()

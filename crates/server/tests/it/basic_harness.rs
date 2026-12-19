@@ -100,7 +100,14 @@ async fn main_turns_send_the_basic_tools() {
     let names = tool_names(&request);
     assert_eq!(
         names,
-        ["bash", "memory", "read", "send_user", "tool_search"]
+        [
+            "bash",
+            "memory",
+            "read",
+            "send_user",
+            "tool_search",
+            "update_status"
+        ]
     );
     let description = |name: &str| {
         let tool = request["tools"]

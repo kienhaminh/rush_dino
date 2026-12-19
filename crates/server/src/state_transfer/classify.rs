@@ -119,6 +119,10 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     // What this machine's network proxy saw: another server learns its own.
     ("egress_hosts", TableClass::ServerIdentity),
     ("epoch_retention_state", TableClass::Carry),
+    ("eval_iterations", TableClass::Carry),
+    ("eval_prompt_versions", TableClass::Carry),
+    ("eval_runs", TableClass::Carry),
+    ("eval_suites", TableClass::Carry),
     ("event_trigger_deliveries", TableClass::Carry),
     ("event_trigger_receipts", TableClass::Carry),
     ("agent_loop_occurrences", TableClass::Carry),

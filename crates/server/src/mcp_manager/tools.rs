@@ -238,6 +238,9 @@ fn private_desktop_question(
     private.root_chat = None;
     private.session_id = Some(DESKTOP_CONVERSATION_ID.to_owned());
     private.conversation_id = Some(DESKTOP_CONVERSATION_ID.to_owned());
+    // The question is asked on Desktop, not in the channel the request came from.
+    private.channel_receipt_id = None;
+    private.channel_group = false;
     let mut request = match approval {
         Some(approval) => approval_request_for(&private, spec, approval)?,
         None => input_request_for(&private, spec)?,
