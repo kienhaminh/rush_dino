@@ -31,7 +31,7 @@ pub(crate) use helpers::{
     legacy_operator_board_wake_ids,
 };
 pub(crate) use transcript::render_day_divider;
-pub(crate) use turn_cards::parse_operator_message;
+pub(crate) use turn_cards::{build_markdown_style, parse_operator_message};
 pub use view::ChatView;
 
 /// Render a persisted reply through the production transcript presentation in native fixtures.

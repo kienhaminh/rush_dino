@@ -123,6 +123,32 @@ pub async fn record_in(
     Ok(())
 }
 
+/// A GitHub pull request link on a task that is not archived.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct LinkedPull {
+    pub task_id: String,
+    pub url: String,
+    /// The task already records it as merged.
+    pub merged: bool,
+}
+
+/// GitHub pull request links on tasks that are not archived, most recently updated task first.
+pub async fn linked_pulls(pool: &SqlitePool, limit: u32) -> Result<Vec<LinkedPull>> {
+    Ok(sqlx::query_as(
+        "SELECT e.task_id AS task_id, j.value AS url,
+            j.value IN (SELECT value FROM json_each(e.merged_json)) AS merged
+         FROM task_evidence e
+         JOIN bot_tasks t ON t.id = e.task_id
+         JOIN json_each(e.urls_json) j
+         WHERE t.archived_at IS NULL AND j.value LIKE 'https://github.com/%/pull/%'
+         ORDER BY t.updated_at DESC, j.key
+         LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn merged(pool: &SqlitePool, id: &str, url: &str) -> Result<()> {
     sqlx::query("UPDATE task_evidence SET merged_json=json_insert(merged_json,'$[#]',?1),
        verification_pending=EXISTS(SELECT 1 FROM json_each(urls_json) WHERE value LIKE '%github.com/%/pull/%'
@@ -153,5 +179,38 @@ mod tests {
             assert_eq!(row, ("Result".into(), 2, i == 0));
         }
         assert!(validate(&["javascript:alert(1)".into()]).is_err());
+    }
+
+    #[tokio::test]
+    async fn linked_pulls_skip_archived_tasks_and_other_links() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        for (id, archived) in [("open", None), ("old", Some("2026-01-01T00:00:00Z"))] {
+            sqlx::query("INSERT INTO bot_tasks(id,title,created_at,updated_at,archived_at) VALUES (?,'T',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?)")
+                .bind(id).bind(archived).execute(&pool).await.unwrap();
+        }
+        let pr = "https://github.com/a/b/pull/1".to_owned();
+        let other = "https://example.com/report".to_owned();
+        record(&pool, "open", None, &[pr.clone(), other])
+            .await
+            .unwrap();
+        record(
+            &pool,
+            "old",
+            None,
+            &["https://github.com/a/b/pull/2".into()],
+        )
+        .await
+        .unwrap();
+        let linked = linked_pulls(&pool, 10).await.unwrap();
+        assert_eq!(
+            linked,
+            [LinkedPull {
+                task_id: "open".into(),
+                url: pr.clone(),
+                merged: false
+            }]
+        );
+        merged(&pool, "open", &pr).await.unwrap();
+        assert!(linked_pulls(&pool, 10).await.unwrap()[0].merged);
     }
 }

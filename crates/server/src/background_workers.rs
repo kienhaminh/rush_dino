@@ -50,6 +50,25 @@ impl AppState {
                     .spawn_cancellable(move |cancel| async move { egress.run(cancel).await })
                     .await;
 
+                {
+                    let tracker_pool = pool.clone();
+                    self.workers
+                        .spawn_periodic(
+                            Arc::downgrade(&self.github),
+                            crate::github::EVERY,
+                            false,
+                            move |github| {
+                                let pool = tracker_pool.clone();
+                                async move {
+                                    if let Err(error) = github.refresh(&pool).await {
+                                        tracing::warn!(%error, "github: pull request refresh failed");
+                                    }
+                                }
+                            },
+                        )
+                        .await;
+                }
+
                 if !cfg!(test) {
                     let pool_bg = pool.clone();
                     tokio::spawn(async move {

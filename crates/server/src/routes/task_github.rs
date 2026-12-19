@@ -1,7 +1,8 @@
-//! Mount only on the signed operator API. Task evidence is untrusted, including
-//! links written by bots. Never use an evidence URL as a request destination.
-use std::time::Duration;
-
+//! A task's GitHub pull request, for the operator: its status and review picture, and reviewing,
+//! commenting, marking it ready, updating its branch and merging it, as the GitHub account this
+//! machine already has. Mount only on the signed operator API. Task evidence is untrusted,
+//! including links written by bots: a link selects a pull request only when the task holds
+//! exactly that link, and requests go only to GitHub's API, never to the link itself.
 use axum::{
     extract::{Path, Query, State},
     Json,
@@ -12,7 +13,17 @@ use rushdino_common::{AppError, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::state::AppState;
+use crate::{
+    github::{
+        actions::{self, valid_sha, ReviewEvent},
+        pulls::{self, PullDetail},
+        GithubApi, PullRef, TrackedView,
+    },
+    state::AppState,
+};
+
+/// What a history note quotes of the operator's own words.
+const QUOTE_MAX_CHARS: usize = 1_500;
 
 #[derive(Deserialize)]
 pub struct InspectQuery {
@@ -36,6 +47,38 @@ enum MergeMethod {
     Rebase,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRequest {
+    url: String,
+    /// The head commit the operator reviewed.
+    sha: String,
+    event: ReviewEvent,
+    #[serde(default)]
+    body: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommentRequest {
+    url: String,
+    body: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadyRequest {
+    url: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateBranchRequest {
+    url: String,
+    /// The head commit the operator saw; GitHub refuses if the branch moved since.
+    sha: String,
+}
+
 #[derive(Deserialize)]
 struct Branch {
     #[serde(rename = "ref")]
@@ -46,11 +89,9 @@ struct Branch {
 #[derive(Deserialize)]
 struct PullRequest {
     html_url: String,
-    number: u64,
-    title: String,
-    state: String,
     base: Branch,
     head: Branch,
+    state: String,
     merged: bool,
     draft: bool,
     mergeable: Option<bool>,
@@ -63,48 +104,24 @@ struct MergeResult {
     sha: Option<String>,
 }
 
-fn endpoint(url: &str, evidence: &[String]) -> Result<String> {
-    let invalid = || AppError::Validation("Expected a GitHub pull request URL.".into());
-    let mut path = url
-        .strip_prefix("https://github.com/")
-        .ok_or_else(invalid)?
-        .split('/');
-    let (Some(owner), Some(repo), Some("pull"), Some(number), None) = (
-        path.next(),
-        path.next(),
-        path.next(),
-        path.next(),
-        path.next(),
-    ) else {
-        return Err(invalid());
-    };
-    if owner.is_empty()
-        || !owner
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        || matches!(repo, "" | "." | "..")
-        || !repo
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
-        || !number.bytes().all(|b| b.is_ascii_digit())
-        || number.starts_with('0')
-        || number.parse::<u64>().is_err()
-    {
-        return Err(invalid());
-    }
+/// The pull request `url` names, if the task links exactly that URL.
+fn linked_pull(url: &str, evidence: &[String]) -> Result<PullRef> {
+    let pull = PullRef::parse(url)
+        .ok_or_else(|| AppError::Validation("Expected a GitHub pull request URL.".into()))?;
     if !evidence.iter().any(|link| link == url) {
         return Err(AppError::forbidden(
             "unlinked_pull_request",
             "This pull request is not linked to the task.",
         ));
     }
-    Ok(format!(
-        "https://api.github.com/repos/{owner}/{repo}/pulls/{number}"
-    ))
+    Ok(pull)
 }
 
-fn valid_sha(sha: &str) -> bool {
-    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+async fn linked(state: &AppState, id: &str, url: &str) -> Result<(PullRef, GithubApi)> {
+    let evidence = rushdino_agent::task_evidence::urls(&state.pool(), id).await?;
+    let pull = linked_pull(url, &evidence)?;
+    let api = state.github.api_or_signed_out().await?;
+    Ok((pull, api))
 }
 
 fn unavailable(_: reqwest::Error) -> AppError {
@@ -119,7 +136,7 @@ async fn send<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {
     match response.status() {
         StatusCode::OK => response.json().await.map_err(unavailable),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(AppError::forbidden(
-            "github_denied", "GitHub denied access. Check token permissions and rate limits.",
+            "github_denied", "GitHub denied access. Check the account's permissions and rate limits.",
         )),
         StatusCode::NOT_FOUND => Err(AppError::NotFound("Pull request not found or inaccessible.".into())),
         StatusCode::CONFLICT | StatusCode::METHOD_NOT_ALLOWED | StatusCode::UNPROCESSABLE_ENTITY =>
@@ -128,6 +145,7 @@ async fn send<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {
     }
 }
 
+/// The merge's own REST calls, checked against what the operator reviewed.
 struct GitHub {
     client: Client,
     api: String,
@@ -135,29 +153,12 @@ struct GitHub {
 }
 
 impl GitHub {
-    async fn linked(state: &AppState, id: &str, url: &str) -> Result<Self> {
-        let evidence = rushdino_agent::task_evidence::urls(&state.pool(), id).await?;
-        let api = endpoint(url, &evidence)?;
-        let token = std::env::var("RUSHDINO_GITHUB_TOKEN")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                AppError::Validation(
-                    "Set RUSHDINO_GITHUB_TOKEN on the server to review pull requests.".into(),
-                )
-            })?;
-        let client = Self::client_builder()
-            .https_only(true)
-            .build()
-            .map_err(unavailable)?;
-        Ok(Self { client, api, token })
-    }
-
-    fn client_builder() -> reqwest::ClientBuilder {
-        Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("RushDino")
-            .timeout(Duration::from_secs(15))
+    fn new(github: &GithubApi, pull: &PullRef) -> Self {
+        Self {
+            client: github.http.clone(),
+            api: format!("{}{}", github.base, pull.rest_path()),
+            token: github.token.value.clone(),
+        }
     }
 
     async fn fetch(&self, url: &str) -> Result<PullRequest> {
@@ -200,22 +201,22 @@ impl GitHub {
     }
 }
 
+/// The statuses of every pull request linked to a task, as of the last refresh.
+pub async fn statuses(State(state): State<AppState>) -> Json<TrackedView> {
+    Json(state.github.tracked())
+}
+
 pub async fn inspect(
     Path(id): Path<String>,
     State(state): State<AppState>,
     Query(query): Query<InspectQuery>,
-) -> Result<Json<Value>> {
-    let github = GitHub::linked(&state, &id, &query.url).await?;
-    let pr = github.fetch(&query.url).await?;
-    if pr.merged {
+) -> Result<Json<PullDetail>> {
+    let (pull, api) = linked(&state, &id, &query.url).await?;
+    let detail = pulls::detail(&api, &pull).await?;
+    if detail.merged {
         rushdino_agent::task_evidence::merged(&state.pool(), &id, &query.url).await?;
     }
-    Ok(Json(json!({
-        "url": query.url, "number": pr.number, "title": pr.title, "state": pr.state,
-        "base": pr.base.name, "head": pr.head.name, "sha": pr.head.sha,
-        "merged": pr.merged, "draft": pr.draft, "mergeable": pr.mergeable,
-        "mergeableState": pr.mergeable_state,
-    })))
+    Ok(Json(detail))
 }
 
 pub async fn merge(
@@ -223,12 +224,13 @@ pub async fn merge(
     State(state): State<AppState>,
     Json(reviewed): Json<MergeRequest>,
 ) -> Result<Json<Value>> {
-    let github = GitHub::linked(&state, &id, &reviewed.url).await?;
+    let (pull, api) = linked(&state, &id, &reviewed.url).await?;
+    let github = GitHub::new(&api, &pull);
     let pr = github.fetch(&reviewed.url).await?;
     let request = github.merge_request(&pr, &reviewed)?;
     // The task may have been edited or deleted while GitHub was responding.
     let evidence = rushdino_agent::task_evidence::urls(&state.pool(), &id).await?;
-    endpoint(&reviewed.url, &evidence)?;
+    linked_pull(&reviewed.url, &evidence)?;
     let result: MergeResult = send(request).await?;
     if !result.merged {
         return Err(AppError::Conflict(
@@ -258,9 +260,94 @@ pub async fn merge(
     if let Err(error) = &note {
         tracing::warn!(task_id = %id, %sha, %error, "GitHub merge succeeded but task event could not be saved");
     }
+    state.github.refresh_soon(state.pool());
     Ok(Json(
         json!({"merged": true, "sha": sha, "noteSaved": note.is_ok(), "evidenceSaved": recorded.is_ok()}),
     ))
+}
+
+/// `body` with the operator's words quoted after it, short enough for a task note.
+fn with_quote(body: String, words: Option<&str>) -> String {
+    let Some(words) = words.map(str::trim).filter(|words| !words.is_empty()) else {
+        return body;
+    };
+    let mut quote: String = words.chars().take(QUOTE_MAX_CHARS).collect();
+    if words.chars().count() > QUOTE_MAX_CHARS {
+        quote.push('…');
+    }
+    format!("{body}\n\n{quote}")
+}
+
+/// Records a done action in the task's history and refreshes the board's statuses. GitHub has
+/// already acted, so a history that cannot be saved is reported, not retried.
+async fn done(state: &AppState, id: &str, note: &str) -> Json<Value> {
+    let saved = BotTaskStore::new(state.pool())
+        .add_note(id, "system", note)
+        .await;
+    if let Err(error) = &saved {
+        tracing::warn!(task_id = %id, %error, "GitHub action succeeded but task event could not be saved");
+    }
+    state.github.refresh_soon(state.pool());
+    Json(json!({"ok": true, "noteSaved": saved.is_ok()}))
+}
+
+pub async fn review(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(request): Json<ReviewRequest>,
+) -> Result<Json<Value>> {
+    let (pull, api) = linked(&state, &id, &request.url).await?;
+    actions::review(
+        &api,
+        &pull,
+        &request.sha,
+        request.event,
+        request.body.as_deref(),
+    )
+    .await?;
+    let note = format!(
+        "Operator {} {} at {}.",
+        request.event.verb(),
+        request.url,
+        request.sha
+    );
+    Ok(done(&state, &id, &with_quote(note, request.body.as_deref())).await)
+}
+
+pub async fn comment(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(request): Json<CommentRequest>,
+) -> Result<Json<Value>> {
+    let (pull, api) = linked(&state, &id, &request.url).await?;
+    actions::comment(&api, &pull, &request.body).await?;
+    let note = format!("Operator commented on {}.", request.url);
+    Ok(done(&state, &id, &with_quote(note, Some(&request.body))).await)
+}
+
+pub async fn ready(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(request): Json<ReadyRequest>,
+) -> Result<Json<Value>> {
+    let (pull, api) = linked(&state, &id, &request.url).await?;
+    actions::ready(&api, &pull).await?;
+    let note = format!("Operator marked {} ready for review.", request.url);
+    Ok(done(&state, &id, &note).await)
+}
+
+pub async fn update_branch(
+    Path(id): Path<String>,
+    State(state): State<AppState>,
+    Json(request): Json<UpdateBranchRequest>,
+) -> Result<Json<Value>> {
+    let (pull, api) = linked(&state, &id, &request.url).await?;
+    actions::update_branch(&api, &pull, &request.sha).await?;
+    let note = format!(
+        "Operator updated the branch of {} with its base, from {}.",
+        request.url, request.sha
+    );
+    Ok(done(&state, &id, &note).await)
 }
 
 #[cfg(test)]
