@@ -4,7 +4,7 @@ use rushdino_common::{provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::types::{ChatChunk, ChatRequest, CliSandbox, McpBridgeEndpoint, Usage};
+use crate::types::{ChatChunk, ChatRequest, CliSandbox, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
@@ -44,7 +44,7 @@ pub(super) async fn stream(
 
     let mut opencode_json = json!({
         "$schema": "https://opencode.ai/config.json",
-        "permissions": own_tools_denied(request.mcp_bridge.as_ref())
+        "permissions": own_tools_denied()
     });
     if let Some(bridge) = &request.mcp_bridge {
         opencode_json["mcp"] = json!({
@@ -72,22 +72,33 @@ pub(super) async fn stream(
     run_ndjson_cli(cmd, None, Some(temp), OpenCodeState::default())
 }
 
-/// OpenCode's own tools are denied on every call (`*` covers its shell, reads, edits, searches,
-/// web, subagents, skills and other directories, and the operator's own MCP servers); only the
-/// bridge's tools, named `<server>_<tool>`, are allowed again, since the last matching rule wins.
-/// A denied tool is not offered to the model at all. Project `policies` are ignored, so a rule in
-/// the operator's own global opencode config could still widen a normal turn; channel turns leave
-/// that config out. Machine-managed policy may still apply.
-fn own_tools_denied(bridge: Option<&McpBridgeEndpoint>) -> Value {
-    let mut rules = vec![json!({ "action": "*", "resource": "*", "effect": "deny" })];
-    if let Some(bridge) = bridge {
-        rules.push(json!({
-            "action": format!("{}_*", bridge.server_name),
-            "resource": "*",
-            "effect": "allow"
-        }));
-    }
-    Value::Array(rules)
+/// OpenCode's own tools, by their permission action names (opencode 2.x).
+const OWN_ACTIONS: [&str; 12] = [
+    "shell",
+    "execute",
+    "edit",
+    "read",
+    "glob",
+    "grep",
+    "webfetch",
+    "websearch",
+    "generate_image",
+    "external_directory",
+    "subagent",
+    "skill",
+];
+
+/// OpenCode's own tools are denied on every call, so `--auto` approves only the bridge's tools,
+/// which no rule names. A denied tool is not offered to the model at all (checked with opencode
+/// 2.1.1). Only named actions are denied: an MCP server the operator added to their own
+/// opencode config stays reachable on normal turns, and channel turns leave that config out.
+/// Project `policies` are ignored, so a rule in the operator's own global opencode config could
+/// still widen a normal turn. Machine-managed policy may still apply.
+fn own_tools_denied() -> Value {
+    OWN_ACTIONS
+        .iter()
+        .map(|action| json!({ "action": action, "resource": "*", "effect": "deny" }))
+        .collect()
 }
 
 #[derive(Default)]

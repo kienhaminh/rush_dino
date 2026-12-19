@@ -158,8 +158,8 @@ pub struct McpBridgeEndpoint {
 }
 
 /// How a headless CLI is set up for one request. A CLI's own built-in tools (its shell, file
-/// reads and edits, web access, subagents) are off on every call, whatever the operator's personal
-/// CLI config says: the CLI acts only through RushDino's tools on the MCP bridge, which run under
+/// reads and edits, web access) are off on every call, whatever the operator's personal CLI config
+/// says: the CLI acts only through RushDino's tools on the MCP bridge, which run under
 /// RushDino's own sandbox. RushDino picks the variant for each turn and every CLI adapter turns it
 /// into that CLI's own flags.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

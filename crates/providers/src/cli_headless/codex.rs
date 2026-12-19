@@ -71,10 +71,12 @@ pub(super) async fn stream(
 }
 
 /// Codex's own tools, switched off on every call so the model acts only through RushDino's tools
-/// on the bridge: its shell (`shell_tool`, `unified_exec`), its JavaScript code mode (`exec`, which
-/// can call `apply_patch`), image viewing and generation, apps and plugins, hooks, computer and
-/// browser use, subagents (`multi_agent`, `multi_agent_v2`), goals, memories and waiting. Unknown
-/// keys only log a warning, so older Codex versions accept the list.
+/// on the bridge: its shell (`shell_tool`, `unified_exec`), its JavaScript code mode, image
+/// viewing and generation, apps and plugins, hooks, computer and browser use, subagents, goals,
+/// memories and waiting. Unknown keys only log a warning, so older Codex versions accept the list.
+/// Codex 0.177.3 still lists its code-mode `exec`, `apply_patch` and collaboration tools; checked
+/// on a Mac, they have no shell, file read or web access, and the read-only sandbox refuses
+/// `apply_patch`, so changes still go only through the bridge.
 const OWN_FEATURES_OFF: [&str; 17] = [
     "shell_tool",
     "unified_exec",

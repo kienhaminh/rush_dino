@@ -488,13 +488,7 @@ exit 1
     assert!(opencode_json.contains("Bearer oc-secret"));
     // `--auto` must approve only the bridge's tools, never opencode's own.
     let config: serde_json::Value = serde_json::from_str(&opencode_json).unwrap();
-    assert_eq!(
-        config["permissions"],
-        serde_json::json!([
-            { "action": "*", "resource": "*", "effect": "deny" },
-            { "action": "rushdino_*", "resource": "*", "effect": "allow" }
-        ])
-    );
+    assert_denies_opencode_own_tools(&config);
 
     let err_provider = CliHeadlessProvider::new(
         CliBackendKind::OpenCode,
@@ -606,17 +600,7 @@ printf '%s\n' '{{"type":"text","part":{{"text":"ok"}}}}'
         oc.chat(request()).await.expect("opencode channel response");
         let config: serde_json::Value =
             serde_json::from_slice(&fs::read(&config_log).unwrap()).unwrap();
-        let rules = config["permissions"].as_array().unwrap();
-        assert_eq!(
-            rules[0],
-            serde_json::json!({ "action": "*", "resource": "*", "effect": "deny" })
-        );
-        assert_eq!(
-            rules
-                .iter()
-                .any(|rule| rule["action"] == "rushdino_*" && rule["effect"] == "allow"),
-            with_bridge
-        );
+        assert_denies_opencode_own_tools(&config);
         assert_eq!(
             config["mcp"]["servers"]["rushdino"].is_object(),
             with_bridge
@@ -693,10 +677,7 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"ok"}
     assert!(!logged().iter().any(|a| a == "--auto"));
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(&config_log).unwrap()).unwrap();
-    assert_eq!(
-        config["permissions"],
-        serde_json::json!([{ "action": "*", "resource": "*", "effect": "deny" }])
-    );
+    assert_denies_opencode_own_tools(&config);
     assert!(config.get("mcp").is_none());
 
     provider(CliBackendKind::Antigravity, &agy_bin)
@@ -719,4 +700,33 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"ok"}
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+/// Every opencode config RushDino writes denies opencode's own tools and nothing else.
+fn assert_denies_opencode_own_tools(config: &serde_json::Value) {
+    let rules = config["permissions"].as_array().expect("permissions");
+    for action in [
+        "shell",
+        "execute",
+        "edit",
+        "read",
+        "glob",
+        "grep",
+        "webfetch",
+        "websearch",
+        "external_directory",
+        "subagent",
+        "skill",
+    ] {
+        assert!(
+            rules.iter().any(|rule| rule["action"] == action
+                && rule["resource"] == "*"
+                && rule["effect"] == "deny"),
+            "permissions must deny {action}: {rules:?}"
+        );
+    }
+    assert!(
+        rules.iter().all(|rule| rule["effect"] == "deny"),
+        "{rules:?}"
+    );
 }

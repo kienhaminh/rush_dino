@@ -30,6 +30,6 @@ Connector actions run without asking you first, whether they read (searching mai
 
 ## Platform sandboxing
 
-- Bots that run on a coding agent CLI (Claude Code, Codex, OpenCode, Antigravity) act only through RushDino's tools. The CLI's own shell, file, web and subagent tools are turned off on every call, so their commands and edits get the same sandbox, snapshots and **Undo run** as any other bot.
+- Bots that run on a coding agent CLI (Claude Code, Codex, OpenCode, Antigravity) work through RushDino's tools. The CLI's own shell, file and web tools are turned off on every call, so their commands and edits get the same sandbox, snapshots and **Undo run** as any other bot. MCP servers you added to OpenCode or Antigravity yourself stay available to bots on those CLIs.
 - On macOS, the shells bots start run inside a macOS Seatbelt sandbox.
 - On Linux and Windows, review which folders and credentials you mount or expose to the server before connecting sensitive accounts.
