@@ -407,7 +407,7 @@ impl FileWindow {
             let prompt = if kind == FileKind::Song {
                 "Ask the team about this song…"
             } else {
-                "Ask the team, @ to tag…"
+                "Ask the team…"
             };
             let mut composer =
                 Composer::new(app_state.clone(), "file-composer", prompt, window, cx)

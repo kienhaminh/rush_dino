@@ -14,16 +14,11 @@ use crate::fonts::{MONO_FONT_FAMILY, mono_font};
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
-};
-use crate::views::chat::avatar::{
-    STACK_OVERLAP_SHARE, render_bot_avatar, render_stacked_bot_avatar,
+    RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADLINE,
+    TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
 };
 use crate::views::chat::transcript::RenderedReply;
 use crate::views::chat::view::ChatView;
-
-const VISIBLE_NOTE_BOTS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperatorAttachment {
@@ -529,7 +524,8 @@ pub(crate) fn render_agent_turn(
         .into_any_element()
 }
 
-fn note_bot_identity<'a>(
+/// A bot's avatar record and its plain name (no role, no Main suffix) for notes and team lines.
+pub(crate) fn note_bot_identity<'a>(
     id: &'a str,
     agents: &'a [crate::models::AgentSummary],
 ) -> (Option<&'a crate::models::AgentSummary>, String) {
@@ -542,102 +538,6 @@ fn note_bot_identity<'a>(
         is_main,
     );
     (agent, name)
-}
-
-pub fn render_agent_message_note(
-    note_id: &str,
-    target_agent_ids: &[String],
-    agents: &[crate::models::AgentSummary],
-    prefix: &str,
-    rush: RushTheme,
-    cx: &mut Context<ChatView>,
-) -> AnyElement {
-    let shown = &target_agent_ids[..target_agent_ids.len().min(VISIBLE_NOTE_BOTS)];
-    let hidden = target_agent_ids.len().saturating_sub(shown.len());
-    let compact = target_agent_ids.len() >= VISIBLE_NOTE_BOTS;
-
-    // Reads as one sentence: word gaps stay near a space's width, pills included.
-    let mut row = h_flex()
-        .flex_wrap()
-        .items_center()
-        .justify_center()
-        .gap(px(2.0))
-        .type_size(TYPE_MICRO)
-        .text_color(rush.text_subtle)
-        .child(prefix.to_owned());
-
-    // Three or more bots stack with no disc behind them: each overlaps the one before and
-    // cuts a gap shaped like itself into it. Their names show on hover.
-    if compact {
-        const STACK_AVATAR: f32 = 18.0;
-        let mut stack = h_flex().items_center();
-        for (ix, id) in shown.iter().enumerate() {
-            let (agent, name) = note_bot_identity(id, agents);
-            let label = SharedString::from(name);
-            let avatar_el = render_stacked_bot_avatar(agent, id, STACK_AVATAR, rush.canvas, cx);
-            let target_id = id.clone();
-            stack = stack.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "agent-note-{note_id}-compact-{ix}-{id}"
-                    )))
-                    .when(ix > 0, |this| {
-                        this.ml(px(-STACK_AVATAR * STACK_OVERLAP_SHARE))
-                    })
-                    .flex()
-                    .cursor_pointer()
-                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_bot(target_id.clone(), cx);
-                    }))
-                    .child(avatar_el),
-            );
-        }
-        row = row.child(stack);
-    } else {
-        for (ix, id) in shown.iter().enumerate() {
-            if ix > 0 {
-                row = row.child("and");
-            }
-            let (agent, label) = note_bot_identity(id, agents);
-            let avatar_el = render_bot_avatar(agent, id, 16.0, cx);
-            let target_id = id.clone();
-            row = row.child(
-                h_flex()
-                    .id(SharedString::from(format!(
-                        "agent-note-{note_id}-pill-{ix}-{id}"
-                    )))
-                    .h(px(22.0))
-                    .items_center()
-                    .gap_1()
-                    .rounded(RADIUS_PILL)
-                    .pl(px(3.0))
-                    .pr_2()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rush.text_muted)
-                    .cursor_pointer()
-                    .smooth()
-                    .hover_bg(rush.fill)
-                    .hover_text(rush.text)
-                    .active_bg(rush.selection)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_bot(target_id.clone(), cx);
-                    }))
-                    .child(avatar_el)
-                    .child(label),
-            );
-        }
-    }
-
-    if hidden > 0 {
-        row = row.child(format!("+{hidden}"));
-    }
-
-    h_flex()
-        .w_full()
-        .justify_center()
-        .child(row)
-        .into_any_element()
 }
 
 /// Developer mode: opens the message's trace (web `MessageTraceButton`).

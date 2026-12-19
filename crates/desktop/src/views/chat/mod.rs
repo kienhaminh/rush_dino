@@ -18,6 +18,7 @@ mod personality;
 pub(crate) mod presence;
 pub(crate) mod roster;
 pub mod routines;
+mod team_line;
 pub mod telegram;
 mod transcript;
 mod turn_cards;

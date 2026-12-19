@@ -464,6 +464,8 @@ pub struct AgentNoteGroup {
     pub id: String,
     pub created_at: String,
     pub target_agent_ids: Vec<String>,
+    /// The dispatches themselves, oldest first.
+    pub messages: Vec<TeamMessage>,
 }
 
 pub fn is_human(actor: &str) -> bool {
@@ -546,7 +548,7 @@ pub fn is_agent_to_agent_dispatch(item: &TeamMessage, main_id: Option<&str>) -> 
         && !is_human_or_main(&item.to_agent, main_id)
 }
 
-fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
+pub(crate) fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
     let ts = timestamp?.trim();
     if ts.is_empty() {
         return None;
@@ -667,6 +669,7 @@ pub fn group_agent_notes_by_turn_index(
                 id: format!("agent-note-{index}-{}", first.id),
                 created_at: first.created_at.clone(),
                 target_agent_ids,
+                messages: items.iter().map(|item| (*item).clone()).collect(),
             }],
         );
     }
