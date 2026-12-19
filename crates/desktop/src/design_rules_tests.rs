@@ -527,24 +527,6 @@ fn desktop_never_gives_gpui_an_http_client() {
     );
 }
 
-/// Theme functions that wire the theme up rather than build a view, so DESIGN.md's map leaves
-/// them out.
-const THEME_PLUMBING: &[&str] = &[
-    "apply_appearance",
-    "dialog_entrance",
-    "hex",
-    "init_theme",
-    "interaction_policy",
-    "is_dark_appearance",
-    "line_height",
-    "motion_tokens",
-    "prose_line_height",
-    "segment_key_target",
-    "sync_reduce_motion",
-    "sync_system_appearance",
-    "transition_f32",
-];
-
 /// The names a design doc cites in backticks: helpers written `name()` and tokens written
 /// `NAME` or `PREFIX_*`.
 fn cited_names(doc: &str) -> (Vec<String>, Vec<String>) {
@@ -617,29 +599,38 @@ fn design_docs_cite_only_helpers_and_tokens_that_exist() {
 }
 
 #[test]
-fn design_docs_map_every_theme_helper() {
+fn design_docs_point_at_files_that_exist_and_map_every_theme_file() {
     let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let map = fs::read_to_string(desktop_root.join("../../DESIGN.md")).expect("DESIGN.md");
-    let mut unmapped = Vec::new();
-    for file in ["mod.rs", "states.rs", "dialogs.rs", "motion.rs"] {
-        let text =
-            fs::read_to_string(desktop_root.join("src/theme").join(file)).unwrap_or_default();
-        for line in text.lines() {
-            let Some(rest) = line.strip_prefix("pub fn ") else {
-                continue;
-            };
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            if !THEME_PLUMBING.contains(&name.as_str()) && !map.contains(&format!("`{name}()`")) {
-                unmapped.push(format!("theme/{file}: {name}"));
+    let repo_root = desktop_root.join("../..");
+    let mut broken = Vec::new();
+    for doc in ["DESIGN.md", "DESIGN_RULES.md"] {
+        let text = fs::read_to_string(repo_root.join(doc)).expect("design doc");
+        for (i, span) in text.split('`').enumerate() {
+            if i % 2 == 1
+                && span.starts_with("crates/")
+                && !span.contains(' ')
+                && !repo_root.join(span).exists()
+            {
+                broken.push(format!("{doc}: {span}"));
             }
         }
     }
+    let map = fs::read_to_string(repo_root.join("DESIGN.md")).expect("DESIGN.md");
+    for entry in fs::read_dir(desktop_root.join("src/theme")).expect("theme dir") {
+        let name = entry.expect("theme entry").file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".rs")
+            && !name.ends_with("_tests.rs")
+            && !map.contains(&format!("crates/desktop/src/theme/{name}`"))
+        {
+            broken.push(format!(
+                "DESIGN.md map lacks crates/desktop/src/theme/{name}"
+            ));
+        }
+    }
     assert!(
-        unmapped.is_empty(),
-        "add these to DESIGN.md's map (or THEME_PLUMBING if no view calls them): {unmapped:?}"
+        broken.is_empty(),
+        "fix the design docs' file pointers: {broken:?}"
     );
 }
 

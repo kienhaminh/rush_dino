@@ -1,33 +1,33 @@
 # Desktop design rules
 
-How to put together the components mapped in [DESIGN.md](DESIGN.md), for RushDino's own controls in `crates/desktop/`. Documents, canvases and other user content follow their own brief.
+How to put together the components that [DESIGN.md](DESIGN.md) points to, for RushDino's own controls in `crates/desktop/`. Documents, canvases and other user content follow their own brief.
 
-Values (colours, sizes, times) and what each helper or token is for live in their doc comments in `crates/desktop/src/theme/`. This file names tokens and holds only the rules a doc comment can't. `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable rules.
+Values (colours, sizes, times) and what each helper or token is for live in their doc comments in `crates/desktop/src/theme/`. This file holds only the rules a doc comment can't. `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable rules.
 
 ## System
 
 - Change a look in the theme (a helper or token, with a test), never in one view.
-- `accent` marks state and focus and fills the one primary button per view. Everything else is neutral.
+- The accent colour marks state and focus and fills the one primary button per view. Everything else is neutral.
 
 ## Controls
 
-- One size: every control is `CONTROL_HEIGHT` wherever it sits. A view picks a kind, never a size.
+- One size: every control has the one control height wherever it sits. A view picks a kind, never a size.
 - Buttons stay flat: a fill, no outline or shadow.
 - Icons: recognizable glyphs for common actions, official logos for services, a pencil to edit, a down chevron for a choice, a plus to create. Keep text for ambiguous actions and states.
 
 ## Layout
 
-- Group with spacing first. Add `hair` only where a divider clarifies a group, for example before a destructive action. One surface per level: no nested cards.
+- Group with spacing first. Add a hairline only where a divider clarifies a group, for example before a destructive action. One surface per level: no nested cards.
 - Each region has one scroll owner; close controls and action footers stay reachable.
 - Titles are sentence case with specific verbs, and show no internal IDs or raw JSON in ordinary flows.
 - Rows put the label and explanation on the left, the value or action on the right, at a stable height. Fills mark only hover, selection and focus. Navigation, groups, conversations and task queues have no row dividers. In the chat inspector the trailing control holds the click target and a visible verb.
-- Disclose progressively: lead with what it is, its state in one line, a short summary and the main action. Lists, long text, logs and occasional actions go behind a `disclosure_row()`; empty parts are hidden. Each card, row and dialog does one job.
+- Disclose progressively: lead with what it is, its state in one line, a short summary and the main action. Lists, long text, logs and occasional actions go behind a disclosure row; empty parts are hidden. Each card, row and dialog does one job.
 
 ## Forms and dialogs
 
 - Fields sit on the page or dialog surface, never inside an item fill. A multi-field form that edits a row takes the list's place.
 - An invalid value is marked at its field. A footer error is only for a failure of the whole form.
-- A change that is hard to undo goes through `confirm_dialog()` with a specific verb.
+- A change that is hard to undo goes through the confirm dialog with a specific verb.
 
 ## States
 
