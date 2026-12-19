@@ -72,14 +72,15 @@ pub const ICON_LG: Pixels = px(16.0);
 pub const ICON_TILE: Pixels = px(20.0);
 
 /// The one control height (`DESIGN_RULES.md` "Sizes"): every button, icon button, field,
-/// select and segmented control is 28px tall, with `RADIUS_SM` corners and 13px text, in a
-/// dialog footer, a toolbar or a list row alike. Only frameless inline icons
-/// ([`icon_button_xs`]) are smaller.
+/// select and segmented control is 28px tall, with `RADIUS_SM` corners, in a dialog footer, a
+/// toolbar or a list row alike. Only frameless inline icons ([`icon_button_xs`]) are smaller.
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
 /// Side inset of a labelled button.
-const BUTTON_INSET: Pixels = px(12.0);
-/// Label size of every control.
-const CONTROL_TEXT: Pixels = TYPE_SECONDARY;
+const BUTTON_INSET: Pixels = px(10.0);
+/// Label size of buttons and segments: 12px keeps a 28px button light beside 12-14px text.
+const BUTTON_TEXT: Pixels = TYPE_MICRO;
+/// Text size inside fields and selects: what people type and read back stays 13px.
+const FIELD_TEXT: Pixels = TYPE_SECONDARY;
 
 /// The gap between a segmented track and the chips inside it.
 const SEGMENT_INSET: Pixels = px(2.0);
@@ -533,42 +534,6 @@ impl RushTheme {
         vec![BoxShadow::new(px(0.0), px(1.0), gpui::black().opacity(alpha)).blur_radius(px(2.0))]
     }
 
-    /// Secondary button faces at rest, hover and press. Light: a raised white face with an edge
-    /// and a 1px drop ([`Self::shadow_button`]), so it reads as a control on the canvas and on
-    /// grey item rows alike. Dark: the `tonal` tint, one step lighter than any surface.
-    pub fn secondary_faces(&self) -> (Hsla, Hsla, Hsla) {
-        if self.is_dark {
-            (self.tonal, self.tonal_hover, self.tonal_press)
-        } else {
-            (
-                self.raised,
-                self.raised.blend(self.text.alpha(0.04)),
-                self.raised.blend(self.text.alpha(0.08)),
-            )
-        }
-    }
-
-    /// The edge of a Secondary button: enough to draw its shape on a white surface.
-    pub fn secondary_edge(&self) -> Hsla {
-        if self.is_dark {
-            self.text.alpha(0.08)
-        } else {
-            self.text.alpha(0.14)
-        }
-    }
-
-    /// The short drop under a raised button (Primary, Secondary, the solid destructive): the
-    /// button sits one step above its surface. Ghost and disabled buttons stay flat.
-    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
-    pub fn shadow_button(&self, tint: Hsla) -> Vec<BoxShadow> {
-        let (alpha, blur) = if self.is_dark {
-            (0.32, 2.0)
-        } else {
-            (0.10, 2.0)
-        };
-        vec![BoxShadow::new(px(0.0), px(1.0), tint.opacity(alpha)).blur_radius(px(blur))]
-    }
-
     /// Close, diffuse shadow where the main work area meets the window frame.
     #[allow(clippy::disallowed_methods)] // Canonical panel elevation token.
     pub fn shadow_panel(&self) -> Vec<BoxShadow> {
@@ -696,11 +661,10 @@ impl RushTheme {
         c.button_primary_active = self.primary_press;
 
         // RushDino Secondary: a tonal face with no ring, so every button kind is a solid shape.
-        let (secondary, secondary_hover, secondary_press) = self.secondary_faces();
-        c.button_secondary = secondary;
+        c.button_secondary = self.tonal;
         c.button_secondary_foreground = self.text;
-        c.button_secondary_hover = secondary_hover;
-        c.button_secondary_active = secondary_press;
+        c.button_secondary_hover = self.tonal_hover;
+        c.button_secondary_active = self.tonal_press;
 
         // Semantic statuses & tinted buttons.
         c.info = self.accent;
@@ -1121,7 +1085,7 @@ pub fn field_control<T: Styled + Sizable>(control: T) -> T {
         .px(FIELD_INSET)
         .gap_1p5()
         .rounded(RADIUS_SM)
-        .text_size(CONTROL_TEXT)
+        .text_size(FIELD_TEXT)
 }
 
 /// The input owns the spacing on both sides of its search icon and clear button: a search that
@@ -1279,13 +1243,14 @@ pub fn floating_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
 
 /// Gives a labelled theme button the one control size: height, corner, text and side inset.
 fn sized(button: ThemeButton) -> ThemeButton {
+    // `XSmall` sets the label's own size (12px); `type_size` alone does not reach it.
     button
-        .with_size(Size::Small)
+        .with_size(Size::XSmall)
         .border_1()
         .h(CONTROL_HEIGHT)
         .px(BUTTON_INSET)
         .rounded(RADIUS_SM)
-        .type_size(CONTROL_TEXT)
+        .type_size(BUTTON_TEXT)
 }
 
 // Buttons come in one size (`DESIGN_RULES.md` "Sizes") and five kinds; the place never picks a
@@ -1296,7 +1261,7 @@ pub fn primary_button(id: impl Into<ElementId>) -> ThemeButton {
     sized(ThemeButton::primary(id))
 }
 
-/// Secondary: the neutral raised face (`secondary_face`).
+/// Secondary: the neutral `tonal` face, no edge.
 pub fn secondary_button(id: impl Into<ElementId>) -> ThemeButton {
     sized(ThemeButton::secondary(id))
 }
@@ -1669,7 +1634,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                 .when(fill, |this| this.flex_1())
                 .rounded(RADIUS_SM - SEGMENT_INSET)
                 .border_1()
-                .type_size(CONTROL_TEXT)
+                .type_size(BUTTON_TEXT)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .bg(if is_selected {
                     rush.segment_selected

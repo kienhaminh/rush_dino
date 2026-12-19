@@ -667,8 +667,8 @@ fn every_control_comes_in_one_size() {
     ] {
         let style = btn.style();
         assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
-        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
-        assert_eq!(style.padding.left, Some(px(12.0).into()));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
+        assert_eq!(style.padding.left, Some(px(10.0).into()));
         assert_eq!(style.padding.right, style.padding.left);
     }
     assert_eq!(CONTROL_HEIGHT, px(28.0));
@@ -680,9 +680,8 @@ fn every_control_comes_in_one_size() {
 }
 
 #[test]
-fn raised_buttons_read_on_every_surface_and_keep_their_labels_legible() {
+fn the_solid_destructive_keeps_a_legible_white_label() {
     for rush in [RushTheme::light(), RushTheme::dark()] {
-        // The solid destructive action carries a white label at primary weight.
         for face in [
             rush.danger_fill,
             rush.danger_fill_hover,
@@ -695,22 +694,8 @@ fn raised_buttons_read_on_every_surface_and_keep_their_labels_legible() {
                 rush.is_dark
             );
         }
-        // Secondary: the label reads on each face, hover and press differ, and the edge draws
-        // the button's shape on the page, a dialog and a grey item row.
-        let (rest, hover, press) = rush.secondary_faces();
-        assert_ne!(rest, hover);
-        assert_ne!(hover, press);
-        for surface in [rush.canvas, rush.raised, rush.item] {
-            let face = over(rest, surface);
-            let ratio = contrast_ratio(rush.text, face);
-            assert!(
-                ratio >= 4.5,
-                "secondary label {ratio:.2} (dark={})",
-                rush.is_dark
-            );
-            let edge = contrast_ratio(over(rush.secondary_edge(), face), surface);
-            assert!(edge >= 1.2, "secondary edge {edge:.2} on {surface:?}");
-        }
+        assert_ne!(rush.danger_fill, rush.danger_fill_hover);
+        assert_ne!(rush.danger_fill_hover, rush.danger_fill_press);
     }
 }
 

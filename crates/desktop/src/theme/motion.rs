@@ -761,29 +761,25 @@ fn resolve_triples(
                 border: theme.primary,
             },
         )),
-        ThemeButtonKind::Secondary => {
-            let rush = crate::theme::RushTheme::global(cx);
-            let (rest, hover, press) = rush.secondary_faces();
-            let border = rush.secondary_edge();
-            let fg = theme.button_secondary_foreground;
-            Some((
-                ButtonTriple {
-                    bg: rest,
-                    fg,
-                    border,
-                },
-                ButtonTriple {
-                    bg: hover,
-                    fg,
-                    border,
-                },
-                ButtonTriple {
-                    bg: press,
-                    fg,
-                    border,
-                },
-            ))
-        }
+        // Every button keeps a 1px edge so all kinds are the same size; a Secondary's is clear,
+        // since its `tonal` face is translucent and an edge of the same tint would darken twice.
+        ThemeButtonKind::Secondary => Some((
+            ButtonTriple {
+                bg: *tokens.button_secondary,
+                fg: theme.button_secondary_foreground,
+                border: gpui::transparent_black(),
+            },
+            ButtonTriple {
+                bg: *tokens.button_secondary_hover,
+                fg: theme.button_secondary_foreground,
+                border: gpui::transparent_black(),
+            },
+            ButtonTriple {
+                bg: *tokens.button_secondary_active,
+                fg: theme.button_secondary_foreground,
+                border: gpui::transparent_black(),
+            },
+        )),
         ThemeButtonKind::Ghost => {
             let hover_bg = if theme.mode.is_dark() {
                 tokens.accent.opacity(0.5)
@@ -986,17 +982,6 @@ impl RenderOnce for ThemeButton {
             .foreground(fg)
             .hover(bg)
             .active(bg);
-        // Raised kinds sit one step above their surface; the shadow takes their own hue so a
-        // Primary glows faintly indigo instead of casting grey.
-        let lift = match self.kind {
-            ThemeButtonKind::Primary | ThemeButtonKind::DangerSolid => Some(rest.bg),
-            ThemeButtonKind::Secondary => Some(gpui::black()),
-            _ => None,
-        };
-        if let Some(tint) = lift {
-            let rush = crate::theme::RushTheme::global(cx);
-            self.button = self.button.shadow(rush.shadow_button(tint));
-        }
         self.button = self
             .button
             .custom(custom)
