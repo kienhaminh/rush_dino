@@ -48,17 +48,17 @@ pub(super) async fn stream(
                 bridge.server_name
             ),
         ]);
-        // The per-turn loopback bridge already enforces the active group's membership,
-        // leadership and board permissions. Headless Codex cannot show a second prompt.
-        if bridge.server_name == "rushdino"
-            && bridge.url.starts_with("http://127.0.0.1:")
-            && bridge.tool_names.iter().any(|name| name == "group_chat")
-        {
-            cmd.args([
-                "-c",
-                "mcp_servers.rushdino.tools.group_chat.approval_mode=\"approve\"",
-            ]);
-        }
+        // Headless Codex cannot show a prompt, and under `approval_policy = "never"` it refuses
+        // every MCP call that would need one, which is every bridge tool outside a full-access
+        // sandbox. The bridge's tools carry RushDino's own checks (sandbox, action review, group
+        // and board permissions), so Codex approves them all.
+        cmd.args([
+            "-c",
+            &format!(
+                "mcp_servers.{}.default_tools_approval_mode=\"approve\"",
+                bridge.server_name
+            ),
+        ]);
     }
 
     cmd.arg("-");
@@ -71,12 +71,15 @@ pub(super) async fn stream(
 }
 
 /// Codex's own tools, switched off on every call so the model acts only through RushDino's tools
-/// on the bridge: its shell (`shell_tool`, `unified_exec`), image viewing and generation, apps and
-/// plugins, hooks, computer and browser use, subagents, goals, memories and waiting. Unknown keys
-/// only log a warning, so older Codex versions accept the list.
-const OWN_FEATURES_OFF: [&str; 14] = [
+/// on the bridge: its shell (`shell_tool`, `unified_exec`), its JavaScript code mode (`exec`, which
+/// can call `apply_patch`), image viewing and generation, apps and plugins, hooks, computer and
+/// browser use, subagents (`multi_agent`, `multi_agent_v2`), goals, memories and waiting. Unknown
+/// keys only log a warning, so older Codex versions accept the list.
+const OWN_FEATURES_OFF: [&str; 17] = [
     "shell_tool",
     "unified_exec",
+    "code_mode",
+    "code_mode_only",
     "view_image",
     "image_generation",
     "apps",
@@ -86,6 +89,7 @@ const OWN_FEATURES_OFF: [&str; 14] = [
     "computer_use",
     "browser_use",
     "multi_agent",
+    "multi_agent_v2",
     "goals",
     "memories",
     "sleep_tool",

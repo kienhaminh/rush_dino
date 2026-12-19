@@ -43,21 +43,15 @@ pub(super) async fn stream(
     }
     cmd.arg("--settings").arg(settings.to_string());
 
-    if let Some(system_prompt) =
-        extract_system_prompt(&request).or_else(|| restricted.then(String::new))
-    {
-        let agent_md = if bridge.is_some() {
-            format!(
-                "---\nname: rushdino-turn\ndescription: Execute one RushDino turn.\nmainAgent: true\nsubagent: false\ncommandExecutionPolicy: off\n---\n{system_prompt}\n"
-            )
-        } else {
-            format!(
-                "---\nname: rushdino-turn\ndescription: Execute one RushDino turn.\nmainAgent: true\nsubagent: false\ntools: []\ncommandExecutionPolicy: off\n---\n{system_prompt}\n"
-            )
-        };
-        temp.write_secret_file(".agents/agents/rushdino-turn.md", &agent_md)?;
-        cmd.args(["--agent", "rushdino-turn"]);
-    }
+    // `tools: []` drops agy's own tools (file reads, web search, image generation, schedules)
+    // while `call_mcp_tool` still reaches the bridge. The agent file is written on every call so
+    // a turn without a system prompt gets the same set.
+    let system_prompt = extract_system_prompt(&request).unwrap_or_default();
+    let agent_md = format!(
+        "---\nname: rushdino-turn\ndescription: Execute one RushDino turn.\nmainAgent: true\nsubagent: false\ntools: []\ncommandExecutionPolicy: off\n---\n{system_prompt}\n"
+    );
+    temp.write_secret_file(".agents/agents/rushdino-turn.md", &agent_md)?;
+    cmd.args(["--agent", "rushdino-turn"]);
 
     if let Some(bridge) = bridge {
         let plugin_json = json!({ "name": "rushdino-mcp" });

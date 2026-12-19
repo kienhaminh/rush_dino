@@ -228,6 +228,8 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"OK\n
     let agent_md = fs::read_to_string(&agent_copy).unwrap();
     assert!(agent_md.contains("RushDino custom prompt"));
     assert!(agent_md.contains("commandExecutionPolicy: off"));
+    // agy's own tools are dropped; its MCP call tool still reaches the bridge.
+    assert!(agent_md.contains("tools: []"));
 
     // Effort-suffixed model IDs must omit --effort so `agy` does not reject the turn.
     let suffixed = CliHeadlessProvider::new(
@@ -304,9 +306,9 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":7,"cached_inpu
     assert_eq!(fs::read_to_string(&env_log).unwrap(), "codex-env-secret");
     let args = fs::read_to_string(&args_log).unwrap();
     assert!(!args.contains("codex-env-secret"));
-    assert!(args.contains("mcp_servers.rushdino.tools.group_chat.approval_mode=\"approve\""));
-    assert!(!args.contains("default_tools_approval_mode"));
-    assert!(!args.contains("tools.bash.approval_mode"));
+    // Codex has no tools of its own, so every bridge tool runs without a Codex prompt, as on a
+    // native bot; RushDino's own checks hold them.
+    assert!(args.contains("mcp_servers.rushdino.default_tools_approval_mode=\"approve\""));
     assert!(args.contains("mcp_servers.rushdino.bearer_token_env_var=\"RUSHDINO_MCP_TOKEN\""));
     assert!(fs::read_to_string(&stdin_log)
         .unwrap()
@@ -370,6 +372,8 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
         for feature in [
             "shell_tool",
             "unified_exec",
+            "code_mode",
+            "multi_agent_v2",
             "view_image",
             "apps",
             "plugins",
@@ -591,7 +595,7 @@ printf '%s\n' '{{"type":"text","part":{{"text":"ok"}}}}'
         assert_eq!(config_log.exists(), with_bridge);
         let agent = fs::read_to_string(&agent_log).unwrap();
         assert!(agent.contains("commandExecutionPolicy: off"));
-        assert_eq!(agent.contains("tools: []"), !with_bridge);
+        assert!(agent.contains("tools: []"));
 
         let oc = CliHeadlessProvider::new(
             CliBackendKind::OpenCode,
@@ -705,6 +709,7 @@ printf '%s\n' '{{"event":"result","result":{{"status":"SUCCESS","response":"ok"}
         .find(|pair| pair[0] == "--settings")
         .expect("settings")[1]
         .clone();
+    assert!(args.windows(2).any(|w| w == ["--agent", "rushdino-turn"]));
     let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
     let deny = settings["permissions"]["deny"].as_array().unwrap();
     for rule in ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"] {
