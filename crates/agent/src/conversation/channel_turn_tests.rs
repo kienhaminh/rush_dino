@@ -14,6 +14,51 @@ fn a_channel_conversation_and_its_lanes_name_the_channel() {
 }
 
 #[test]
+fn telegram_chats_their_lanes_and_cards_serve_telegram() {
+    let chat = |id: &str| ToolExecutionContext {
+        conversation_id: Some(id.to_owned()),
+        ..Default::default()
+    };
+    for id in [
+        "channel-abc",
+        "inbox-sales@channel-abc",
+        "telegram-dm:main:1:2",
+        "inbox-sales@telegram-dm:sales:1:2",
+    ] {
+        assert!(serves_telegram(&chat(id)), "{id}");
+    }
+    for id in [
+        "desktop",
+        "session-1",
+        "desktop-peer:sales",
+        "group:g1:main",
+        "inbox-sales@desktop",
+    ] {
+        assert!(!serves_telegram(&chat(id)), "{id}");
+    }
+    assert!(!serves_telegram(&ToolExecutionContext::default()));
+    assert!(serves_telegram(&ToolExecutionContext {
+        channel_group: true,
+        ..chat("desktop")
+    }));
+    assert!(serves_telegram(&ToolExecutionContext {
+        channel_receipt_id: Some("receipt".into()),
+        ..Default::default()
+    }));
+    assert!(serves_telegram(&ToolExecutionContext {
+        telegram_card_dm_id: Some("telegram-dm:main:1:2".into()),
+        ..Default::default()
+    }));
+    assert!(serves_telegram(&ToolExecutionContext {
+        root_chat: Some(crate::runtime_context::RootChat {
+            session_id: None,
+            conversation_id: "telegram-dm:main:1:2".into(),
+        }),
+        ..chat("inbox-sales@main")
+    }));
+}
+
+#[test]
 fn a_channel_sender_round_trips() {
     let sender = channel_sender("abc");
     assert_eq!(sender, "channel:abc");

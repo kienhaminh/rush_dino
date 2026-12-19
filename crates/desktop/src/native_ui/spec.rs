@@ -1,70 +1,45 @@
-use std::collections::BTreeMap;
+//! The widget schema is `rushdino-ui-spec`, shared with the agent that checks what bots
+//! send. Here: reading a spec for drawing, and the colours of each tone.
+
+use std::collections::HashSet;
+use std::sync::Mutex;
 
 use gpui::Hsla;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use rushdino_ui_spec::{
+    AccordionItemSpec, ButtonStyle, ChartKind, ChartSeriesSpec, DeltaTone, StateVal, TabItemSpec,
+    TextStyle, UiAction, UiNode, UiSpec, UiTone,
+};
 
 use crate::theme::RushTheme;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum StateVal {
-    Bool(bool),
-    Number(f64),
-    String(String),
+/// A widget spec as the desktop draws it: what cannot be read is left out or falls back to
+/// its default, and each widget's issues are logged once.
+pub fn from_value(value: &Value) -> Option<UiSpec> {
+    rushdino_ui_spec::parse(value).ok().map(drawn)
 }
 
-impl StateVal {
-    pub fn as_f64(&self) -> f64 {
-        match self {
-            Self::Bool(b) => {
-                if *b {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            Self::Number(n) => *n,
-            Self::String(s) => s.trim().parse::<f64>().unwrap_or(0.0),
-        }
-    }
-
-    pub fn as_bool(&self) -> bool {
-        match self {
-            Self::Bool(b) => *b,
-            Self::Number(n) => n.abs() > f64::EPSILON,
-            Self::String(s) => {
-                matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes")
-            }
-        }
-    }
-
-    pub fn display_string(&self) -> String {
-        match self {
-            Self::Bool(b) => b.to_string(),
-            Self::Number(n) => {
-                if (n - n.round()).abs() < 1e-6 {
-                    format!("{}", n.round() as i64)
-                } else {
-                    let s = format!("{n:.2}");
-                    s.trim_end_matches('0').trim_end_matches('.').to_owned()
-                }
-            }
-            Self::String(s) => s.clone(),
-        }
-    }
+/// A ```ui fence's YAML, read like [`from_value`]. An error means it is not a spec at all.
+pub fn from_yaml_str(raw: &str) -> Result<UiSpec, String> {
+    rushdino_ui_spec::parse_yaml(raw).map(drawn)
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UiTone {
-    #[default]
-    Neutral,
-    Accent,
-    Success,
-    Attention,
-    Danger,
-    Muted,
+fn drawn(parsed: rushdino_ui_spec::Parsed) -> UiSpec {
+    static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    if !parsed.issues.is_empty() {
+        let issues = parsed.issues.join("; ");
+        let mut logged = LOGGED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if logged
+            .get_or_insert_with(HashSet::new)
+            .insert(issues.clone())
+        {
+            log::warn!("chat widget drawn without what it could not read: {issues}");
+        }
+    }
+    parsed.spec
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -110,289 +85,7 @@ pub fn tone_palette(tone: UiTone, rush: RushTheme) -> TonePalette {
 }
 
 pub fn parse_tone_name(name: Option<&str>) -> UiTone {
-    match name.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        Some("accent" | "info" | "primary") => UiTone::Accent,
-        Some("success" | "ok" | "done" | "green") => UiTone::Success,
-        Some("attention" | "warning" | "warn" | "amber") => UiTone::Attention,
-        Some("danger" | "error" | "critical" | "red") => UiTone::Danger,
-        Some("muted" | "subtle" | "pending") => UiTone::Muted,
-        _ => UiTone::Neutral,
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TextStyle {
-    Kicker,
-    Title,
-    #[default]
-    Body,
-    Muted,
-    Mono,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeltaTone {
-    Up,
-    Down,
-    #[default]
-    Flat,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ButtonStyle {
-    Primary,
-    #[default]
-    Secondary,
-    Ghost,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChartKind {
-    #[default]
-    Bar,
-    Hbar,
-    Line,
-    Area,
-    Donut,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TabItemSpec {
-    pub label: String,
-    #[serde(default)]
-    pub children: Vec<UiNode>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AccordionItemSpec {
-    pub title: String,
-    #[serde(default)]
-    pub open: bool,
-    #[serde(default)]
-    pub children: Vec<UiNode>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChartSeriesSpec {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub values: Vec<f64>,
-    #[serde(default)]
-    pub exprs: Vec<String>,
-    #[serde(default)]
-    pub tone: Option<UiTone>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum UiNode {
-    Stack {
-        #[serde(default)]
-        gap: Option<f32>,
-        #[serde(default)]
-        children: Vec<UiNode>,
-    },
-    Row {
-        #[serde(default)]
-        gap: Option<f32>,
-        #[serde(default)]
-        children: Vec<UiNode>,
-    },
-    Grid {
-        #[serde(default)]
-        columns: Option<usize>,
-        #[serde(default)]
-        gap: Option<f32>,
-        #[serde(default)]
-        children: Vec<UiNode>,
-    },
-    Card {
-        #[serde(default)]
-        title: Option<String>,
-        #[serde(default)]
-        subtitle: Option<String>,
-        #[serde(default)]
-        tone: UiTone,
-        #[serde(default)]
-        children: Vec<UiNode>,
-    },
-    Callout {
-        #[serde(default)]
-        title: Option<String>,
-        text: String,
-        #[serde(default)]
-        tone: UiTone,
-    },
-    Divider,
-    Text {
-        text: String,
-        #[serde(default)]
-        style: TextStyle,
-    },
-    Kpi {
-        label: String,
-        #[serde(default)]
-        value: Option<f64>,
-        #[serde(default)]
-        expr: Option<String>,
-        #[serde(default)]
-        format: Option<String>,
-        #[serde(default)]
-        prefix: Option<String>,
-        #[serde(default)]
-        unit: Option<String>,
-        #[serde(default)]
-        delta: Option<String>,
-        #[serde(default)]
-        delta_tone: DeltaTone,
-    },
-    Badge {
-        label: String,
-        #[serde(default)]
-        tone: UiTone,
-    },
-    Progress {
-        #[serde(default)]
-        label: Option<String>,
-        #[serde(default)]
-        value: Option<f64>,
-        #[serde(default)]
-        expr: Option<String>,
-        #[serde(default)]
-        max: Option<f64>,
-        #[serde(default)]
-        tone: UiTone,
-    },
-    Tabs {
-        #[serde(default)]
-        active: Option<usize>,
-        tabs: Vec<TabItemSpec>,
-    },
-    Segmented {
-        state_key: String,
-        #[serde(default)]
-        label: Option<String>,
-        options: Vec<String>,
-    },
-    Slider {
-        state_key: String,
-        #[serde(default)]
-        label: Option<String>,
-        min: f64,
-        max: f64,
-        #[serde(default)]
-        step: Option<f64>,
-        #[serde(default)]
-        prefix: Option<String>,
-        #[serde(default)]
-        unit: Option<String>,
-    },
-    Toggle {
-        state_key: String,
-        label: String,
-        #[serde(default)]
-        description: Option<String>,
-    },
-    Accordion {
-        items: Vec<AccordionItemSpec>,
-    },
-    Table {
-        columns: Vec<String>,
-        rows: Vec<Vec<Value>>,
-        #[serde(default)]
-        searchable: bool,
-        #[serde(default)]
-        sortable: bool,
-    },
-    Button {
-        label: String,
-        action: String,
-        #[serde(default)]
-        style: ButtonStyle,
-    },
-    Chart {
-        #[serde(default)]
-        kind: ChartKind,
-        #[serde(default)]
-        title: Option<String>,
-        labels: Vec<String>,
-        series: Vec<ChartSeriesSpec>,
-        #[serde(default)]
-        prefix: Option<String>,
-        #[serde(default)]
-        unit: Option<String>,
-        #[serde(default)]
-        height: Option<f32>,
-    },
-    Diagram {
-        #[serde(default)]
-        title: Option<String>,
-        #[serde(default)]
-        source: Option<String>,
-        #[serde(default)]
-        graph: Option<Value>,
-    },
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct UiSpec {
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub summary: Option<String>,
-    #[serde(default)]
-    pub state: BTreeMap<String, StateVal>,
-    #[serde(default)]
-    pub body: Option<UiNode>,
-    #[serde(default)]
-    pub blocks: Vec<UiNode>,
-    #[serde(default)]
-    pub children: Vec<UiNode>,
-}
-
-impl UiSpec {
-    pub fn from_value(value: &Value) -> Result<Self, serde_json::Error> {
-        let mut normalized = value.clone();
-        if let Some(obj) = normalized.as_object_mut()
-            && let Some(Value::Array(arr)) = obj.get("body").cloned()
-        {
-            obj.remove("body");
-            if !obj.contains_key("blocks") {
-                obj.insert("blocks".to_owned(), Value::Array(arr));
-            } else if !obj.contains_key("children") {
-                obj.insert("children".to_owned(), Value::Array(arr));
-            }
-        }
-        serde_json::from_value(normalized)
-    }
-
-    pub fn from_yaml_str(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err("Empty UI specification".to_owned());
-        }
-        let value: Value =
-            serde_yaml::from_str(trimmed).map_err(|err| format!("Invalid YAML UI spec: {err}"))?;
-        if !value.is_object() {
-            return Err("UI spec must be a YAML mapping".to_owned());
-        }
-        Self::from_value(&value).map_err(|err| format!("Invalid UI spec structure: {err}"))
-    }
-
-    pub fn root_nodes(&self) -> Vec<UiNode> {
-        if let Some(body) = &self.body {
-            vec![body.clone()]
-        } else if !self.blocks.is_empty() {
-            self.blocks.clone()
-        } else {
-            self.children.clone()
-        }
-    }
+    name.and_then(UiTone::from_name).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -411,22 +104,50 @@ blocks:
     expr: users * 25
     prefix: "$"
 "#;
-        let spec = UiSpec::from_yaml_str(yaml_blocks).expect("YAML with blocks");
+        let spec = from_yaml_str(yaml_blocks).expect("YAML with blocks");
         assert_eq!(spec.title.as_deref(), Some("Weekly KPI"));
         assert_eq!(spec.state.get("users").map(StateVal::as_f64), Some(10.0));
         assert_eq!(spec.root_nodes().len(), 1);
 
         let yaml_body_list = "body:\n  - type: text\n    text: Hello\n";
-        let spec_body = UiSpec::from_yaml_str(yaml_body_list).expect("YAML with body array");
+        let spec_body = from_yaml_str(yaml_body_list).expect("YAML with body array");
         assert_eq!(spec_body.root_nodes().len(), 1);
 
         let yaml_children = "children:\n  - type: divider\n";
-        let spec_children = UiSpec::from_yaml_str(yaml_children).expect("YAML with children");
+        let spec_children = from_yaml_str(yaml_children).expect("YAML with children");
         assert_eq!(spec_children.root_nodes().len(), 1);
     }
 
+    /// One mistake used to cost the whole widget its drawing: now it costs only its part.
     #[test]
-    fn interactive_ui_skill_recipes_deserialize_into_native_ui_spec() {
+    fn a_bad_value_or_node_costs_only_its_own_part() {
+        let spec = from_value(&serde_json::json!({ "blocks": [
+            { "type": "badge", "label": "Late", "tone": "warning" },
+            { "type": "badge", "label": "Odd", "tone": "sparkly" },
+            { "type": "image", "url": "plan.png" },
+        ]}))
+        .expect("a mapping reads");
+        let nodes = spec.root_nodes();
+        assert!(matches!(
+            nodes[0],
+            UiNode::Badge {
+                tone: UiTone::Attention,
+                ..
+            }
+        ));
+        assert!(matches!(
+            nodes[1],
+            UiNode::Badge {
+                tone: UiTone::Neutral,
+                ..
+            }
+        ));
+        assert!(matches!(nodes[2], UiNode::Unavailable));
+        assert!(from_yaml_str("title: [unclosed").is_err());
+    }
+
+    #[test]
+    fn interactive_ui_skill_recipes_read_without_issues() {
         let doc = include_str!("../../../catalog/skills/interactive-ui/SKILL.md");
         let mut recipes = Vec::new();
         let mut rest = doc;
@@ -444,11 +165,16 @@ blocks:
         );
 
         for (idx, yaml) in recipes.iter().enumerate() {
-            let spec = UiSpec::from_yaml_str(yaml)
-                .unwrap_or_else(|err| panic!("recipe #{idx} failed UiSpec decode: {err}\n{yaml}"));
+            let parsed = rushdino_ui_spec::parse_yaml(yaml)
+                .unwrap_or_else(|err| panic!("recipe #{idx} failed to read: {err}\n{yaml}"));
             assert!(
-                !spec.blocks.is_empty() || !spec.children.is_empty() || spec.body.is_some(),
-                "recipe #{idx} decoded with no root nodes"
+                parsed.issues.is_empty(),
+                "recipe #{idx}: {:?}\n{yaml}",
+                parsed.issues
+            );
+            assert!(
+                !parsed.spec.root_nodes().is_empty(),
+                "recipe #{idx} read with no root nodes"
             );
         }
     }

@@ -177,6 +177,68 @@ fn a_turn_offers_only_the_tools_that_fit_it() {
     assert_eq!(session.active_definitions().len(), 2);
 }
 
+struct SendUserShape;
+
+#[async_trait]
+impl Tool for SendUserShape {
+    fn name(&self) -> &str {
+        "send_user"
+    }
+    fn description(&self) -> &str {
+        "send"
+    }
+    fn parameters(&self) -> Value {
+        json!({"type": "object", "properties": {"text": {"type": "string"}, "ui": {"type": "string"}}})
+    }
+    async fn execute_with_context(
+        &self,
+        _: &crate::tool_contract::ToolContext,
+        _: Value,
+    ) -> rushdino_common::Result<String> {
+        Ok(String::new())
+    }
+}
+
+#[test]
+fn a_telegram_turn_gets_no_widgets() {
+    let tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(SendUserShape),
+        Arc::new(crate::tools::render_ui::RenderUiTool),
+    ];
+    let session = SessionToolContext::new(tools);
+    let shape = |ctx: &crate::tool_contract::ToolContext| {
+        let defs = session.offered_definitions(ctx);
+        let send = defs.iter().find(|d| d.name == "send_user").unwrap();
+        let fields: Vec<String> = send.parameters["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        let names: Vec<String> = defs.into_iter().map(|d| d.name).collect();
+        (names, fields)
+    };
+    let desktop = crate::tool_contract::ToolContext {
+        conversation_id: Some("desktop".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        shape(&desktop),
+        (
+            vec!["render_ui".into(), "send_user".into()],
+            vec!["text".into(), "ui".into()]
+        )
+    );
+    let telegram = crate::tool_contract::ToolContext {
+        conversation_id: Some("telegram-dm:main:1:2".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        shape(&telegram),
+        (vec!["send_user".into()], vec!["text".into()])
+    );
+}
+
 #[test]
 fn workspace_omits_legacy_tool_guides() {
     let tools: Vec<Arc<dyn Tool>> = vec![

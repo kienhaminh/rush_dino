@@ -7,7 +7,7 @@ description: >-
   objects using the same `blocks`, `children`, or `body` node schema. Do NOT use for simple text
   replies, single small Markdown tables, raw code snippets, or blocking choices
   (`request_user_input`). Keep accompanying chat text short without repeating the widget content,
-  and provide a concise plain-text `summary` for non-desktop channels.
+  and provide a concise plain-text `summary` for previews and search history.
 
   Declarative `spec` schema:
   - Root object: `{ "state"?: { "key": number|boolean|string }, "blocks"?: UiNode[], "children"?: UiNode[], "body"?: UiNode | UiNode[] }`
@@ -27,10 +27,11 @@ description: >-
     - `{"type":"slider", "state_key": "seats", "label": "Seats", "min": 1, "max": 100, "step"?: 1, "prefix"?: "", "unit"?: ""}`
     - `{"type":"toggle", "state_key": "annual", "label": "Annual billing", "description"?: "Save 20%"}`
     - `{"type":"accordion", "items": [{"title": "Details", "open"?: false, "children": [...]}]}`
-    - `{"type":"table", "columns": ["Name","Score"], "rows": [["A",95]], "searchable"?: true, "sortable"?: true}`
-    - `{"type":"button", "label": "Apply Pro", "action": "Switch to {{plan}} with {{seats}} seats", "style"?: "primary|secondary|ghost"}`
+    - `{"type":"table", "columns": ["Name","Score"], "rows": [["A",95]], "searchable"?: true, "sortable"?: true}` (or `"file"` in place of `rows`, below)
+    - `{"type":"button", "label": "Apply Pro", "action": "Switch to {{plan}} with {{seats}} seats", "style"?: "primary|secondary|ghost"}` (`action` text is sent as the user's message; `{"copy": "..."}` copies, `{"open": "https://..." | "rushdino://space/..."}` opens a page or Space file)
   - Visuals & Diagrams:
     - `{"type":"chart", "kind": "bar|hbar|line|area|donut", "title"?: "...", "labels": ["Q1","Q2"], "series": [{"name":"Rev","values":[12,19],"exprs"?:["m1","m2"],"tone"?: "accent"}], "prefix"?: "$", "unit"?: "", "height"?: 180}`
+  - Data from a Space file: a table or chart takes `"file": "rushdino://space/<spaceId>/<url-encoded path>"` (a `.csv` with a header row or a `.json` list of records, read by the desktop when shown, up to 1,000 rows) in place of `rows` or `labels`/`values`; a chart then takes `"x"?: "month"` (label column) and `"series"?: [{"column": "revenue"}]` (every number column by default).
     - `{"type":"diagram", "title"?: "...", "source": "flowchart LR\nA[Client] -->|HTTP| B([API]):::accent"}` (Mermaid `flowchart`/`sequenceDiagram`/`stateDiagram-v2`/`erDiagram`/`timeline`) OR `"graph": {"type":"flowchart|sequence|timeline","direction":"LR|TD","groups":[...],"nodes":[{"id":"a","label":"API","subtitle":"Gateway","detail":"...","tone":"accent","action":"Inspect API"}],"edges":[{"from":"a","to":"b","label":"call","style":"solid|dashed"}]}`
   - Expressions (`expr` or `{{expr}}`): `+ - * / % == != < <= > >=`, `min`, `max`, `round`, `floor`, `ceil`, `abs`, `clamp`, `if(cond,a,b)`, `pow`, `currency(v)`, `compact(v)`, `percent(v)`, `number(v)`.
 parameters:
@@ -41,7 +42,7 @@ parameters:
       description: Declarative Rust/GPUI UI specification object.
       type: object
     summary:
-      description: Concise plain-text summary shown on channels without widget support (such as Telegram) and in search history.
+      description: Concise plain-text summary shown in previews and search history.
       maxLength: 2000
       minLength: 1
       type: string

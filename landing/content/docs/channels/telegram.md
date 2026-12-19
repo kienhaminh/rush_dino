@@ -26,5 +26,6 @@ Open **Channels** in the sidebar to see the outside Telegram chats your bots mee
 
 - Pair a **Remote Server** (Linux VPS, Docker, or Railway) if you want your Telegram bots to respond 24/7 even when your Mac is asleep.
 - Bots keep the same memory, Space access, and safety rules whether you talk to them in Desktop or on Telegram.
+- Telegram replies are plain text. Interactive views such as charts, calculators and dashboards appear only in Desktop chats.
 - You can assign separate Telegram accounts to specific peer teammates if you want dedicated channels for different roles.
 - When **TypeSafe (Jev)** is connected in **Settings → Providers**, bots in Telegram group chats automatically use Jev to decide whether to answer ambient messages based on the conversation context, their agreements/policies, knowledge, role, and open group tasks (while direct `@mentions` and replies always answer right away).

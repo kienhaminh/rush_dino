@@ -3,6 +3,7 @@ members = [
   "crates/client-rpc",
   "crates/local-client",
   "crates/common",
+  "crates/ui-spec",
   "crates/catalog",
   "crates/video",
   "crates/providers",

@@ -229,6 +229,44 @@ pub fn open_message_link(href: &str, cx: &mut App) {
     }
 }
 
+/// Reads a Space file's text for a widget that shows it, then hands the text (or why it
+/// could not be read) to `done`.
+pub(crate) fn read_space_text(
+    space_id: String,
+    path: String,
+    cx: &mut App,
+    done: impl FnOnce(Result<String, String>, &mut App) + 'static,
+) {
+    let Some(target) = cx
+        .try_global::<LinkTarget>()
+        .and_then(|target| target.0.upgrade())
+    else {
+        done(Err("the app is still starting".to_owned()), cx);
+        return;
+    };
+    let Some(api) = target.read(cx).api.clone() else {
+        done(Err("the server is not connected".to_owned()), cx);
+        return;
+    };
+    target.update(cx, |state, cx| {
+        state.spawn_tokio(
+            cx,
+            async move { api.space_read_file(&space_id, &path).await },
+            move |_, result, cx| {
+                let text = match result {
+                    Ok(content) if content.file.truncated => Err("is larger than 1 MB".to_owned()),
+                    Ok(content) => content
+                        .file
+                        .content
+                        .ok_or_else(|| "is not a text file".to_owned()),
+                    Err(err) => Err(err.message),
+                };
+                done(text, cx);
+            },
+        );
+    });
+}
+
 fn open_context_source(state: &mut AppState, id: String, cx: &mut gpui::Context<AppState>) {
     let Some(api) = state.api.clone() else {
         return;

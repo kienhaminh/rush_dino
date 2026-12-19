@@ -116,6 +116,23 @@ async fn render_ui_works_for_peer_and_rejects_background_or_delegated_turns() {
     }
 }
 
+#[test]
+fn render_ui_stays_out_of_telegram() {
+    let tool = RenderUiTool;
+    assert!(Tool::offered(&tool, &desktop_context()));
+    for conversation in [
+        "telegram-dm:main:1:2",
+        "channel-group",
+        "inbox-sales@channel-group",
+    ] {
+        let ctx = ToolExecutionContext {
+            conversation_id: Some(conversation.into()),
+            ..desktop_context()
+        };
+        assert!(!Tool::offered(&tool, &ctx), "{conversation}");
+    }
+}
+
 #[tokio::test]
 async fn render_ui_rejects_invalid_specs_and_accepts_charts_and_tables() {
     let tool = RenderUiTool;
@@ -213,6 +230,30 @@ blocks:
 
     let bad = super::build_ui_widget_from_yaml("title: Broken\nblocks: []\n", "x").unwrap_err();
     assert_eq!(bad.error_code(), "render_ui_invalid_spec");
+}
+
+/// The desktop reads the same schema, so what passes here is what it draws: a value it
+/// would drop is refused, and the refusal says where it sits.
+#[test]
+fn widgets_are_refused_for_values_the_desktop_would_drop() {
+    let yaml = "blocks:\n  - type: card\n    tone: sparkly\n    children:\n      - type: badge\n        label: Late\n        tone: warning\n";
+    let err = super::build_ui_widget_from_yaml(yaml, "x").unwrap_err();
+    assert_eq!(err.error_code(), "render_ui_invalid_spec");
+    let message = err.to_string();
+    assert!(
+        message.contains("blocks[0] (card): unknown variant `sparkly`"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("badge"),
+        "`warning` is an alias of `attention`: {message}"
+    );
+
+    let many = (0..7)
+        .map(|_| "  - type: kpi\n    label: Users\n")
+        .collect::<String>();
+    let err = super::build_ui_widget_from_yaml(&format!("blocks:\n{many}"), "x").unwrap_err();
+    assert!(err.to_string().contains("; and 2 more"), "{err}");
 }
 
 #[test]

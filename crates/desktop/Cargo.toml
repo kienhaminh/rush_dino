@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 rushdino-local-client = { path = "../local-client" }
+# The chat widget schema and expressions, shared with the agent that checks them.
+rushdino-ui-spec = { path = "../ui-spec" }
 rushdino-video = { path = "../video" }
 usvg = "=0.46.0"
 kurbo = "=0.13.1"

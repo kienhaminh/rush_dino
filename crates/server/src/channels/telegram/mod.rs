@@ -12,6 +12,7 @@ pub(crate) use media_types::{TelegramMedia, TelegramMediaKind, TelegramMediaSour
 mod pairing;
 mod polling;
 mod profile;
+mod readable_text;
 mod reconcile;
 mod table_text;
 mod typing;

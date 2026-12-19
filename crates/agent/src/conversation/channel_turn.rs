@@ -16,6 +16,9 @@ pub const CHANNEL_SENDER_PREFIX: &str = "channel:";
 /// The prefix of a channel's own conversation.
 pub const CHANNEL_CONVERSATION_PREFIX: &str = "channel-";
 
+/// The prefix of the operator's Telegram DM with a bot, `telegram-dm:<bot>:<account>:<chat>`.
+const TELEGRAM_DM_PREFIX: &str = "telegram-dm:";
+
 /// What a bot answers when a channel message needs no reply; nothing is posted.
 pub const NO_REPLY: &str = "[NO_REPLY]";
 
@@ -38,15 +41,42 @@ pub fn channel_conversation_id(channel_id: &str) -> String {
     format!("{CHANNEL_CONVERSATION_PREFIX}{channel_id}")
 }
 
+/// The chat a conversation serves: itself, or the chat a teammate's lane `inbox-<bot>@<chat>`
+/// works for.
+fn lane_origin(conversation: &str) -> Option<&str> {
+    match conversation.strip_prefix("inbox-") {
+        Some(lane) => lane.split_once('@').map(|(_, origin)| origin),
+        None => Some(conversation),
+    }
+}
+
 /// The channel a conversation serves: the channel's own conversation, or a teammate's lane for it.
 pub fn channel_of_conversation(conversation: &str) -> Option<&str> {
-    let origin = match conversation.strip_prefix("inbox-") {
-        Some(lane) => lane.split_once('@').map(|(_, origin)| origin)?,
-        None => conversation,
-    };
-    origin
+    lane_origin(conversation)?
         .strip_prefix(CHANNEL_CONVERSATION_PREFIX)
         .filter(|id| !id.is_empty())
+}
+
+/// Whether `context` answers in Telegram: a channel (group, topic or DM), the operator's
+/// Telegram DM, a card picked there, or a teammate's lane for one of them. Telegram shows plain
+/// text, so these turns get no widgets.
+pub fn serves_telegram(context: &ToolExecutionContext) -> bool {
+    context.channel_group
+        || context.channel_receipt_id.is_some()
+        || context.telegram_card_dm_id.is_some()
+        || [
+            context
+                .root_chat
+                .as_ref()
+                .map(|root| root.conversation_id.as_str()),
+            context.conversation_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(lane_origin)
+        .any(|origin| {
+            channel_of_conversation(origin).is_some() || origin.starts_with(TELEGRAM_DM_PREFIX)
+        })
 }
 
 /// Whether `context` serves a Telegram group or topic: a channel turn whose channel is not a DM.

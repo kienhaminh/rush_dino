@@ -513,12 +513,14 @@ fn is_standalone_json_block(trimmed: &str) -> bool {
     }
 }
 
+/// `on_send` is what a ```` ```ui ```` fence's send buttons do; without one they copy.
 pub(crate) fn render_segmented_message_bubbles(
     element_id: SharedString,
     copy_prefix: SharedString,
     markdown: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     let bubbles = segment_message_bubbles(markdown.as_ref());
     if bubbles.is_empty() {
@@ -543,7 +545,14 @@ pub(crate) fn render_segmented_message_bubbles(
         .children(bubbles.into_iter().enumerate().map(|(ix, bubble)| {
             let bubble_id = SharedString::from(format!("{element_id}-seg-{ix}"));
             let bubble_copy = SharedString::from(format!("{copy_prefix}-seg-{ix}"));
-            render_single_bubble(bubble_id, bubble_copy, bubble, rush, md_style.clone())
+            render_single_bubble(
+                bubble_id,
+                bubble_copy,
+                bubble,
+                rush,
+                md_style.clone(),
+                on_send.clone(),
+            )
         }))
         .into_any_element()
 }
@@ -554,6 +563,7 @@ fn render_single_bubble(
     bubble: MessageBubble,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     match bubble {
         MessageBubble::Prose(text) => render_prose_bubble(
@@ -592,6 +602,7 @@ fn render_single_bubble(
             closed,
             rush,
             md_style,
+            on_send,
         }
         .into_any_element(),
         MessageBubble::Image { source, alt } => render_image_bubble(element_id, source, alt, rush),
@@ -1050,6 +1061,41 @@ fn is_plain_or_tree_language(language: Option<&str>) -> bool {
     }
 }
 
+/// A fenced code block's card, without the hover menu.
+fn code_card(
+    element_id: SharedString,
+    fenced: String,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+) -> AnyElement {
+    let mut code_style = StyleRefinement::default()
+        .bg(gpui::transparent_black())
+        .border_0()
+        .rounded_none()
+        .px_3()
+        .py_2p5()
+        .font_family(MONO_FONT_FAMILY)
+        .type_size(TYPE_MICRO);
+    code_style.overflow.x = Some(gpui::Overflow::Scroll);
+    code_style.restrict_scroll_to_axis = Some(true);
+    let code_md_style = md_style.code_block(code_style);
+
+    div()
+        .w_full()
+        .rounded(RADIUS_LG)
+        .bg(rush.sunken)
+        .border_1()
+        .border_color(rush.border)
+        .overflow_hidden()
+        .child(
+            TextView::markdown(element_id, fenced)
+                .selectable(true)
+                .style(code_md_style)
+                .code_block_actions(|_, _, _| div()),
+        )
+        .into_any_element()
+}
+
 fn render_code_block_bubble(
     element_id: SharedString,
     copy_prefix: SharedString,
@@ -1078,32 +1124,7 @@ fn render_code_block_bubble(
     let fenced = format!("{fence}{lang_tag}\n{code}\n{fence}");
     let default_name = format!("snippet.{}", code_file_extension(language.as_deref()));
 
-    let mut code_style = StyleRefinement::default()
-        .bg(gpui::transparent_black())
-        .border_0()
-        .rounded_none()
-        .px_3()
-        .py_2p5()
-        .font_family(MONO_FONT_FAMILY)
-        .type_size(TYPE_MICRO);
-    code_style.overflow.x = Some(gpui::Overflow::Scroll);
-    code_style.restrict_scroll_to_axis = Some(true);
-    let code_md_style = md_style.code_block(code_style);
-
-    let card = div()
-        .w_full()
-        .rounded(RADIUS_LG)
-        .bg(rush.sunken)
-        .border_1()
-        .border_color(rush.border)
-        .overflow_hidden()
-        .child(
-            TextView::markdown(element_id, fenced.clone())
-                .selectable(true)
-                .style(code_md_style)
-                .code_block_actions(|_, _, _| div()),
-        )
-        .into_any_element();
+    let card = code_card(element_id, fenced.clone(), rush, md_style);
 
     HoverMenuBubble::new(card_id, menu_id, rush, false, card, move |menu, _, _| {
         let code_copy = code.clone();
@@ -1460,6 +1481,18 @@ fn render_link_attachment_bubble(
         .into_any_element()
 }
 
+type ActionHandler = crate::native_ui::renderer::ActionHandler;
+
+/// A widget's send button in a chat: the text goes out as the user's next message.
+pub(crate) fn chat_send_handler(
+    cx: &mut Context<crate::views::chat::view::ChatView>,
+) -> ActionHandler {
+    let view = cx.entity().downgrade();
+    Rc::new(move |text, _, cx| {
+        let _ = view.update(cx, |this, cx| this.send_text(text, cx));
+    })
+}
+
 pub(crate) fn render_ui_widget_bubble(
     element_id: SharedString,
     widget: &UiWidgetData,
@@ -1468,12 +1501,7 @@ pub(crate) fn render_ui_widget_bubble(
     md_style: TextViewStyle,
     cx: &mut Context<crate::views::chat::view::ChatView>,
 ) -> AnyElement {
-    let view_entity = cx.entity().clone();
-    let on_action: crate::native_ui::renderer::ActionHandler = Rc::new(move |text, _, cx| {
-        view_entity.update(cx, |this, cx| {
-            this.send_text(text, cx);
-        });
-    });
+    let on_action = chat_send_handler(cx);
 
     NativeUiWidgetBubble {
         element_id,
@@ -1512,7 +1540,7 @@ impl RenderOnce for NativeUiWidgetBubble {
         );
         let reset_nonce = *reset_state.read(cx);
 
-        let parsed_spec = crate::native_ui::spec::UiSpec::from_value(&self.widget.spec).ok();
+        let parsed_spec = crate::native_ui::spec::from_value(&self.widget.spec);
         let code_text = serde_yaml::to_string(&self.widget.spec)
             .ok()
             .unwrap_or_else(|| {
@@ -1526,7 +1554,7 @@ impl RenderOnce for NativeUiWidgetBubble {
 
         render_ui_card_frame(UiCardFrameArgs {
             element_id: self.element_id,
-            title: self.widget.title,
+            title: Some(self.widget.title),
             fallback_summary: self.widget.summary,
             parsed_spec,
             code_text,
@@ -1554,7 +1582,8 @@ type UiCardCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct UiCardFrameArgs {
     element_id: SharedString,
-    title: String,
+    /// Shown as a plain heading above the view; none when the spec has no title.
+    title: Option<String>,
     fallback_summary: String,
     parsed_spec: Option<crate::native_ui::spec::UiSpec>,
     code_text: String,
@@ -1567,6 +1596,8 @@ struct UiCardFrameArgs {
     on_reset: UiCardCallback,
 }
 
+/// A widget as part of the message: its parts sit in the reply like text and tables do, with
+/// no frame of its own. Code, copy and reset live in the hover menu every message part has.
 fn render_ui_card_frame(args: UiCardFrameArgs) -> AnyElement {
     let UiCardFrameArgs {
         element_id,
@@ -1582,111 +1613,81 @@ fn render_ui_card_frame(args: UiCardFrameArgs) -> AnyElement {
         on_toggle_code,
         on_reset,
     } = args;
+    let can_reset = parsed_spec.is_some();
 
-    let header = h_flex()
-        .w_full()
-        .h(px(34.0))
-        .px_3()
-        .gap_2()
-        .items_center()
-        .bg(rush.item)
-        .border_b_1()
-        .border_color(rush.hair)
-        .child(
-            Icon::new(KitIcon::AppWindow)
-                .size(ICON_SM)
-                .text_color(rush.accent_text),
+    let view = if show_code {
+        // The widget's own menu copies the code, so the card goes without a second one.
+        let fence = fence_for_code(&code_text);
+        code_card(
+            SharedString::from(format!("{element_id}-src")),
+            format!("{fence}yaml\n{code_text}\n{fence}"),
+            rush,
+            md_style,
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .type_size(TYPE_SECONDARY)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(title),
-        )
-        .child(
-            action_icon(
-                SharedString::from(format!("{element_id}-widget-code")),
-                if show_code {
-                    KitIcon::Eye
-                } else {
-                    KitIcon::Code
-                },
-                if show_code {
-                    "Show preview"
-                } else {
-                    "View code"
-                },
-            )
-            .on_click(move |_, window, cx| on_toggle_code(window, cx)),
-        )
-        .child(
-            Clipboard::new(SharedString::from(format!("{element_id}-widget-copy")))
-                .value(code_text.clone())
-                .tooltip("Copy spec"),
-        )
-        .when(parsed_spec.is_some(), |hdr| {
-            hdr.child(
-                action_icon(
-                    SharedString::from(format!("{element_id}-widget-reset")),
-                    KitIcon::RotateCcw,
-                    "Reset widget",
-                )
-                .on_click(move |_, window, cx| on_reset(window, cx)),
-            )
-        });
-
-    let body = if show_code {
-        div()
-            .w_full()
-            .p_2()
-            .child(render_code_block_bubble(
-                SharedString::from(format!("{element_id}-src")),
-                SharedString::from(format!("{element_id}-src-copy")),
-                Some("yaml".to_owned()),
-                code_text,
-                rush,
-                md_style,
-            ))
-            .into_any_element()
     } else if let Some(spec) = parsed_spec {
-        div()
-            .w_full()
-            .p_3()
-            .bg(rush.surface)
-            .child(crate::native_ui::renderer::NativeUiWidget::new(
-                SharedString::from(format!("{element_id}-native")),
-                spec,
-                rush,
-                reset_nonce,
-                on_action,
-            ))
-            .into_any_element()
+        crate::native_ui::renderer::NativeUiWidget::new(
+            SharedString::from(format!("{element_id}-native")),
+            spec,
+            rush,
+            reset_nonce,
+            on_action,
+        )
+        .into_any_element()
     } else {
         div()
             .w_full()
-            .p_3()
             .prose_size(TYPE_BODY)
             .text_color(rush.text)
             .child(fallback_summary)
             .into_any_element()
     };
 
-    v_flex()
-        .id(SharedString::from(format!("{element_id}-widget-card")))
+    let content = v_flex()
         .w_full()
         .min_w_0()
-        .rounded(RADIUS_LG)
-        .bg(rush.surface)
-        .border_1()
-        .border_color(rush.border)
-        .overflow_hidden()
-        .child(header)
-        .child(body)
-        .into_any_element()
+        .gap_2()
+        .when_some(title.filter(|t| !t.trim().is_empty()), |col, title| {
+            col.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .type_size(TYPE_BODY)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rush.text)
+                    .child(title),
+            )
+        })
+        .child(view)
+        .into_any_element();
+
+    HoverMenuBubble::new(
+        SharedString::from(format!("{element_id}-widget")),
+        SharedString::from(format!("{element_id}-widget-menu")),
+        rush,
+        true,
+        content,
+        move |menu, _, _| {
+            let toggle = on_toggle_code.clone();
+            let reset = on_reset.clone();
+            let spec = code_text.clone();
+            let menu = menu
+                .item(
+                    PopupMenuItem::new(if show_code { "Show view" } else { "View code" })
+                        .on_click(move |_, window, cx| toggle(window, cx)),
+                )
+                .item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
+                    copy_to_clipboard(spec.clone(), cx);
+                }));
+            if can_reset {
+                menu.separator().item(
+                    PopupMenuItem::new("Reset").on_click(move |_, window, cx| reset(window, cx)),
+                )
+            } else {
+                menu
+            }
+        },
+    )
+    .into_any_element()
 }
 
 #[derive(IntoElement)]
@@ -1697,6 +1698,7 @@ struct InlineUiBubble {
     closed: bool,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 }
 
 impl RenderOnce for InlineUiBubble {
@@ -1708,14 +1710,8 @@ impl RenderOnce for InlineUiBubble {
                     self.element_id
                 )))
                 .w_full()
-                .px_3()
-                .py_2p5()
                 .gap_2()
                 .items_center()
-                .rounded(RADIUS_LG)
-                .bg(self.rush.surface)
-                .border_1()
-                .border_color(self.rush.border)
                 .type_size(TYPE_MICRO)
                 .text_color(self.rush.text_muted)
                 .child(
@@ -1727,7 +1723,7 @@ impl RenderOnce for InlineUiBubble {
                 .into_any_element();
         }
 
-        let Ok(spec) = crate::native_ui::spec::UiSpec::from_yaml_str(&self.source) else {
+        let Ok(spec) = crate::native_ui::spec::from_yaml_str(&self.source) else {
             return render_code_block_bubble(
                 self.element_id,
                 self.copy_prefix,
@@ -1756,18 +1752,17 @@ impl RenderOnce for InlineUiBubble {
         );
         let show_code = *show_code_state.read(cx);
         let reset_nonce = *reset_state.read(cx);
-        let title = spec
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Interactive view")
-            .to_owned();
-        let fallback_summary = spec.summary.clone().unwrap_or_else(|| title.clone());
+        let title = spec.title.clone();
+        let fallback_summary = spec
+            .summary
+            .clone()
+            .or_else(|| title.clone())
+            .unwrap_or_default();
         let toggle_handle = show_code_state.clone();
         let reset_handle = reset_state.clone();
-        let on_action: crate::native_ui::renderer::ActionHandler = Rc::new(|action, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(action));
+        // Where nothing can be sent (a capture), a send button copies its text.
+        let on_action = self.on_send.unwrap_or_else(|| {
+            Rc::new(|text, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)))
         });
 
         render_ui_card_frame(UiCardFrameArgs {
