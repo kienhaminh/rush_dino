@@ -91,6 +91,7 @@ mod state_transfer;
 mod streamed_reply;
 mod subscription_metrics;
 mod system_smoke;
+mod task_pull_requests;
 mod telegram;
 mod tool_activity;
 mod tool_call_ids;

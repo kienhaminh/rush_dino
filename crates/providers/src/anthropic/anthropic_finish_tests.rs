@@ -21,22 +21,7 @@ async fn collected_stream_preserves_anthropic_stop_reason() {
             },
         )
         .with_base_url(Some(format!("http://{address}")));
-        let stream = provider
-            .stream_chat(ChatRequest {
-                messages: vec![],
-                tools: None,
-                temperature: None,
-                max_tokens: None,
-                model: None,
-                thinking_level: None,
-                prompt_cache_key: None,
-                system_layers: None,
-                mcp_bridge: None,
-                cli_sandbox: Default::default(),
-                tools_off: false,
-            })
-            .await
-            .unwrap();
+        let stream = provider.stream_chat(ChatRequest::default()).await.unwrap();
         let response = ChatResponse::collect(stream).await.unwrap();
         server.await.unwrap();
         assert_eq!(response.finish_reason, reason);

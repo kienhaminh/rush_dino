@@ -1942,7 +1942,8 @@ mod tests {
             score: 0.0,
             ..pass.clone()
         };
-        assert!(tier1_regressed(&[pass.clone()], &[fail]).is_some());
-        assert!(tier1_regressed(&[pass.clone()], &[pass]).is_none());
+        let baseline = std::slice::from_ref(&pass);
+        assert!(tier1_regressed(baseline, &[fail]).is_some());
+        assert!(tier1_regressed(baseline, baseline).is_none());
     }
 }

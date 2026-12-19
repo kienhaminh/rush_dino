@@ -1,28 +1,52 @@
-//! Links submitted with the work are distinct from requested deliverables.
+//! Links submitted with the work are distinct from requested deliverables. A linked GitHub
+//! pull request shows its status and opens its review dialog.
+use gpui::ClickEvent;
+
 use super::*;
+use crate::models::{PullStage, PullStatus, pull_repo_and_number};
 
 fn evidence_label(url: &str) -> String {
-    if let Some(number) = github_pr(url) {
-        let repo = url
-            .trim_start_matches("https://github.com/")
-            .split('/')
-            .take(2)
-            .collect::<Vec<_>>()
-            .join("/");
+    if let Some((repo, number)) = pull_repo_and_number(url) {
         return format!("{repo}  ·  PR #{number}");
     }
     url.strip_prefix("https://").unwrap_or(url).to_owned()
 }
 
-fn github_pr(url: &str) -> Option<u64> {
-    let mut parts = url.strip_prefix("https://github.com/")?.split('/');
-    let owner = parts.next()?;
-    let repo = parts.next()?;
-    if owner.is_empty() || repo.is_empty() || parts.next()? != "pull" {
-        return None;
-    }
-    let number = parts.next()?.parse::<u64>().ok()?;
-    (number > 0 && parts.next().is_none()).then_some(number)
+/// A linked pull request as a card or row shows it: its number, its icon, and its status in a
+/// dot and a few words once the server has read it from GitHub.
+struct PullBadge {
+    number: u64,
+    icon: KitIcon,
+    status: Option<(&'static str, DotTone)>,
+    /// Merged or closed: nothing left to do on it.
+    finished: bool,
+}
+
+fn pull_badge(url: &str, merged: bool, status: Option<&PullStatus>) -> Option<PullBadge> {
+    let (_, number) = pull_repo_and_number(url)?;
+    Some(match status {
+        Some(status) => {
+            let (label, look) = status.summary();
+            PullBadge {
+                number,
+                icon: pull_request::stage_icon(status.stage),
+                status: Some((label, pull_request::tone(look))),
+                finished: matches!(status.stage, Some(PullStage::Merged | PullStage::Closed)),
+            }
+        }
+        None if merged => PullBadge {
+            number,
+            icon: KitIcon::GitMerge,
+            status: Some(("Merged", DotTone::Ok)),
+            finished: true,
+        },
+        None => PullBadge {
+            number,
+            icon: KitIcon::GitPullRequest,
+            status: None,
+            finished: false,
+        },
+    })
 }
 
 enum Change {
@@ -104,31 +128,72 @@ impl BoardView {
                 },window,cx);
             })).into_any_element()
     }
-    fn merge_button(&self, task: &BotTask, url: &str, label: String) -> AnyElement {
+    fn badge(&self, task: &BotTask, url: &str, cx: &App) -> Option<PullBadge> {
+        let pulls = &self.app_state.read(cx).board_pulls;
+        pull_badge(
+            url,
+            task.merged_prs.iter().any(|m| m == url),
+            pulls.pulls.get(url),
+        )
+    }
+
+    fn open_pull(
+        &self,
+        task: &BotTask,
+        url: &str,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let id = task.id.clone();
         let url = url.to_owned();
         let app = self.app_state.clone();
-        theme::secondary_button(SharedString::from(format!("merge-{id}-{url}")))
-            .label(label)
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                merge::open(app.clone(), id.clone(), url.clone(), window, cx);
-            })
-            .into_any_element()
+        move |_, window, cx| {
+            cx.stop_propagation();
+            pull_request::open(app.clone(), id.clone(), url.clone(), window, cx);
+        }
     }
-    pub(super) fn card_pr(&self, task: &BotTask) -> Option<AnyElement> {
-        task.evidence.iter().find_map(|url| {
-            let number = github_pr(url)?;
-            if task.merged_prs.contains(url) {
-                return None;
-            }
-            Some(
-                h_flex()
-                    .child(self.merge_button(task, url, format!("Merge PR #{number}")))
-                    .into_any_element(),
-            )
-        })
+
+    /// The card's pull request: the first one still open, else the first one linked. A click
+    /// opens it without opening the task.
+    pub(super) fn card_pr(&self, task: &BotTask, rush: RushTheme, cx: &App) -> Option<AnyElement> {
+        let badges: Vec<_> = task
+            .evidence
+            .iter()
+            .filter_map(|url| Some((url, self.badge(task, url, cx)?)))
+            .collect();
+        let (url, badge) = badges
+            .iter()
+            .find(|(_, badge)| !badge.finished)
+            .or(badges.first())?;
+        Some(
+            h_flex()
+                .w_full()
+                .items_center()
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!("card-pr-{}-{url}", task.id)))
+                        .flex_shrink_0()
+                        .h(theme::TAG_HEIGHT)
+                        .px_1p5()
+                        .gap_1p5()
+                        .items_center()
+                        .rounded(RADIUS_SM)
+                        .bg(rush.fill)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rush.tonal_hover))
+                        .active(|s| s.bg(rush.tonal_press))
+                        .type_size(TYPE_MICRO)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rush.text_muted)
+                        .child(Icon::new(badge.icon).size(ICON_SM).text_color(rush.icon))
+                        .child(format!("#{}", badge.number))
+                        .when_some(badge.status, |chip, (label, tone)| {
+                            chip.child(theme::status_dot(tone, &rush)).child(label)
+                        })
+                        .on_click(self.open_pull(task, url)),
+                )
+                .into_any_element(),
+        )
     }
+
     pub(super) fn evidence_section(
         &self,
         task: &BotTask,
@@ -136,6 +201,18 @@ impl BoardView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = task.id.clone();
+        // Why statuses are missing (signed out of GitHub), under the pull requests it affects.
+        let pulls_error = self
+            .app_state
+            .read(cx)
+            .board_pulls
+            .error
+            .clone()
+            .filter(|_| {
+                task.evidence
+                    .iter()
+                    .any(|url| pull_repo_and_number(url).is_some())
+            });
         v_flex()
             .w_full()
             .gap_2()
@@ -195,11 +272,15 @@ impl BoardView {
             })
             .children(task.evidence.iter().enumerate().map(|(i, url)| {
                 let target = url.clone();
-                let pr = github_pr(url);
+                let badge = self.badge(task, url, cx);
                 h_flex()
                     .gap_2()
                     .w_full()
-                    .child(Icon::new(KitIcon::Link).size(ICON_MD).text_color(rush.icon))
+                    .child(
+                        Icon::new(badge.as_ref().map_or(KitIcon::Link, |b| b.icon))
+                            .size(ICON_MD)
+                            .text_color(rush.icon),
+                    )
                     .child(
                         div()
                             .id(("evidence-link", i))
@@ -216,19 +297,32 @@ impl BoardView {
                             }))
                             .child(evidence_label(url)),
                     )
-                    .when(pr.is_some(), |row| {
-                        if task.merged_prs.contains(url) {
+                    .when_some(badge, |row, badge| {
+                        row.when_some(badge.status, |row, (label, tone)| {
                             row.child(
-                                div()
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap_1p5()
+                                    .items_center()
                                     .type_size(TYPE_MICRO)
-                                    .text_color(rush.success)
-                                    .child("Merged"),
+                                    .text_color(rush.text_muted)
+                                    .child(theme::status_dot(tone, &rush))
+                                    .child(label),
                             )
-                        } else {
-                            row.child(self.merge_button(task, url, "Merge PR".to_owned()))
-                        }
+                        })
+                        .child(
+                            theme::secondary_button(SharedString::from(format!(
+                                "pr-{}-{url}",
+                                task.id
+                            )))
+                            .label(if badge.finished { "Details" } else { "Review" })
+                            .on_click(self.open_pull(task, url)),
+                        )
                     })
             }))
+            .when_some(pulls_error, |section, error| {
+                section.child(theme::note(theme::plain_reason(&error), &rush))
+            })
             .into_any_element()
     }
 }

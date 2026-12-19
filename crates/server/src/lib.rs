@@ -32,6 +32,7 @@ mod devices;
 mod dream_schedule;
 mod egress;
 mod eval_tuning_service;
+mod github;
 mod host_metrics;
 mod idle_compaction;
 mod image_artifacts;

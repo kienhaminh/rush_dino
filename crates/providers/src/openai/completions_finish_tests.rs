@@ -28,22 +28,7 @@ async fn chat_preserves_sse_finish_reason_and_tool_calls() {
         });
         let provider =
             CompletionsProvider::new(format!("http://{address}"), "model".into(), None, None);
-        let response = provider
-            .chat(ChatRequest {
-                messages: vec![],
-                tools: None,
-                temperature: None,
-                max_tokens: None,
-                model: None,
-                thinking_level: None,
-                prompt_cache_key: None,
-                system_layers: None,
-                mcp_bridge: None,
-                cli_sandbox: Default::default(),
-                tools_off: false,
-            })
-            .await
-            .unwrap();
+        let response = provider.chat(ChatRequest::default()).await.unwrap();
         server.await.unwrap();
         assert_eq!(response.finish_reason, reason);
         if reason == "tool_calls" {

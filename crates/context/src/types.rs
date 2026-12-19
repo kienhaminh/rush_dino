@@ -431,14 +431,6 @@ impl ViewerScope {
         }
     }
 
-    pub fn personal(bot_id: impl Into<String>) -> Self {
-        Self {
-            bot_id: bot_id.into(),
-            audience: Some(AudienceKind::Personal),
-            ..Default::default()
-        }
-    }
-
     pub fn outside(bot_id: impl Into<String>) -> Self {
         Self {
             bot_id: bot_id.into(),

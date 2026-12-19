@@ -55,6 +55,8 @@ pub struct AppState {
     pub(crate) transfers: Arc<crate::state_transfer::TransferJobs>,
     /// Coding agent CLI installs and sign-ins a desktop started on this machine.
     pub(crate) cli_setup: Arc<crate::cli_setup::CliSetupRegistry>,
+    /// The operator's GitHub account and the pull requests linked to tasks.
+    pub(crate) github: Arc<crate::github::GithubService>,
     pub(crate) hosted_update: Option<Arc<crate::update_maintenance::HostedDeployment>>,
     /// Serialize release checks and hosted deployment requests.
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
@@ -94,6 +96,9 @@ impl AppState {
         platforms.register(telegram.clone());
         let channel_platforms = Arc::new(platforms);
         cfg.runtime.set_channel_platforms(channel_platforms.clone());
+        let github = Arc::new(crate::github::GithubService::new(Arc::clone(
+            cfg.runtime.config_store(),
+        )));
         Self {
             workers: crate::workers::WorkerSupervisor::new(),
             workers_started: Arc::new(tokio::sync::OnceCell::new()),
@@ -124,6 +129,7 @@ impl AppState {
             uploads: Arc::default(),
             transfers: Arc::default(),
             cli_setup: Arc::default(),
+            github,
             hosted_update: crate::update_maintenance::HostedDeployment::configured().map(Arc::new),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
             egress: cfg.egress,
@@ -158,6 +164,19 @@ impl AppState {
     #[cfg(feature = "test-support")]
     pub fn set_oauth_callback_port_for_tests(&self, port: u16) {
         self.oauth_callback.set_port_for_tests(port);
+    }
+
+    /// Sends GitHub requests to `base` as the GitHub connector's sign-in only (never the
+    /// machine's `gh` or `RUSHDINO_GITHUB_TOKEN`).
+    #[cfg(feature = "test-support")]
+    pub fn use_github_for_tests(&self, base: &str) {
+        self.github.use_github_for_tests(base, None, false);
+    }
+
+    /// Runs one refresh of the pull requests linked to tasks.
+    #[cfg(feature = "test-support")]
+    pub async fn refresh_pull_requests_for_tests(&self) -> rushdino_common::Result<()> {
+        self.github.refresh(&self.pool()).await
     }
 
     #[cfg(feature = "test-support")]

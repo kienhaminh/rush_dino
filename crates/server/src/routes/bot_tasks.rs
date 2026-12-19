@@ -242,6 +242,8 @@ pub async fn link_evidence(
     Json(input): Json<LinkEvidence>,
 ) -> Result<Json<Value>> {
     rushdino_agent::task_evidence::record(&state.pool(), &id, None, &[input.url]).await?;
+    // A newly linked pull request shows its status without waiting for the next minute.
+    state.github.refresh_soon(state.pool());
     Ok(Json(json!({"id":id})))
 }
 

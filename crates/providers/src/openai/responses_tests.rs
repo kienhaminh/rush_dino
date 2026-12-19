@@ -52,19 +52,7 @@ async fn empty_input_guard_injects_continue_message_for_system_only_conversation
 
     // No messages at all — system_prompt is None and conversation is empty,
     // so convert_responses_messages returns [] and the guard must fire.
-    let request = ChatRequest {
-        messages: vec![],
-        tools: None,
-        temperature: None,
-        max_tokens: None,
-        model: None,
-        thinking_level: None,
-        prompt_cache_key: None,
-        system_layers: None,
-        mcp_bridge: None,
-        cli_sandbox: Default::default(),
-        tools_off: false,
-    };
+    let request = ChatRequest::default();
 
     let _ = provider.chat(request).await;
 

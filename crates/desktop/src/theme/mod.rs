@@ -1405,6 +1405,70 @@ pub fn detail_heading(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
         .child(label.into())
 }
 
+/// Where the part a [`disclosure_row`] opens starts: under the row's label, past its chevron.
+pub const DISCLOSURE_INSET: Pixels = px(22.0);
+
+/// The chevron of a [`disclosure_row`]: right while closed, down while open.
+pub fn disclosure_icon(open: bool) -> gpui_kit_assets::IconName {
+    if open {
+        gpui_kit_assets::IconName::ChevronDown
+    } else {
+        gpui_kit_assets::IconName::ChevronRight
+    }
+}
+
+/// A part shown on demand (a list, a long text, a form used now and then): a chevron, what the
+/// part holds, and on the right its sum in a few words ("1 of 3 failing"). A click opens it
+/// under the row at [`DISCLOSURE_INSET`]. The chevron and label line up with the text above;
+/// the hover fill reaches 8px past both edges, so put rows in a column that stretches them.
+pub fn disclosure_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    summary: impl IntoElement,
+    open: bool,
+    rush: &RushTheme,
+) -> SmoothDiv {
+    h_flex()
+        .id(id)
+        .h(CONTROL_HEIGHT)
+        .ml(px(-8.0))
+        .mr(px(-8.0))
+        .px(px(8.0))
+        .gap_2()
+        .items_center()
+        .rounded(RADIUS_SM)
+        .cursor_pointer()
+        .child(
+            Icon::new(disclosure_icon(open))
+                .size(ICON_MD)
+                .flex_shrink_0()
+                .text_color(rush.icon),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .type_size(TYPE_SECONDARY)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(label.into()),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .justify_end()
+                .gap_1p5()
+                .items_center()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_muted)
+                .child(summary),
+        )
+        .smooth()
+        .transition_bg()
+        .hover_bg(rush.fill)
+        .active_bg(rush.selection)
+}
+
 /// A flat row with space for a leading icon, text and trailing controls.
 pub fn list_row() -> Div {
     h_flex()
