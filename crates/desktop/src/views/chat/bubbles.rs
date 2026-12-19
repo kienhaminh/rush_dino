@@ -513,12 +513,14 @@ fn is_standalone_json_block(trimmed: &str) -> bool {
     }
 }
 
+/// `on_send` is what a ```` ```ui ```` fence's send buttons do; without one they copy.
 pub(crate) fn render_segmented_message_bubbles(
     element_id: SharedString,
     copy_prefix: SharedString,
     markdown: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     let bubbles = segment_message_bubbles(markdown.as_ref());
     if bubbles.is_empty() {
@@ -543,7 +545,14 @@ pub(crate) fn render_segmented_message_bubbles(
         .children(bubbles.into_iter().enumerate().map(|(ix, bubble)| {
             let bubble_id = SharedString::from(format!("{element_id}-seg-{ix}"));
             let bubble_copy = SharedString::from(format!("{copy_prefix}-seg-{ix}"));
-            render_single_bubble(bubble_id, bubble_copy, bubble, rush, md_style.clone())
+            render_single_bubble(
+                bubble_id,
+                bubble_copy,
+                bubble,
+                rush,
+                md_style.clone(),
+                on_send.clone(),
+            )
         }))
         .into_any_element()
 }
@@ -554,6 +563,7 @@ fn render_single_bubble(
     bubble: MessageBubble,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     match bubble {
         MessageBubble::Prose(text) => render_prose_bubble(
@@ -592,6 +602,7 @@ fn render_single_bubble(
             closed,
             rush,
             md_style,
+            on_send,
         }
         .into_any_element(),
         MessageBubble::Image { source, alt } => render_image_bubble(element_id, source, alt, rush),
@@ -1460,6 +1471,18 @@ fn render_link_attachment_bubble(
         .into_any_element()
 }
 
+type ActionHandler = crate::native_ui::renderer::ActionHandler;
+
+/// A widget's send button in a chat: the text goes out as the user's next message.
+pub(crate) fn chat_send_handler(
+    cx: &mut Context<crate::views::chat::view::ChatView>,
+) -> ActionHandler {
+    let view = cx.entity().downgrade();
+    Rc::new(move |text, _, cx| {
+        let _ = view.update(cx, |this, cx| this.send_text(text, cx));
+    })
+}
+
 pub(crate) fn render_ui_widget_bubble(
     element_id: SharedString,
     widget: &UiWidgetData,
@@ -1468,12 +1491,7 @@ pub(crate) fn render_ui_widget_bubble(
     md_style: TextViewStyle,
     cx: &mut Context<crate::views::chat::view::ChatView>,
 ) -> AnyElement {
-    let view_entity = cx.entity().clone();
-    let on_action: crate::native_ui::renderer::ActionHandler = Rc::new(move |text, _, cx| {
-        view_entity.update(cx, |this, cx| {
-            this.send_text(text, cx);
-        });
-    });
+    let on_action = chat_send_handler(cx);
 
     NativeUiWidgetBubble {
         element_id,
@@ -1697,6 +1715,7 @@ struct InlineUiBubble {
     closed: bool,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 }
 
 impl RenderOnce for InlineUiBubble {
@@ -1766,8 +1785,9 @@ impl RenderOnce for InlineUiBubble {
         let fallback_summary = spec.summary.clone().unwrap_or_else(|| title.clone());
         let toggle_handle = show_code_state.clone();
         let reset_handle = reset_state.clone();
-        let on_action: crate::native_ui::renderer::ActionHandler = Rc::new(|action, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(action));
+        // Where nothing can be sent (a capture), a send button copies its text.
+        let on_action = self.on_send.unwrap_or_else(|| {
+            Rc::new(|text, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text)))
         });
 
         render_ui_card_frame(UiCardFrameArgs {

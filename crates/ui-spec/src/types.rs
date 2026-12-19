@@ -123,6 +123,44 @@ pub enum ChartKind {
     Donut,
 }
 
+/// What a button does when pressed. Plain text is a message sent as the user's own; a
+/// mapping with one of `send`, `copy` or `open` names the action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiAction {
+    /// Sends the text as the user's next message.
+    Send(String),
+    /// Copies the text.
+    Copy(String),
+    /// Opens a web page (`https://…`) or a Space file (`rushdino://space/…`).
+    Open(String),
+}
+
+impl UiAction {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Send(text) | Self::Copy(text) | Self::Open(text) => text,
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Send(_) => "send",
+            Self::Copy(_) => "copy",
+            Self::Open(_) => "open",
+        }
+    }
+
+    /// The same action with new text, for an action whose `{{expr}}` templates were filled in.
+    pub fn with_text(&self, text: String) -> Self {
+        match self {
+            Self::Send(_) => Self::Send(text),
+            Self::Copy(_) => Self::Copy(text),
+            Self::Open(_) => Self::Open(text),
+        }
+    }
+}
+
 /// Child nodes are filled in by [`crate::parse`], never read here.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TabItemSpec {
@@ -150,6 +188,9 @@ pub struct ChartSeriesSpec {
     pub values: Vec<f64>,
     #[serde(default, deserialize_with = "l::texts_or_empty")]
     pub exprs: Vec<String>,
+    /// With a chart `file`: the column whose numbers this series draws.
+    #[serde(default, deserialize_with = "l::opt_text")]
+    pub column: Option<String>,
     #[serde(default, deserialize_with = "l::opt_choice")]
     pub tone: Option<UiTone>,
 }
@@ -281,10 +322,14 @@ pub enum UiNode {
         items: Vec<AccordionItemSpec>,
     },
     Table {
-        #[serde(deserialize_with = "l::texts")]
+        /// The header; with a `file`, the file's columns to show, in this order.
+        #[serde(default, deserialize_with = "l::texts_or_empty")]
         columns: Vec<String>,
-        #[serde(deserialize_with = "l::rows")]
+        #[serde(default, deserialize_with = "l::rows")]
         rows: Vec<Vec<Value>>,
+        /// A `.csv` or `.json` file in a Space whose rows the table shows.
+        #[serde(default, deserialize_with = "l::opt_text")]
+        file: Option<String>,
         #[serde(default, deserialize_with = "l::flag")]
         searchable: bool,
         #[serde(default, deserialize_with = "l::flag")]
@@ -293,8 +338,8 @@ pub enum UiNode {
     Button {
         #[serde(deserialize_with = "l::text")]
         label: String,
-        #[serde(deserialize_with = "l::text")]
-        action: String,
+        #[serde(deserialize_with = "l::action")]
+        action: UiAction,
         #[serde(default, deserialize_with = "l::choice")]
         style: ButtonStyle,
     },
@@ -303,9 +348,16 @@ pub enum UiNode {
         kind: ChartKind,
         #[serde(default, deserialize_with = "l::opt_text")]
         title: Option<String>,
-        #[serde(deserialize_with = "l::texts")]
+        #[serde(default, deserialize_with = "l::texts_or_empty")]
         labels: Vec<String>,
+        #[serde(default)]
         series: Vec<ChartSeriesSpec>,
+        /// A `.csv` or `.json` file in a Space whose columns the chart draws.
+        #[serde(default, deserialize_with = "l::opt_text")]
+        file: Option<String>,
+        /// With a `file`: the column that labels the points; the first column when left out.
+        #[serde(default, deserialize_with = "l::opt_text")]
+        x: Option<String>,
         #[serde(default, deserialize_with = "l::opt_text")]
         prefix: Option<String>,
         #[serde(default, deserialize_with = "l::opt_text")]

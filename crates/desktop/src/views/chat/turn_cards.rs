@@ -377,12 +377,15 @@ pub fn render_direct_operator_message(
     column.into_any_element()
 }
 
+type ActionHandler = crate::native_ui::renderer::ActionHandler;
+
 pub(super) fn render_assistant_markdown_bubble(
     element_id: SharedString,
     copy_prefix: SharedString,
     markdown: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     crate::views::chat::bubbles::render_segmented_message_bubbles(
         element_id,
@@ -390,6 +393,7 @@ pub(super) fn render_assistant_markdown_bubble(
         markdown,
         rush,
         md_style,
+        on_send,
     )
 }
 
@@ -399,6 +403,7 @@ pub fn render_direct_bot_reply(
     content: SharedString,
     rush: RushTheme,
     md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
 ) -> AnyElement {
     v_flex()
         .w_full()
@@ -410,6 +415,7 @@ pub fn render_direct_bot_reply(
             content,
             rush,
             md_style,
+            on_send,
         ))
         .into_any_element()
 }
@@ -426,6 +432,7 @@ pub(crate) fn render_peer_bot_reply(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let has_text = !content.trim().is_empty();
+    let on_send = super::bubbles::chat_send_handler(cx);
     let widgets: Vec<AnyElement> = ui_widgets
         .iter()
         .enumerate()
@@ -452,6 +459,7 @@ pub(crate) fn render_peer_bot_reply(
                 content,
                 rush,
                 md_style,
+                Some(on_send),
             ))
         })
         .children(widgets)
@@ -474,6 +482,7 @@ pub(crate) fn render_agent_turn(
     }
 
     let mut reply_elements: Vec<AnyElement> = Vec::new();
+    let on_send = super::bubbles::chat_send_handler(cx);
     for reply in replies {
         if !reply.markdown.trim().is_empty() {
             reply_elements.push(render_assistant_markdown_bubble(
@@ -482,6 +491,7 @@ pub(crate) fn render_agent_turn(
                 reply.markdown.clone(),
                 rush,
                 md_style.clone(),
+                Some(on_send.clone()),
             ));
         }
         for (ix, widget) in reply.ui_widgets.iter().enumerate() {

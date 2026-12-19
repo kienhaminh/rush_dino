@@ -12,7 +12,7 @@ use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::types::StateVal;
+use crate::types::{StateVal, UiAction};
 
 thread_local! {
     static RECORDING: Cell<bool> = const { Cell::new(false) };
@@ -243,6 +243,49 @@ where
     T: DeserializeOwned,
 {
     Ok(read_choice(Value::deserialize(d)?))
+}
+
+/// A button's action: text to send, or a mapping with one of `send`, `copy` or `open`.
+pub(crate) fn action<'de, D: Deserializer<'de>>(d: D) -> Result<UiAction, D::Error> {
+    let value = Value::deserialize(d)?;
+    if let Some(text) = scalar_text(&value) {
+        return Ok(UiAction::Send(text));
+    }
+    let Value::Object(entries) = &value else {
+        return Err(D::Error::custom(format!(
+            "expected text or one of send, copy or open, got {}",
+            shown(&value)
+        )));
+    };
+    let mut named = entries.iter().filter_map(|(key, text)| {
+        let make: fn(String) -> UiAction = match key.trim().to_ascii_lowercase().as_str() {
+            "send" => UiAction::Send,
+            "copy" => UiAction::Copy,
+            "open" => UiAction::Open,
+            _ => return None,
+        };
+        Some((key, make, text))
+    });
+    let (key, make, text) = named.next().ok_or_else(|| {
+        D::Error::custom(format!(
+            "an action names one of send, copy or open, got {}",
+            shown(&value)
+        ))
+    })?;
+    if named.next().is_some() {
+        return Err(D::Error::custom(
+            "an action names only one of send, copy or open",
+        ));
+    }
+    if entries.len() > 1 {
+        note(format!(
+            "an action takes only `{key}`; the other keys are ignored"
+        ));
+    }
+    let text = scalar_text(text).ok_or_else(|| {
+        D::Error::custom(format!("expected text for `{key}`, got {}", shown(text)))
+    })?;
+    Ok(make(text))
 }
 
 /// Table rows; a row that is not a list is left out.

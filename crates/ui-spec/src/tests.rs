@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::{check, parse, parse_yaml, UiNode, UiTone};
+use crate::{check, parse, parse_yaml, UiAction, UiNode, UiTone};
 
 fn nodes(value: serde_json::Value) -> (Vec<UiNode>, Vec<String>) {
     let parsed = parse(&value).expect("a mapping parses");
@@ -247,4 +247,81 @@ fn check_names_expressions_that_would_show_a_dash() {
         issues[1].starts_with("blocks[2] (card).children[0] (button): expression `price *`"),
         "{issues:?}"
     );
+}
+
+#[test]
+fn a_button_action_is_text_to_send_or_names_send_copy_or_open() {
+    let (nodes, issues) = nodes(json!({ "blocks": [
+        { "type": "button", "label": "Apply", "action": "Apply 12 seats" },
+        { "type": "button", "label": "Copy", "action": { "copy": "cargo test" } },
+        { "type": "button", "label": "Docs", "action": { "Open": "https://docs.rushdino.app" } },
+        { "type": "button", "label": "Two", "action": { "send": "a", "copy": "b" } },
+        { "type": "button", "label": "None", "action": { "run": "rm -rf" } },
+    ]}));
+    let actions: Vec<Option<UiAction>> = nodes
+        .iter()
+        .map(|node| match node {
+            UiNode::Button { action, .. } => Some(action.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            Some(UiAction::Send("Apply 12 seats".into())),
+            Some(UiAction::Copy("cargo test".into())),
+            Some(UiAction::Open("https://docs.rushdino.app".into())),
+            None,
+            None,
+        ]
+    );
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert!(issues[0].starts_with("blocks[3] (button)"), "{issues:?}");
+}
+
+#[test]
+fn check_refuses_a_button_that_opens_anything_but_a_page_or_a_space_file() {
+    let issues = check(&json!({ "blocks": [
+        { "type": "button", "label": "Page", "action": { "open": "https://example.com/a" } },
+        { "type": "button", "label": "File", "action": { "open": "rushdino://space/s1/notes%2Fplan.md" } },
+        { "type": "button", "label": "App", "action": { "open": "file:///Applications/Calculator.app" } },
+        { "type": "button", "label": "Out", "action": { "open": "rushdino://space/s1/..%2Fsecret" } },
+    ]}));
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert!(
+        issues[0].starts_with("blocks[2] (button): `open` takes"),
+        "{issues:?}"
+    );
+    assert!(issues[1].starts_with("blocks[3] (button)"), "{issues:?}");
+}
+
+#[test]
+fn check_wants_a_data_file_to_be_a_space_csv_or_json_and_not_mixed_with_inline_rows() {
+    let issues = check(&json!({ "blocks": [
+        { "type": "table", "file": "rushdino://space/s1/sales.csv", "columns": ["Month"] },
+        { "type": "chart", "file": "rushdino://space/s1/data%2Fsales.json", "x": "month",
+          "series": [{ "column": "revenue" }] },
+        { "type": "table", "file": "rushdino://space/s1/notes.md" },
+        { "type": "table", "file": "/Users/me/sales.csv" },
+        { "type": "table", "file": "rushdino://space/s1/sales.csv", "rows": [["Jan"]] },
+        { "type": "chart", "file": "rushdino://space/s1/sales.csv", "labels": ["Jan"] },
+        { "type": "chart", "labels": ["Jan"], "series": [{ "name": "A", "values": [1] }], "x": "month" },
+    ]}));
+    let at: Vec<&str> = issues
+        .iter()
+        .map(|issue| issue.split(':').next().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        at,
+        [
+            "blocks[2] (table)",
+            "blocks[3] (table)",
+            "blocks[4] (table)",
+            "blocks[5] (chart)",
+            "blocks[6] (chart)",
+        ],
+        "{issues:?}"
+    );
+    assert!(issues[0].contains(".csv or .json"), "{issues:?}");
+    assert!(issues[1].contains("Space file link"), "{issues:?}");
 }

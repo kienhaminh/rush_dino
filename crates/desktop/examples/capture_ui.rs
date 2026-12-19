@@ -185,6 +185,7 @@ fn scenes() -> Vec<Scene> {
         scene("home", setup_home, true),
         // Widgets a bot got partly wrong: each mistake costs only its own part.
         scene("home_widgets", setup_home_widgets, false),
+        scene("home_widgets_data", setup_home_widgets_data, false),
         Scene {
             final_hover: Some(CREATE_ROUTINE),
             ..scene("home_routine_hover", setup_home, false)
@@ -1906,6 +1907,53 @@ fn setup_home_widgets(state: &mut AppState) {
             ..message("w2", ChatRole::Assistant, text, "2026-12-19T09:00:20Z")
         },
         message("w3", ChatRole::Assistant, fenced, "2026-12-19T09:00:40Z"),
+    ]);
+}
+
+/// A widget that reads a Space file for its chart and table, with copy and open buttons, and
+/// a fenced view whose button sends.
+fn setup_home_widgets_data(state: &mut AppState) {
+    let sales = "rushdino://space/space-1/reports%2Fsales.csv";
+    rushdino_desktop::native_ui::sources::fixture_source(
+        sales,
+        "month,revenue,cost\nJul,1200,800\nAug,1450,820\nSep,1380,900\n",
+    );
+    let text = "Here is Q3 from reports/sales.csv.";
+    let rich: rushdino_desktop::models::RichContent = serde_json::from_value(json!({
+        "fallbackText": text,
+        "blocks": [
+            { "type": "formatted_text", "text": text, "format": "markdown" },
+            { "type": "ui_widget", "id": "ui:q3-sales", "title": "Q3 sales",
+              "summary": "Revenue rose from $1,200 in July to $1,380 in September.",
+              "spec": {
+                "blocks": [
+                    { "type": "chart", "kind": "line", "file": sales, "x": "month",
+                      "series": [{ "column": "revenue", "tone": "accent" }, { "column": "cost" }],
+                      "prefix": "$", "height": 150 },
+                    { "type": "table", "file": sales, "columns": ["month", "revenue"], "sortable": true },
+                    { "type": "row", "gap": 8, "children": [
+                        { "type": "button", "label": "Open sales.csv", "action": { "open": sales } },
+                        { "type": "button", "label": "Copy the query", "style": "ghost",
+                          "action": { "copy": "SELECT month, revenue FROM sales" } }
+                    ]}
+                ]
+              } }
+        ]
+    }))
+    .expect("widget fixture");
+    let fenced = "One more step:\n\n```ui\ntitle: Next step\nblocks:\n  - type: callout\n    text: Q4 needs a plan before October 15.\n    tone: accent\n  - type: button\n    label: Draft the Q4 plan\n    action: Draft the Q4 plan from reports/sales.csv\n    style: primary\n```";
+    state.messages = Arc::new(vec![
+        message(
+            "d1",
+            ChatRole::User,
+            "Show me Q3 sales",
+            "2026-12-19T09:00:00Z",
+        ),
+        ChatMessage {
+            rich_content: Some(rich),
+            ..message("d2", ChatRole::Assistant, text, "2026-12-19T09:00:20Z")
+        },
+        message("d3", ChatRole::Assistant, fenced, "2026-12-19T09:00:40Z"),
     ]);
 }
 

@@ -6,8 +6,9 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::expr::{check_expr, template_exprs};
+use crate::links::{data_file, openable};
 use crate::parse::parse;
-use crate::types::UiNode;
+use crate::types::{UiAction, UiNode};
 
 /// Everything that would not draw as written: what [`parse`] had to leave out or replace,
 /// nodes that read but would draw nothing useful (an empty chart, `min >= max`), and
@@ -103,7 +104,7 @@ fn expressions(node: &UiNode) -> Vec<&str> {
         }
         UiNode::Button { label, action, .. } => {
             texts.push(label);
-            texts.push(action);
+            texts.push(action.text());
         }
         UiNode::Table { rows, .. } => {
             texts.extend(rows.iter().flatten().filter_map(Value::as_str));
@@ -193,21 +194,73 @@ fn rules(node: &UiNode, at: &str, known: &BTreeSet<String>, issues: &mut Vec<Str
                 "each item needs a `title`",
             );
         }
-        UiNode::Table { columns, .. } => need(!columns.is_empty(), "`columns` must not be empty"),
-        UiNode::Button { label, action, .. } => need(
-            !blank(label) && !blank(action),
-            "`label` and `action` must not be empty",
-        ),
-        UiNode::Chart { labels, series, .. } => {
-            need(!labels.is_empty(), "`labels` must not be empty");
-            need(!series.is_empty(), "`series` must not be empty");
+        UiNode::Table {
+            columns,
+            rows,
+            file,
+            ..
+        } => match file {
+            Some(file) => {
+                if let Err(err) = data_file(file) {
+                    need(false, &err);
+                }
+                need(rows.is_empty(), "takes `rows` or a `file`, not both");
+            }
+            None => need(!columns.is_empty(), "`columns` must not be empty"),
+        },
+        UiNode::Button { label, action, .. } => {
             need(
-                series
-                    .iter()
-                    .all(|series| !series.values.is_empty() || !series.exprs.is_empty()),
-                "each series needs `values` or `exprs`",
+                !blank(label) && !blank(action.text()),
+                "`label` and `action` must not be empty",
             );
+            if let UiAction::Open(link) = action {
+                need(
+                    // A link filled in from `{{…}}` is checked when pressed.
+                    link.contains("{{") || openable(link),
+                    "`open` takes an https:// link or a rushdino://space/ file link",
+                );
+            }
         }
+        UiNode::Chart {
+            labels,
+            series,
+            file,
+            x,
+            ..
+        } => match file {
+            Some(file) => {
+                if let Err(err) = data_file(file) {
+                    need(false, &err);
+                }
+                need(
+                    labels.is_empty()
+                        && series
+                            .iter()
+                            .all(|series| series.values.is_empty() && series.exprs.is_empty()),
+                    "takes `labels` and `values` or a `file`, not both",
+                );
+                need(
+                    series
+                        .iter()
+                        .all(|series| !blank_opt(&series.column) || !blank(&series.name)),
+                    "each series names the file's `column` it draws",
+                );
+            }
+            None => {
+                need(!labels.is_empty(), "`labels` must not be empty");
+                need(!series.is_empty(), "`series` must not be empty");
+                need(
+                    series
+                        .iter()
+                        .all(|series| !series.values.is_empty() || !series.exprs.is_empty()),
+                    "each series needs `values` or `exprs`",
+                );
+                need(
+                    x.is_none() && series.iter().all(|series| series.column.is_none()),
+                    "`x` and `column` read from a `file`",
+                );
+            }
+        },
         UiNode::Diagram { source, graph, .. } => need(
             !blank_opt(source) || graph.as_ref().is_some_and(Value::is_object),
             "needs either a Mermaid `source` or a `graph` mapping",

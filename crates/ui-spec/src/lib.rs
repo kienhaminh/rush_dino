@@ -6,8 +6,10 @@
 //! or node never costs the whole widget.
 
 mod check;
+pub mod data;
 pub mod expr;
 mod lenient;
+pub mod links;
 mod parse;
 mod types;
 
@@ -15,5 +17,7 @@ pub use check::check;
 pub use parse::{parse, parse_yaml, Parsed, MAX_DEPTH, MAX_NODES};
 pub use types::*;
 
+#[cfg(test)]
+mod data_tests;
 #[cfg(test)]
 mod tests;

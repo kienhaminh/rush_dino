@@ -9,7 +9,7 @@ use serde_json::Value;
 
 pub use rushdino_ui_spec::{
     AccordionItemSpec, ButtonStyle, ChartKind, ChartSeriesSpec, DeltaTone, StateVal, TabItemSpec,
-    TextStyle, UiNode, UiSpec, UiTone,
+    TextStyle, UiAction, UiNode, UiSpec, UiTone,
 };
 
 use crate::theme::RushTheme;
