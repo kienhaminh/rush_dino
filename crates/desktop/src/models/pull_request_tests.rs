@@ -184,3 +184,52 @@ fn reads_repo_and_number_from_pull_request_links_only() {
         assert_eq!(pull_repo_and_number(url), None, "{url}");
     }
 }
+
+#[test]
+fn lede_is_the_first_paragraph_cut_at_a_word() {
+    let pull = detail(json!({
+        "body": "<!-- marker -->\n\nGuards uploads and the IME.\n\n- Disable Send\n- Ignore Enter"
+    }));
+    assert_eq!(
+        pull.lede(200),
+        ("Guards uploads and the IME.".to_owned(), true)
+    );
+    assert_eq!(pull.lede(14), ("Guards uploads…".to_owned(), true));
+    let short = detail(json!({"body": "Only this."}));
+    assert_eq!(short.lede(200), ("Only this.".to_owned(), false));
+    assert_eq!(detail(json!({})).lede(200), (String::new(), false));
+}
+
+#[test]
+fn checks_and_conversation_sum_up_in_a_few_words() {
+    let checks = |states: &[&str]| {
+        detail(json!({"checkRuns": states.iter().map(|s| json!({"name": "c", "state": s})).collect::<Vec<_>>()}))
+            .checks_summary()
+    };
+    assert_eq!(checks(&[]), None);
+    assert_eq!(
+        checks(&["passing", "failing", "pending"]),
+        Some(("1 of 3 failing".to_owned(), PullLook::Bad))
+    );
+    assert_eq!(
+        checks(&["passing", "pending"]),
+        Some(("1 of 2 running".to_owned(), PullLook::Running))
+    );
+    assert_eq!(
+        checks(&["passing", "skipped"]),
+        Some(("2 passed".to_owned(), PullLook::Good))
+    );
+
+    let pull = detail(json!({
+        "reviews": [
+            {"author": "ana", "state": "approved", "body": ""},
+            {"author": "bo", "state": "commented", "body": "Nice"}
+        ],
+        "comments": [{"author": "cy", "body": "Done", "at": "x"}]
+    }));
+    assert_eq!(
+        pull.conversation_summary().as_deref(),
+        Some("1 approval, 2 comments")
+    );
+    assert_eq!(detail(json!({})).conversation_summary(), None);
+}

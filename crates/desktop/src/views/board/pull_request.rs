@@ -1,11 +1,12 @@
-//! A task's GitHub pull request, on the server that opened this dialog: what it changes, its
-//! checks and conversation, and the review, comment, update and merge actions. The server acts
-//! with its own GitHub sign-in and only on pull requests linked to the task.
+//! A task's GitHub pull request, on the server that opened this dialog. It leads with what the
+//! pull request does, its state, how big it is and Merge; checks, files, the conversation and
+//! the review form open on demand. The server acts with its own GitHub sign-in and only on pull
+//! requests linked to the task.
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -16,12 +17,10 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::merge_confirm::MergeConfirm;
 use crate::{
     client::ApiClient,
-    models::{
-        PullChecks, PullDetail, PullEvent, PullLook, PullReview, PullStage, PullStatus,
-        pull_repo_and_number,
-    },
+    models::{PullDetail, PullEvent, PullLook, PullStage, pull_repo_and_number},
     state::AppState,
     theme::{self, ActiveRushTheme as _, DotTone, RushTheme, TypeScale as _},
 };
@@ -50,10 +49,12 @@ pub mod snapshot {
 /// The longest a GitHub action may take before the dialog gives up waiting.
 const ACTION_WAIT: Duration = Duration::from_secs(30);
 /// Rows shown per list before "more on GitHub".
-const MAX_CHECKS: usize = 8;
-const MAX_FILES: usize = 12;
-/// The description scrolls inside the dialog past this height.
-const BODY_MAX_HEIGHT: f32 = 340.0;
+const MAX_CHECKS: usize = 12;
+const MAX_FILES: usize = 20;
+/// Everything above the footer scrolls past this height, so the footer stays in reach.
+const BODY_MAX_HEIGHT: f32 = 480.0;
+/// How much of the description the overview shows.
+const LEDE_CHARS: usize = 280;
 
 /// The dot that goes with a status's words.
 pub(super) fn tone(look: PullLook) -> DotTone {
@@ -74,44 +75,6 @@ pub(super) fn stage_icon(stage: Option<PullStage>) -> KitIcon {
         Some(PullStage::Draft) => KitIcon::GitPullRequestDraft,
         _ => KitIcon::GitPullRequest,
     }
-}
-
-/// Everything worth saying about a status, most pressing first, each once.
-fn facts(status: &PullStatus) -> Vec<(&'static str, DotTone)> {
-    let (summary, look) = status.summary();
-    let mut facts = vec![(summary, tone(look))];
-    if matches!(status.stage, Some(PullStage::Open | PullStage::Draft)) {
-        facts.extend(match status.checks {
-            Some(PullChecks::Passing) => Some(("Checks passing", DotTone::Ok)),
-            Some(PullChecks::Failing) => Some(("Checks failing", DotTone::Bad)),
-            Some(PullChecks::Pending) => Some(("Checks running", DotTone::Live)),
-            None => None,
-        });
-        facts.extend(match status.review {
-            Some(PullReview::Approved) => Some(("Approved", DotTone::Ok)),
-            Some(PullReview::ChangesRequested) => Some(("Changes requested", DotTone::Attention)),
-            Some(PullReview::ReviewRequired) => Some(("Needs review", DotTone::Attention)),
-            None => None,
-        });
-    }
-    let mut seen = Vec::new();
-    facts.retain(|(label, _)| {
-        let new = !seen.contains(label);
-        seen.push(*label);
-        new
-    });
-    facts
-}
-
-/// A dot and its words, in a row of facts.
-fn fact(label: impl Into<SharedString>, tone: DotTone, rush: &RushTheme) -> gpui::Div {
-    h_flex()
-        .gap_1p5()
-        .items_center()
-        .type_size(theme::TYPE_MICRO)
-        .text_color(rush.text_muted)
-        .child(theme::status_dot(tone, rush))
-        .child(label.into())
 }
 
 fn check_tone(state: &str) -> DotTone {
@@ -228,6 +191,15 @@ impl Action {
     }
 }
 
+/// A part of the pull request shown only once opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Description,
+    Checks,
+    Changes,
+    Conversation,
+}
+
 enum Status {
     Loading,
     Review(Box<PullDetail>),
@@ -236,13 +208,16 @@ enum Status {
     Done(Receipt),
 }
 
-struct Review {
+pub(super) struct Review {
     app: Entity<AppState>,
     generation: u64,
     id: String,
     url: String,
-    method: &'static str,
     status: Status,
+    /// Parts opened on demand.
+    open: Vec<Part>,
+    /// The review form is open.
+    composing: bool,
     /// The review note or comment being written.
     reply: Entity<TextareaState>,
     /// Empty the reply box at the next render (it needs the window).
@@ -281,8 +256,9 @@ pub(super) fn open(
             generation,
             id,
             url,
-            method: "merge",
             status: Status::Loading,
+            open: Vec::new(),
+            composing: false,
             reply,
             clear_reply: false,
             working: None,
@@ -433,6 +409,7 @@ impl Review {
                     view.outcome = Some(match result {
                         Ok(done) => {
                             view.clear_reply = action.uses_text();
+                            view.composing &= !action.uses_text();
                             let mut said = action.done().to_owned();
                             if !done.note_saved {
                                 said.push_str(" Task history could not be updated.");
@@ -447,7 +424,7 @@ impl Review {
         });
     }
 
-    fn merge(&mut self, body: Value, cx: &mut Context<Self>) {
+    pub(super) fn merge(&mut self, body: Value, cx: &mut Context<Self>) {
         if self.busy() || !self.connected(cx) {
             return;
         }
@@ -489,6 +466,7 @@ impl Review {
         });
     }
 
+    /// Asks how and whether to merge, in its own small dialog.
     fn confirm_merge(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Status::Review(pr) = &self.status else {
             return;
@@ -496,23 +474,28 @@ impl Review {
         if pr.merge_blocked().is_some() || self.busy() || !self.connected(cx) {
             return;
         }
-        let body = json!({"url":self.url, "sha":pr.sha, "base":pr.base, "method":self.method});
-        let entity = cx.entity();
-        theme::confirm_dialog(
-            theme::Confirm {
-                title: "Merge this pull request?".into(),
-                body: format!(
-                    "{}\n\nApply {} to {} using {}. This updates the branch on GitHub.",
-                    self.url, pr.sha, pr.base, self.method
-                )
-                .into(),
-                action: "Merge on GitHub".into(),
-                destructive: true,
-            },
-            move |_, cx| entity.update(cx, |view, cx| view.merge(body.clone(), cx)),
-            window,
-            cx,
-        );
+        let review = cx.weak_entity();
+        let confirm = cx.new(|_| {
+            MergeConfirm::new(
+                review,
+                self.url.clone(),
+                pr.head.clone(),
+                pr.base.clone(),
+                pr.sha.clone(),
+            )
+        });
+        let title = match pull_repo_and_number(&self.url) {
+            Some((_, number)) => format!("Merge pull request #{number}?"),
+            None => "Merge this pull request?".to_owned(),
+        };
+        window.open_dialog(cx, move |dialog, _, cx| {
+            theme::dialog_frame(
+                dialog.title(theme::dialog_title(title.clone())),
+                theme::DialogWidth::Medium,
+                cx,
+            )
+            .child(confirm.clone())
+        });
     }
 
     fn markdown_style(&mut self, rush: &RushTheme) -> TextViewStyle {
@@ -530,225 +513,312 @@ impl Review {
         self.app.update(cx, |s, _| s.open_external_url(&url));
     }
 
-    /// Repository and number, a refresh and the way out to GitHub.
-    fn header(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
-        let name = match pull_repo_and_number(&self.url) {
-            Some((repo, number)) => format!("{repo} #{number}"),
-            None => self.url.clone(),
-        };
-        let stage = pr.status.as_ref().and_then(|status| status.stage);
-        let url = self.url.clone();
-        h_flex()
-            .w_full()
-            .gap_2()
-            .items_center()
-            .child(
-                Icon::new(stage_icon(stage))
-                    .size(theme::ICON_MD)
-                    .text_color(rush.icon),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .type_size(theme::TYPE_MICRO)
-                    .text_color(rush.text_muted)
-                    .child(name),
-            )
-            .child(
-                theme::action_icon("pr-refresh", KitIcon::RotateCw, "Check GitHub again")
-                    .disabled(self.busy())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.outcome = None;
-                        view.load(true, cx);
-                    })),
-            )
-            .child(
-                theme::secondary_button("pr-open")
-                    .icon(KitIcon::ExternalLink)
-                    .label("Open on GitHub")
-                    .on_click(cx.listener(move |view, _, _, cx| view.open_link(url.clone(), cx))),
-            )
+    fn is_open(&self, part: Part) -> bool {
+        self.open.contains(&part)
     }
 
-    /// Title, branches, size and status.
-    fn summary(&self, pr: &PullDetail, rush: &RushTheme) -> gpui::Div {
-        let mut meta = format!("{} → {}", pr.head, pr.base);
-        if let Some(author) = pr.status.as_ref().and_then(|s| s.author.as_deref()) {
-            meta.push_str(&format!("  ·  by {author}"));
+    fn toggle(&mut self, part: Part, cx: &mut Context<Self>) {
+        if let Some(at) = self.open.iter().position(|open| *open == part) {
+            self.open.remove(at);
+        } else {
+            self.open.push(part);
         }
-        if pr.changed_files > 0 {
-            let files = if pr.changed_files == 1 {
-                "file"
-            } else {
-                "files"
-            };
-            meta.push_str(&format!(
-                "  ·  +{} −{} in {} {files}",
-                pr.additions, pr.deletions, pr.changed_files
-            ));
-        }
+        cx.notify();
+    }
+
+    /// The title with the way to GitHub, then where it goes and who opened it.
+    fn heading(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
+        let url = self.url.clone();
+        let repo = pull_repo_and_number(&self.url).map(|(repo, _)| repo);
+        let author = pr.status.as_ref().and_then(|s| s.author.clone());
         v_flex()
             .w_full()
             .gap_1()
-            .child(theme::detail_heading(pr.title.clone(), rush))
             .child(
-                div()
+                h_flex()
+                    .w_full()
+                    .gap_1()
+                    .items_start()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .pt_0p5()
+                            .child(theme::detail_heading(pr.title.clone(), rush)),
+                    )
+                    .child(
+                        theme::action_icon("pr-refresh", KitIcon::RotateCw, "Check GitHub again")
+                            .disabled(self.busy())
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.outcome = None;
+                                view.load(true, cx);
+                            })),
+                    )
+                    .child(
+                        theme::action_icon("pr-open", KitIcon::ExternalLink, "Open on GitHub")
+                            .on_click(
+                                cx.listener(move |view, _, _, cx| view.open_link(url.clone(), cx)),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_0p5()
                     .type_size(theme::TYPE_MICRO)
                     .text_color(rush.text_muted)
-                    .child(meta),
+                    .children(repo)
+                    .child(format!("{} → {}", pr.head, pr.base))
+                    .children(author.map(|author| format!("by {author}"))),
             )
-            .when_some(pr.status.as_ref(), |this, status| {
-                this.child(
-                    h_flex().pt_1().flex_wrap().gap_x_3().gap_y_1().children(
-                        facts(status)
-                            .into_iter()
-                            .map(|(label, tone)| fact(label, tone, rush)),
-                    ),
+    }
+
+    /// Where the pull request stands in one line; when merging waits, why, beside the action
+    /// that clears it if RushDino can do that.
+    fn standing(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
+        let summary = pr.status.as_ref().map(|status| {
+            let (label, look) = status.summary();
+            (label, tone(look))
+        });
+        let open = !pr.merged && pr.state == "open";
+        let reason = pr.merge_blocked().filter(|_| open);
+        let fix = if !open || !pr.supports_review() {
+            None
+        } else if pr.draft {
+            Some(("pr-ready", "Ready for review", Action::Ready))
+        } else if pr.mergeable_state == "behind" {
+            Some(("pr-update", "Update branch", Action::UpdateBranch))
+        } else {
+            None
+        };
+        h_flex()
+            .w_full()
+            .gap_3()
+            .items_center()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .when_some(summary, |this, (label, tone)| {
+                        this.child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .type_size(theme::TYPE_SECONDARY)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(theme::status_dot(tone, rush))
+                                .child(label),
+                        )
+                    })
+                    .when_some(reason, |this, reason| {
+                        this.child(
+                            div()
+                                .type_size(theme::TYPE_MICRO)
+                                .text_color(rush.text_muted)
+                                .child(reason),
+                        )
+                    }),
+            )
+            .when_some(fix, |row, (id, label, action)| {
+                row.child(
+                    theme::secondary_button(id)
+                        .label(label)
+                        .loading(self.working == Some(action))
+                        .disabled(self.busy())
+                        .on_click(cx.listener(move |view, _, _, cx| view.act(action, cx))),
                 )
             })
     }
 
-    /// Description, checks, conversation and files, scrolling together.
-    fn body(
+    /// What the pull request does: its first paragraph, the rest on demand.
+    fn description(
         &mut self,
         pr: &PullDetail,
         rush: &RushTheme,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let description = pr.description();
+    ) -> Option<gpui::AnyElement> {
+        let (lede, more) = pr.lede(LEDE_CHARS);
+        if lede.is_empty() {
+            return None;
+        }
+        let open = self.is_open(Part::Description);
+        let text = if open { pr.description() } else { lede };
         let style = self.markdown_style(rush);
-        let mut body = v_flex().w_full().gap_4().pr_2();
-        body = body.child(if description.is_empty() {
-            theme::note("No description.", rush).into_any_element()
-        } else {
-            div()
+        Some(
+            v_flex()
                 .w_full()
-                .prose_size(theme::TYPE_SECONDARY)
-                .text_color(rush.text)
-                .child(crate::content_render::markdown::render_markdown(
-                    "pr-description".into(),
-                    &description,
-                    *rush,
-                    style,
-                ))
-                .into_any_element()
-        });
+                .gap_1()
+                .items_start()
+                .child(
+                    div()
+                        .w_full()
+                        .prose_size(theme::TYPE_SECONDARY)
+                        .text_color(rush.text)
+                        .child(crate::content_render::markdown::render_markdown(
+                            if open { "pr-description" } else { "pr-lede" }.into(),
+                            &text,
+                            *rush,
+                            style,
+                        )),
+                )
+                .when(more, |this| {
+                    // A link in the text's own column, so it lines up with the paragraph.
+                    this.child(
+                        div()
+                            .id("pr-description-toggle")
+                            .cursor_pointer()
+                            .type_size(theme::TYPE_MICRO)
+                            .text_color(rush.accent_text)
+                            .hover(|s| s.underline())
+                            .child(if open {
+                                "Show less"
+                            } else {
+                                "Show full description"
+                            })
+                            .on_click(
+                                cx.listener(|view, _, _, cx| view.toggle(Part::Description, cx)),
+                            ),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
 
-        if !pr.check_runs.is_empty() {
-            let mut checks: Vec<_> = pr.check_runs.iter().collect();
-            checks.sort_by_key(|check| check_rank(&check.state));
-            let failing = checks.iter().filter(|c| c.state == "failing").count();
-            let heading = match failing {
-                0 => format!("Checks ({})", checks.len()),
-                n => format!("Checks ({n} of {} failing)", checks.len()),
-            };
-            let more = checks.len().saturating_sub(MAX_CHECKS);
-            body =
-                body.child(
+    /// Checks, changes and conversation as rows that sum each up and open on demand.
+    fn parts(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut parts = v_flex().w_full().gap_0p5();
+        if let Some((summary, look)) = pr.checks_summary() {
+            let open = self.is_open(Part::Checks);
+            parts = parts.child(
+                theme::disclosure_row(
+                    "pr-part-checks",
+                    "Checks",
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .child(theme::status_dot(tone(look), rush))
+                        .child(summary),
+                    open,
+                    rush,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.toggle(Part::Checks, cx))),
+            );
+            if open {
+                parts = parts.child(self.checks(pr, rush, cx));
+            }
+        }
+        if pr.changed_files > 0 || !pr.files.is_empty() {
+            let open = self.is_open(Part::Changes);
+            let files = pr.changed_files.max(pr.files.len() as u64);
+            parts = parts.child(
+                theme::disclosure_row(
+                    "pr-part-changes",
+                    "Changes",
+                    h_flex()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_color(rush.success)
+                                .child(format!("+{}", pr.additions)),
+                        )
+                        .child(
+                            div()
+                                .text_color(rush.danger)
+                                .child(format!("−{}", pr.deletions)),
+                        )
+                        .child(format!(
+                            "in {files} {}",
+                            if files == 1 { "file" } else { "files" }
+                        )),
+                    open,
+                    rush,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.toggle(Part::Changes, cx))),
+            );
+            if open {
+                parts = parts.child(files_list(pr, rush));
+            }
+        }
+        if let Some(summary) = pr.conversation_summary() {
+            let open = self.is_open(Part::Conversation);
+            parts = parts.child(
+                theme::disclosure_row("pr-part-conversation", "Conversation", summary, open, rush)
+                    .on_click(cx.listener(|view, _, _, cx| view.toggle(Part::Conversation, cx))),
+            );
+            if open {
+                parts = parts.child(
                     v_flex()
                         .w_full()
-                        .gap_1p5()
-                        .child(theme::detail_heading(heading, rush))
-                        .children(checks.into_iter().take(MAX_CHECKS).enumerate().map(
-                            |(i, check)| {
-                                let row = h_flex()
-                                    .id(("pr-check", i))
-                                    .w_full()
-                                    .gap_2()
-                                    .items_center()
-                                    .type_size(theme::TYPE_SECONDARY)
-                                    .child(theme::status_dot(check_tone(&check.state), rush))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(check.name.clone()),
-                                    );
-                                match check.url.clone() {
-                                    Some(url) => row
-                                        .cursor_pointer()
-                                        .hover(|s| s.underline())
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.open_link(url.clone(), cx)
-                                        })),
-                                    None => row,
-                                }
-                            },
-                        ))
-                        .when(more > 0, |list| {
-                            list.child(theme::note(format!("{more} more on GitHub"), rush))
-                        }),
+                        .pl(theme::DISCLOSURE_INSET)
+                        .pt_1()
+                        .pb_2()
+                        .gap_3()
+                        .children(
+                            pr.conversation()
+                                .into_iter()
+                                .map(|event| event_row(event, rush)),
+                        ),
                 );
+            }
         }
+        parts
+    }
 
-        let conversation = pr.conversation();
-        if !conversation.is_empty() {
-            body = body.child(
-                v_flex()
-                    .w_full()
-                    .gap_3()
-                    .child(theme::detail_heading("Conversation", rush))
-                    .children(conversation.into_iter().map(|event| event_row(event, rush))),
-            );
-        }
-
-        if !pr.files.is_empty() {
-            let more = (pr.changed_files as usize)
-                .max(pr.files.len())
-                .saturating_sub(MAX_FILES.min(pr.files.len()));
-            body = body.child(
-                v_flex()
-                    .w_full()
-                    .gap_1()
-                    .child(theme::detail_heading("Files changed", rush))
-                    .children(pr.files.iter().take(MAX_FILES).map(|file| {
-                        h_flex()
+    fn checks(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut checks: Vec<_> = pr.check_runs.iter().collect();
+        checks.sort_by_key(|check| check_rank(&check.state));
+        let more = checks.len().saturating_sub(MAX_CHECKS);
+        v_flex()
+            .w_full()
+            .pl(theme::DISCLOSURE_INSET)
+            .pt_0p5()
+            .pb_2()
+            .gap_1()
+            .children(
+                checks
+                    .into_iter()
+                    .take(MAX_CHECKS)
+                    .enumerate()
+                    .map(|(i, check)| {
+                        let row = h_flex()
+                            .id(("pr-check", i))
                             .w_full()
                             .gap_2()
                             .items_center()
                             .type_size(theme::TYPE_MICRO)
+                            .text_color(rush.text)
+                            .child(theme::status_dot(check_tone(&check.state), rush))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_family(crate::fonts::MONO_FONT_FAMILY)
-                                    .text_color(rush.text)
-                                    .child(file.path.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(rush.success)
-                                    .child(format!("+{}", file.additions)),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(rush.danger)
-                                    .child(format!("−{}", file.deletions)),
-                            )
-                    }))
-                    .when(more > 0, |list| {
-                        list.child(theme::note(format!("{more} more on GitHub"), rush))
+                                    .child(check.name.clone()),
+                            );
+                        match check.url.clone() {
+                            Some(url) => {
+                                row.cursor_pointer()
+                                    .hover(|s| s.underline())
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.open_link(url.clone(), cx)
+                                    }))
+                            }
+                            None => row,
+                        }
                     }),
-            );
-        }
-
-        div()
-            .id("pr-body")
-            .w_full()
-            .max_h(px(BODY_MAX_HEIGHT))
-            .overflow_y_scrollbar()
-            .child(body)
-            .into_any_element()
+            )
+            .when(more > 0, |list| {
+                list.child(theme::note(format!("{more} more on GitHub"), rush))
+            })
     }
 
-    /// The reply box with Comment, Request changes and Approve beside what the last one did.
-    fn reply(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
+    /// The review form, opened from Review…: a note, then Comment, Request changes and
+    /// Approve where GitHub allows them.
+    fn composer(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
         let busy = self.busy();
         let open = matches!(
             pr.status.as_ref().and_then(|s| s.stage),
@@ -766,7 +836,16 @@ impl Review {
             .w_full()
             .gap_2()
             .items_center()
-            .child(div().flex_1().min_w_0().children(self.outcome_line(rush)))
+            .justify_end()
+            .child(
+                theme::ghost_button("pr-review-cancel")
+                    .label("Cancel")
+                    .disabled(busy)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.composing = false;
+                        cx.notify();
+                    })),
+            )
             .child(button("pr-comment", "Comment", Action::Comment));
         if pr.can_review {
             actions = actions
@@ -780,11 +859,12 @@ impl Review {
         v_flex()
             .w_full()
             .gap_2()
+            .child(theme::form_label("Your review", rush))
             .when(own, |this| {
                 this.child(theme::note(
                     format!(
                         "GitHub doesn't let {} approve or request changes on its own pull request. \
-                         Comment or merge instead.",
+                         You can comment or merge.",
                         if pr.viewer.is_empty() {
                             "this account"
                         } else {
@@ -820,47 +900,48 @@ impl Review {
             Err(reason) => Some(theme::error_line(reason, rush).into_any_element()),
         }
     }
+}
 
-    /// Why merging waits, beside the action that clears it when RushDino can do that.
-    fn blocked(
-        &self,
-        pr: &PullDetail,
-        reason: &'static str,
-        rush: &RushTheme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let fix = if pr.merged || pr.state != "open" {
-            None
-        } else if pr.draft {
-            Some(("pr-ready", "Ready for review", Action::Ready))
-        } else if pr.mergeable_state == "behind" {
-            Some(("pr-update", "Update branch", Action::UpdateBranch))
-        } else {
-            None
-        }
-        .filter(|_| pr.supports_review());
-        h_flex()
-            .w_full()
-            .gap_2()
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .type_size(theme::TYPE_SECONDARY)
-                    .text_color(rush.text_muted)
-                    .child(reason),
-            )
-            .when_some(fix, |row, (id, label, action)| {
-                row.child(
-                    theme::secondary_button(id)
-                        .label(label)
-                        .loading(self.working == Some(action))
-                        .disabled(self.busy())
-                        .on_click(cx.listener(move |view, _, _, cx| view.act(action, cx))),
+fn files_list(pr: &PullDetail, rush: &RushTheme) -> gpui::Div {
+    let total = (pr.changed_files as usize).max(pr.files.len());
+    let more = total.saturating_sub(MAX_FILES.min(pr.files.len()));
+    v_flex()
+        .w_full()
+        .pl(theme::DISCLOSURE_INSET)
+        .pt_0p5()
+        .pb_2()
+        .gap_1()
+        .children(pr.files.iter().take(MAX_FILES).map(|file| {
+            h_flex()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .type_size(theme::TYPE_MICRO)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(crate::fonts::MONO_FONT_FAMILY)
+                        .text_color(rush.text)
+                        .child(file.path.clone()),
                 )
-            })
-    }
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rush.success)
+                        .child(format!("+{}", file.additions)),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rush.danger)
+                        .child(format!("−{}", file.deletions)),
+                )
+        }))
+        .when(more > 0, |list| {
+            list.child(theme::note(format!("{more} more on GitHub"), rush))
+        })
 }
 
 fn event_row(event: PullEvent, rush: &RushTheme) -> gpui::Div {
@@ -887,7 +968,7 @@ fn event_row(event: PullEvent, rush: &RushTheme) -> gpui::Div {
                         .child(event.author),
                 )
                 .child(event.verb)
-                .when(!when.is_empty(), |row| row.child(format!("·  {when}"))),
+                .when(!when.is_empty(), |row| row.child(when)),
         )
         .when(!event.body.is_empty(), |this| {
             this.child(
@@ -909,9 +990,9 @@ impl Render for Review {
         }
         let connected = self.connected(cx);
         let busy = connected && self.busy();
-        let mut content = v_flex()
+        let content = v_flex()
             .w_full()
-            .gap_3()
+            .gap_4()
             .type_size(theme::TYPE_SECONDARY)
             .text_color(rush.text);
         let mut footer = theme::dialog_footer().child(
@@ -928,12 +1009,6 @@ impl Render for Review {
                 ))
                 .child(footer);
         }
-        if matches!(self.status, Status::Failed(_)) {
-            footer = footer.child(
-                theme::retry_button("pr-retry")
-                    .on_click(cx.listener(|view, _, _, cx| view.load(false, cx))),
-            );
-        }
         let pr = match &self.status {
             Status::Loading => {
                 return content
@@ -946,107 +1021,90 @@ impl Render for Review {
                     .child(footer);
             }
             Status::Failed(message) => {
-                return content
-                    .child(theme::error_line(message, &rush))
-                    .child(footer);
+                return content.child(theme::error_line(message, &rush)).child(
+                    footer.child(
+                        theme::retry_button("pr-retry")
+                            .on_click(cx.listener(|view, _, _, cx| view.load(false, cx))),
+                    ),
+                );
             }
             Status::Done(receipt) => {
-                content = content.child(format!("Merged on GitHub at {}", receipt.sha));
+                let short: String = receipt.sha.chars().take(7).collect();
+                let mut done = content.child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(theme::status_dot(DotTone::Ok, &rush))
+                        .child(format!("Merged on GitHub at {short}.")),
+                );
                 if !receipt.evidence_saved {
-                    content = content.child(theme::error_line(
+                    done = done.child(theme::error_line(
                         "Task evidence could not be updated. Reopen the pull request to refresh it.",
                         &rush,
                     ));
                 }
                 if !receipt.note_saved {
-                    content = content.child(theme::error_line(
+                    done = done.child(theme::error_line(
                         "The merge event could not be saved to task history.",
                         &rush,
                     ));
                 }
-                return content.child(footer);
+                return done.child(footer);
             }
             Status::Review(pr) => pr.clone(),
         };
-        content = content
-            .child(self.header(&pr, &rush, cx))
-            .child(self.summary(&pr, &rush))
-            .child(self.body(&pr, &rush, cx));
-        if pr.supports_review() {
-            content = content.child(self.reply(&pr, &rush, cx));
-        } else if let Some(line) = self.outcome_line(&rush) {
-            content = content.child(line);
+
+        let active = !pr.merged && pr.state == "open";
+        let mut body = v_flex()
+            .w_full()
+            .gap_4()
+            .child(self.heading(&pr, &rush, cx))
+            .child(self.standing(&pr, &rush, cx))
+            .children(self.description(&pr, &rush, cx))
+            .child(self.parts(&pr, &rush, cx));
+        if self.composing {
+            body = body.child(self.composer(&pr, &rush, cx));
         }
-        match pr.merge_blocked() {
-            Some(_) if pr.merged => {}
-            Some(reason) => content = content.child(self.blocked(&pr, reason, &rush, cx)),
-            None => {
-                let entity = cx.entity();
-                let methods = theme::segmented(
-                    "pr-method",
-                    &[
-                        ("merge", "Merge commit"),
-                        ("squash", "Squash"),
-                        ("rebase", "Rebase"),
-                    ],
-                    self.method,
-                    &rush,
-                    move |method, _, cx| {
-                        entity.update(cx, |view, cx| {
-                            view.method = method;
-                            cx.notify();
-                        })
-                    },
-                )
-                .fill(true);
-                content = content.child(theme::form_field("Merge method", methods, &rush));
-                footer = footer.child(
-                    theme::primary_action("pr-merge")
-                        .label("Merge…")
-                        .disabled(busy)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.confirm_merge(window, cx)),
-                        ),
-                );
-            }
+        body = body.children(self.outcome_line(&rush));
+
+        if active && pr.supports_review() && !self.composing {
+            let reply = self.reply.clone();
+            footer = footer.child(
+                theme::secondary_button("pr-review")
+                    .label("Review…")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.composing = true;
+                        view.outcome = None;
+                        window.focus(&reply.focus_handle(cx), cx);
+                        cx.notify();
+                    })),
+            );
         }
-        content.child(footer)
+        if pr.merge_blocked().is_none() {
+            footer = footer.child(
+                theme::primary_action("pr-merge")
+                    .label("Merge…")
+                    .disabled(busy)
+                    .on_click(cx.listener(|view, _, window, cx| view.confirm_merge(window, cx))),
+            );
+        }
+        content
+            .child(
+                div()
+                    .id("pr-body")
+                    .w_full()
+                    .max_h(px(BODY_MAX_HEIGHT))
+                    .overflow_y_scrollbar()
+                    .child(body.pr_2()),
+            )
+            .child(footer)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn status(value: Value) -> PullStatus {
-        let mut base = json!({"url": "u", "number": 1, "stage": "open"});
-        for (key, value) in value.as_object().unwrap() {
-            base[key] = value.clone();
-        }
-        serde_json::from_value(base).unwrap()
-    }
-
-    #[test]
-    fn facts_say_each_thing_once_and_skip_finished_pull_requests() {
-        let labels = |value| {
-            facts(&status(value))
-                .into_iter()
-                .map(|(label, _)| label)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            labels(json!({"checks": "failing", "review": "review_required"})),
-            ["Checks failing", "Needs review"]
-        );
-        assert_eq!(
-            labels(json!({"checks": "passing", "review": "approved", "merge": "ready"})),
-            ["Ready to merge", "Checks passing", "Approved"]
-        );
-        assert_eq!(
-            labels(json!({"stage": "merged", "checks": "failing"})),
-            ["Merged"]
-        );
-    }
 
     #[test]
     fn actions_send_what_the_server_expects() {

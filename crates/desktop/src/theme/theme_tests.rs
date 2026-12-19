@@ -676,3 +676,30 @@ fn theme_button_preserves_size_and_palette_tokens() {
         assert_eq!(btn.style().padding.left, Some(gpui::rems(0.625).into()));
     }
 }
+
+#[test]
+fn disclosure_rows_open_their_part_under_the_label() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        for open in [false, true] {
+            let mut row = super::disclosure_row("checks", "Checks", "3 passing", open, &rush);
+            let style = row.style();
+            // A control's height, no rule, and no face until hovered.
+            assert_eq!(height_of(style), Some(super::CONTROL_HEIGHT));
+            assert!(style.border_widths.top.is_none() && style.border_widths.bottom.is_none());
+            assert!(style.background.is_none());
+            // The hover fill reaches past the text edge by the row's own inset.
+            assert_eq!(style.margin.left, Some(gpui::Length::from(px(-8.0))));
+            assert_eq!(style.padding.left, Some(px(8.0).into()));
+        }
+    }
+    assert_eq!(
+        super::disclosure_icon(false),
+        gpui_kit_assets::IconName::ChevronRight
+    );
+    assert_eq!(
+        super::disclosure_icon(true),
+        gpui_kit_assets::IconName::ChevronDown
+    );
+    // The opened part starts where the label does: past the chevron and the gap.
+    assert_eq!(super::DISCLOSURE_INSET, ICON_MD + px(8.0));
+}

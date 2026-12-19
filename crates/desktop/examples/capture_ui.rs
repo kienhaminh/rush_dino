@@ -500,6 +500,30 @@ fn scenes() -> Vec<Scene> {
         click_scene("board_pr_ready", setup_board_pr_ready, |w, _| {
             (w / 2. + 102., 430.)
         }),
+        // Its parts open on demand: Checks, then Changes (the dialog recentres).
+        steps_scene(
+            "board_pr_parts",
+            setup_board_pr,
+            Some(|w, _| (w / 2. + 102., 430.)),
+            &[|w, _| (w / 2. - 214., 483.), |w, _| (w / 2. - 214., 548.)],
+            None,
+        ),
+        // Review… opens the review form.
+        steps_scene(
+            "board_pr_review",
+            setup_board_pr_ready,
+            Some(|w, _| (w / 2. + 102., 430.)),
+            &[|w, _| (w / 2. + 105., 581.)],
+            None,
+        ),
+        // Merge… asks how to merge in its own confirmation.
+        steps_scene(
+            "board_pr_merge",
+            setup_board_pr_ready,
+            Some(|w, _| (w / 2. + 102., 430.)),
+            &[|w, _| (w / 2. + 215., 581.)],
+            None,
+        ),
         scene("board_done", setup_board_done, true),
         click_scene("board_delete_confirm", setup_board_done, |w, _| {
             (w / 2. + 431., 196.)

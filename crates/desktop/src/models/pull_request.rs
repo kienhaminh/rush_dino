@@ -292,6 +292,70 @@ impl PullDetail {
         text.trim().to_owned()
     }
 
+    /// The description's first paragraph, cut near `max_chars` at a word, and whether more of
+    /// the description is left to show.
+    pub fn lede(&self, max_chars: usize) -> (String, bool) {
+        let description = self.description();
+        let first = description
+            .split("\n\n")
+            .map(str::trim)
+            .find(|part| !part.is_empty())
+            .unwrap_or_default();
+        let mut lede = first.to_owned();
+        if lede.chars().count() > max_chars {
+            // One character more shows whether the cut falls at a word's end.
+            let cut: String = lede.chars().take(max_chars + 1).collect();
+            let end = cut.rfind(char::is_whitespace).unwrap_or_else(|| {
+                cut.char_indices()
+                    .nth(max_chars)
+                    .map_or(cut.len(), |(at, _)| at)
+            });
+            lede = format!("{}…", cut[..end].trim_end());
+        }
+        let more = lede.len() < description.len();
+        (lede, more)
+    }
+
+    /// The checks in a few words: failing first, then running, else how many passed.
+    pub fn checks_summary(&self) -> Option<(String, PullLook)> {
+        let total = self.check_runs.len();
+        let count = |state: &str| self.check_runs.iter().filter(|c| c.state == state).count();
+        let (failing, pending) = (count("failing"), count("pending"));
+        if total == 0 {
+            None
+        } else if failing > 0 {
+            Some((format!("{failing} of {total} failing"), PullLook::Bad))
+        } else if pending > 0 {
+            Some((format!("{pending} of {total} running"), PullLook::Running))
+        } else {
+            Some((format!("{total} passed"), PullLook::Good))
+        }
+    }
+
+    /// The conversation in a few words: "1 approval, 2 comments".
+    pub fn conversation_summary(&self) -> Option<String> {
+        let events = self.conversation();
+        let count = |verb: &str| events.iter().filter(|e| e.verb == verb).count();
+        let parts: Vec<String> = [
+            (count("approved"), "approval", "approvals"),
+            (
+                count("requested changes"),
+                "change request",
+                "change requests",
+            ),
+            (
+                count("commented") + count("reviewed"),
+                "comment",
+                "comments",
+            ),
+        ]
+        .into_iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
     /// Reviews with something to show and comments, oldest first.
     pub fn conversation(&self) -> Vec<PullEvent> {
         let reviews = self.reviews.iter().filter_map(|review| {

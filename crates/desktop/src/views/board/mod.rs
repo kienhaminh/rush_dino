@@ -1,6 +1,7 @@
 //! Shared task overview, sortable list, archive and task detail dialog.
 mod evidence;
 mod list;
+mod merge_confirm;
 mod overview;
 mod pull_request;
 use gpui::{
