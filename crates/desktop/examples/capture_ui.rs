@@ -497,7 +497,7 @@ fn scenes() -> Vec<Scene> {
         // Signed out of GitHub: the task offers to sign in, under its pull requests.
         scene("board_pr_signed_out", setup_board_pr_signed_out, false),
         click_scene("board_pr_sign_in", setup_board_pr_signed_out, |w, _| {
-            (w / 2. + 73., 461.)
+            (w / 2. + 73., 478.)
         }),
         // A linked pull request: its review dialog from the task's Evidence.
         click_scene("board_pr_dialog", setup_board_pr, |w, _| {
