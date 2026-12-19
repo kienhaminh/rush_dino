@@ -651,3 +651,59 @@ fn cited_names_reads_helpers_and_tokens_from_backticks() {
     assert_eq!(helpers, ["primary_button"]);
     assert_eq!(tokens, ["CONTROL_HEIGHT", "ICON_*"]);
 }
+
+/// Values a design doc spells out instead of naming the token that holds them: hex colours,
+/// pixel and millisecond amounts, contrast ratios and size/line-height pairs.
+fn spelled_values(doc: &str) -> Vec<String> {
+    let is_number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let words: Vec<&str> = doc
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| "()[],;`'\"".contains(c)))
+        .map(|w| w.trim_end_matches('.'))
+        .collect();
+    let mut found = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        let hex = word.strip_prefix('#').is_some_and(|rest| {
+            (3..=8).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_hexdigit())
+        });
+        let unit = ["px", "ms"].iter().any(|unit| {
+            word.strip_suffix(unit).is_some_and(is_number)
+                || (is_number(word) && words.get(i + 1).is_some_and(|next| next == unit))
+        });
+        let ratio = word.strip_suffix(":1").is_some_and(is_number);
+        let pair = word
+            .split_once('/')
+            .is_some_and(|(a, b)| is_number(a) && is_number(b));
+        if hex || unit || ratio || pair {
+            found.push((*word).to_owned());
+        }
+    }
+    found
+}
+
+#[test]
+fn design_docs_name_tokens_rather_than_values() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut spelled = Vec::new();
+    for doc in ["DESIGN.md", "DESIGN_RULES.md"] {
+        let text = fs::read_to_string(repo_root.join(doc)).expect("design doc");
+        spelled.extend(
+            spelled_values(&text)
+                .into_iter()
+                .map(|v| format!("{doc}: {v}")),
+        );
+    }
+    assert!(
+        spelled.is_empty(),
+        "name the token instead; its value lives in the theme's doc comment: {spelled:?}"
+    );
+}
+
+#[test]
+fn spelled_values_finds_colours_sizes_times_and_ratios() {
+    let found = spelled_values(
+        "A 28px button, 28 px high, `#4F46E5` fill, 200 ms fade, 4.5:1 labels, 13/18 text, \
+         one `CONTROL_HEIGHT`, 3 kinds and step 2.",
+    );
+    assert_eq!(found, ["28px", "28", "#4F46E5", "200", "4.5:1", "13/18"]);
+}

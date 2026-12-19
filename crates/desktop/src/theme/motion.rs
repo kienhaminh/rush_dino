@@ -897,7 +897,7 @@ impl RenderOnce for ThemeButton {
         }
 
         if self.disabled {
-            // A disabled control keeps its resting face and fades whole (`DESIGN_RULES.md`),
+            // A disabled control keeps its resting face and fades whole,
             // rather than the crate's own pale colours, so it still reads as the same button.
             if matches!(
                 self.kind,

@@ -5,7 +5,7 @@ Every desktop screen is built from the shared components in `crates/desktop/src/
 ## Find a component
 
 1. Pick the family in the map below.
-2. Read the helper's doc comment in its file, or try it live: `cargo run --example component_gallery` from `crates/desktop/`.
+2. Read the helper's or token's doc comment in its file (it says what it is for and holds its values), or try it live: `cargo run --example component_gallery` from `crates/desktop/`.
 3. Copy how a screen already calls it: `rg -n "helper_name\(" crates/desktop/src/views/`.
 
 Done when every control, colour, size, corner, text size, icon size and state on the screen comes from a helper or token below.

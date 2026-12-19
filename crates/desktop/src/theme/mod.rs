@@ -47,7 +47,7 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii: four for components (`DESIGN_RULES.md`), then two that are not component
+/// Corner radii: four for components, then two that are not component
 /// corners. A container that wraps a rounded child with a gap uses the child's corner plus the
 /// gap (the segmented track), so nested corners stay concentric.
 /// Controls (buttons, fields, selects, segmented), tags, chips, swatches, check marks.
@@ -99,7 +99,7 @@ const ROOT_REM: Pixels = px(16.0);
 /// until the next action, because they ask the user to do something.
 pub const NOTE_HIDE_AFTER: Duration = Duration::from_secs(4);
 
-/// Type scale in points/pixels (`DESIGN.md` §4).
+/// Type scale in points/pixels; `type_size()` pairs each with its line height.
 pub const TYPE_HEADING: Pixels = px(24.0);
 pub const TYPE_TITLE: Pixels = px(20.0);
 pub const TYPE_HEADLINE: Pixels = px(15.0);
@@ -268,7 +268,7 @@ pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 16] = [
     BotAvatarColorSpec::new("coral", 0xB25341, 0xFF967D, 0xFF896E),
 ];
 
-/// RushDino semantic palette (`DESIGN.md`); this file is the only source of design tokens.
+/// RushDino semantic palette; this file is the only source of design tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RushTheme {
     pub preference: AppearancePreference,
@@ -1013,7 +1013,7 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 }
 
 // ---------------------------------------------------------------------------
-// Shared UI primitives (DESIGN.md §3–4). They live here because `theme` is the
+// Shared UI primitives. They live here because `theme` is the
 // only crate-visible module shared by chat, settings and spaces; they belong in
 // a `crate::ui` module once one exists.
 // ---------------------------------------------------------------------------
@@ -1174,7 +1174,7 @@ where
     }
 }
 
-/// Disables a field or select the `DESIGN_RULES.md` way: it keeps its resting face and fades
+/// Disables a field or select: it keeps its resting face and fades
 /// whole to `DISABLED_OPACITY` (the crate would otherwise swap in its own faded colours).
 pub fn field_disabled<T: FieldControl>(control: T, disabled: bool, rush: &RushTheme) -> T {
     let control = control.set_disabled(disabled);

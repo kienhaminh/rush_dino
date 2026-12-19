@@ -154,7 +154,7 @@ fn light_theme_meets_wcag_contrast_floors() {
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    // One control corner and two container corners, nothing between them (`DESIGN_RULES.md`).
+    // One control corner and two container corners, nothing between them.
     let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
     assert_eq!(radii[..3], [px(6.0), px(10.0), px(14.0)]);
     for pair in radii.windows(2) {
