@@ -29,10 +29,10 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, action_icon, secondary_button, segmented,
+    ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, TYPE_TITLE, action_icon, secondary_button, segmented,
 };
-use crate::views::metrics::model::Slot;
+use crate::views::settings::usage::Slot;
 
 const LOAD_TITLE: &str = "Couldn't load the trace";
 
@@ -366,19 +366,25 @@ impl TraceBrowser {
             (None, None) => loading_state(rush),
             (Some(_), _) if items.is_empty() => muted(NO_TRACES, rush),
             (Some(_), _) => v_flex()
-                .gap_0p5()
                 .children(items.into_iter().enumerate().map(|(i, t)| {
                     let current = t.trace_id == self.trace_id;
                     let id = t.trace_id.clone();
                     v_flex()
+                        .rounded(crate::theme::RADIUS_SM)
                         .id(SharedString::from(format!("trace-history-{i}")))
                         .px_2()
                         .py_1p5()
                         .gap_0p5()
-                        .rounded(RADIUS_SM)
                         .cursor_pointer()
-                        .when(current, |this| this.bg(rush.selection))
-                        .hover(|s| s.bg(rush.fill))
+                        .bg(if current {
+                            rush.selection
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .smooth()
+                        .transition_bg()
+                        .when(!current, |this| this.hover_bg(rush.fill))
+                        .active_bg(rush.selection)
                         .on_click(cx.listener(move |b, _, _, cx| b.show_trace(id.clone(), cx)))
                         .child(
                             h_flex()
@@ -570,17 +576,25 @@ impl TraceBrowser {
                             _ => IconName::Map,
                         };
                         h_flex()
+                            .rounded(crate::theme::RADIUS_SM)
                             .id(SharedString::from(format!("trace-span-{i}")))
                             .h(px(30.0))
                             .pr_2()
                             .pl(px(row.depth as f32 * 16.0 + 8.0))
                             .gap_1p5()
                             .items_center()
-                            .rounded(RADIUS_SM)
                             .cursor_pointer()
-                            .when(on_path && !selected, |this| this.bg(rush.danger_surface))
-                            .when(selected, |this| this.bg(rush.selection))
-                            .hover(|st| st.bg(rush.fill))
+                            .bg(if selected {
+                                rush.selection
+                            } else if on_path {
+                                rush.danger_surface
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .smooth()
+                            .transition_bg()
+                            .when(!selected, |this| this.hover_bg(rush.fill))
+                            .active_bg(rush.selection)
                             .on_click(cx.listener(move |b, _, _, cx| {
                                 b.selected = Some(id.clone());
                                 cx.notify();
@@ -758,14 +772,23 @@ impl TraceBrowser {
                     )
                     .children(rows.into_iter().map(|(label, value)| {
                         h_flex()
+                            .rounded(crate::theme::RADIUS_SM)
                             .items_start()
-                            .child(div().w(px(118.0)).flex_shrink_0().child(muted(label, rush)))
+                            .py_1()
+                            .child(
+                                div()
+                                    .w(px(118.0))
+                                    .flex_shrink_0()
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(rush.text)
+                                    .child(label),
+                            )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .type_size(TYPE_MICRO)
-                                    .text_color(rush.text)
+                                    .text_color(rush.text_muted)
                                     .child(value),
                             )
                     }))

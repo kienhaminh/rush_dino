@@ -220,9 +220,9 @@ async fn offline_app_smoke_covers_core_routes() {
         .iter()
         .filter_map(|skill| skill["name"].as_str())
         .collect();
-    let mut expected: std::collections::BTreeSet<_> = rushdino_common::skills::EMBEDDED_SKILL_FILES
+    let mut expected: std::collections::BTreeSet<_> = rushdino_common::skills::BUNDLED_SKILL_PATHS
         .iter()
-        .filter_map(|(path, _)| path.strip_suffix("/SKILL.md"))
+        .filter_map(|path| path.strip_suffix("/SKILL.md"))
         .collect();
     expected.insert("smoke-skill");
     assert_eq!(skill_names, expected);

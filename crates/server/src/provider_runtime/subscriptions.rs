@@ -6,9 +6,9 @@ use std::{
 use chrono::{DateTime, Utc};
 use futures::{stream, StreamExt};
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile, RemoteMode},
+    config::{AuthMethod, Provider, ProviderProfile},
     digest::sha256_null_delimited,
-    AppError, Result,
+    AppConfig, AppError, CredentialsConfig, Result,
 };
 use rushdino_providers::{
     subscription_quota::{self, QuotaCredits, QuotaWindow, SubscriptionQuotaSnapshot},
@@ -23,7 +23,7 @@ use crate::{
     },
     local_cli::LocalCliProbe,
     provider_profiles::{leftover_sign_ins, saved_access_token},
-    provider_runtime::provider_config_from_profile_with_cache,
+    provider_runtime::{accounts::ProviderAccounts, provider_config_from_profile_with_cache},
     runtime_state::RuntimeState,
     state::AppState,
 };
@@ -226,12 +226,7 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
     let config = runtime.config();
     let credentials = runtime.config_store().load_credentials_cached()?;
     let pool = runtime.pool();
-    let candidates = if config.remote.mode == RemoteMode::Off {
-        let probe = runtime.local_cli_cache().probe(&config.local_clis);
-        cli_quota_candidates(&config.profiles, &probe)
-    } else {
-        Vec::new()
-    };
+    let candidates = cli_quota_candidates(&config, &credentials);
     let has_oauth = config
         .profiles
         .iter()
@@ -260,9 +255,8 @@ pub(crate) async fn read_cached(runtime: &RuntimeState) -> Result<Vec<Subscripti
         output.push(entry);
     }
 
-    for (profile_id, profile_name, provider, bin) in candidates {
-        let mut entry = cli_entry(profile_id, profile_name, provider);
-        let fingerprint = cli_fingerprint(profile_id, &bin);
+    for (mut entry, bin, home) in candidates {
+        let fingerprint = cli_fingerprint(&entry.profile_id, &bin, &home);
         let row = cached_quotas.get(&(entry.profile_id.clone(), fingerprint));
         apply_cached_row(&mut entry, row, now);
         if entry.status != "unavailable" || entry.error.is_some() {
@@ -352,38 +346,23 @@ pub(crate) async fn collect_for_runtime(
         output.push(result?);
     }
 
-    if config.remote.mode == RemoteMode::Off {
-        let probe = runtime.local_cli_cache().probe(&config.local_clis);
-        let candidates = cli_quota_candidates(&config.profiles, &probe);
-        if !candidates.is_empty() {
-            let (codex_ready, claude_ready, agy_ready) = check_ready_for_quota(&probe).await;
-            let mut cli_pending = Vec::new();
-            for (profile_id, profile_name, provider, bin) in candidates {
-                let ready = match profile_id {
-                    "cli:codex" => codex_ready,
-                    "cli:claude" => claude_ready,
-                    "cli:antigravity" => agy_ready,
-                    _ => false,
-                };
-                if !ready {
-                    sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
-                        .bind(profile_id)
-                        .execute(pool.as_ref())
-                        .await?;
-                    continue;
-                }
-                cli_pending.push((cli_entry(profile_id, profile_name, provider), bin));
+    let pool = pool.as_ref();
+    let cli_results = stream::iter(cli_quota_candidates(&config, &credentials))
+        .map(|(entry, bin, home)| async move {
+            if !check_ready_for_quota(&entry.profile_id, &bin, &home).await {
+                sqlx::query("DELETE FROM subscription_quota_cache WHERE profile_id = ?")
+                    .bind(&entry.profile_id)
+                    .execute(pool)
+                    .await?;
+                return Ok(None);
             }
-            let home = probe.home.clone();
-            let cli_results = stream::iter(cli_pending)
-                .map(|(entry, bin)| refresh_cli_quota(pool.as_ref(), entry, bin, home.clone()))
-                .buffered(3)
-                .collect::<Vec<_>>()
-                .await;
-            for result in cli_results {
-                output.push(result?);
-            }
-        }
+            refresh_cli_quota(pool, entry, bin, home).await.map(Some)
+        })
+        .buffered(3)
+        .collect::<Vec<_>>()
+        .await;
+    for result in cli_results {
+        output.extend(result?);
     }
 
     runtime.bump_metrics_epoch();
@@ -392,29 +371,27 @@ pub(crate) async fn collect_for_runtime(
 }
 
 fn cli_quota_candidates(
-    profiles: &[ProviderProfile],
-    probe: &LocalCliProbe,
-) -> Vec<(&'static str, &'static str, &'static str, PathBuf)> {
-    let has_openai_oauth = profiles
-        .iter()
-        .any(|p| p.provider_kind == Provider::OpenAI && p.auth_method == AuthMethod::OAuth);
-    let has_anthropic_oauth = profiles
-        .iter()
-        .any(|p| p.provider_kind == Provider::Anthropic && p.auth_method == AuthMethod::OAuth);
-
+    config: &AppConfig,
+    credentials: &CredentialsConfig,
+) -> Vec<(SubscriptionMetrics, PathBuf, PathBuf)> {
+    let mut probe = None;
     let mut out = Vec::new();
-    if !has_openai_oauth {
-        if let Some(bin) = probe.locate_codex() {
-            out.push(("cli:codex", "OpenAI Codex", "openai", bin));
+    for accounts in ProviderAccounts::all(config) {
+        if !accounts.track_cli(credentials, config.remote.mode) {
+            continue;
         }
-    }
-    if !has_anthropic_oauth {
-        if let Some(bin) = probe.locate_claude() {
-            out.push(("cli:claude", "Claude Code", "anthropic", bin));
+        let id = accounts.cli.profile_id;
+        let (name, provider, binary) = match accounts.cli.provider {
+            Provider::OpenAI => ("OpenAI Codex", "openai", "codex"),
+            Provider::Anthropic => ("Claude Code", "anthropic", "claude"),
+            Provider::Antigravity => ("Google Antigravity", "antigravity", "agy"),
+            _ => continue,
+        };
+        let probe =
+            probe.get_or_insert_with(|| LocalCliProbe::for_model_selection(&config.local_clis));
+        if let Some(bin) = probe.locate(binary) {
+            out.push((cli_entry(id, name, provider), bin, probe.home.clone()));
         }
-    }
-    if let Some(bin) = probe.locate_antigravity() {
-        out.push(("cli:antigravity", "Google Antigravity", "antigravity", bin));
     }
     out
 }
@@ -433,9 +410,13 @@ fn cli_entry(profile_id: &str, profile_name: &str, provider: &str) -> Subscripti
     }
 }
 
-fn cli_fingerprint(profile_id: &str, bin: &Path) -> String {
-    let bin_str = bin.to_string_lossy();
-    sha256_null_delimited(&["cli", profile_id, bin_str.as_ref()])
+fn cli_fingerprint(profile_id: &str, bin: &Path, home: &Path) -> String {
+    sha256_null_delimited(&[
+        "cli",
+        profile_id,
+        &bin.to_string_lossy(),
+        &home.to_string_lossy(),
+    ])
 }
 
 async fn refresh_cli_quota(
@@ -444,7 +425,7 @@ async fn refresh_cli_quota(
     bin: PathBuf,
     home: PathBuf,
 ) -> Result<SubscriptionMetrics> {
-    let fingerprint = cli_fingerprint(&entry.profile_id, &bin);
+    let fingerprint = cli_fingerprint(&entry.profile_id, &bin, &home);
     let now = Utc::now().timestamp();
     let claimed = sqlx::query("INSERT INTO subscription_quota_cache (profile_id, fingerprint, attempted_at) VALUES (?, ?, ?) ON CONFLICT(profile_id) DO UPDATE SET fingerprint=excluded.fingerprint, attempted_at=excluded.attempted_at, snapshot=CASE WHEN fingerprint=excluded.fingerprint THEN snapshot ELSE NULL END, observed_at=CASE WHEN fingerprint=excluded.fingerprint THEN observed_at ELSE NULL END, last_error=CASE WHEN fingerprint=excluded.fingerprint THEN last_error ELSE NULL END WHERE fingerprint != excluded.fingerprint OR attempted_at <= ?")
         .bind(&entry.profile_id).bind(&fingerprint).bind(now).bind(now - 60).execute(pool).await?.rows_affected() > 0;

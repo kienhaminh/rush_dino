@@ -12,7 +12,7 @@ Edit the files here and rebuild the server. Rust embeds the Markdown and compile
 | [Background jobs](prompts/jobs/README.md) | Compaction, authorization, follow-ups, web extraction, Dreaming and evaluations |
 | [Media](prompts/media/) | Image worker instructions and dictation |
 | [Provider prompts](prompts/providers/) | Provider-specific identity, kept out of the shared chat prompt |
-| [Bundled skills](../common/src/skills/) | Versioned skill packages installed into the operator's home and loaded separately |
+| [Bundled skills](skills/) | Versioned skill packages installed into the operator's home and loaded separately |
 
 [TurnContext::prepare](../agent/src/engine/bootstrap.rs) selects and orders the chat fragments. Preserve whitespace and format placeholders when editing templates. Names, personality overrides, pins, selected skills, workspace context and other live data come from the current turn or storage.
 
@@ -36,6 +36,7 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [channel_send](tools/channel_send.yaml) | [ChannelSendTool](../server/src/agent_tools/channel_send.rs) |
 | [context_handoff](tools/context_handoff.yaml) | [ContextHandoffTool](../agent/src/tools/context_handoff.rs) |
 | [context_handoff_read](tools/context_handoff_read.yaml) | [ContextHandoffReadTool](../agent/src/tools/context_handoff.rs) |
+| [context_map](tools/context_map.yaml) | [ContextMapTool](../agent/src/tools/context_map.rs) |
 | [context_source](tools/context_source.yaml) | [ContextSource](../server/src/agent_tools/context_source.rs) |
 | [edit](tools/edit.yaml) | [FileEditTool](../agent/src/tools/file_edit.rs) |
 | [follow_up](tools/follow_up.yaml) | [FollowUpTool](../agent/src/tools/follow_up.rs) |

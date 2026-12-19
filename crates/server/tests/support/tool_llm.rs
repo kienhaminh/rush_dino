@@ -215,9 +215,6 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
             {"id": "call_checkpoint_write", "tool": "write", "args": {"path": "checkpoint-effect.txt", "content": "written-before-input"}},
             {"id": "call_checkpoint_input", "tool": "request_user_input", "args": {"kind": "question", "prompt": "Confirm the change", "name": "approved", "type": "text", "required": true}}
         ]}))
-    } else if last["role"] == "user" && strip_sent_header(content).trim() == "Check Codex CLI" {
-        // Keep the operator's literal request separate from the model's tool call.
-        Some(json!({"tool":"bash","args":{"target":"client","command":"capabilities"}}))
     } else {
         next_step(&messages).or_else(|| {
             (last["role"] == "user")

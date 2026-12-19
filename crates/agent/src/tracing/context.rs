@@ -344,7 +344,7 @@ impl TraceContext {
         }
         span.attributes_json = Some(attributes.to_string());
         let identity = call.identity.clone().unwrap_or_else(|| self.identity());
-        let dream_call = crate::dreaming::telemetry::attributes().is_some();
+        let dream_call = crate::tracing::dream_telemetry::attributes().is_some();
         span.cost_micro_usd = if dream_call
             && (reported.is_none()
                 || !rushdino_common::pricing::has_price(&identity.provider, &identity.model))
@@ -422,9 +422,9 @@ impl TraceContext {
     fn prefix_attributes(&self, span: &SpanRecord, call: &LlmCall) -> serde_json::Value {
         let mut object = serde_json::Map::new();
         object.insert("prefixDigest".into(), call.prefix_digest.clone().into());
-        if let Some((stage, issue)) = crate::dreaming::telemetry::attributes() {
+        if let Some((stage, issue)) = crate::tracing::dream_telemetry::attributes() {
             object.insert("dreamStage".into(), stage.into());
-            if let Some(id) = crate::dreaming::telemetry::proposal_id() {
+            if let Some(id) = crate::tracing::dream_telemetry::proposal_id() {
                 object.insert("dreamProposal".into(), id.into());
             }
             if let Some(issue) = issue {

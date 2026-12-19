@@ -58,8 +58,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::error_line;
 use crate::theme::{
-    self, ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_area,
-    grouped_list, secondary_button, section_label,
+    self, ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
+    TYPE_SECONDARY, detail_heading, field_area, secondary_button,
 };
 use crate::views::board::board_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -95,7 +95,7 @@ const PANEL_AVATAR: f32 = 24.0;
 /// One-line rows in the panel's "In this chat" box.
 const PANEL_ROW_HEIGHT: f32 = 36.0;
 /// Side inset of rows in the chosen chat's stacks, so faces, icons and text line up.
-const STACK_PAD_X: f32 = 14.0;
+const STACK_PAD_X: f32 = 8.0;
 
 type Section<T> = Option<Result<T, String>>;
 
@@ -198,6 +198,7 @@ impl ChannelsView {
                 this.detail = None;
                 this.loading = false;
                 this.detail_loading = false;
+                this.saving = false;
                 this.notes_channel = None;
                 this.notes_draft.clear();
                 this.action_error = None;
@@ -377,6 +378,9 @@ impl ChannelsView {
                         let after = view.selected().map(|c| c.id.clone());
                         // First load, or the open channel disappeared: show the new one's
                         // review now, not on the next tick.
+                        if before != after {
+                            view.action_error = None;
+                        }
                         if before != after || view.detail.is_none() {
                             view.detail = None;
                             view.reload_detail(cx);
@@ -493,6 +497,8 @@ impl ChannelsView {
             cx.notify();
             return;
         };
+        let generation = self.last_connection_generation;
+        let channel_id = id.to_owned();
         self.saving = true;
         self.action_error = None;
         cx.notify();
@@ -503,6 +509,12 @@ impl ChannelsView {
                     .await
             },
             move |view, result, cx| {
+                if view.last_connection_generation != generation {
+                    return;
+                }
+                let still_selected = view
+                    .selected()
+                    .is_some_and(|channel| channel.id == channel_id);
                 view.saving = false;
                 match result {
                     Ok(updated) => {
@@ -511,11 +523,12 @@ impl ChannelsView {
                         }
                         // Saved notes come back trimmed: refill the field from them. A state
                         // change leaves unsaved notes being typed alone.
-                        if change.refills_notes() {
+                        if still_selected && change.refills_notes() {
                             view.notes_channel = None;
                         }
                     }
-                    Err(err) => view.action_error = Some(err.message),
+                    Err(err) if still_selected => view.action_error = Some(err.message),
+                    Err(_) => {}
                 }
                 view.reload(cx);
                 view.reload_detail(cx);
@@ -671,10 +684,9 @@ fn centre_section(
         .gap_2()
         .child(
             h_flex()
-                .px(px(2.0))
                 .gap_2()
                 .items_center()
-                .child(section_label(label, rush))
+                .child(detail_heading(label, rush))
                 .when_some(note, |this, note| {
                     this.child(div().flex_1())
                         .child(line(note, TYPE_MICRO, rush.text_subtle))
@@ -870,7 +882,6 @@ impl ChannelsView {
                     .flex_col()
                     .px_2()
                     .pb_3()
-                    .gap_0p5()
                     .children(items)
                     .vertical_scrollbar(&self.list_scroll),
             )
@@ -942,7 +953,7 @@ impl ChannelsView {
             .py(px(7.0))
             .gap_2p5()
             .items_center()
-            .rounded(RADIUS_MD)
+            .rounded(RADIUS_SM)
             .border_1()
             // Keyboard focus shows on the selected row only, not around the whole list.
             .border_color(if is_selected && focused {
@@ -951,14 +962,27 @@ impl ChannelsView {
                 gpui::transparent_black()
             })
             .cursor_pointer()
-            .map(|this| {
-                if is_selected {
-                    this.bg(rush.selection)
-                } else {
-                    this.hover(|s| s.bg(rush.fill))
-                }
+            .bg(if is_selected {
+                rush.selection
+            } else {
+                gpui::transparent_black()
             })
-            .active(|s| s.bg(rush.selection))
+            .when(is_selected, |this| {
+                this.relative().child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_2()
+                        .bottom_2()
+                        .w(px(3.0))
+                        .rounded(theme::RADIUS_SM)
+                        .bg(rush.accent),
+                )
+            })
+            .smooth()
+            .transition_bg()
+            .when(!is_selected, |this| this.hover_bg(rush.fill))
+            .active_bg(rush.selection)
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.list_focus, cx);
                 this.pick(id.clone(), cx)
@@ -978,7 +1002,7 @@ impl ChannelsView {
                                     .min_w_0()
                                     .flex_1()
                                     .truncate()
-                                    .type_size(TYPE_SECONDARY)
+                                    .type_size(theme::TYPE_BODY)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rush.text)
                                     .child(channel.display_title()),
@@ -1147,7 +1171,8 @@ impl ChannelsView {
             let rows = items
                 .into_iter()
                 .map(|item| memory_row(item, &agents, &now, rush, cx));
-            let section = centre_section(kind.label(), note, grouped_list(rows, rush), rush);
+            let section =
+                centre_section(kind.label(), note, v_flex().w_full().children(rows), rush);
             match kind {
                 MemoryKind::About => about = Some(section),
                 _ => rest.push(section),
@@ -1180,7 +1205,12 @@ impl ChannelsView {
             .into_iter()
             .enumerate()
             .map(|(index, item)| work_row(index, item, rush, cx));
-        Some(centre_section(LABEL, None, grouped_list(rows, rush), rush))
+        Some(centre_section(
+            LABEL,
+            None,
+            v_flex().w_full().children(rows),
+            rush,
+        ))
     }
 
     fn render_held(&self, detail: &Detail, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -1256,7 +1286,7 @@ impl ChannelsView {
                 }))
                 .into_any_element()
         });
-        centre_section(LABEL, None, grouped_list(rows, rush), rush)
+        centre_section(LABEL, None, v_flex().w_full().children(rows), rush)
     }
 
     /// The channel overview stays above the scrolling review. Pending chats lead with held messages.
@@ -1269,12 +1299,15 @@ impl ChannelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut sections: Vec<AnyElement> = Vec::new();
-        if let Some(err) = self.action_error.clone() {
-            sections.push(error_line(&err, rush).into_any_element());
+        if channel.state == ChannelState::Pending {
+            sections.push(div().type_size(TYPE_SECONDARY).text_color(rush.text_muted)
+                .child("Review this chat, then use the Pending menu to choose Active, Paused or Blocked.")
+                .into_any_element());
         }
         let detail = self.detail.as_ref().filter(|d| d.channel_id == channel.id);
         match detail {
-            None => sections.push(theme::loading_line("Loading…", rush).into_any_element()),
+            None => sections
+                .push(theme::loading_line("Loading channel details…", rush).into_any_element()),
             Some(detail) if channel.state == ChannelState::Pending => {
                 sections.push(self.render_held(detail, rush, cx));
                 sections.extend(self.render_work(detail, rush, cx));
@@ -1297,6 +1330,15 @@ impl ChannelsView {
             .min_w_0()
             .h_full()
             .child(self.render_header(channel, padding, rush, cx))
+            .when_some(self.action_error.as_deref(), |page, err| {
+                page.child(
+                    div().px(padding).pb_2().child(
+                        error_line(&theme::plain_reason(err), rush)
+                            .max_w(px(CENTRE_MAX_WIDTH))
+                            .mx_auto(),
+                    ),
+                )
+            })
             .child(
                 div()
                     .id("channel-detail")
@@ -1386,7 +1428,7 @@ impl ChannelsView {
 
         vec![inspector_section(
             "In this chat",
-            crate::theme::grouped_list(members, rush),
+            v_flex().w_full().children(members),
             *rush,
         )]
     }
@@ -1614,6 +1656,7 @@ fn work_row(
     let link = item.link();
     h_flex()
         .id(("channel-work", index))
+        .rounded(theme::RADIUS_MD)
         .w_full()
         .px(px(STACK_PAD_X))
         .py_2()
@@ -1646,18 +1689,22 @@ fn work_row(
                 .child(line(item.byline().to_owned(), TYPE_MICRO, rush.text_subtle)),
         )
         .child(status)
-        .when_some(link, |this, link| {
+        .map(|this| {
+            let Some(link) = link else {
+                return this.into_any_element();
+            };
             this.cursor_pointer()
-                .hover(|s| s.bg(rush.fill))
-                .active(|s| s.bg(rush.selection))
+                .smooth()
+                .hover_bg(rush.fill)
+                .active_bg(rush.selection)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_work(&link, cx)))
                 .child(
                     Icon::new(IconName::ChevronRight)
                         .size(crate::theme::ICON_MD)
                         .text_color(rush.icon),
                 )
+                .into_any_element()
         })
-        .into_any_element()
 }
 
 impl Render for ChannelsView {

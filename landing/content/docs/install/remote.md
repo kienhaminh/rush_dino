@@ -18,6 +18,24 @@ Useful flags:
 - `--tailscale` — configure private access over Tailscale instead of exposing a public port.
 - `--url https://your-host.example:28843` — specify the exact HTTPS address Desktop should reach.
 
+## Tailscale
+
+Use **Tailscale** in Desktop to request approval over your private network. If you already have a one-time connect code from the installer, you can use **Remote server** instead.
+
+1. **On the server**, set up RushDino with Tailscale Serve. For a new Linux VPS, add `--tailscale` after `--server` in the installer command above. Follow the sign-in and HTTPS prompts.
+2. **On this computer**, [install Tailscale](https://tailscale.com/download), sign in and connect to the same Tailscale network as the server.
+3. In RushDino Desktop, choose **Tailscale → Find servers** and select your server. If it isn't listed, choose **Enter address manually** and paste the HTTPS address printed by the installer, such as `https://studio.example.ts.net`.
+4. Check the server address and your device name. Use **Back to search** to choose a different server, or click **Request pairing**. Desktop displays a six-character approval code.
+5. **On the server**, run the command shown in Desktop, replacing `CODE` with the displayed code.
+
+```bash
+rushdino pair approve CODE
+```
+
+You can also approve the matching device and code in **Settings → Server** on a desktop already connected to that server. The new desktop connects automatically after approval.
+
+If a saved server disconnects, check that Tailscale is connected on both devices and click **Reconnect**. Choose **Other connections** to switch servers or pair again. If the server requires a connect code, follow [Pair RushDino Desktop](#pair-rushdino-desktop).
+
 ## Docker Compose
 
 From a repository checkout, configure `RUSHDINO_PUBLIC_URL` to the HTTPS address Desktop can reach and start the stack using [deploy/docker/compose.yml](https://github.com/kienhaminh/rush_dino/blob/main/deploy/docker/compose.yml):
@@ -40,6 +58,6 @@ railway ssh -- rushdino connect-code
 
 ## Pair RushDino Desktop
 
-1. Open **RushDino Desktop** and choose **Add server**.
-2. Paste the one-time connect code and click **Connect**.
+1. Choose **Remote server** on the RushDino Desktop connection screen. If already connected, choose **Settings → Server → Switch server**.
+2. Paste the one-time connect code, check the server address and device name, and click **Connect**.
 3. Treat the connect code as a secret. To pair another computer later, generate a fresh code with `rushdino connect-code` on the server.

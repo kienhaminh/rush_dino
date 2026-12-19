@@ -174,15 +174,15 @@ async fn a_board_follow_up_survives_restart_and_only_reports_a_matching_observat
             .unwrap();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, chat_id);
-    assert!(sent[0].1.starts_with("Board needs-review · Unassigned · "));
-    assert!(sent[0].1.ends_with(" UTC"));
+    assert!(sent[0].1.starts_with("Board needs-review (Unassigned, "));
+    assert!(sent[0].1.ends_with(" UTC)"));
     let updates = second
         .api
         .get(&format!("/api/conversations/{chat_id}/updates"))
         .await;
     assert!(updates
         .to_string()
-        .contains("Board needs-review · Unassigned"));
+        .contains("Board needs-review (Unassigned"));
     assert!(!updates.to_string().contains("Assigned to Alice"));
     let receipts: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM heartbeat_checks WHERE state='completed'")

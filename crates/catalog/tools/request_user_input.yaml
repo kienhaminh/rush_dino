@@ -1,7 +1,10 @@
 name: request_user_input
 description: >-
-  Ask the workspace user for informational input through a question or form, pause the current run,
-  and resume when they respond. Forms collect data only and do not grant permissions.
+  Use for blocking choices (`kind=question`, `type=select|radio|multiselect`) or structured data
+  collection (`kind=form`) that pauses the run until the desktop user responds. Prefer this over
+  plain-text A/B/C lists whenever asking the user to pick an option or fill fields. Do NOT use for
+  diagrams, charts, calculators, or non-blocking visual explorations (use `render_ui` instead). Forms
+  collect data only and do not grant permissions.
 parameters:
   additionalProperties: false
   properties:

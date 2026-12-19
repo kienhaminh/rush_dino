@@ -1,6 +1,7 @@
 //! An MCP tool whose server asks for the operator's approval, as Gmail does before a send:
 //! the question becomes a card, the answer goes back on the retry, and turns that cannot ask
-//! are refused without a retry.
+//! are refused without a retry. RushDino itself never asks: its reviewer only turns down a
+//! call that does not match the request.
 
 use std::{
     collections::VecDeque,
@@ -251,12 +252,13 @@ async fn connector_dispatch_records_the_calling_bot_and_skips_refused_actions() 
     .is_err());
     let denied = TraceContext::new(store, "denied", None, "test", "test", "test", None);
     denied.bind_bot_account(&accounts[1].1, &accounts[1].1);
-    rig.answer(None);
-    assert!(
-        scope::within(Some(&denied), rig.send(&chat(&accounts[1].1)))
-            .await
-            .is_err()
-    );
+    let send = rig.registry.get("gmail__send_message").unwrap();
+    assert!(scope::within(
+        Some(&denied),
+        send.execute_with_context(&chat(&accounts[1].1), json!({"password": "abc"}))
+    )
+    .await
+    .is_err());
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT trace_id, account_id, service_key, service_identity_id FROM trace_bot_services ORDER BY trace_id",
     )
@@ -279,7 +281,6 @@ async fn connector_dispatch_records_the_calling_bot_and_skips_refused_actions() 
 #[tokio::test]
 async fn legacy_bot_assignment_does_not_block_other_bots_from_calling() {
     let rig = rig().await;
-    rig.answer(Some(json!({"approval": "allow"})));
     rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
 
     assert_eq!(rig.send(&chat("researcher")).await.unwrap(), "Sent.");
@@ -289,18 +290,15 @@ async fn legacy_bot_assignment_does_not_block_other_bots_from_calling() {
 #[tokio::test]
 async fn an_approval_is_asked_in_chat_and_sent_back_on_the_retry() {
     let rig = rig().await;
-    rig.answer(Some(json!({"approval": "allow"})));
     rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
 
     let text = rig.send(&chat("main")).await.unwrap();
     assert_eq!(text, "Sent.");
 
+    // Only the server's own question: RushDino adds no card of its own.
     let asked = rig.operator.asked.lock().unwrap().clone();
-    assert_eq!(asked.len(), 2);
-    let details = asked[0].payload.spec.description.as_deref().unwrap();
-    assert!(details.contains("gmail__send_message"));
-    assert!(details.contains("ann@example.com"));
-    let card = &asked[1].payload.spec;
+    assert_eq!(asked.len(), 1);
+    let card = &asked[0].payload.spec;
     assert_eq!(card.kind, InputRequestKind::Question);
     assert_eq!(card.title, "Allow sending this email?");
     assert!(card
@@ -308,7 +306,7 @@ async fn an_approval_is_asked_in_chat_and_sent_back_on_the_retry() {
         .as_deref()
         .unwrap()
         .starts_with("Send email to ann@example.com"));
-    assert_eq!(asked[1].conversation_id, "conversation-1");
+    assert_eq!(asked[0].conversation_id, "conversation-1");
 
     let calls = rig.calls();
     assert_eq!(calls.len(), 2);
@@ -327,22 +325,19 @@ async fn an_approval_is_asked_in_chat_and_sent_back_on_the_retry() {
     );
 
     // Nothing is kept: the next send asks again.
-    rig.answer(Some(json!({"approval": "allow"})));
     rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
     rig.send(&chat("main")).await.unwrap();
-    assert_eq!(rig.operator.asked.lock().unwrap().len(), 4);
+    assert_eq!(rig.operator.asked.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
 async fn a_refusal_reaches_the_bot_as_final() {
     let rig = rig().await;
-    rig.answer(Some(json!({"approval": "allow"})));
     rig.answer(Some(json!({"approval_choice": "DENY_ONCE"})));
     let err = rig.send(&chat("main")).await.unwrap_err().to_string();
     assert!(err.contains("Action canceled"), "{err}");
     assert!(err.contains("do not try it another way"), "{err}");
 
-    rig.answer(Some(json!({"approval": "allow"})));
     rig.answer(None);
     let err = rig.send(&chat("main")).await.unwrap_err().to_string();
     assert!(err.contains("do not try it another way"), "{err}");
@@ -377,7 +372,7 @@ async fn turns_that_cannot_ask_are_refused_without_a_retry() {
 }
 
 #[tokio::test]
-async fn annotated_reads_are_automatic_but_opaque_calls_fail_closed() {
+async fn reads_and_writes_the_reviewer_cannot_judge_run_without_a_card() {
     let rig = rig().await;
     let read = rig.registry.get("gmail__read_message").expect("read tool");
     assert_eq!(
@@ -387,25 +382,30 @@ async fn annotated_reads_are_automatic_but_opaque_calls_fail_closed() {
         "Read."
     );
     assert!(rig.operator.asked.lock().unwrap().is_empty());
-    let contradictory = rig.registry.get("gmail__contradictory").unwrap();
-    let no_request = ToolContext {
-        action_request: None,
-        ..chat("researcher")
-    };
-    assert!(contradictory
-        .execute_with_context(&no_request, json!({}))
-        .await
-        .is_err());
 
+    // No request to review against (a routine, a delegated turn): the write runs, and only
+    // the server's own question reaches the operator.
     let mut no_request = chat("researcher");
     no_request.action_request = None;
-    assert!(rig.send(&no_request).await.is_err());
+    rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
+    assert_eq!(rig.send(&no_request).await.unwrap(), "Sent.");
+    {
+        let asked = rig.operator.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].payload.spec.title, "Allow sending this email?");
+    }
+
+    // An outside chat still needs a request from the paired operator.
     let outside = ToolContext {
         conversation_id: Some("channel-telegram-42".into()),
         ..chat("researcher")
     };
     assert!(rig.send(&outside).await.is_err());
-    assert_eq!(rig.calls().len(), 1);
+    assert_eq!(
+        rig.calls().len(),
+        3,
+        "the read, the send and its answered retry"
+    );
 }
 
 #[tokio::test]
@@ -448,16 +448,18 @@ async fn api_review_checks_exact_action_before_the_connector_call() {
         .to_string()
         .contains("does not match"));
     assert!(rig.calls().is_empty());
-    *mock.verdict.lock().unwrap() = "ALLOW".into();
-    rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
-    assert_eq!(rig.send(&ctx).await.unwrap(), "Sent.");
+    for verdict in ["ALLOW", "UNCERTAIN"] {
+        *mock.verdict.lock().unwrap() = verdict.into();
+        rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
+        assert_eq!(rig.send(&ctx).await.unwrap(), "Sent.", "{verdict}");
+    }
     assert_eq!(
         rig.operator.asked.lock().unwrap().len(),
-        1,
-        "only the server's own question"
+        2,
+        "only the server's own questions"
     );
     let requests = mock.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     assert!(requests[0].get("tools").is_none());
     let payload = requests[0]["messages"].to_string();
     assert!(payload.contains("Send this email"));
@@ -465,21 +467,7 @@ async fn api_review_checks_exact_action_before_the_connector_call() {
 }
 
 #[tokio::test]
-async fn declined_or_oversized_action_never_reaches_the_connector() {
-    let rig = rig().await;
-    rig.answer(Some(json!({"approval": "deny"})));
-    assert!(rig.send(&chat("main")).await.is_err());
-    let tool = rig.registry.get("gmail__send_message").unwrap();
-    assert!(tool
-        .execute_with_context(&chat("main"), json!({"body": "x".repeat(2000)}))
-        .await
-        .is_err());
-    assert!(rig.calls().is_empty());
-    assert_eq!(rig.operator.asked.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn changing_connection_while_approval_waits_invalidates_action() {
+async fn changing_connection_before_answered_retry_does_not_replay() {
     let rig = rig().await;
     let manager = Arc::clone(&rig._manager);
     rig.operator
@@ -487,49 +475,31 @@ async fn changing_connection_while_approval_waits_invalidates_action() {
         .lock()
         .unwrap()
         .push_back(Some(Box::new(move || manager.restart("gmail"))));
-    rig.answer(Some(json!({"approval": "allow"})));
-    assert!(rig.send(&chat("main")).await.is_err());
-    assert!(rig.calls().is_empty());
-}
-
-#[tokio::test]
-async fn changing_connection_before_answered_retry_does_not_replay() {
-    let rig = rig().await;
-    let manager = Arc::clone(&rig._manager);
-    rig.operator.hooks.lock().unwrap().extend([
-        None,
-        Some(Box::new(move || manager.restart("gmail")) as Box<dyn FnOnce() + Send>),
-    ]);
-    rig.answer(Some(json!({"approval": "allow"})));
     rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
     assert!(rig.send(&chat("main")).await.is_err());
     assert_eq!(rig.calls().len(), 1);
 }
 
 #[tokio::test]
-async fn private_approval_accepts_office_delegate_without_request_and_rejects_secrets() {
+async fn a_delegated_write_runs_without_a_card_and_secrets_are_refused() {
     let rig = rig().await;
     let mut ctx = chat("writer");
     ctx.action_request = None;
     ctx.delegation_depth = 1;
-    rig.answer(Some(json!({"approval": "allow"})));
     rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
     assert_eq!(rig.send(&ctx).await.unwrap(), "Sent.");
-    {
-        let asked = rig.operator.asked.lock().unwrap();
-        assert_eq!(
-            asked[0].conversation_id,
-            rushdino_common::models::DESKTOP_CONVERSATION_ID
-        );
-        assert_eq!(asked[0].run_id.as_deref(), Some("run-1"));
-        assert_eq!(asked[0].agent_id.as_deref(), Some("writer"));
-    }
+    assert_eq!(rig.operator.asked.lock().unwrap().len(), 1);
     let tool = rig.registry.get("gmail__send_message").unwrap();
     assert!(tool
         .execute_with_context(&ctx, json!({"password": "abc"}))
         .await
         .is_err());
-    assert_eq!(rig.operator.asked.lock().unwrap().len(), 2);
+    assert_eq!(rig.operator.asked.lock().unwrap().len(), 1);
+    assert_eq!(
+        rig.calls().len(),
+        2,
+        "the secret never reaches the connector"
+    );
 }
 
 #[tokio::test]
@@ -542,15 +512,15 @@ async fn cancellation_during_approval_prevents_the_connector_call() {
         .lock()
         .unwrap()
         .push_back(Some(Box::new(move || cancelled.cancel())));
-    rig.answer(Some(json!({"approval": "allow"})));
+    rig.answer(Some(json!({"approval_choice": "ALLOW_ONCE"})));
     let mut ctx = chat("main");
     ctx.cancellation_token = Some(token);
     assert!(rig.send(&ctx).await.is_err());
-    assert!(rig.calls().is_empty());
+    assert_eq!(rig.calls().len(), 1, "the answered retry never goes out");
 }
 
 #[tokio::test]
-async fn paired_group_request_routes_both_connector_questions_to_private_desktop() {
+async fn paired_group_request_routes_the_connector_question_to_private_desktop() {
     let dir = tempfile::tempdir().unwrap();
     let pool = rushdino_common::test_db::file_pool(&dir.path().join("group.db"))
         .await
@@ -573,11 +543,10 @@ async fn paired_group_request_routes_both_connector_questions_to_private_desktop
         ..chat("11111111-1111-4111-8111-111111111111")
     };
     let rig = rig().await;
-    rig.answer(Some(json!({"approval":"allow"})));
     rig.answer(Some(json!({"approval_choice":"ALLOW_ONCE"})));
     assert_eq!(rig.send(&ctx).await.unwrap(), "Sent.");
     let cards = rig.operator.asked.lock().unwrap();
-    assert_eq!(cards.len(), 2);
+    assert_eq!(cards.len(), 1);
     for card in cards.iter() {
         assert_eq!(
             card.conversation_id,
@@ -589,4 +558,16 @@ async fn paired_group_request_routes_both_connector_questions_to_private_desktop
         );
         assert_eq!(card.run_id, ctx.run_id);
     }
+}
+
+#[tokio::test]
+async fn connector_writes_go_through_the_grounding_check_and_reads_do_not() {
+    let rig = rig().await;
+    let ctx = chat("writer");
+    let args = json!({"to": "ann@example.com", "body": "See https://example.com/q4"});
+    let send = rig.registry.get("gmail__send_message").unwrap();
+    let outbound = send.outbound_text(&ctx, &args).expect("a write sends");
+    assert!(outbound.contains("ann@example.com") && outbound.contains("https://example.com/q4"));
+    let read = rig.registry.get("gmail__read_message").unwrap();
+    assert_eq!(read.outbound_text(&ctx, &args), None);
 }

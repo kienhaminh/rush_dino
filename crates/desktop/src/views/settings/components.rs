@@ -1,13 +1,15 @@
 use gpui::{
     AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement, SharedString,
-    Stateful, Styled, div, prelude::FluentBuilder as _, px,
+    Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
-use crate::theme::{self, RushTheme, TYPE_MICRO, TYPE_SECONDARY, grouped_list, section_label};
+use crate::theme::{
+    self, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, detail_heading,
+};
 
 pub use crate::theme::{DotTone, status_dot};
 
@@ -42,8 +44,7 @@ pub fn page_title_row(
         )
 }
 
-/// Grouped settings list: optional section label (`textSubtle` 13px) with an optional trailing
-/// element, rows on `item` fill separated by `hair` dividers, and an optional footnote.
+/// A flat section of settings, optionally headed by a title and action.
 pub fn settings_group(
     title: Option<&str>,
     trailing: Option<AnyElement>,
@@ -51,7 +52,7 @@ pub fn settings_group(
     content: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
-    let mut outer = v_flex().w_full().gap_2();
+    let mut outer = v_flex().w_full().gap_3();
 
     if title.is_some() || trailing.is_some() {
         outer = outer.child(
@@ -59,23 +60,18 @@ pub fn settings_group(
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .px(px(2.0))
                 .when_some(title, |this, label| {
-                    this.child(section_label(label.to_owned(), rush))
+                    this.child(detail_heading(label.to_owned(), rush))
                 })
                 .when_some(trailing, |this, b| this.child(b)),
         );
     }
 
-    let rows = content
-        .into_iter()
-        .map(|row| div().w_full().px_4().child(row).into_any_element());
-    outer = outer.child(grouped_list(rows, rush));
+    outer = outer.child(v_flex().w_full().children(content));
 
     if let Some(foot) = footer {
         outer = outer.child(
             div()
-                .px(px(2.0))
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(foot.to_owned()),
@@ -86,7 +82,7 @@ pub fn settings_group(
 }
 
 /// Shortest settings row: one line of text beside a 24px control.
-pub const ROW_MIN_HEIGHT: gpui::Pixels = px(44.0);
+pub const ROW_MIN_HEIGHT: gpui::Pixels = px(48.0);
 
 pub fn settings_row(
     label: impl Into<SharedString>,
@@ -98,9 +94,9 @@ pub fn settings_row(
     settings_row_with_leading(None, label, status, detail, trailing, rush)
 }
 
-/// Settings row (min 44px): label 13px `text`, then at most a one-line status (dot, state and
+/// Settings row (min 48px): label 13px `text`, then at most a one-line status (dot, state and
 /// detail, see [`status_line`]) and a 12px `textSubtle` detail that may wrap, trailing controls on
-/// the right. Horizontal padding comes from [`settings_group`].
+/// the right.
 pub fn settings_row_with_leading(
     leading: Option<AnyElement>,
     label: impl Into<SharedString>,
@@ -109,7 +105,7 @@ pub fn settings_row_with_leading(
     trailing: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
-    let mut left_text = v_flex().flex_1().min_w_0().gap_0p5().child(
+    let mut left_text = v_flex().flex_1().min_w_0().gap_1().child(
         div()
             .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
@@ -149,7 +145,7 @@ pub fn settings_row_with_leading(
     h_flex()
         .w_full()
         .min_h(ROW_MIN_HEIGHT)
-        .py_2p5()
+        .py_3()
         .items_center()
         .justify_between()
         .gap_4()
@@ -163,7 +159,7 @@ pub fn settings_add_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     rush: &RushTheme,
-) -> Stateful<Div> {
+) -> SmoothDiv {
     h_flex()
         .id(id)
         .w_full()
@@ -173,7 +169,8 @@ pub fn settings_add_row(
         .cursor_pointer()
         .type_size(TYPE_SECONDARY)
         .text_color(rush.text_muted)
-        .hover(|s| s.text_color(rush.text))
+        .smooth()
+        .hover_text(rush.text)
         .child(
             div()
                 .size(px(20.0))

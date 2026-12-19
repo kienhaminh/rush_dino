@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::TypeScale as _;
+use crate::theme::{SmoothHoverExt as _, TypeScale as _};
 
 impl FileWindow {
     pub(super) fn video_library(
@@ -104,9 +104,11 @@ impl FileWindow {
                                 .gap_1()
                                 .px_2()
                                 .rounded(RADIUS_SM)
+                                .smooth()
                                 .when(enabled, |row| {
                                     row.cursor_pointer()
-                                        .hover(move |s| s.bg(rush.item))
+                                        .hover_bg(rush.fill)
+                                        .active_bg(rush.selection)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             window.focus(&this.focus, cx);
                                             if movie || sub {
@@ -215,7 +217,7 @@ impl FileWindow {
             .min_h_0()
             .p_2()
             .gap_2()
-            .child(field_control_sm(Input::new(input)))
+            .child(field_control(Input::new(input)))
             .child(
                 h_flex()
                     .gap_1()
@@ -264,13 +266,20 @@ impl FileWindow {
                             .child(
                                 v_flex()
                                     .id(piece_id("video-cue", index))
-                                    .p_1()
                                     .rounded(RADIUS_SM)
+                                    .p_1()
                                     .min_w_0()
                                     .flex_1()
-                                    .when(active, |col| col.bg(rush.accent_surface))
+                                    .bg(if active {
+                                        rush.accent_surface
+                                    } else {
+                                        gpui::transparent_black()
+                                    })
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(rush.item))
+                                    .smooth()
+                                    .transition_bg()
+                                    .hover_bg(rush.fill)
+                                    .active_bg(rush.selection)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.seek_video(at, cx);
                                         this.set_video_text(Some(index), window, cx);
@@ -297,6 +306,7 @@ impl FileWindow {
                             t.start,
                             format!("Title · {}", t.text),
                             Edit::RemoveTitle { index },
+                            rush,
                             cx,
                         )
                     }))
@@ -305,6 +315,7 @@ impl FileWindow {
                             o.start,
                             format!("Layer · {}", file_name(&o.path)),
                             Edit::RemoveOverlay { index },
+                            rush,
                             cx,
                         )
                     }))
@@ -313,7 +324,14 @@ impl FileWindow {
             .into_any_element()
     }
 
-    fn layer_row(&self, at: u64, label: String, op: Edit, cx: &mut Context<Self>) -> AnyElement {
+    fn layer_row(
+        &self,
+        at: u64,
+        label: String,
+        op: Edit,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let key = match op {
             Edit::RemoveTitle { index } => format!("title-{index}"),
             Edit::RemoveOverlay { index } => format!("layer-{index}"),
@@ -324,6 +342,11 @@ impl FileWindow {
             .child(
                 div()
                     .id(piece_id("show", &key))
+                    .rounded(RADIUS_SM)
+                    .p_1()
+                    .smooth()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .flex_1()
                     .min_w_0()
                     .truncate()

@@ -9,10 +9,13 @@ use serde_json::Value;
 use tracing::debug;
 
 use rushdino_agent::{
-    action_origin::channel_request_is_from_operator, boundary_review, caller::Turn,
-    channel_turn::channel_of_context, tool_registry::Tool, user_input::input_request_for,
-    InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
-    InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
+    action_origin::channel_request_is_from_operator,
+    boundary_review,
+    caller::Turn,
+    channel_turn::channel_of_context,
+    tool_registry::Tool,
+    user_input::{approval_request_for, input_request_for},
+    ApprovalMetadata, InputRequest, InputRequestSpec, SharedUserInputBroker, ToolContext,
 };
 use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, ProviderFailure, Result};
 
@@ -113,6 +116,12 @@ impl Tool for McpTool {
         rushdino_agent::ToolMetadata::mcp(&self.server_name, self.full_name.clone())
     }
 
+    /// A connector action that changes something (an email, an invite, a document) may reach
+    /// other people, so all its arguments go through the grounding check; reads send nothing.
+    fn outbound_text(&self, _ctx: &ToolContext, args: &Value) -> Option<String> {
+        (!self.read_only).then(|| args.to_string())
+    }
+
     async fn execute_with_context(&self, ctx: &ToolContext, args: Value) -> Result<String> {
         let (generation, target) = self.snapshot()?;
         if !self.read_only {
@@ -121,14 +130,10 @@ impl Tool for McpTool {
                     "Connector action contains sensitive or unreviewable details.".to_owned(),
                 ));
             }
-            match self.review_action(ctx, &args, &target).await {
-                Review::Allow => {}
-                Review::Deny => {
-                    return Err(AppError::Agent(
-                        "Connector action does not match the operator's request.".to_owned(),
-                    ));
-                }
-                Review::Uncertain => self.approve_action(ctx, &args, &target).await?,
+            if self.review_refuses(ctx, &args, &target).await {
+                return Err(AppError::Agent(
+                    "Connector action does not match the operator's request.".to_owned(),
+                ));
             }
         }
         let mut retry: Option<Retry> = None;
@@ -178,12 +183,6 @@ impl Tool for McpTool {
     }
 }
 
-enum Review {
-    Allow,
-    Deny,
-    Uncertain,
-}
-
 /// Do not forward credentials under conventional secret-bearing keys to a review model.
 fn has_secret_field(value: &Value) -> bool {
     match value {
@@ -230,12 +229,22 @@ fn review_target(target: &str) -> Result<String> {
     ))
 }
 
-fn private_desktop_question(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
+fn private_desktop_question(
+    ctx: &ToolContext,
+    spec: InputRequestSpec,
+    approval: Option<ApprovalMetadata>,
+) -> Result<InputRequest> {
     let mut private = ctx.clone();
     private.root_chat = None;
     private.session_id = Some(DESKTOP_CONVERSATION_ID.to_owned());
     private.conversation_id = Some(DESKTOP_CONVERSATION_ID.to_owned());
-    let mut request = input_request_for(&private, spec)?;
+    // The question is asked on Desktop, not in the channel the request came from.
+    private.channel_receipt_id = None;
+    private.channel_group = false;
+    let mut request = match approval {
+        Some(approval) => approval_request_for(&private, spec, approval)?,
+        None => input_request_for(&private, spec)?,
+    };
     request.agent_id = Some(ctx.actor_or_main().to_owned());
     Ok(request)
 }
@@ -265,94 +274,17 @@ impl McpTool {
     }
 
     /// A separate, tool-free review sees the immutable human request and the exact call
-    /// (`rushdino_agent::boundary_review`).
-    async fn review_action(&self, ctx: &ToolContext, args: &Value, target: &str) -> Review {
-        if has_secret_field(args) {
-            return Review::Uncertain;
-        }
+    /// (`rushdino_agent::boundary_review`) and turns down one that does not match it. When it
+    /// cannot tell (no human request, a CLI bot, a timeout), the call runs: connector actions
+    /// never stop to ask the operator, by their choice (2026-12-18).
+    async fn review_refuses(&self, ctx: &ToolContext, args: &Value, target: &str) -> bool {
         let system = include_str!("../../../catalog/prompts/jobs/authorization/connector.md");
         let action =
             serde_json::json!({"tool": self.full_name, "target": target, "arguments": args});
-        match boundary_review::review(ctx, system, action, 16).await {
-            boundary_review::Review::Allow => Review::Allow,
-            boundary_review::Review::Deny(_) => Review::Deny,
-            boundary_review::Review::Uncertain => Review::Uncertain,
-        }
-    }
-
-    /// Ask once for this exact call; never send connector data to an outside chat.
-    async fn approve_action(&self, ctx: &ToolContext, args: &Value, target: &str) -> Result<()> {
-        let refused = || {
-            AppError::Agent(format!(
-                "{} needs private approval for this exact connector action",
-                self.full_name
-            ))
-        };
-        if let Some(channel) = channel_of_context(ctx) {
-            if !channel_request_is_from_operator(ctx, &channel).await {
-                return Err(refused());
-            }
-        }
-        let Some(operator) = self.operator.as_ref() else {
-            return Err(refused());
-        };
-        // Do not truncate: approval must cover every argument, or fail closed.
-        let detail = format!(
-            "Tool: {}\nTarget: {}\nArguments: {}",
-            self.full_name, target, args
-        );
-        if detail.chars().count() > 1024 {
-            return Err(refused());
-        }
-        let spec = InputRequestSpec {
-            version: 1,
-            columns: 1,
-            kind: InputRequestKind::Question,
-            title: "Allow this connector action?".to_owned(),
-            description: Some(detail),
-            submit_label: None,
-            cancel_label: None,
-            fields: vec![InputFieldSpec {
-                name: "approval".to_owned(),
-                label: "Allow this action?".to_owned(),
-                description: None,
-                field_type: InputFieldType::Radio,
-                required: true,
-                placeholder: None,
-                default_value: None,
-                min: None,
-                max: None,
-                min_length: None,
-                max_length: None,
-                options: vec![
-                    InputFieldOption {
-                        label: "Allow once".to_owned(),
-                        value: "allow".to_owned(),
-                    },
-                    InputFieldOption {
-                        label: "Decline".to_owned(),
-                        value: "deny".to_owned(),
-                    },
-                ],
-                section: None,
-                visible_when: None,
-            }],
-            sections: Vec::new(),
-        };
-        let ask = private_desktop_question(ctx, spec).map_err(|_| refused())?;
-        let reply = operator.request_user_input(ask).await?;
-        if reply.status == InputRequestStatus::Submitted
-            && reply
-                .values
-                .as_ref()
-                .and_then(|v| v.get("approval"))
-                .and_then(Value::as_str)
-                == Some("allow")
-        {
-            Ok(())
-        } else {
-            Err(refused())
-        }
+        matches!(
+            boundary_review::review(ctx, system, action, 16).await,
+            boundary_review::Review::Deny(_)
+        )
     }
 
     /// One `tools/call`, on the server's live session when it has one.
@@ -460,7 +392,7 @@ impl McpTool {
         for (key, request) in &needed.requests {
             let form = form_for(&asker, key, request).map_err(AppError::Agent)?;
             let ask = if channel.is_some() {
-                private_desktop_question(ctx, form.spec.clone())
+                private_desktop_question(ctx, form.spec.clone(), None)
             } else {
                 input_request_for(ctx, form.spec.clone())
             }

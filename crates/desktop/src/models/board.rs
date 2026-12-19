@@ -1,6 +1,6 @@
 //! Board tasks, attention items and bot Telegram status for the chat inspector's Work and
 //! Communication sections (`/api/tasks`, `/api/attention`, `/api/agents/:id/telegram`), and the
-//! Board page's rules: columns, sidebar views, filter, names, card meta and the drawer's links.
+//! Board page's rules: columns, sidebar views, filter, names, card meta and the dialog's links.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,18 @@ use super::AgentSummary;
 pub struct BotTask {
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub origin_group_id: Option<String>,
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[serde(default)]
+    pub space_id: Option<String>,
+    #[serde(default)]
+    pub space_name: Option<String>,
+
+    #[serde(deserialize_with = "read_task_status")]
     pub status: String,
     #[serde(default)]
     pub assigned_agent: Option<String>,
@@ -18,6 +30,20 @@ pub struct BotTask {
     pub updated_at: String,
     #[serde(default)]
     pub completed_at: Option<String>,
+    #[serde(default)]
+    pub archived_at: Option<String>,
+    #[serde(default)]
+    pub keep: bool,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    #[serde(default)]
+    pub merged_prs: Vec<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub confirmed_by: Option<String>,
+    #[serde(default)]
+    pub confirmed_at: Option<String>,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -29,11 +55,28 @@ pub struct BotTask {
     #[serde(default)]
     pub labels: Vec<String>,
     #[serde(default)]
+    pub areas: Vec<String>,
+    #[serde(default)]
     pub created_by: String,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub wait: Option<BotTaskWait>,
+    #[serde(default)]
+    pub comment_count: usize,
+    #[serde(default)]
+    pub needs_operator_reply: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBotTaskPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -42,6 +85,10 @@ pub struct BotTaskWait {
     pub state: String,
     pub reason: String,
     pub waiting_for: String,
+    #[serde(default)]
+    pub answered: bool,
+    #[serde(default)]
+    pub review_id: Option<String>,
     #[serde(default)]
     pub dependency_id: Option<String>,
     #[serde(default)]
@@ -53,6 +100,75 @@ pub struct BotTaskWait {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BotTaskListResponse {
     pub items: Vec<BotTask>,
+    #[serde(default)]
+    pub purged: PurgedStats,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgedStats {
+    pub today: usize,
+    pub last7: usize,
+    pub last30: usize,
+    pub all: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRetentionPolicy {
+    pub archive_days: i64,
+    pub trim_days: i64,
+    pub delete_days: i64,
+}
+
+impl Default for TaskRetentionPolicy {
+    fn default() -> Self {
+        Self {
+            archive_days: 7,
+            trim_days: 90,
+            delete_days: 180,
+        }
+    }
+}
+
+// Decode older servers at the wire boundary. A peer wait is still work in progress.
+pub(crate) fn read_task_status<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<String, D::Error> {
+    let status = String::deserialize(de)?;
+    Ok(match status.as_str() {
+        "backlog" => "todo".into(),
+        "review" | "blocked" | "waiting" => "in_progress".into(),
+        "done" => "completed".into(),
+        _ => status,
+    })
+}
+
+fn default_note_kind() -> String {
+    "comment".to_owned()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTaskNote {
+    pub id: String,
+    pub task_id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub seen_at: Option<String>,
+    #[serde(default = "default_note_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub reply_to_note_id: Option<String>,
+    #[serde(default)]
+    pub mentions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotTaskNotesResponse {
+    #[serde(default)]
+    pub items: Vec<BotTaskNote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,7 +197,7 @@ pub struct BotTelegramStatus {
 pub enum WorkMark {
     /// In progress.
     Running,
-    /// Blocked or waiting for review.
+    /// Needs operator input.
     Waiting,
     /// Still to do.
     Todo,
@@ -95,7 +211,7 @@ pub struct WorkItem {
     pub status: String,
 }
 
-/// Show only this bot's assignments. Backlog order follows BotTaskStore::next_backlog_for.
+/// Show only this bot's assignments. To-do order follows the server queue.
 pub fn work_items(
     tasks: &[BotTask],
     agent_id: &str,
@@ -103,7 +219,7 @@ pub fn work_items(
 ) -> Vec<WorkItem> {
     let mut open: Vec<&BotTask> = tasks
         .iter()
-        .filter(|t| t.status != "done")
+        .filter(|t| t.status != "completed")
         .filter(|t| {
             t.assigned_agent.as_deref().is_some_and(|owner| {
                 owner == agent_id || agent.is_some_and(|a| a.matches_id(owner))
@@ -124,10 +240,10 @@ pub fn work_items(
             title: t.title.clone(),
             mark: match t.status.as_str() {
                 "in_progress" => WorkMark::Running,
-                "blocked" | "review" => WorkMark::Waiting,
+                "needs_you" => WorkMark::Waiting,
                 _ => WorkMark::Todo,
             },
-            status: t.status.clone(),
+            status: t.board_stage().to_owned(),
         })
         .collect()
 }
@@ -139,8 +255,8 @@ fn completed_at(task: &BotTask) -> &str {
 fn status_rank(status: &str) -> u8 {
     match status {
         "in_progress" => 0,
-        "backlog" => 1,
-        "blocked" => 2,
+        "todo" => 1,
+        "needs_you" => 2,
         _ => 3,
     }
 }
@@ -157,14 +273,29 @@ fn priority_rank(priority: &str) -> u8 {
 /// Board column label for a task status.
 pub fn task_status_label(status: &str) -> &'static str {
     match status {
-        "backlog" => "To do",
+        "todo" => "To do",
         "in_progress" => "In progress",
-        "review" => "Review",
-        "blocked" => "Blocked",
-        "done" => "Done",
+        "needs_you" => "Needs you",
+        "completed" => "Completed",
         _ => "Unknown",
     }
 }
+
+impl BotTask {
+    pub fn active_wait(&self) -> Option<&BotTaskWait> {
+        self.wait.as_ref().filter(|w| {
+            matches!(self.status.as_str(), "in_progress" | "needs_you")
+                && matches!(w.state.as_str(), "waiting" | "overdue")
+        })
+    }
+
+    /// The server owns status transitions. A dependency is metadata on an active card.
+    pub fn board_stage(&self) -> &str {
+        &self.status
+    }
+}
+
+pub use task_status_label as task_status_detail_label;
 
 /// Telegram row status line (web `BotCommunication`).
 pub fn telegram_summary(status: Option<&BotTelegramStatus>) -> String {
@@ -178,48 +309,54 @@ pub fn telegram_summary(status: Option<&BotTelegramStatus>) -> String {
         (Some("connected"), None) => "Connected".to_owned(),
         (Some("pairing"), None) => "Waiting to pair".to_owned(),
         (Some("error"), _) => "Connection error".to_owned(),
-        _ => "Connect".to_owned(),
+        _ => "Chat with this bot".to_owned(),
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Board page: read-only columns, sidebar views, the search filter, card meta and the drawer.
+// Board page: read-only columns, sidebar views, the search filter, card meta and the dialog.
 // ---------------------------------------------------------------------------------------------
 
-/// One Board column: the status it holds, its label, and the hint shown while it is empty.
+/// One Board column: the statuses it holds, its label, empty-state hint, and dot tone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoardColumn {
-    pub status: &'static str,
+    pub statuses: &'static [&'static str],
     pub label: &'static str,
     pub hint: &'static str,
+    pub tone: BoardDotTone,
 }
 
-/// The five Board columns, left to right.
-pub const BOARD_COLUMNS: [BoardColumn; 5] = [
+impl BoardColumn {
+    pub fn matches(&self, status: &str) -> bool {
+        self.statuses.contains(&status)
+    }
+}
+
+/// Board columns in display order. Archival is independent of completion.
+pub const BOARD_COLUMNS: [BoardColumn; 4] = [
     BoardColumn {
-        status: "backlog",
+        statuses: &["todo"],
         label: "To do",
         hint: "Queued for a bot",
+        tone: BoardDotTone::Queued,
     },
     BoardColumn {
-        status: "in_progress",
+        statuses: &["in_progress"],
         label: "In progress",
         hint: "Active bot work",
+        tone: BoardDotTone::Running,
     },
     BoardColumn {
-        status: "review",
-        label: "Review",
-        hint: "Awaiting verification",
+        statuses: &["needs_you"],
+        label: "Needs you",
+        hint: "Awaiting your review or input",
+        tone: BoardDotTone::NeedsYou,
     },
     BoardColumn {
-        status: "blocked",
-        label: "Blocked",
-        hint: "Needs operator input",
-    },
-    BoardColumn {
-        status: "done",
-        label: "Done",
-        hint: "Completed",
+        statuses: &["completed"],
+        label: "Completed",
+        hint: "Finished tasks",
+        tone: BoardDotTone::Done,
     },
 ];
 
@@ -261,30 +398,33 @@ impl BoardPriority {
     }
 }
 
-/// A status dot's tone. Work not yet started or awaiting a check is a hollow ring; blocked
-/// stays idle, since failed tasks sync to it too, so it is not "needs you".
+/// A status dot's tone. Work not yet started is a hollow ring, active work uses accent,
+/// operator requests use amber attention and completed tasks use success.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardDotTone {
     Queued,
     Idle,
     Running,
+    NeedsYou,
     Done,
 }
 
 pub fn board_status_tone(status: &str) -> BoardDotTone {
     match status {
-        "backlog" | "review" => BoardDotTone::Queued,
+        "todo" => BoardDotTone::Queued,
         "in_progress" => BoardDotTone::Running,
-        "done" => BoardDotTone::Done,
+        "needs_you" => BoardDotTone::NeedsYou,
+        "completed" => BoardDotTone::Done,
         _ => BoardDotTone::Idle,
     }
 }
 
 /// System linkage prefixes (`space-file:<file id>`, …) that are never shown as labels. The
 /// old Space prefixes stay listed: tasks made before folder Spaces still carry them.
-const INTERNAL_LABEL_PREFIXES: [&str; 10] = [
+const INTERNAL_LABEL_PREFIXES: [&str; 17] = [
     "space-file",
     "build",
+    "build-thread",
     "research",
     "office",
     "design",
@@ -293,6 +433,12 @@ const INTERNAL_LABEL_PREFIXES: [&str; 10] = [
     "space",
     "run",
     "loop",
+    "room",
+    "team-room",
+    "group",
+    "thread",
+    "channel",
+    "chat",
 ];
 
 fn label_prefix(label: &str) -> Option<&str> {
@@ -307,8 +453,8 @@ fn is_internal_label(label: &str) -> bool {
     })
 }
 
-/// A task's labels without the internal linkage ones (searched, not shown).
-fn board_visible_labels(labels: &[String]) -> Vec<&str> {
+/// Hide internal routing labels in cards and search.
+pub(crate) fn board_visible_labels(labels: &[String]) -> Vec<&str> {
     labels
         .iter()
         .map(String::as_str)
@@ -328,6 +474,11 @@ pub fn board_agent_name(id: &str, agents: &[AgentSummary]) -> String {
 /// A task's assignee; an empty one counts as unassigned.
 pub fn board_assignee(task: &BotTask) -> Option<&str> {
     task.assigned_agent.as_deref().filter(|id| !id.is_empty())
+}
+
+/// Compact reference for display and search. All actions still use the complete server id.
+pub fn task_key(task: &BotTask) -> String {
+    format!("RD-{}", task.id.chars().take(8).collect::<String>())
 }
 
 /// The sidebar view the Board shows: every task, or the checked bots'.
@@ -376,11 +527,22 @@ impl BoardScope {
 pub struct BoardFilter {
     pub search: String,
     pub scope: BoardScope,
+    pub status: Option<&'static str>,
+    pub priority: Option<BoardPriority>,
+    pub group: Option<String>,
+    pub space: Option<String>,
+    pub unassigned: bool,
 }
 
 impl BoardFilter {
     pub fn is_active(&self) -> bool {
-        !self.search.trim().is_empty() || self.scope != BoardScope::All
+        !self.search.trim().is_empty()
+            || self.scope != BoardScope::All
+            || self.status.is_some()
+            || self.priority.is_some()
+            || self.space.is_some()
+            || self.group.is_some()
+            || self.unassigned
     }
 
     /// The task is in the chosen view, and the search is a case-insensitive substring of its
@@ -392,14 +554,30 @@ impl BoardFilter {
                 board_assignee(task).is_some_and(|a| ids.iter().any(|b| b == a))
             }
         };
-        if !in_view {
+        if !in_view
+            || (self.unassigned && board_assignee(task).is_some())
+            || self.status.is_some_and(|s| task.board_stage() != s)
+            || self
+                .priority
+                .is_some_and(|p| BoardPriority::parse(&task.priority) != p)
+            || self
+                .group
+                .as_ref()
+                .is_some_and(|id| task.origin_group_id.as_ref() != Some(id))
+            || self
+                .space
+                .as_ref()
+                .is_some_and(|id| task.space_id.as_ref() != Some(id))
+        {
             return false;
         }
         let term = self.search.trim().to_lowercase();
         if term.is_empty() {
             return true;
         }
-        task.title.to_lowercase().contains(&term)
+        task.id.to_lowercase().contains(&term)
+            || task_key(task).to_lowercase().contains(&term)
+            || task.title.to_lowercase().contains(&term)
             || task.description.to_lowercase().contains(&term)
             || board_visible_labels(&task.labels)
                 .iter()
@@ -408,11 +586,20 @@ impl BoardFilter {
 }
 
 /// Filtered tasks per [`BOARD_COLUMNS`] entry, each column in board (`position`) order. Tasks
-/// with an unknown status are left out.
-pub fn board_columns<'a>(tasks: &'a [BotTask], filter: &BoardFilter) -> [Vec<&'a BotTask>; 5] {
-    let mut columns: [Vec<&BotTask>; 5] = Default::default();
-    for task in tasks.iter().filter(|t| filter.matches(t)) {
-        if let Some(index) = BOARD_COLUMNS.iter().position(|c| c.status == task.status) {
+/// that are archived or have unknown statuses are left out.
+pub fn board_columns<'a>(
+    tasks: &'a [BotTask],
+    filter: &BoardFilter,
+) -> [Vec<&'a BotTask>; BOARD_COLUMNS.len()] {
+    let mut columns: [Vec<&BotTask>; BOARD_COLUMNS.len()] = Default::default();
+    for task in tasks
+        .iter()
+        .filter(|t| t.archived_at.is_none() && filter.matches(t))
+    {
+        if let Some(index) = BOARD_COLUMNS
+            .iter()
+            .position(|c| c.matches(task.board_stage()))
+        {
             columns[index].push(task);
         }
     }
@@ -435,15 +622,20 @@ pub fn board_sidebar(
     tasks: &[BotTask],
     agents: &[AgentSummary],
     selected: &BoardScope,
+    archived: bool,
 ) -> BoardSidebar {
     let on_board: Vec<&BotTask> = tasks
         .iter()
-        .filter(|t| BOARD_COLUMNS.iter().any(|c| c.status == t.status))
+        .filter(|t| {
+            t.archived_at.is_some() == archived
+                && BOARD_COLUMNS.iter().any(|c| c.matches(t.board_stage()))
+        })
         .collect();
     let count = |scope: &BoardScope| {
         let filter = BoardFilter {
             search: String::new(),
             scope: scope.clone(),
+            ..Default::default()
         };
         on_board.iter().filter(|t| filter.matches(t)).count()
     };
@@ -498,7 +690,7 @@ pub fn board_empty_column_text(column: &BoardColumn, filter: &BoardFilter) -> &'
     }
 }
 
-/// How the drawer shows a task's expected proof.
+/// How the dialog shows a task's expected proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardProof {
     None,
@@ -567,7 +759,7 @@ pub fn board_card_meta<Tz: chrono::TimeZone>(
 where
     Tz::Offset: std::fmt::Display,
 {
-    if task.status != "done" {
+    if task.status != "completed" {
         return match board_expected_proof(task.expected_proof.as_deref()) {
             BoardProof::PullRequest { number, .. } => Some(format!("#{number}")),
             _ => None,
@@ -601,7 +793,7 @@ pub fn board_load_state(loaded: bool, error: Option<&str>) -> BoardLoad {
     }
 }
 
-/// The drawer's task, read from the live list so it follows updates and closes when it is gone.
+/// The dialog's task, read from the live list so it follows updates and closes when it is gone.
 pub fn board_open_task<'a>(tasks: &'a [BotTask], id: Option<&str>) -> Option<&'a BotTask> {
     let id = id?;
     tasks.iter().find(|t| t.id == id)
@@ -628,11 +820,11 @@ mod tests {
         let mut main = agent("main-uuid", "Dino");
         main.is_main = true;
         let tasks = vec![
-            task("old", "done", Some("main"), None),
-            task("check", "review", Some("main"), None),
-            task("todo", "backlog", Some("main"), None),
+            task("old", "completed", Some("main"), None),
+            task("check", "needs_you", Some("main"), None),
+            task("todo", "todo", Some("main"), None),
             task("run", "in_progress", Some("main-uuid"), None),
-            task("stuck", "blocked", None, None),
+            task("stuck", "needs_you", None, None),
             task("theirs", "in_progress", Some("builder"), None),
         ];
         let items = work_items(&tasks, "main", Some(&main));
@@ -642,9 +834,9 @@ mod tests {
 
     #[test]
     fn peer_bot_lists_only_its_own_open_tasks_and_urgent_comes_first() {
-        let mut low = task("low", "backlog", Some("builder"), None);
+        let mut low = task("low", "todo", Some("builder"), None);
         low.priority = "low".to_owned();
-        let mut urgent = task("urgent", "backlog", Some("builder"), None);
+        let mut urgent = task("urgent", "todo", Some("builder"), None);
         urgent.priority = "urgent".to_owned();
         let tasks = vec![
             low,
@@ -653,7 +845,7 @@ mod tests {
             task("nobody", "in_progress", None, None),
             task(
                 "finished",
-                "done",
+                "completed",
                 Some("builder"),
                 Some("2026-11-03T00:00:00Z"),
             ),
@@ -668,9 +860,9 @@ mod tests {
     #[test]
     fn queue_tracks_reassignment_and_breaks_priority_ties_like_autopull() {
         let mut tasks = vec![
-            task("newer", "backlog", Some("pm"), None),
-            task("older", "backlog", Some("pm"), None),
-            task("blocked", "blocked", Some("pm"), None),
+            task("newer", "todo", Some("pm"), None),
+            task("older", "todo", Some("pm"), None),
+            task("question", "needs_you", Some("pm"), None),
         ];
         tasks[0].created_at = "2026-12-02".into();
         tasks[1].created_at = "2026-12-01".into();
@@ -680,9 +872,9 @@ mod tests {
                 .map(|t| t.id)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(queue(&tasks, "pm"), ["older", "newer", "blocked"]);
+        assert_eq!(queue(&tasks, "pm"), ["older", "newer", "question"]);
         tasks[1].assigned_agent = Some("dev".into());
-        assert_eq!(queue(&tasks, "pm"), ["newer", "blocked"]);
+        assert_eq!(queue(&tasks, "pm"), ["newer", "question"]);
         assert_eq!(queue(&tasks, "dev"), ["older"]);
     }
 
@@ -704,7 +896,7 @@ mod tests {
             telegram_summary(Some(&status("disconnected", Some("dino_bot")))),
             "Off · @dino_bot"
         );
-        assert_eq!(telegram_summary(None), "Connect");
+        assert_eq!(telegram_summary(None), "Chat with this bot");
     }
 
     fn board_task(id: &str, status: &str, position: i64) -> BotTask {
@@ -725,6 +917,7 @@ mod tests {
         }))
         .unwrap();
         assert!(old.wait.is_none());
+        assert_eq!(old.status, "in_progress");
         let waiting: BotTask = serde_json::from_value(serde_json::json!({
             "id": "waiting", "title": "Waiting", "status": "blocked",
             "assignedAgent": "builder", "wait": {"state": "overdue", "reason": "Review",
@@ -771,6 +964,42 @@ mod tests {
         assert_eq!(below.len(), 3);
         assert!(below.contains("intern") && !below.contains("pm"));
         assert_eq!(crate::models::bots_below(&agents, "main").len(), 5);
+    }
+
+    #[test]
+    fn board_reads_retention_and_evidence_and_defaults_older_responses() {
+        let response: BotTaskListResponse = serde_json::from_value(serde_json::json!({
+            "items": [{
+                "id":"a", "title":"Release", "status":"completed", "keep":true,
+                "archivedAt":"2026-04-03", "summary":"Shipped", "confirmedBy":"lead",
+                "confirmedAt":"2026-04-01", "evidence":["https://github.com/org/repo/pull/2"],
+                "mergedPrs":["https://github.com/org/repo/pull/2"]
+            }],
+            "purged":{"today":1,"last7":2,"last30":3,"all":4}
+        }))
+        .unwrap();
+        let task = &response.items[0];
+        assert_eq!(task.archived_at.as_deref(), Some("2026-04-03"));
+        assert!(task.keep);
+        assert_eq!(task.confirmed_by.as_deref(), Some("lead"));
+        assert_eq!(task.merged_prs, ["https://github.com/org/repo/pull/2"]);
+        assert_eq!(task.evidence, task.merged_prs);
+        assert_eq!(response.purged.last7, 2);
+        let legacy: BotTaskListResponse = serde_json::from_value(serde_json::json!({
+            "items":[{"id":"b","title":"Old","status":"done"}]
+        }))
+        .unwrap();
+        assert_eq!(legacy.purged, PurgedStats::default());
+        assert_eq!(legacy.items[0].board_stage(), "completed");
+        assert_eq!(
+            crate::models::team_thread::work_items_done(&legacy.items),
+            1
+        );
+        assert_eq!(legacy.items[0].archived_at, None);
+        assert_eq!(
+            serde_json::to_value(TaskRetentionPolicy::default()).unwrap(),
+            serde_json::json!({"archiveDays":7,"trimDays":90,"deleteDays":180})
+        );
     }
 
     #[test]
@@ -839,7 +1068,7 @@ mod tests {
 
     #[test]
     fn filter_matches_the_chosen_view_and_the_search() {
-        let mut task = labelled("a", "backlog", Some("builder"), &["Desktop", "build:123"]);
+        let mut task = labelled("a", "todo", Some("builder"), &["Desktop", "build:123"]);
         task.title = "Fix SSE reconnect".to_owned();
         task.description = "Cursor resets".to_owned();
 
@@ -886,16 +1115,22 @@ mod tests {
             agent("architect", "Architect"),
         ];
         let tasks = vec![
-            labelled("1", "backlog", Some("builder"), &["build:s1"]),
-            labelled("2", "done", Some("builder"), &["build:s2", "office:p"]),
-            labelled("3", "review", Some("main"), &["research:e1"]),
-            labelled("4", "blocked", Some("ghost"), &[]),
+            labelled("1", "todo", Some("builder"), &["build:s1"]),
+            labelled("2", "completed", Some("builder"), &["build:s2", "office:p"]),
+            labelled("3", "in_progress", Some("main"), &["research:e1"]),
+            labelled("4", "needs_you", Some("ghost"), &[]),
             labelled("5", "in_progress", None, &[]),
-            // Not on a column: counted nowhere.
-            labelled("6", "archived", Some("builder"), &["design:d"]),
+            BotTask {
+                archived_at: Some("2026-01-01".into()),
+                ..labelled("6", "completed", Some("builder"), &["design:d"])
+            },
         ];
-        let sidebar = board_sidebar(&tasks, &agents, &BoardScope::All);
+        let sidebar = board_sidebar(&tasks, &agents, &BoardScope::All, false);
         assert_eq!(sidebar.all, 5);
+        assert_eq!(
+            board_sidebar(&tasks, &agents, &BoardScope::All, true).all,
+            1
+        );
         let rows = |rows: &[(String, usize)]| {
             rows.iter()
                 .map(|(id, n)| format!("{id} {n}"))
@@ -934,54 +1169,79 @@ mod tests {
     // empty board with nothing chosen in the sidebar.
     #[test]
     fn the_chosen_view_keeps_its_row_without_tasks() {
-        let tasks = vec![labelled("1", "backlog", None, &["build:s1"])];
-        let sidebar = board_sidebar(&tasks, &[], &BoardScope::bot("gone"));
+        let tasks = vec![labelled("1", "todo", None, &["build:s1"])];
+        let sidebar = board_sidebar(&tasks, &[], &BoardScope::bot("gone"), false);
         assert!(sidebar.bots.contains(&("gone".to_owned(), 0)));
     }
 
     #[test]
     fn columns_group_by_status_in_position_order_without_reordering_input() {
         let tasks = vec![
-            board_task("b2", "backlog", 2),
-            board_task("r", "review", 0),
-            board_task("b0", "backlog", 0),
-            board_task("odd", "archived", 0),
-            board_task("d", "done", 5),
-            board_task("b1", "backlog", 1),
+            board_task("b2", "todo", 2),
+            board_task("r", "in_progress", 0),
+            board_task("question", "needs_you", 1),
+            board_task("b0", "todo", 0),
+            BotTask {
+                archived_at: Some("2026-01-01".into()),
+                ..board_task("old", "completed", 0)
+            },
+            board_task("d", "completed", 5),
+            board_task("b1", "todo", 1),
         ];
         let columns = board_columns(&tasks, &BoardFilter::default());
         let ids = |i: usize| columns[i].iter().map(|t| t.id.as_str()).collect::<Vec<_>>();
         assert_eq!(ids(0), ["b0", "b1", "b2"]);
-        assert!(ids(1).is_empty());
-        assert_eq!(ids(2), ["r"]);
-        assert!(ids(3).is_empty());
-        assert_eq!(ids(4), ["d"]);
+        assert_eq!(ids(1), ["r"]);
+        assert_eq!(ids(2), ["question"]);
+        assert_eq!(ids(3), ["d"]);
         assert_eq!(tasks[0].id, "b2");
 
         let statuses: Vec<_> = BOARD_COLUMNS
             .iter()
-            .map(|c| (c.status, c.label, c.hint))
+            .map(|c| (c.statuses, c.label, c.hint, c.tone))
             .collect();
         assert_eq!(
             statuses,
             [
-                ("backlog", "To do", "Queued for a bot"),
-                ("in_progress", "In progress", "Active bot work"),
-                ("review", "Review", "Awaiting verification"),
-                ("blocked", "Blocked", "Needs operator input"),
-                ("done", "Done", "Completed"),
+                (
+                    &["todo"][..],
+                    "To do",
+                    "Queued for a bot",
+                    BoardDotTone::Queued
+                ),
+                (
+                    &["in_progress"][..],
+                    "In progress",
+                    "Active bot work",
+                    BoardDotTone::Running
+                ),
+                (
+                    &["needs_you"][..],
+                    "Needs you",
+                    "Awaiting your review or input",
+                    BoardDotTone::NeedsYou
+                ),
+                (
+                    &["completed"][..],
+                    "Completed",
+                    "Finished tasks",
+                    BoardDotTone::Done
+                ),
             ]
         );
-        assert_eq!(task_status_label("backlog"), "To do");
+        assert_eq!(task_status_label("todo"), "To do");
+        assert_eq!(task_status_label("in_progress"), "In progress");
+        assert_eq!(task_status_label("needs_you"), "Needs you");
+        assert_eq!(task_status_label("completed"), "Completed");
     }
 
     #[test]
     fn dot_tone_rings_queued_work_and_marks_running_and_done() {
-        assert_eq!(board_status_tone("backlog"), BoardDotTone::Queued);
-        assert_eq!(board_status_tone("review"), BoardDotTone::Queued);
+        assert_eq!(board_status_tone("todo"), BoardDotTone::Queued);
         assert_eq!(board_status_tone("in_progress"), BoardDotTone::Running);
-        assert_eq!(board_status_tone("done"), BoardDotTone::Done);
-        assert_eq!(board_status_tone("blocked"), BoardDotTone::Idle);
+        assert_eq!(board_status_tone("needs_you"), BoardDotTone::NeedsYou);
+        assert_eq!(board_status_tone("completed"), BoardDotTone::Done);
+        assert_eq!(board_status_tone("other"), BoardDotTone::Idle);
     }
 
     #[test]
@@ -1078,7 +1338,7 @@ mod tests {
             completed_at: at.map(str::to_owned),
             updated_at: updated.to_owned(),
             expected_proof: Some("https://github.com/o/r/pull/9".to_owned()),
-            ..board_task("d", "done", 0)
+            ..board_task("d", "completed", 0)
         };
         let meta = |task: &BotTask| board_card_meta(task, &now);
         // Today in the local zone, though yesterday in UTC.
@@ -1108,7 +1368,7 @@ mod tests {
 
         let open = |proof: Option<&str>| BotTask {
             expected_proof: proof.map(str::to_owned),
-            ..board_task("o", "review", 0)
+            ..board_task("o", "in_progress", 0)
         };
         assert_eq!(
             meta(&open(Some("https://github.com/o/r/pull/482"))).as_deref(),
@@ -1131,7 +1391,7 @@ mod tests {
 
     #[test]
     fn open_task_follows_the_live_row() {
-        let mut tasks = vec![board_task("a", "backlog", 0)];
+        let mut tasks = vec![board_task("a", "todo", 0)];
         assert_eq!(
             board_open_task(&tasks, Some("a")).map(|t| t.id.as_str()),
             Some("a")
@@ -1171,5 +1431,41 @@ mod tests {
             board_empty_column_text(column, &filter),
             "No matching tasks"
         );
+    }
+
+    #[test]
+    fn peer_waits_and_stale_mentions_do_not_override_server_status() {
+        let mut task = board_task("k", "in_progress", 1);
+        task.wait = Some(BotTaskWait {
+            state: "overdue".into(),
+            waiting_for: "reviewer".into(),
+            ..Default::default()
+        });
+        assert!(task.active_wait().is_some());
+        assert_eq!(task.board_stage(), "in_progress");
+        task.status = "needs_you".into();
+        assert_eq!(task.board_stage(), "needs_you");
+        task.status = "completed".into();
+        task.needs_operator_reply = true;
+        assert_eq!(task.board_stage(), "completed");
+        assert!(task.active_wait().is_none());
+    }
+
+    #[test]
+    fn task_notes_response_deserializes() {
+        let parsed: BotTaskNotesResponse = serde_json::from_value(serde_json::json!({
+            "items": [{
+                "id": "n1",
+                "taskId": "t1",
+                "author": "mica",
+                "body": "Two options ready; confirm direction.",
+                "createdAt": "2026-12-17T01:00:00Z",
+                "seenAt": null
+            }]
+        }))
+        .expect("task notes deserialize");
+        assert_eq!(parsed.items.len(), 1);
+        assert_eq!(parsed.items[0].author, "mica");
+        assert_eq!(parsed.items[0].task_id, "t1");
     }
 }

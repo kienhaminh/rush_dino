@@ -56,10 +56,10 @@ pub struct RoutinesArgs {
     pub name: Option<String>,
     /// Prompt dispatched into the bot inbox on each run (`create`, `update`)
     pub prompt: Option<String>,
-    /// Interval in seconds between runs; pass null to clear on update
+    /// Interval in seconds between runs, at least 900 (15 minutes); pass null to clear on update
     #[serde(default, deserialize_with = "super::deserialize_double_option")]
     pub interval_secs: Option<Option<i64>>,
-    /// 5-field cron expression; pass null to clear on update
+    /// 5-field cron expression whose runs are at least 15 minutes apart; pass null to clear on update
     #[serde(default, deserialize_with = "super::deserialize_double_option")]
     pub cron_expr: Option<Option<String>>,
     /// Schedule timezone; null clears on update

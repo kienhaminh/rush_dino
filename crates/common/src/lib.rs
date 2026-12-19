@@ -2,6 +2,8 @@
 // keeps Cargo's unused_dependencies lint from flagging it.
 use rushdino_workspace_hack as _;
 
+pub use rushdino_catalog::chat_prompt;
+
 pub mod asset_sync;
 pub mod bot_identity;
 pub mod bot_service_identity;

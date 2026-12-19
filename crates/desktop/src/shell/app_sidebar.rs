@@ -11,22 +11,21 @@ use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::header_icon_button;
 use super::notch::sidebar_toggle;
-use super::sidebar_state::APP_SIDEBAR_WIDTH;
+use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
 use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
-use crate::state::{AppState, NavSection, ServerStatus};
-use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, TYPE_BODY, icon_button, status_dot};
+use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
+use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, icon_button, status_dot};
+use crate::views::chat::message_row::operator_avatar_sized;
 use crate::views::chat::roster;
 use crate::views::{ChatView, GroupsView, SettingsView};
 
-const NAV_ROW_HEIGHT: f32 = 30.0;
 const FOOTER_HEIGHT: f32 = 44.0;
 const FOOTER_BUTTON: f32 = 28.0;
 
@@ -101,7 +100,11 @@ pub fn render(
         .flex_shrink_0()
         .child(header(chat_view, window))
         .child(navigation(app_state, cx))
-        .child(div().h(px(8.0)).flex_shrink_0())
+        .children(
+            super::needs_you::nav_row(app_state, cx)
+                .map(|row| div().w_full().flex_shrink_0().px_2().pt(px(2.0)).child(row)),
+        )
+        .child(div().h(px(14.0)).flex_shrink_0())
         .child(groups)
         .child(roster)
         .child(footer(app_state, cx))
@@ -116,7 +119,11 @@ fn header(chat_view: &Entity<ChatView>, window: &Window) -> AnyElement {
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
-        .pl(lights_padding(px(12.0), px(0.0), window.is_fullscreen()))
+        .pl(lights_padding(
+            px(12.0),
+            px(0.0),
+            super::traffic_lights_hidden(window),
+        ))
         .pr_2()
         .gap(px(2.0))
         .items_center()
@@ -145,7 +152,11 @@ fn settings_header(window: &Window) -> AnyElement {
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
-        .pl(lights_padding(px(12.0), px(0.0), window.is_fullscreen()))
+        .pl(lights_padding(
+            px(12.0),
+            px(0.0),
+            super::traffic_lights_hidden(window),
+        ))
         .pr_2()
         .items_center()
         .child(div().flex_1())
@@ -180,28 +191,19 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
             let section = item.section;
             let app_state = app_state.clone();
             let dot = (section == NavSection::Chat).then_some(chat_dot).flatten();
-            h_flex()
-                .id(item.id)
-                .w_full()
-                .h(px(NAV_ROW_HEIGHT))
-                .px_2()
-                .gap_2()
-                .items_center()
-                .rounded(RADIUS_SM)
-                .cursor_pointer()
-                .type_size(TYPE_BODY)
-                .text_color(if selected { rush.text } else { rush.text_muted })
-                .when(selected, |row| {
-                    row.bg(rush.selection).font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .when(!selected, |row| row.hover(move |s| s.bg(rush.fill)))
+            crate::theme::sidebar_row(item.id, selected, &rush)
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.navigate(section, cx));
                 })
                 .child(if selected {
-                    Icon::empty().path(item.filled).size(px(16.0))
+                    Icon::empty()
+                        .path(item.filled)
+                        .size(crate::theme::ICON_LG)
+                        .text_color(rush.accent)
                 } else {
-                    Icon::new(item.icon).size(crate::theme::ICON_LG)
+                    Icon::new(item.icon)
+                        .size(crate::theme::ICON_LG)
+                        .text_color(rush.icon)
                 })
                 .child(div().flex_1().min_w_0().truncate().child(section.label()))
                 .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
@@ -217,13 +219,33 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .w_full()
         .h(px(FOOTER_HEIGHT))
         .flex_shrink_0()
-        .px(px(10.0))
+        .px(SIDEBAR_INSET)
         .gap(px(2.0))
         .items_center()
         .children(quota::quota_rings(app_state, cx))
         .child(div().flex_1())
         .children(updates::footer_button(app_state, cx))
+        .child(operator_avatar_button(app_state, cx))
         .child(settings_button(app_state, cx))
+        .into_any_element()
+}
+
+fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let app_state = app_state.clone();
+    div()
+        .id("sidebar-operator-avatar")
+        .flex_shrink_0()
+        .size(px(FOOTER_BUTTON))
+        .rounded(RADIUS_SM)
+        .cursor_pointer()
+        .tooltip(|window, cx| Tooltip::new("Your avatar · Click to change").build(window, cx))
+        .on_click(move |_, _, cx| {
+            app_state.update(cx, |s, cx| {
+                s.navigate_settings(SettingsSectionKind::App, cx)
+            });
+        })
+        .child(operator_avatar_sized(FOOTER_BUTTON, rush, cx))
         .into_any_element()
 }
 

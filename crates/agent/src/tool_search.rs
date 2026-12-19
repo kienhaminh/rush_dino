@@ -17,7 +17,7 @@ mod rank;
 #[cfg(test)]
 mod eval;
 
-const CORE: &[&str] = &["bash", "memory", "read", "send_user"];
+const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_status"];
 
 pub(crate) struct TurnTools {
     initial: Vec<ToolDefinition>,
@@ -46,6 +46,7 @@ impl TurnTools {
             catalog,
             loaded: Mutex::default(),
             index: OnceLock::new(),
+            runtimes: registry.runtimes().clone(),
         });
         let mut definition = crate::tool_registry::tool_to_definition(search.clone());
         for (name, hint) in [
@@ -77,6 +78,34 @@ impl TurnTools {
                 "render_preview",
                 include_str!("../../catalog/prompts/tools/find-render-preview.md"),
             ),
+            (
+                "message_agent",
+                include_str!("../../catalog/prompts/tools/find-message-agent.md"),
+            ),
+            (
+                "context_handoff",
+                include_str!("../../catalog/prompts/tools/find-context-handoff.md"),
+            ),
+            (
+                "routines",
+                include_str!("../../catalog/prompts/tools/find-routines.md"),
+            ),
+            (
+                "follow_up",
+                include_str!("../../catalog/prompts/tools/find-follow-up.md"),
+            ),
+            (
+                "request_user_input",
+                include_str!("../../catalog/prompts/tools/find-request-user-input.md"),
+            ),
+            (
+                "render_ui",
+                include_str!("../../catalog/prompts/tools/find-render-ui.md"),
+            ),
+            (
+                "app_guide",
+                include_str!("../../catalog/prompts/tools/find-app-guide.md"),
+            ),
         ] {
             if search.catalog.iter().any(|tool| tool.name == name) {
                 definition.description.push_str(hint);
@@ -105,6 +134,7 @@ struct Search {
     index: OnceLock<rank::Index>,
     // Append once, so a second lookup preserves the existing schema prefix.
     loaded: Mutex<Vec<usize>>,
+    runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -137,9 +167,14 @@ impl TypedTool for Search {
             ));
         }
         if query == "*" {
-            return Ok(
-                json!({"available":self.catalog.iter().map(|d| &d.name).collect::<Vec<_>>()}),
-            );
+            return Ok(json!({
+                "available": self.catalog.iter().map(|d| &d.name).collect::<Vec<_>>(),
+                "runtimes": self.runtimes.list().into_iter().map(|r| json!({
+                    "id": r.runtime_id,
+                    "name": r.name,
+                    "kind": r.kind,
+                })).collect::<Vec<_>>()
+            }));
         }
         let index = self.index.get_or_init(|| rank::Index::new(&self.catalog));
         let ranked = index.search(&self.catalog, query);
@@ -171,7 +206,24 @@ impl TypedTool for Search {
             }
         }
         let names: Vec<_> = indices.iter().map(|&i| &self.catalog[i].name).collect();
-        Ok(json!({"loaded":names}))
+        let runtime_matches: Vec<_> = indices
+            .iter()
+            .filter_map(|&i| {
+                let name = &self.catalog[i].name;
+                let devices = self.runtimes.device_names_providing(name);
+                (!devices.is_empty()).then(|| {
+                    json!({
+                        "tool": name,
+                        "devices": devices,
+                    })
+                })
+            })
+            .collect();
+        if runtime_matches.is_empty() {
+            Ok(json!({"loaded": names}))
+        } else {
+            Ok(json!({"loaded": names, "deviceRuntimes": runtime_matches}))
+        }
     }
 }
 

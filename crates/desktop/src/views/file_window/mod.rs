@@ -3,19 +3,11 @@
 //! where the user sends a prompt and the bots talk it out.
 
 mod canvas;
-mod cursors;
-mod design;
-mod design_inspector;
-use design::Panel;
+pub mod document;
 mod song;
-mod text;
-pub(crate) use text::{
-    NOTION_PAGE_MAX_WIDTH, frontmatter_meta, markdown_body, markdown_link,
-    render_notion_markdown_body, render_page_header,
-};
-mod vector_paint;
 mod video;
 
+use canvas::Panel;
 use std::future::Future;
 use std::time::Duration;
 
@@ -30,15 +22,15 @@ use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::models::canvas::CanvasState;
-use crate::models::canvas_cursors::CursorBoard;
+use crate::models::canvas::cursors::CursorBoard;
 use crate::models::spaces::{
     FileDetail, FileKind, FileMessageRequest, file_name, file_team, space_relative_path,
 };
 use crate::models::team_thread::{ThreadMessages, timeline, turn_active};
 use crate::models::{AgentSummary, InputRequest};
 use crate::shell::{
-    TRAFFIC_LIGHTS_CLEARANCE, TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, window_drag,
-    window_drag_tracker,
+    TRAFFIC_LIGHTS_ORIGIN, WINDOW_HEADER_HEIGHT, lights_padding, traffic_lights_hidden,
+    window_drag, window_drag_tracker,
 };
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
@@ -54,16 +46,6 @@ use crate::views::team_feed::{FeedData, FeedHost, FeedState, TEAM_INSET, render_
 const POLL: Duration = Duration::from_secs(2);
 /// The team column's width.
 const TEAM_WIDTH: f32 = 340.0;
-const CANVAS_INSPECTOR_WIDTH: f32 = 272.0;
-const CANVAS_MIN_BOARD_WIDTH: f32 = 440.0;
-
-fn canvas_panels_fit(width: f32, panel: Panel) -> bool {
-    let right = match panel {
-        Panel::Design => CANVAS_INSPECTOR_WIDTH,
-        Panel::Team => TEAM_WIDTH,
-    };
-    width - canvas::SIDEBAR_WIDTH - right >= CANVAS_MIN_BOARD_WIDTH
-}
 
 /// Fixture seam for `capture_ui`: a canvas window shown without a server.
 #[cfg(feature = "visual-snapshot")]
@@ -72,7 +54,7 @@ pub mod snapshot {
 
     use super::FileWindow;
     use crate::models::canvas::CanvasState;
-    use crate::models::canvas_cursors::CursorBoard;
+    use crate::models::canvas::cursors::CursorBoard;
     use crate::models::spaces::{FileDetail, FileKind};
     use crate::state::AppState;
 
@@ -103,6 +85,34 @@ pub mod snapshot {
                 window,
                 cx,
             )
+        })
+    }
+
+    pub fn gallery_window(
+        app_state: Entity<AppState>,
+        detail: FileDetail,
+        body: &str,
+        failed: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<FileWindow> {
+        cx.new(|cx| {
+            let mut view = FileWindow::new(
+                app_state,
+                detail.file.space_id.clone(),
+                detail.file.path.clone(),
+                detail.file.kind,
+                window,
+                cx,
+            );
+            if view.kind == FileKind::Video {
+                view.preview_video(failed);
+            } else {
+                view.preview_document(body, window, cx);
+            }
+            view.detail = Some(detail);
+            view.sync_composer(cx);
+            view
         })
     }
 
@@ -146,12 +156,12 @@ pub mod snapshot {
     }
 
     pub fn canvas_panel(view: &Entity<FileWindow>, cx: &App) -> Option<&'static str> {
-        let design = &view.read(cx).design;
-        design
+        let canvas_editor = &view.read(cx).canvas_editor;
+        canvas_editor
             .open
-            .unwrap_or(!design.narrow)
-            .then_some(match design.panel {
-                super::Panel::Design => "Design",
+            .unwrap_or(!canvas_editor.narrow)
+            .then_some(match canvas_editor.panel {
+                super::Panel::Properties => "Properties",
                 super::Panel::Team => "Team",
             })
     }
@@ -187,14 +197,14 @@ pub mod snapshot {
             );
             view.detail = Some(detail);
             view.board.raster_density = f64::from(window.scale_factor());
-            view.design.fixture = true;
+            view.canvas_editor.fixture = true;
             if let Some(detail) = &canvas.detail {
                 for entry in detail.pages.iter().flat_map(|p| &p.frames) {
                     let version = entry
                         .modified_at
                         .clone()
                         .unwrap_or_else(|| "fixture".into());
-                    view.design
+                    view.canvas_editor
                         .versions
                         .insert(crate::models::canvas::frame_key(entry), version);
                 }
@@ -253,7 +263,11 @@ impl AppState {
             let state = app_state.clone();
             let opened = cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| FileWindow::new(state, space_id, path, kind, window, cx));
-                cx.new(|cx| Root::new(view, window, cx))
+                cx.new(|cx| {
+                    Root::new(view, window, cx)
+                        .font_weight(crate::fonts::UI_BODY_WEIGHT)
+                        .font_features(crate::fonts::ui_font_features())
+                })
             });
             app_state.update(cx, |state, cx| {
                 match opened {
@@ -357,13 +371,13 @@ pub struct FileWindow {
     composer: Entity<Composer>,
     canvas: CanvasState,
     board: canvas::BoardState,
-    design: design::DesignState,
-    inspector: design_inspector::Inspector,
+    canvas_editor: canvas::CanvasEditorState,
+    inspector: canvas::Inspector,
     /// The bots' cursors on a canvas.
     cursors: CursorBoard,
     song: song::SongState,
     video: video::VideoState,
-    text: text::TextState,
+    document: document::DocumentState,
     focus: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     /// The server connection the window opened on.
@@ -393,7 +407,7 @@ impl FileWindow {
             let prompt = if kind == FileKind::Song {
                 "Ask the team about this song…"
             } else {
-                "Ask the team, @ to tag…"
+                "Ask the team…"
             };
             let mut composer =
                 Composer::new(app_state.clone(), "file-composer", prompt, window, cx)
@@ -408,8 +422,8 @@ impl FileWindow {
                 ComposerEvent::Stop => this.stop(cx),
             },
         );
-        let text = text::TextState::new(kind, window, cx);
-        let text_sub = text.subscribe(window, cx);
+        let document = document::DocumentState::new(kind, window, cx);
+        let document_sub = document.subscribe(window, cx);
         let handle = window.window_handle();
         let poll = cx.spawn(async move |this, cx| {
             loop {
@@ -452,12 +466,12 @@ impl FileWindow {
             composer,
             canvas: CanvasState::default(),
             board: canvas::BoardState::default(),
-            design: design::DesignState::default(),
-            inspector: design_inspector::Inspector::new(kind, window, cx),
+            canvas_editor: canvas::CanvasEditorState::default(),
+            inspector: canvas::Inspector::new(kind, window, cx),
             cursors: CursorBoard::default(),
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
-            text,
+            document,
             focus: cx.focus_handle(),
             window_handle: window.window_handle(),
             connection,
@@ -467,7 +481,7 @@ impl FileWindow {
             _cursor_poll: (kind == FileKind::Canvas).then(|| Self::poll_cursors(cx)),
             _subscriptions: vec![composer_sub, release],
         };
-        this._subscriptions.extend(text_sub);
+        this._subscriptions.extend(document_sub);
         this.open(cx);
         this.load_contents(cx);
         this
@@ -493,17 +507,17 @@ impl FileWindow {
                 let view = this.read(cx);
                 !view.close_confirmed
                     && !view.orphaned(cx)
-                    && (view.text.dirty(cx)
+                    && (view.document.dirty(cx)
                         || view.song.dirty()
                         || view.video.dirty
-                        || view.design.dirty())
+                        || view.canvas_editor.dirty())
             };
             if !unsaved {
                 return true;
             }
             if this.read(cx).song.has_conflict()
                 || this.read(cx).video.conflict
-                || this.read(cx).design.conflict()
+                || this.read(cx).canvas_editor.conflict()
             {
                 let answer = window.prompt(
                     gpui::PromptLevel::Warning,
@@ -544,15 +558,7 @@ impl FileWindow {
                         match choice {
                             0 => this.update(cx, |this, cx| {
                                 this.close_after_save = true;
-                                if this.kind == FileKind::Song {
-                                    this.save_song(cx);
-                                } else if this.kind == FileKind::Video {
-                                    this.save_video(cx);
-                                } else if this.kind == FileKind::Canvas {
-                                    this.save_canvas(cx);
-                                } else {
-                                    this.save_text(window, cx);
-                                }
+                                this.save_contents(cx);
                             }),
                             1 => {
                                 this.update(cx, |this, _| this.close_confirmed = true);
@@ -610,7 +616,17 @@ impl FileWindow {
             FileKind::Canvas => self.load_canvas(cx),
             FileKind::Song => self.load_song(cx),
             FileKind::Video => self.load_video(cx),
-            FileKind::Doc | FileKind::Text => self.load_text(cx),
+            FileKind::Doc | FileKind::Text => self.load_document(cx),
+            _ => {}
+        }
+    }
+
+    fn save_contents(&mut self, cx: &mut Context<Self>) {
+        match self.kind {
+            FileKind::Song => self.save_song(cx),
+            FileKind::Video => self.save_video(cx),
+            FileKind::Canvas => self.save_canvas(cx),
+            FileKind::Doc | FileKind::Text => self.save_document(cx),
             _ => {}
         }
     }
@@ -719,7 +735,7 @@ impl FileWindow {
             selection: if self.path.starts_with("@local/") {
                 None
             } else if self.kind == FileKind::Canvas {
-                self.design_selection_context()
+                self.canvas_selection_context()
             } else {
                 self.selection_label()
             },
@@ -733,7 +749,7 @@ impl FileWindow {
             self.send(message.into_text(), request_id, cx);
             return;
         }
-        if self.song.dirty() || self.video.dirty || self.design.dirty() {
+        if self.song.dirty() || self.video.dirty || self.canvas_editor.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -771,7 +787,7 @@ impl FileWindow {
     }
 
     fn send(&mut self, message: String, request_id: String, cx: &mut Context<Self>) {
-        if self.song.dirty() || self.video.dirty || self.design.dirty() {
+        if self.song.dirty() || self.video.dirty || self.canvas_editor.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -850,6 +866,7 @@ impl FileWindow {
         &self,
         rush: RushTheme,
         team_open: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.app_state.read(cx);
@@ -883,7 +900,11 @@ impl FileWindow {
         window_drag(h_flex().id("file-title-bar"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(TRAFFIC_LIGHTS_CLEARANCE)
+            .pl(lights_padding(
+                px(12.0),
+                px(0.0),
+                traffic_lights_hidden(window),
+            ))
             .pr_3()
             .gap_2()
             .items_center()
@@ -948,7 +969,7 @@ impl FileWindow {
                 row.children(
                     [
                         (
-                            Panel::Design,
+                            Panel::Properties,
                             KitIcon::SlidersHorizontal,
                             "properties",
                             "canvas-properties",
@@ -961,18 +982,15 @@ impl FileWindow {
                         ),
                     ]
                     .map(|(panel, icon, name, id)| {
-                        let selected = team_open && self.design.panel == panel;
+                        let selected = team_open && self.canvas_editor.panel == panel;
                         let label = format!("{} {name}", if selected { "Hide" } else { "Show" });
                         action_icon(id, icon, label)
                             .toggled(selected)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.design.open = Some(!selected);
-                                this.design.panel = panel;
+                                this.canvas_editor.open = Some(!selected);
+                                this.canvas_editor.panel = panel;
                                 if !selected
-                                    && !canvas_panels_fit(
-                                        f32::from(window.viewport_size().width),
-                                        panel,
-                                    )
+                                    && !panel.fits_with_layers(window.viewport_size().width.into())
                                 {
                                     this.board.layers_open = Some(false);
                                 }
@@ -1200,7 +1218,7 @@ impl FileWindow {
             FileKind::Canvas => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, width, cx),
             FileKind::Video => self.render_video(rush, width, window, cx),
-            _ => self.render_text(rush, window, cx),
+            _ => self.render_document(rush, window, cx),
         }
     }
 }
@@ -1237,18 +1255,18 @@ impl Render for FileWindow {
             self.kind,
             FileKind::Song | FileKind::Video | FileKind::Canvas
         ) && window.viewport_size().width < px(1040.0);
-        self.design.narrow = narrow;
+        self.canvas_editor.narrow = narrow;
         let team_open = match self.kind {
             FileKind::Song => self.song.team_open.unwrap_or(!narrow),
             FileKind::Video => self.video.team_open,
-            FileKind::Canvas => self.design.open.unwrap_or(!narrow),
+            FileKind::Canvas => self.canvas_editor.open.unwrap_or(!narrow),
             _ => true,
         };
-        let title = self.render_title_bar(rush, team_open, cx);
+        let title = self.render_title_bar(rush, team_open, window, cx);
         let window_width: f32 = window.viewport_size().width.into();
         let docked = self.kind == FileKind::Canvas || !narrow;
-        let panel_width = if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
-            CANVAS_INSPECTOR_WIDTH
+        let panel_width = if self.kind == FileKind::Canvas {
+            self.canvas_editor.panel.width()
         } else {
             TEAM_WIDTH
         };
@@ -1260,9 +1278,9 @@ impl Render for FileWindow {
             };
         let editor = self.render_editor(rush, editor_width, window, cx);
         let team = team_open.then(|| {
-            if self.kind == FileKind::Canvas && self.design.panel == Panel::Design {
+            if self.kind == FileKind::Canvas && self.canvas_editor.panel == Panel::Properties {
                 div()
-                    .w(px(CANVAS_INSPECTOR_WIDTH))
+                    .w(px(panel_width))
                     .h_full()
                     .flex_shrink_0()
                     .border_l_1()
@@ -1282,15 +1300,16 @@ impl Render for FileWindow {
             .bg(rush.canvas)
             .text_color(rush.text)
             .font_family(crate::fonts::UI_FONT_FAMILY)
+            .font_weight(crate::fonts::UI_BODY_WEIGHT)
+            .font_features(crate::fonts::ui_font_features())
+            .children(crate::shell::window_titlebar(
+                file_name(&self.path).to_owned(),
+                cx,
+            ))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
                 if keys.modifiers.platform && keys.key == "s" {
-                    match this.kind {
-                        FileKind::Song => this.save_song(cx),
-                        FileKind::Video => this.save_video(cx),
-                        FileKind::Canvas => this.save_canvas(cx),
-                        _ => this.save_text(window, cx),
-                    }
+                    this.save_contents(cx);
                     cx.stop_propagation();
                 } else if this.kind == FileKind::Doc
                     && ((keys.key.as_str() == "escape" && this.close_doc_overlays(cx))
@@ -1309,7 +1328,7 @@ impl Render for FileWindow {
                 }
             }))
             .child(title)
-            .children(self.design_notice(rush, cx))
+            .children(self.canvas_notice(rush, cx))
             .child(
                 h_flex()
                     .relative()

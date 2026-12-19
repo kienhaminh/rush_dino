@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    AppConfig, AppError, Result,
+    config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
+    AppConfig, AppError, CredentialsConfig, Result,
 };
 
 use crate::{
@@ -91,6 +91,43 @@ pub(crate) fn consume_pending_oauth_session(
         })
 }
 
+pub(crate) fn validate_new_account(config: &AppConfig, profile: &ProviderProfile) -> Result<()> {
+    let name = profile.name.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return Err(AppError::Validation(
+            "Use an account name of 1 to 64 characters.".into(),
+        ));
+    }
+    if config.profiles.iter().any(|p| {
+        p.id == profile.id
+            || (p.provider_kind == profile.provider_kind
+                && p.auth_method == AuthMethod::OAuth
+                && p.name.trim().to_lowercase() == name.to_lowercase())
+    }) {
+        return Err(AppError::Validation(
+            "Choose a different account name for this provider.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Recheck the name under the config write lock. Two desktops may have started
+/// sign-in with the same label while both browser windows were open.
+fn add_account(
+    config: &mut AppConfig,
+    credentials: &mut CredentialsConfig,
+    profile: ProviderProfile,
+    secrets: ProfileSecrets,
+) -> Result<()> {
+    validate_new_account(config, &profile)?;
+    if credentials.profiles.contains_key(&profile.id) {
+        return Err(AppError::Conflict("Account already exists.".into()));
+    }
+    credentials.profiles.insert(profile.id.clone(), secrets);
+    config.profiles.push(profile);
+    Ok(())
+}
+
 /// Exchanges the redirect of pending sign-in `session_id`, pasted or received at the local
 /// callback, and records how it ended for the desktop client to read.
 pub(crate) async fn finish_oauth_sign_in(
@@ -99,19 +136,28 @@ pub(crate) async fn finish_oauth_sign_in(
     redirect: &str,
 ) -> Result<()> {
     let result = async {
-        let config = state.config_store().load_config()?;
         let pending = consume_pending_oauth_session(
             &state.pending_oauth,
             session_id,
             OAUTH_PENDING_TTL,
             Instant::now(),
         )?;
-        let profile = get_oauth_profile(&config, &pending.profile_id)?;
         let login = rushdino_auth::oauth_pkce::PendingOAuthLogin {
             verifier: pending.verifier,
             state: pending.state,
             auth_url: pending.auth_url,
         };
+        if let Some(profile) = pending.new_profile {
+            let secrets =
+                rushdino_auth::exchange_subscription(&profile.provider_kind, &login, redirect)
+                    .await?;
+            return super::mutate_profiles(state, move |config, credentials| {
+                add_account(config, credentials, profile, secrets)
+            })
+            .await;
+        }
+        let config = state.config_store().load_config()?;
+        let profile = get_oauth_profile(&config, &pending.profile_id)?;
         rushdino_auth::complete(&profile, &login, redirect, state.credentials_path()).await?;
         let credentials = state.config_store().load_credentials_with_env()?;
         state.runtime.update_redactor(&credentials);
@@ -128,4 +174,61 @@ pub(crate) async fn finish_oauth_sign_in(
         .pending_oauth
         .record_outcome(session_id.to_owned(), outcome);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn additional_accounts_keep_the_default_and_never_replace_an_existing_session() {
+        let mut config = AppConfig::default();
+        let mut credentials = CredentialsConfig::default();
+        let profile = |id: &str, name: &str| ProviderProfile {
+            id: id.into(),
+            name: name.into(),
+            provider_kind: Provider::OpenAI,
+            auth_method: AuthMethod::OAuth,
+            base_url: None,
+        };
+        let secrets = |id: &str| ProfileSecrets {
+            access_token: Some(format!("fixture-{id}")),
+            ..Default::default()
+        };
+        for (id, name) in [("a", "Personal"), ("b", "Work"), ("c", "Third")] {
+            add_account(
+                &mut config,
+                &mut credentials,
+                profile(id, name),
+                secrets(id),
+            )
+            .unwrap();
+            if id == "a" {
+                config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
+                    profile_id: id.into(),
+                    model: "model".into(),
+                });
+            }
+        }
+        assert!(add_account(
+            &mut config,
+            &mut credentials,
+            profile("d", " work "),
+            secrets("d")
+        )
+        .is_err());
+        assert!(add_account(
+            &mut config,
+            &mut credentials,
+            profile("a", "Other"),
+            secrets("d")
+        )
+        .is_err());
+        assert_eq!(config.profiles.len(), 3);
+        assert_eq!(credentials.profiles.len(), 3);
+        for id in ["a", "b", "c"] {
+            assert!(credentials.profiles[id] == secrets(id));
+        }
+        assert_eq!(config.chat_model_choice.unwrap().profile_id, "a");
+    }
 }

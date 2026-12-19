@@ -156,6 +156,45 @@ impl super::AgentEngine {
         .await
     }
 
+    /// Persists an operator direct-chat message that was already handled by the server (e.g. an
+    /// approval-gate reply) as `processed` so it appears in the peer's transcript without queuing a
+    /// duplicate inbox turn.
+    pub async fn record_handled_direct_operator_message(
+        &self,
+        agent_id: &str,
+        message: &str,
+    ) -> Result<crate::team_ops::AssignmentRecord> {
+        let teammate = self
+            .agent_manager
+            .get(&crate::team_ops::normalize_agent_name(agent_id))
+            .ok_or_else(|| {
+                rushdino_common::AppError::Validation(format!("unknown agent: {agent_id}"))
+            })?;
+        let trimmed = message.trim();
+        let delivered = self
+            .message_store
+            .send_structured(crate::agent_message_store::SendMessageOptions {
+                from: crate::team_ops::OPERATOR_ID.to_owned(),
+                to: teammate.id.clone(),
+                content: trimmed.to_owned(),
+                state: crate::agent_message_store::AgentMessageState::Processed,
+                kind: Some("approval_reply".to_owned()),
+                ..Default::default()
+            })
+            .await?;
+        let peer_conv = crate::operator_chat::home_id(&teammate.id);
+        self.conversation.notify_commit(&peer_conv);
+        Ok(crate::team_ops::AssignmentRecord {
+            assignment_id: delivered.id,
+            agent_id: teammate.id.clone(),
+            agent_name: teammate.label(),
+            conversation_id: peer_conv,
+            from: crate::team_ops::OPERATOR_ID.to_owned(),
+            to: teammate.id,
+            message: trimmed.to_owned(),
+        })
+    }
+
     pub async fn dispatch_board_task(
         &self,
         id: &str,
@@ -173,6 +212,38 @@ impl super::AgentEngine {
             crate::team_ops::AssignmentRoute::Board(id),
         )
         .await
+    }
+
+    pub async fn wake_bot_for_board_comment(
+        &self,
+        task_id: &str,
+        target_agent: &str,
+        message: &str,
+        reopen_task: bool,
+    ) -> Result<()> {
+        let Some(bot) = self.agent_manager.get(target_agent) else {
+            return Ok(());
+        };
+        if !(bot.is_main || bot.inbox_enabled) {
+            return Ok(());
+        }
+        let selected = self.background.selected_profile().await.ok();
+        let options = crate::agent_message_store::SendMessageOptions {
+            from: crate::team_board::BOARD_SENDER.to_owned(),
+            to: bot.id,
+            content: message.to_owned(),
+            state: crate::agent_message_store::AgentMessageState::Pending,
+            kind: Some("handoff".to_owned()),
+            assignment_profile_id: selected.as_ref().map(|s| s.profile_id.clone()),
+            assignment_model: selected.as_ref().map(|s| s.provider.model().to_owned()),
+            ..Default::default()
+        };
+        if reopen_task {
+            let _ = self.message_store.send_board_task(task_id, options).await?;
+        } else {
+            let _ = self.message_store.send_structured(options).await?;
+        }
+        Ok(())
     }
 
     /// Admit one retriable operator assignment with a durable receipt.
@@ -343,12 +414,42 @@ impl super::AgentEngine {
             .await
     }
 
+    /// The trigger store, checking conditions with each target bot's own model.
+    fn judged_event_triggers(&self) -> crate::EventTriggerStore {
+        let spans = crate::tracing::SpanOpener::new(
+            self.tracer.clone(),
+            crate::background_model::trace_identity(
+                &self.provider,
+                &self.provider_name,
+                self.provider.model(),
+            ),
+        );
+        crate::EventTriggerStore::new(self.pool.clone()).with_judge(std::sync::Arc::new(
+            crate::runtime::trigger_condition::ModelConditionJudge {
+                background: self.background.clone(),
+                agent_manager: self.agent_manager.clone(),
+                usage_metrics: self.usage_metrics.clone(),
+                spans,
+            },
+        ))
+    }
+
+    pub async fn test_event_trigger(
+        &self,
+        id: &str,
+        input: crate::TestEventTriggerInput,
+    ) -> Result<crate::TestEventTriggerOutcome> {
+        self.judged_event_triggers()
+            .test_condition(id, input, &self.safety)
+            .await
+    }
+
     pub async fn fire_event_trigger(
         &self,
         id: &str,
         input: crate::FireEventTriggerInput,
     ) -> Result<crate::FireEventTriggerOutcome> {
-        crate::EventTriggerStore::new(self.pool.clone())
+        self.judged_event_triggers()
             .fire(
                 id,
                 input,

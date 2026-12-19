@@ -9,14 +9,20 @@ use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, action_icon, secondary_button,
+    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, icon_button_xs, secondary_button,
 };
 
-/// Width of the floating status card: it fits over the bottom of the app sidebar, so it
-/// never covers the composer or the traffic lights.
-const STATUS_CARD_WIDTH: f32 = 244.0;
-/// Gap between the card and the window's left edge and bottom.
-const STATUS_CARD_MARGIN: f32 = 12.0;
+use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
+
+/// Most lines an error's reason takes in the card before it ends in "…"; the whole message stays
+/// one hover away.
+const ERROR_DETAIL_LINES: usize = 4;
+
+/// Width of the floating status card: it fits over the bottom of the app sidebar, inset like
+/// the footer under it on both sides, so it never covers the composer or the traffic lights.
+fn status_card_width() -> gpui::Pixels {
+    APP_SIDEBAR_WIDTH - SIDEBAR_INSET * 2.0
+}
 /// The app sidebar's footer height, which the card stays above.
 const FOOTER_CLEARANCE: gpui::Pixels = px(44.0);
 
@@ -26,6 +32,17 @@ const FOOTER_CLEARANCE: gpui::Pixels = px(44.0);
 pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
+
+    // Settings already shows this failure with inline recovery controls.
+    if state.active_section == crate::state::NavSection::Settings
+        && state.active_settings_section == crate::state::SettingsSectionKind::Server
+        && matches!(
+            state.server_status,
+            ServerStatus::Error(_) | ServerStatus::Stopped
+        )
+    {
+        return None;
+    }
 
     enum BannerKind<'a> {
         Starting,
@@ -71,7 +88,22 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         }
     };
 
-    let can_switch_server = matches!(kind, BannerKind::Error(_) | BannerKind::Stopped);
+    let guidance = match kind {
+        BannerKind::Error(_) | BannerKind::FeedReconnecting(_) | BannerKind::Stopped
+            if state
+                .active_server
+                .as_ref()
+                .and_then(|s| s.api_url.as_deref())
+                .is_some_and(crate::client::discovery::is_tailnet_url) =>
+        {
+            Some("Check Tailscale on both devices and make sure RushDino is running.")
+        }
+        BannerKind::Error(_) | BannerKind::FeedReconnecting(_) => {
+            Some("Check your connection and make sure the server is running.")
+        }
+        BannerKind::Stopped => Some("Reconnect or choose another server."),
+        _ => None,
+    };
     let is_starting = matches!(kind, BannerKind::Starting | BannerKind::Sending);
     let is_api_error = matches!(kind, BannerKind::ApiError(_));
     let is_note = matches!(kind, BannerKind::HandedOver(_));
@@ -161,7 +193,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .when(guidance.is_none(), |this| this.truncate())
                 .type_size(TYPE_SECONDARY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
@@ -169,14 +201,19 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         )
         .when(is_api_error, |this| {
             let state = app_state.clone();
+            // Dense, so the title line stays as tall as its text and the card's top inset
+            // matches its sides.
             this.child(
-                action_icon("status-banner-dismiss", KitIcon::X, "Dismiss error")
+                icon_button_xs("status-banner-dismiss")
+                    .icon(KitIcon::X)
+                    .tooltip("Dismiss error")
+                    .accessibility_label("Dismiss error")
                     .on_click(move |_, _, cx| state.update(cx, |s, cx| s.clear_last_error(cx))),
             )
         });
 
     let mut card = v_flex()
-        .w(px(STATUS_CARD_WIDTH))
+        .w(status_card_width())
         .gap_1p5()
         .p_3()
         .rounded(RADIUS_LG)
@@ -188,14 +225,26 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 div()
                     .id("status-banner-detail")
                     .pl(px(22.0))
-                    // A note reads in full; an error keeps one line and shows the rest on hover.
-                    .when(!is_note, |this| this.truncate())
+                    // A note reads in full; an error wraps up to ERROR_DETAIL_LINES lines, and
+                    // its raw text shows on hover.
+                    .when(!is_note, |this| {
+                        this.line_clamp(ERROR_DETAIL_LINES).text_ellipsis()
+                    })
                     .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
                     .child(detail)
                     .when_some(raw.filter(|_| !is_note), |this, raw| {
                         this.tooltip(move |window, cx| Tooltip::new(raw.clone()).build(window, cx))
                     }),
+            )
+        })
+        .when_some(guidance, |this, hint| {
+            this.child(
+                div()
+                    .pl(px(22.0))
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text_muted)
+                    .child(hint),
             )
         });
 
@@ -223,16 +272,13 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                             });
                         }),
                 )
-                .when(can_switch_server, |this| {
+                .when(guidance.is_some(), |this| {
                     this.child(
-                        action_icon(
-                            "status-banner-switch-server",
-                            KitIcon::ServerCog,
-                            "Switch server",
-                        )
-                        .on_click(move |_, _, cx| {
-                            state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
-                        }),
+                        secondary_button("status-banner-switch-server")
+                            .label("Switch server")
+                            .on_click(move |_, _, cx| {
+                                state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
+                            }),
                     )
                 }),
         );
@@ -248,17 +294,21 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     Some(
         div()
             .absolute()
-            .left(px(STATUS_CARD_MARGIN))
-            .bottom(px(STATUS_CARD_MARGIN) + footer_room)
+            .left(SIDEBAR_INSET)
+            .bottom(SIDEBAR_INSET + footer_room)
             .child(card)
             .into_any_element(),
     )
 }
 
 /// One calm line for a status error: an unreachable address becomes "No response from
-/// host:port"; anything else is its first line. The raw text stays in the tooltip.
+/// host:port"; anything else reads as [`plain_reason`](crate::theme::plain_reason) says it.
+/// The raw text stays in the tooltip.
 pub(crate) fn status_detail(raw: &str) -> String {
     let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
     if let Some(start) = raw.find("http://").or_else(|| raw.find("https://")) {
         let rest = &raw[start..];
         let after_scheme = rest.split_once("://").map_or(rest, |(_, r)| r);
@@ -270,12 +320,30 @@ pub(crate) fn status_detail(raw: &str) -> String {
             return format!("No response from {host}");
         }
     }
-    raw.lines().next().unwrap_or_default().trim().to_owned()
+    crate::theme::plain_reason(raw)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::status_detail;
+    use super::{SIDEBAR_INSET, status_card_width, status_detail};
+    use crate::shell::APP_SIDEBAR_WIDTH;
+
+    #[test]
+    fn the_status_card_sits_over_the_sidebar_with_even_sides() {
+        // Left inset, card, right inset: the sidebar's width, like the footer under it.
+        assert_eq!(
+            SIDEBAR_INSET + status_card_width() + SIDEBAR_INSET,
+            APP_SIDEBAR_WIDTH
+        );
+    }
+
+    #[test]
+    fn a_server_error_kind_stays_out_of_the_card() {
+        assert_eq!(
+            status_detail("provider error: Connect your ChatGPT or Claude subscription."),
+            "Connect your ChatGPT or Claude subscription."
+        );
+    }
 
     #[test]
     fn an_unreachable_server_reads_as_no_response_from_its_address() {

@@ -2,7 +2,7 @@
 
 [package]
 name = "rushdino-desktop"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 license = "MIT"
 authors = ["RushDino Contributors"]
@@ -13,6 +13,9 @@ name = "RushDino"
 path = "src/main.rs"
 
 [dependencies]
+rushdino-local-client = { path = "../local-client" }
+# The chat widget schema and expressions, shared with the agent that checks them.
+rushdino-ui-spec = { path = "../ui-spec" }
 rushdino-video = { path = "../video" }
 usvg = "=0.46.0"
 kurbo = "=0.13.1"
@@ -34,6 +37,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml = "0.9"
 toml = "0.8"
 sha2 = "0.10"
 semver = "1"
@@ -50,10 +54,7 @@ chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
 open = "5"
 dirs = "5"
-regex = "1"
-globset = "0.4"
-walkdir = "2"
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 rushdino-dino = { path = "dino" }
 
 [features]
@@ -126,6 +127,6 @@ gpui-apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["fon
 opt-level = 2
 debug = false
 
-# The animated portrait paths are rasterized on the UI thread.
+# Initial portraits draw synchronously. Subsequent frames use a background task.
 [profile.dev.package.rushdino-dino]
 opt-level = 3

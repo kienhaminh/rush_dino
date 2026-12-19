@@ -1,12 +1,14 @@
 use gpui::{
     Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     Disableable as _, Icon,
     button::{ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     popover::Popover,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -22,7 +24,7 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, RADIUS_MD, RADIUS_PILL, TYPE_MICRO, TYPE_SECONDARY,
-    choice_grid, floating_surface, ghost_button,
+    choice_grid, floating_surface, ghost_button, hover_scope,
 };
 
 fn save_avatar(state: &Entity<AppState>, bot_id: &str, avatar: ResolvedBotAvatar, cx: &mut App) {
@@ -57,8 +59,7 @@ pub(super) fn avatar_picker(
     } else {
         Default::default()
     };
-    let avatar =
-        render_presence_avatar("inspector-face", agent, bot_id, size, presence, work, false);
+    let avatar = render_presence_avatar("inspector-face", agent, bot_id, size, presence, work);
     repaint_after(wake, cx);
     if agent.is_none() {
         return avatar;
@@ -69,15 +70,15 @@ pub(super) fn avatar_picker(
         .h(px(size))
         .px_0()
         .rounded(RADIUS_PILL)
-        .tooltip("Edit avatar")
-        .child(
+        .child(hover_scope("avatar-edit", move |progress, _, cx| {
             div()
-                .group("avatar-edit")
+                .id("avatar-edit")
                 .relative()
                 .size(px(size))
                 .child(avatar)
                 .child(
                     div()
+                        .id("avatar-edit-pencil")
                         .absolute()
                         .bottom_0()
                         .right_0()
@@ -85,17 +86,18 @@ pub(super) fn avatar_picker(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .invisible()
-                        .group_hover("avatar-edit", |s| s.visible())
+                        .opacity(progress)
+                        .when(progress <= 0.01, |s| s.invisible())
                         .rounded(RADIUS_PILL)
                         .bg(cx.rush_theme().item)
+                        .tooltip(|window, cx| Tooltip::new("Edit avatar").build(window, cx))
                         .child(
                             Icon::new(KitIcon::Pencil)
                                 .size(crate::theme::ICON_MD)
                                 .text_color(cx.rush_theme().text),
                         ),
-                ),
-        );
+                )
+        }));
     let bot_id = bot_id.to_owned();
     Popover::new(SharedString::from(format!(
         "inspector-avatar-popover-{bot_id}"
@@ -120,8 +122,7 @@ pub(super) fn avatar_picker(
                 .iter()
                 .enumerate()
                 .map(|(index, &shape)| {
-                    let mut preview = current;
-                    preview.shape = shape;
+                    let preview = current.with_shape(shape);
                     let state = state.clone();
                     let id = bot_id.clone();
                     ghost_button(("avatar-shape", index))

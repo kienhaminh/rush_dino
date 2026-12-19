@@ -76,7 +76,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     .unwrap();
     // Dream recovery must wait for activation, even without a provider.
     assert_eq!(
-        rushdino_agent::dreaming::runs::get(&pool, "stale")
+        rushdino_dreaming::runs::get(&pool, "stale")
             .await
             .unwrap()
             .status,
@@ -157,7 +157,7 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
     first.unwrap();
     second.unwrap();
     assert_eq!(
-        rushdino_agent::dreaming::runs::get(&pool, "stale")
+        rushdino_dreaming::runs::get(&pool, "stale")
             .await
             .unwrap()
             .status,

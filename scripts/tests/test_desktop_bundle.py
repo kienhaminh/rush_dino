@@ -89,8 +89,7 @@ class DesktopBundleTests(unittest.TestCase):
         for name in ("cargo", "codesign", "xcrun", "spctl", "ditto", "open", "hdiutil",
                      "ps", "python3", "plutil", "PlistBuddy", "mktemp", "sips", "iconutil"):
             self.write(self.tools / name, f"#!{sys.executable}\n" + TOOL, executable=True)
-        for name in ("sign-and-notarize.sh", "build-and-run.sh", "make-dmg.sh",
-                     "build-mac-installer.sh"):
+        for name in ("sign-and-notarize.sh", "build.sh", "make-dmg.sh"):
             source = (ROOT / "scripts" / name).read_text()
             source = source.replace("/tmp/${APP_NAME}-notarize.zip", str(self.root / "${APP_NAME}-notarize.zip"))
             # Absolute macOS tools must also stay behind the stub boundary.
@@ -141,7 +140,7 @@ class DesktopBundleTests(unittest.TestCase):
         self.state.write_text(json.dumps(rows))
         return rows
 
-    def run_script(self, *args, script="build-and-run.sh"):
+    def run_script(self, *args, script="build.sh"):
         return subprocess.run(
             ["/bin/bash", str(self.root / "scripts" / script), *args],
             cwd=self.root, env=self.env, capture_output=True, text=True, timeout=15,
@@ -152,12 +151,12 @@ class DesktopBundleTests(unittest.TestCase):
 
     def test_malformed_arguments_are_rejected_before_any_effects(self):
         before = self.running_apps()
-        for script, args in (("build-and-run.sh", ["unknown"]),
-                             ("build-and-run.sh", ["build", "unexpected"]),
-                             ("build-and-run.sh", [""]),
-                             ("build-and-run.sh", ["--macos"]),
+        for script, args in (("build.sh", ["unknown"]),
+                             ("build.sh", ["--app", "unexpected"]),
+                             ("build.sh", [""]),
+                             ("build.sh", ["--macos"]),
+                             ("build.sh", ["--dmg", "unexpected"]),
                              ("sign-and-notarize.sh", ["unexpected"]),
-                             ("build-mac-installer.sh", ["unexpected"]),
                              ("make-dmg.sh", ["--app"]),
                              ("make-dmg.sh", ["--app", str(self.app), "--unknown"])):
             with self.subTest(script=script, args=args):
@@ -170,7 +169,7 @@ class DesktopBundleTests(unittest.TestCase):
 
     def test_non_launch_modes_refuse_running_target_without_replacement_or_signals(self):
         before = self.running_apps()
-        for mode in ("build", "release"):
+        for mode in ("--app", "--release"):
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
                 result = self.run_script(mode)
@@ -182,7 +181,7 @@ class DesktopBundleTests(unittest.TestCase):
 
     def test_non_launch_modes_preserve_other_checkout_and_stay_local_with_credentials(self):
         before = self.running_apps(target=False)
-        for mode in ("build", "release"):
+        for mode in ("--app", "--release"):
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
                 result = self.run_script(mode)
@@ -192,7 +191,7 @@ class DesktopBundleTests(unittest.TestCase):
                 self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
                 self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
                 calls = self.calls()
-                release = ["--release"] if mode == "release" else []
+                release = ["--release"] if mode == "--release" else []
                 self.assertFalse(any("rushdino-cli" in call for call in calls))
                 self.assertIn(["cargo", "build", *release], calls)
                 self.assertFalse(any(call[0] in ("xcrun", "ditto", "spctl", "signal", "open") for call in calls))
@@ -202,17 +201,17 @@ class DesktopBundleTests(unittest.TestCase):
 
     def test_shared_cargo_target_builds_client_only(self):
         self.env["CARGO_TARGET_DIR"] = str(self.target)
-        result = self.run_script("release")
+        result = self.run_script("--release")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
         self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
 
     def test_launch_modes_stop_only_exact_bundle_and_its_known_child(self):
-        for mode in (None, "run"):
+        for mode in ("--open",):
             with self.subTest(mode=mode):
                 before = self.running_apps()
                 self.log.unlink(missing_ok=True)
-                result = self.run_script(*([] if mode is None else [mode]))
+                result = self.run_script(mode)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(json.loads(self.state.read_text()), [row for row in before if row[0] not in (91001, 91002)])
                 self.assertTrue((self.other / "keep.txt").exists())
@@ -252,7 +251,7 @@ class DesktopBundleTests(unittest.TestCase):
     def test_installer_without_credentials_is_ad_hoc_and_leaves_the_everyday_app(self):
         del self.env["APPLE_SIGNING_IDENTITY"], self.env["APPLE_NOTARY_PROFILE"]
         self.running_apps()  # the everyday dist/RushDino.app is open while the installer builds
-        result = self.run_script(script="build-mac-installer.sh")
+        result = self.run_script("--dmg")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         dmg = self.assert_installer("stub archive")
         self.assertIn(str(dmg), result.stdout)
@@ -280,7 +279,7 @@ class DesktopBundleTests(unittest.TestCase):
         self.assertIn(["hdiutil", "verify", str(dmg)], calls)
 
     def test_installer_with_credentials_notarizes_the_app_then_the_image(self):
-        result = self.run_script(script="build-mac-installer.sh")
+        result = self.run_script("--dmg")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         dmg = self.assert_installer("stub archive")
         self.assertIn("notarized", result.stdout)
@@ -306,7 +305,7 @@ class DesktopBundleTests(unittest.TestCase):
                 env = dict(self.env)
                 self.env[missing] = ""
                 self.log.unlink(missing_ok=True)
-                result = self.run_script(script="build-mac-installer.sh")
+                result = self.run_script("--dmg")
                 self.env = env
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("APPLE_SIGNING_IDENTITY and APPLE_NOTARY_PROFILE", result.stderr)

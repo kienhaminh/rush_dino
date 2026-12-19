@@ -1,6 +1,7 @@
 //! The `Authorization` header of requests to one MCP server: none, a fixed header from
-//! `config.toml`, or the bearer token of the operator's OAuth sign-in, renewed before it
-//! expires and once more when the server turns it down.
+//! `config.toml`, the bearer token of the operator's OAuth sign-in, renewed before it
+//! expires and once more when the server turns it down, or the token of the GitHub account
+//! signed in on this machine.
 
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use rushdino_common::{config::McpOAuthGrant, CredentialsConfig, McpServerConfig}
 use tracing::{info, warn};
 
 use super::oauth::{self, RefreshError};
-use crate::config_store::ConfigStore;
+use crate::{config_store::ConfigStore, github::account::Accounts};
 
 /// Called with the saved credentials after a refresh, so secrets stay redacted.
 pub(crate) type CredentialsSaved = Arc<dyn Fn(&CredentialsConfig) + Send + Sync>;
@@ -37,6 +38,8 @@ pub(super) enum McpAuth {
     None,
     Header(String),
     OAuth(Arc<OAuthTokens>),
+    /// The GitHub account this machine has; `None` when the server reads none.
+    GithubAccount(Option<Arc<Accounts>>),
 }
 
 impl McpAuth {
@@ -45,7 +48,12 @@ impl McpAuth {
         store: Option<&Arc<ConfigStore>>,
         http: &reqwest::Client,
         saved: Option<CredentialsSaved>,
+        github: Option<&Arc<Accounts>>,
     ) -> Self {
+        if config.github_account {
+            let github_mcp = crate::github::account::is_github_mcp(&config.url);
+            return Self::GithubAccount(github.filter(|_| github_mcp).cloned());
+        }
         if config.oauth {
             if let Some(store) = store {
                 return Self::OAuth(Arc::new(OAuthTokens {
@@ -70,6 +78,7 @@ impl McpAuth {
             Self::None => Ok(None),
             Self::Header(header) => Ok(Some(header.clone())),
             Self::OAuth(tokens) => tokens.bearer().await.map(Some),
+            Self::GithubAccount(accounts) => github_bearer(accounts.as_deref()).await.map(Some),
         }
     }
 
@@ -82,7 +91,32 @@ impl McpAuth {
         match self {
             Self::None | Self::Header(_) => Ok(None),
             Self::OAuth(tokens) => tokens.renew_after_rejection(used).await.map(Some),
+            Self::GithubAccount(accounts) => {
+                let Some(accounts) = accounts else {
+                    return Ok(None);
+                };
+                if let Some(token) = accounts.token().await {
+                    accounts.rejected(&token).await;
+                }
+                let renewed = github_bearer(Some(accounts)).await?;
+                Ok((used != Some(renewed.as_str())).then_some(renewed))
+            }
         }
+    }
+}
+
+/// The bearer token of the GitHub account this machine has (see [`Accounts`]).
+async fn github_bearer(accounts: Option<&Accounts>) -> Result<String, AuthError> {
+    match accounts {
+        Some(accounts) => match accounts.token().await {
+            Some(token) => Ok(format!("Bearer {}", token.value)),
+            None => Err(AuthError::SignInRequired(SignInRequired(
+                crate::github::SIGN_IN_TO_GITHUB.to_owned(),
+            ))),
+        },
+        None => Err(AuthError::SignInRequired(SignInRequired(
+            crate::github::SIGN_IN_TO_GITHUB.to_owned(),
+        ))),
     }
 }
 
@@ -197,3 +231,7 @@ fn bearer(grant: &McpOAuthGrant) -> String {
 pub(super) fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
+
+#[cfg(all(test, unix))]
+#[path = "auth_tests.rs"]
+mod tests;

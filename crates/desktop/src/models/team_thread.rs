@@ -44,7 +44,7 @@ pub fn bot_name(id: &str, names: &HashMap<String, String>) -> String {
             .get(id)
             .filter(|name| !name.trim().is_empty())
             .cloned()
-            .unwrap_or_else(|| if id == "main" { "Dino" } else { id }.to_owned()),
+            .unwrap_or_else(|| crate::models::fallback_bot_label(id).to_owned()),
     }
 }
 
@@ -147,7 +147,7 @@ pub fn timeline(chat: &[&ChatMessage], posts: &[TeamPost]) -> Vec<TimelineEntry>
 }
 
 pub fn work_items_done(tasks: &[BotTask]) -> usize {
-    tasks.iter().filter(|t| t.status == "done").count()
+    tasks.iter().filter(|t| t.status == "completed").count()
 }
 
 /// "14:02" today, "26 Nov 14:02" another day, in local time; the raw value when it does not parse.

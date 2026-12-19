@@ -12,32 +12,30 @@ use rushdino_common::{AppError, Result};
 use crate::{
     file_edit_ops,
     file_state::{session_key, FileStateStore},
-    system_broker::{ClientFsOp, SharedClientFsBroker},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileWriteArgs {
-    /// Server by default. With target=client, writes directly on the connected desktop computer.
-    #[serde(default)]
-    pub target: super::computer::ComputerTarget,
-    /// File to create or overwrite, inside the server workspace, or an absolute or ~/ path for client
+    /// File to create or overwrite, inside the server workspace
     pub path: String,
-    /// Revision from a direct client read. Required for client edits and overwrites. Omit for creation.
-    pub expected_revision: Option<String>,
     /// The whole new content of the file
     pub content: String,
+    /// Optional revision token returned by `read` when overwriting a local client file
+    #[serde(default, alias = "expectedRevision")]
+    pub expected_revision: Option<String>,
 }
 
 pub struct FileWriteTool {
-    /// The workspace root. All writes are restricted to this directory.
+    /// The workspace root. All writes are restricted to this directory unless `allow_absolute_paths` is enabled.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
     /// Set in the app so a write in another bot's work area carries a heads-up.
     pool: Option<Arc<sqlx::SqlitePool>>,
     /// Relative paths of a bot without a workspace of its own start in the `work` folder.
     start_in_work: bool,
-    client_fs: Option<SharedClientFsBroker>,
+    /// Allow writing absolute / `~/` paths on the host when not workspace-fenced.
+    allow_absolute_paths: bool,
 }
 
 impl FileWriteTool {
@@ -47,19 +45,20 @@ impl FileWriteTool {
             states,
             pool: None,
             start_in_work: false,
-            client_fs: None,
+            allow_absolute_paths: false,
         }
-    }
-
-    pub fn with_client_fs(mut self, broker: SharedClientFsBroker) -> Self {
-        self.client_fs = Some(broker);
-        self
     }
 
     /// Resolves relative paths from the workspace's `work` folder when the turn has no
     /// workspace of its own (`rushdino_common::init::WORK_DIR`).
     pub fn starting_in_work(mut self) -> Self {
         self.start_in_work = true;
+        self
+    }
+
+    /// Allows writing absolute / `~/` paths on the local host when the turn is not fenced.
+    pub fn allowing_absolute_paths(mut self) -> Self {
+        self.allow_absolute_paths = true;
         self
     }
 
@@ -189,31 +188,36 @@ impl TypedTool for FileWriteTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if args.target == super::computer::ComputerTarget::Client {
-            super::computer::ensure_client_fs_allowed(ctx)?;
-            let broker = self.client_fs.as_ref().ok_or_else(|| {
-                AppError::Agent(
-                    "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
-                        .to_owned(),
-                )
-            })?;
-            let value = broker
-                .client_fs_call(ClientFsOp::Write {
-                    path: args.path,
-                    content: args.content,
-                    expected_revision: args.expected_revision,
-                })
-                .await?;
-            return value
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| AppError::Agent("Invalid desktop write response".to_owned()));
-        }
-
         let (base, effective_workspace) = self.base_and_root(ctx);
+        let expanded = expand_user_path(&args.path);
+        let raw_path = Path::new(&expanded);
 
-        let target = resolve_write_target(&effective_workspace, &base, &args.path)?;
-        file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
+        let target = if self.allow_absolute_paths && !ctx.workspace_fenced && raw_path.is_absolute()
+        {
+            let mut normalized = PathBuf::new();
+            for component in raw_path.components() {
+                match component {
+                    Component::Prefix(p) => normalized.push(p.as_os_str()),
+                    Component::RootDir => normalized.push(component.as_os_str()),
+                    Component::CurDir => {}
+                    Component::Normal(s) => normalized.push(s),
+                    Component::ParentDir => {
+                        if !normalized.pop() {
+                            return Err(AppError::Validation(
+                                "invalid path: path traversal attempt detected".to_owned(),
+                            ));
+                        }
+                    }
+                }
+            }
+            let resolved = canonicalize_existing_prefix(&normalized)?;
+            file_edit_ops::check_unrestricted_write_allowed(&resolved, &self.workspace)?;
+            resolved
+        } else {
+            let target = resolve_write_target(&effective_workspace, &base, &args.path)?;
+            file_edit_ops::protect_runtime_config(&target, &self.workspace)?;
+            target
+        };
 
         if let Some(folder) = target.parent() {
             crate::checkpoint::before_tool_change(ctx, folder).await;
@@ -241,6 +245,22 @@ impl TypedTool for FileWriteTool {
         };
         Ok(self.with_area_warning(ctx, &target, out).await)
     }
+}
+
+fn expand_user_path(raw: &str) -> String {
+    if raw == "~" || raw.starts_with("~/") {
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let home_path = PathBuf::from(home);
+            if raw == "~" {
+                return home_path.to_string_lossy().into_owned();
+            }
+            return home_path
+                .join(raw.trim_start_matches("~/"))
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    raw.to_owned()
 }
 
 #[cfg(test)]

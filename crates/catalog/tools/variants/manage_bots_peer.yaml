@@ -74,8 +74,9 @@ parameters:
         - 'null'
     rules:
       description: |-
-        Lasting role in English. Cover owned work, relevant sources, independent decisions,
-        handoffs and when to escalate. Keep unrelated rules on update. Empty string clears.
+        Lasting role contract in English covering four parts: (1) owned work and primary sources,
+        (2) independent decisions within authority, (3) collaboration, handoff and peer-review triggers,
+        and (4) escalation thresholds and expected proof bar. Keep unrelated rules on update. Empty string clears.
       type:
         - string
         - 'null'

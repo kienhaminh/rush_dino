@@ -7,13 +7,14 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::Row;
 
 use rushdino_agent::{
     agent_message_store::{AgentMessageState, AgentMessageStore, SendMessageOptions},
-    team_ops::{normalize_agent_name, AssignWorkInput, OPERATOR_ID},
+    team_ops::{normalize_agent_name, AssignWorkInput},
     AgentLoop, AgentLoopRun, AgentLoopStore, AgentManager, AgentMessage, AgentTemplate,
     BotTaskStore, CreateAgentLoopInput, PersistTeammateInput, Skill, SkillManager,
-    UpdateAgentLoopInput,
+    TaskCommentSummary, UpdateAgentLoopInput, UpdateBotTaskInput,
 };
 use rushdino_common::{AppConfig, AppError, Result};
 
@@ -22,6 +23,18 @@ use crate::{
     runtime_state::RuntimeState,
     state::AppState,
 };
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDirectMessagePreview {
+    pub id: String,
+    pub from_agent: String,
+    pub to_agent: String,
+    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rich_content: Option<rushdino_common::RichContent>,
+    pub created_at: String,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +98,8 @@ pub struct AgentListItem {
     pub last_outcome: Option<rushdino_agent::AgentOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_outcome_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_direct_message: Option<AgentDirectMessagePreview>,
     #[serde(flatten)]
     pub health: rushdino_agent::safety::ItemHealth,
 }
@@ -160,6 +175,7 @@ pub(crate) fn agent_to_list_item(
         last_completed_at: None,
         last_outcome: None,
         last_outcome_at: None,
+        last_direct_message: None,
         health: Default::default(),
     }
 }
@@ -200,6 +216,7 @@ pub(crate) async fn hydrate_agent_items(
             .await?
             .into_iter()
             .collect();
+    let latest_direct = latest_direct_messages_by_agent(state.pool().as_ref()).await?;
     Ok(agents
         .into_iter()
         .map(|agent| {
@@ -207,6 +224,23 @@ pub(crate) async fn hydrate_agent_items(
             let reports_to = org.manager_of(&agent.id).map(str::to_owned);
             let autopull_paused = paused.contains(&agent.id);
             let status = statuses.remove(&agent.id).unwrap_or_default();
+            let last_direct_message = if agent.is_main {
+                None
+            } else {
+                latest_direct
+                    .get(&agent.id)
+                    .into_iter()
+                    .chain(
+                        (!agent.slug.is_empty())
+                            .then(|| latest_direct.get(&agent.slug))
+                            .flatten(),
+                    )
+                    .max_by(|a, b| {
+                        (a.created_at.as_str(), a.id.as_str())
+                            .cmp(&(b.created_at.as_str(), b.id.as_str()))
+                    })
+                    .cloned()
+            };
             let (resolved_model, model_source) = match (&agent.profile_id, &agent.model) {
                 (Some(pid), Some(m)) if !pid.trim().is_empty() && !m.trim().is_empty() => {
                     (Some(m.clone()), Some("pinned"))
@@ -229,6 +263,7 @@ pub(crate) async fn hydrate_agent_items(
                 last_completed_at: status.last_completed_at,
                 last_outcome: status.last_outcome,
                 last_outcome_at: status.last_outcome_at,
+                last_direct_message,
                 health: status.health,
                 resolved_model,
                 model_source,
@@ -475,6 +510,118 @@ pub(crate) async fn validate_assigned_agent(state: &AppState, raw: &str) -> Resu
         })
 }
 
+pub(crate) async fn decorate_board_tasks(
+    pool: &sqlx::SqlitePool,
+    store: &BotTaskStore,
+    items: &mut [Value],
+) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    rushdino_agent::task_waits::decorate(pool, items).await?;
+    decorate_origins(pool, items).await?;
+    decorate_evidence(pool, items).await?;
+    let summaries = match items {
+        [card] => store.comment_summaries_for(card["id"].as_str()).await?,
+        _ => store.comment_summaries().await?,
+    };
+    decorate_comment_summaries(items, &summaries);
+    Ok(())
+}
+
+/// Resolve names only for operator responses. json_each retains each card's array
+/// index, so filtered lists need neither a second lookup nor a fixed bind limit.
+async fn decorate_origins(pool: &sqlx::SqlitePool, items: &mut [Value]) -> Result<()> {
+    // Use the response's normalized labels, even if a concurrent edit changes them.
+    let cards: Vec<_> = items
+        .iter()
+        .map(|item| (&item["id"], &item["labels"]))
+        .collect();
+    let rows = sqlx::query(
+        "SELECT card.key AS idx, g.id AS originGroupId, g.title AS groupName,
+                s.id AS spaceId, s.name AS spaceName
+         FROM json_each(?) card
+         JOIN bot_tasks t ON t.id = json_extract(card.value, '$[0]')
+         LEFT JOIN group_chats g ON g.id = t.origin_group_id
+         LEFT JOIN spaces s ON s.id = COALESCE((
+             SELECT f.space_id
+             FROM json_each(card.value, '$[1]') label
+             JOIN space_files f ON f.id = substr(label.value, length('space-file:') + 1)
+             WHERE label.value GLOB 'space-file:*'
+             ORDER BY label.key LIMIT 1
+         ), g.space_id)
+         WHERE g.id IS NOT NULL OR s.id IS NOT NULL",
+    )
+    .bind(json!(cards).to_string())
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let item = &mut items[row.try_get::<i64, _>("idx")? as usize];
+        for field in ["originGroupId", "groupName", "spaceId", "spaceName"] {
+            if let Some(value) = row.try_get::<Option<String>, _>(field)? {
+                item[field] = Value::String(value);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decorate_comment_summaries(
+    items: &mut [Value],
+    summaries: &HashMap<String, TaskCommentSummary>,
+) {
+    for item in items {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        let Some(id) = obj.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let summary = summaries.get(id);
+        obj.insert(
+            "commentCount".to_owned(),
+            json!(summary.map_or(0, |s| s.comment_count)),
+        );
+        obj.insert(
+            "needsOperatorReply".to_owned(),
+            json!(summary.is_some_and(|s| s.needs_operator_reply)),
+        );
+    }
+}
+
+async fn decorate_evidence(pool: &sqlx::SqlitePool, cards: &mut [Value]) -> Result<()> {
+    let ids: Vec<_> = cards.iter().map(|v| &v["id"]).collect();
+    let rows = sqlx::query(
+        "SELECT k.key AS idx, e.summary, e.urls_json, e.merged_json, c.confirmed_by, c.confirmed_at
+         FROM json_each(?) k
+         LEFT JOIN task_evidence e ON e.task_id = k.value
+         LEFT JOIN bot_task_confirmations c ON c.task_id = k.value
+         WHERE e.task_id IS NOT NULL OR c.confirmed_by IS NOT NULL",
+    )
+    .bind(json!(ids).to_string())
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let card = &mut cards[row.try_get::<i64, _>("idx")? as usize];
+        for (field, col) in [
+            ("summary", "summary"),
+            ("confirmedBy", "confirmed_by"),
+            ("confirmedAt", "confirmed_at"),
+        ] {
+            if let Some(val) = row.try_get::<Option<String>, _>(col)? {
+                card[field] = json!(val);
+            }
+        }
+        for (field, col) in [("evidence", "urls_json"), ("mergedPrs", "merged_json")] {
+            if let Some(raw) = row.try_get::<Option<String>, _>(col)? {
+                card[field] =
+                    serde_json::from_str(&raw).map_err(|e| AppError::Agent(e.to_string()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn dispatch_board_task(
     state: &AppState,
     task_id: &str,
@@ -518,7 +665,7 @@ pub(crate) async fn dispatch_board_task(
             .send_board_task(
                 &task.id,
                 SendMessageOptions {
-                    from: OPERATOR_ID.to_owned(),
+                    from: rushdino_agent::team_board::BOARD_SENDER.to_owned(),
                     to: target_agent.clone(),
                     content: prompt,
                     state: if teammate.inbox_enabled {
@@ -550,6 +697,117 @@ pub(crate) async fn dispatch_board_task(
         "messageId": message_id,
         "possibleOverlaps": overlaps,
     }))
+}
+
+pub(crate) async fn post_board_comment(
+    state: &AppState,
+    task_id: &str,
+    body: &str,
+    reply_to_note_id: Option<&str>,
+) -> Result<rushdino_agent::BotTaskNote> {
+    let store = BotTaskStore::new(state.pool());
+    let task = store
+        .get(task_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("unknown task: {task_id}")))?;
+    let reply_to = reply_to_note_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let parent_author = match reply_to.as_deref() {
+        Some(parent_id) => Some(
+            store
+                .get_note(&task.id, parent_id)
+                .await?
+                .ok_or_else(|| {
+                    AppError::Validation(format!("unknown parent comment: {parent_id}"))
+                })?
+                .author,
+        ),
+        None => None,
+    };
+    let mentions =
+        rushdino_agent::team_board::parse_comment_mentions(state.pool().as_ref(), body).await?;
+    let note = store
+        .add_note_detailed(
+            &task.id,
+            rushdino_agent::team_ops::OPERATOR_ID,
+            body,
+            "comment",
+            reply_to.as_deref(),
+            mentions.clone(),
+        )
+        .await?;
+    let (mut targets, mut should_reopen) = rushdino_agent::team_board::resolve_comment_wake_targets(
+        &task,
+        rushdino_agent::team_ops::OPERATOR_ID,
+        &mentions,
+        parent_author.as_deref(),
+    );
+    // An armed trigger owns the assignee wake. Switching status here would
+    // cancel the wait, even when the comment was for someone else.
+    if let Some(owner) = rushdino_agent::task_waits::note_resume_owner(&state.pool(), &note).await?
+    {
+        targets.retain(|id| id != &owner);
+        should_reopen = false;
+    }
+    if should_reopen {
+        let _ = store
+            .update(
+                &task.id,
+                UpdateBotTaskInput {
+                    status: Some("in_progress".to_owned()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+    }
+    if !targets.is_empty() {
+        let brief = rushdino_agent::team_board::comment_wake_brief(&task, "You", &note.body);
+        let hierarchy = rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool());
+        let engine = state.engine_opt();
+        for target in targets {
+            let Ok(target_agent) =
+                rushdino_common::bot_identity::resolve(state.pool().as_ref(), &target).await
+            else {
+                continue;
+            };
+            let is_assignee = task.assigned_agent.as_deref() == Some(target_agent.as_str());
+            if is_assignee {
+                hierarchy.reset_autopull_streak(&target_agent).await?;
+            }
+            let reopen_here = should_reopen && is_assignee;
+            if let Some(engine) = engine.as_ref() {
+                engine
+                    .wake_bot_for_board_comment(&task.id, &target_agent, &brief, reopen_here)
+                    .await?;
+            } else {
+                let manager = offline_agent_manager(&state.runtime).await?;
+                let Some(teammate) = manager.get(&target_agent) else {
+                    continue;
+                };
+                let messages = AgentMessageStore::new(state.pool());
+                let options = SendMessageOptions {
+                    from: rushdino_agent::team_board::BOARD_SENDER.to_owned(),
+                    to: target_agent,
+                    content: brief.clone(),
+                    state: if teammate.is_main || teammate.inbox_enabled {
+                        AgentMessageState::Pending
+                    } else {
+                        AgentMessageState::Processed
+                    },
+                    kind: Some("handoff".to_owned()),
+                    ..Default::default()
+                };
+                if reopen_here {
+                    let _ = messages.send_board_task(&task.id, options).await?;
+                } else {
+                    let _ = messages.send_structured(options).await?;
+                }
+            }
+        }
+    }
+    Ok(note)
 }
 
 #[derive(Debug, Serialize)]
@@ -854,6 +1112,20 @@ pub(crate) async fn assign_agent_work(
     if id.trim().is_empty() {
         return Err(AppError::Validation("invalid agent id".to_owned()));
     }
+    if let Ok(resolved_id) = engine
+        .agent_manager()
+        .resolve(&rushdino_agent::team_ops::normalize_agent_name(&id))
+    {
+        let peer_conv_id = rushdino_agent::operator_chat::home_id(&resolved_id);
+        if crate::approval_reply::try_resolve_conversation_approval(state, &peer_conv_id, &message)
+            .await?
+            .is_some()
+        {
+            return engine
+                .record_handled_direct_operator_message(&resolved_id, &message)
+                .await;
+        }
+    }
     let input = AssignWorkInput {
         agent_id: id,
         message,
@@ -861,5 +1133,227 @@ pub(crate) async fn assign_agent_work(
     match request_id {
         Some(request_id) => engine.assign_work_to_agent_once(input, &request_id).await,
         None => engine.assign_work_to_agent(input, None).await,
+    }
+}
+
+async fn latest_direct_messages_by_agent(
+    pool: &sqlx::SqlitePool,
+) -> Result<HashMap<String, AgentDirectMessagePreview>> {
+    let rows = sqlx::query(
+        r#"
+        WITH direct_candidates AS (
+            SELECT
+                m.id,
+                m.from_agent,
+                m.to_agent,
+                m.content,
+                m.rich_content,
+                m.created_at,
+                CASE
+                    WHEN m.from_agent IN ('operator', 'user') THEN m.to_agent
+                    ELSE m.from_agent
+                END AS peer_id
+            FROM agent_messages m
+            WHERE (
+                (m.from_agent IN ('operator', 'user')
+                    AND m.to_agent NOT IN ('operator', 'user')
+                    AND m.to_agent NOT LIKE 'system:%'
+                    AND m.to_agent NOT LIKE 'channel:%')
+                OR (m.to_agent IN ('operator', 'user')
+                    AND m.from_agent NOT IN ('operator', 'user')
+                    AND m.from_agent NOT LIKE 'system:%'
+                    AND m.from_agent NOT LIKE 'channel:%')
+            )
+            AND substr(ltrim(m.content, ' ' || char(9) || char(10) || char(13)), 1, 12) <> '[Board task:'
+            AND NOT (
+                m.to_agent IN ('operator', 'user')
+                AND m.reply_to_message_id IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM agent_messages parent
+                    WHERE parent.id = m.reply_to_message_id
+                      AND parent.from_agent IN ('operator', 'user')
+                      AND substr(ltrim(parent.content, ' ' || char(9) || char(10) || char(13)), 1, 12) = '[Board task:'
+                )
+            )
+        ),
+        ranked AS (
+            SELECT
+                id,
+                from_agent,
+                to_agent,
+                content,
+                rich_content,
+                created_at,
+                peer_id,
+                ROW_NUMBER() OVER (PARTITION BY peer_id ORDER BY created_at DESC, id DESC) AS rn
+            FROM direct_candidates
+        )
+        SELECT id, from_agent, to_agent, content, rich_content, created_at, peer_id
+        FROM ranked
+        WHERE rn = 1
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let peer_id: String = row.try_get("peer_id")?;
+        let rich_content = row
+            .try_get::<Option<String>, _>("rich_content")?
+            .and_then(|raw| serde_json::from_str::<rushdino_common::RichContent>(&raw).ok());
+        out.insert(
+            peer_id,
+            AgentDirectMessagePreview {
+                id: row.try_get("id")?,
+                from_agent: row.try_get("from_agent")?,
+                to_agent: row.try_get("to_agent")?,
+                content: row.try_get("content")?,
+                rich_content,
+                created_at: row.try_get("created_at")?,
+            },
+        );
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn insert_msg(
+        pool: &sqlx::SqlitePool,
+        id: &str,
+        from_agent: &str,
+        to_agent: &str,
+        content: &str,
+        created_at: &str,
+        reply_to: Option<&str>,
+    ) {
+        sqlx::query(
+            "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, created_at) \
+             VALUES (?1, ?2, ?3, ?4, 1, 'processed', ?5, ?6)",
+        )
+        .bind(id)
+        .bind(from_agent)
+        .bind(to_agent)
+        .bind(content)
+        .bind(reply_to)
+        .bind(created_at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn latest_direct_messages_ignores_bot_to_bot_and_board_wakes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::db::open_and_migrate(&dir.path().join("data.db"))
+            .await
+            .unwrap();
+
+        // Pip: older direct human<->bot message, newer bot-to-bot messages and channel messages.
+        insert_msg(
+            &pool,
+            "m-pip-direct",
+            "pip",
+            "operator",
+            "Hi, I'm Pip.",
+            "2026-12-16T09:00:00Z",
+            None,
+        )
+        .await;
+        insert_msg(
+            &pool,
+            "m-pip-bot",
+            "vale",
+            "pip",
+            "Agreed. Your positioning matches.",
+            "2026-12-16T10:00:00Z",
+            None,
+        )
+        .await;
+        insert_msg(
+            &pool,
+            "m-pip-channel",
+            "pip",
+            "channel:tg-1",
+            "Channel reply",
+            "2026-12-16T10:30:00Z",
+            None,
+        )
+        .await;
+
+        // Nora: ONLY bot-to-bot, system board wake, and legacy operator board wake + reply.
+        insert_msg(
+            &pool,
+            "m-nora-bot",
+            "nora",
+            "ethan",
+            "Đã đọc AGENTS.md và review snaps...",
+            "2026-12-16T10:15:00Z",
+            None,
+        )
+        .await;
+        insert_msg(
+            &pool,
+            "m-nora-sysboard",
+            "system:board",
+            "nora",
+            "[Board task: Audit desktop]",
+            "2026-12-16T10:20:00Z",
+            None,
+        )
+        .await;
+        insert_msg(
+            &pool,
+            "m-nora-legacy-wake",
+            "operator",
+            "nora",
+            "[Board task: Legacy wake]",
+            "2026-12-16T10:25:00Z",
+            None,
+        )
+        .await;
+        insert_msg(
+            &pool,
+            "m-nora-legacy-reply",
+            "nora",
+            "operator",
+            "Finished legacy board card.",
+            "2026-12-16T10:26:00Z",
+            Some("m-nora-legacy-wake"),
+        )
+        .await;
+
+        // Vale: human sent latest message.
+        insert_msg(
+            &pool,
+            "m-vale-1",
+            "vale",
+            "operator",
+            "Earlier answer",
+            "2026-12-16T08:00:00Z",
+            None,
+        )
+        .await;
+        insert_msg(
+            &pool,
+            "m-vale-2",
+            "user",
+            "vale",
+            "Please test signup",
+            "2026-12-16T11:00:00Z",
+            None,
+        )
+        .await;
+
+        let latest = latest_direct_messages_by_agent(&pool).await.unwrap();
+        assert_eq!(
+            latest.get("pip").map(|m| m.id.as_str()),
+            Some("m-pip-direct")
+        );
+        assert!(!latest.contains_key("nora"));
+        assert_eq!(latest.get("vale").map(|m| m.id.as_str()), Some("m-vale-2"));
     }
 }

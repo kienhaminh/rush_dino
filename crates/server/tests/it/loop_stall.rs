@@ -7,8 +7,10 @@
 //! - Three identical calls in one response are refused the same way.
 //! - The same repetition inside a delegation fails the delegation; the
 //!   delegating turn can still answer through the `delegate` result.
-//! - A turn that requests more tools after `max_iterations` stops with an error
-//!   and carries `maxIterationsReached: true`; that last request executes no tools.
+//! - A turn that reaches `max_iterations` gets one last request with `tool_choice: none`
+//!   and answers from what it has; the trace carries `maxIterationsReached: true`. A
+//!   provider that still returns tool calls there runs none of them, and the turn stops
+//!   with an error that wakes Main's recovery.
 //! - `[limits] repeated_tool_calls` raises the threshold; a partial `[limits]`
 //!   section keeps the other defaults.
 //!
@@ -16,7 +18,8 @@
 //! - a forced no-tools summary disguises a safety stop as success;
 //! - the repeated call still runs, or a call before the limit is refused;
 //! - the refusal never reaches the model;
-//! - the root closes `ok`, or without `loopStall`, or as `maxIterationsReached`;
+//! - a stalled root closes `ok`, or without `loopStall`, or as `maxIterationsReached`;
+//! - the last step at `max_iterations` offers tools, runs one, or fails a turn that answered;
 //! - a stalled delegate prevents the delegating turn from answering;
 //! - varied arguments are mistaken for a loop;
 //! - a `[limits]` section without the new key fails to load or loses it.
@@ -104,7 +107,19 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         .rev()
         .take_while(|m| !is_user_input(m))
         .any(|m| m["role"] == "tool" && text_of(m).contains("loop detected:"));
-    let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
+    let tools_listed = body["tools"].as_array().is_some_and(|t| !t.is_empty());
+    // Stands for a provider that ignores `tool_choice: none` and keeps calling tools.
+    if tools_listed
+        && last_user.contains("auto recover please")
+        && !last_user.contains("Server recovery wake-up")
+    {
+        return tool_call(
+            format!("call_{tool_results}"),
+            "bash",
+            json!({"command": format!("printf glob-{tool_results}")}),
+        );
+    }
+    let has_tools = tools_listed && body["tool_choice"] != "none";
     if !has_tools {
         if refused {
             return text("Stopped repeating glob.");
@@ -460,7 +475,7 @@ async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
 }
 
 #[tokio::test]
-async fn max_iterations_stops_without_a_forced_answer() {
+async fn max_iterations_ends_with_a_tools_off_answer() {
     let home = tempfile::tempdir().expect("temp home");
     let (base, _) = start_app(
         home.path(),
@@ -470,11 +485,14 @@ async fn max_iterations_stops_without_a_forced_answer() {
     let client = reqwest::Client::new();
 
     let outcome = turn(&base, "wander please").await;
-    assert_eq!(outcome["state"], "failed", "{outcome}");
+    assert_eq!(outcome["state"], "completed", "{outcome}");
+    assert_eq!(
+        outcome["outputText"], "Wrapped up after exploring.",
+        "{outcome}"
+    );
 
     let tree = settled_turn_trace(&client, &base).await;
     let root = &tree["root"];
-    assert_eq!(root["span"]["status"], "error", "{root}");
     assert_eq!(
         root["span"]["attributes"]["maxIterationsReached"], true,
         "{root}"
@@ -491,7 +509,7 @@ async fn max_iterations_stops_without_a_forced_answer() {
     assert_eq!(
         calls.len(),
         4,
-        "one response to the last tool round: {root}"
+        "one tools-off answer after the last tool round: {root}"
     );
 
     write_artifact(

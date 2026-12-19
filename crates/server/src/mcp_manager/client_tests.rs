@@ -552,7 +552,7 @@ async fn live_server_lists_its_tools() {
         ..Default::default()
     };
     let http = reqwest::Client::new();
-    let auth = McpAuth::for_server(&config, None, &http, None);
+    let auth = McpAuth::for_server(&config, None, &http, None, None);
     let connected = connect(&http, &config, &auth, None).await.unwrap();
     let names: Vec<_> = connected.tools.iter().map(|t| t.name.as_str()).collect();
     println!(

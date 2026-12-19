@@ -26,8 +26,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_d
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    action_icon, field_control, primary_button, secondary_button,
+    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, field_control, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -388,6 +388,19 @@ impl SpacesView {
             .into_any_element()
     }
 
+    fn unavailable(&self, reason: &str, rush: &RushTheme, cx: &Context<Self>) -> gpui::Div {
+        crate::theme::load_failed(
+            "spaces-retry",
+            "My Space is unavailable",
+            reason,
+            cx.listener(|this, _, _, cx| {
+                this.app_state
+                    .update(cx, |state, cx| state.refresh_spaces(cx));
+            }),
+            rush,
+        )
+    }
+
     /// The Library search: matching files and folders of the open Space.
     fn render_library_search(
         &self,
@@ -416,13 +429,16 @@ impl SpacesView {
                     .unwrap_or_default();
                 h_flex()
                     .id(SharedString::from(format!("library-search-{}", entry.path)))
+                    .rounded(crate::theme::RADIUS_SM)
                     .w_full()
                     .h(crate::theme::LIST_ROW_HEIGHT)
-                    .px(px(14.0))
+                    .px(px(folder_browser::ROW_PAD_X))
                     .gap_3()
                     .items_center()
                     .cursor_pointer()
-                    .hover(|row| row.bg(rush.item_raised))
+                    .smooth()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if is_folder {
                             this.library_search
@@ -507,7 +523,7 @@ impl SpacesView {
                                     crate::theme::section_label("Files and folders", &rush)
                                         .px(px(2.0)),
                                 )
-                                .child(crate::theme::grouped_list(rows, &rush)),
+                                .child(v_flex().w_full().gap_0p5().children(rows)),
                         )
                     }),
             )
@@ -625,21 +641,26 @@ impl Render for SpacesView {
         let work = f32::from(window.viewport_size().width)
             - f32::from(crate::shell::app_sidebar_width(state));
         let body = match space.as_ref() {
-            Some(space) if !self.library_search.read(cx).value().trim().is_empty() => {
+            Some(space)
+                if self.target_available(&space.id, cx)
+                    && !self.library_search.read(cx).value().trim().is_empty() =>
+            {
                 self.render_library_search(space, padding, rush, cx)
             }
             Some(space) => self.render_folder(space, padding, work, rush, cx),
             None => match &state.spaces.list_error {
-                Some(err) => crate::theme::notice("Couldn't open My Space", err, None, &rush)
+                Some(err) => self
+                    .unavailable(err, &rush, cx)
+                    .p(padding)
                     .into_any_element(),
-                None if state.spaces.loaded => crate::theme::notice(
-                    "My Space is unavailable",
-                    "Try refreshing My Space.",
-                    None,
-                    &rush,
-                )
-                .into_any_element(),
-                None => crate::theme::loading_line("Opening My Space…", &rush).into_any_element(),
+                None if state.spaces.loaded => self
+                    .unavailable("The server didn't return your personal folder.", &rush, cx)
+                    .p(padding)
+                    .into_any_element(),
+                None => crate::theme::loading_line("Opening My Space…", &rush)
+                    .size_full()
+                    .justify_center()
+                    .into_any_element(),
             },
         };
         let header = window_drag(h_flex().id("spaces-header"))

@@ -140,6 +140,15 @@ impl VideoState {
 }
 
 impl FileWindow {
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn preview_video(&mut self, failed: bool) {
+        if failed {
+            self.video.save_error = Some("The source file is unavailable.".into());
+        } else {
+            self.video.project = Some(Project::new("Launch film"));
+        }
+    }
+
     pub(super) fn load_video(&mut self, cx: &mut Context<Self>) {
         if self.video.library.is_none() {
             self.refresh_video_library(cx);

@@ -10,13 +10,13 @@ use tokio::sync::mpsc;
 
 use crate::client::credential::Credential;
 use crate::models::{
-    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
-    BotTaskListResponse, BotTelegramStatus, ChatSteering, CliProviderStatus, ConversationHistory,
-    ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
-    DictationCapabilities, HealthResponse, InputRequestDecision, InputRequestResponse,
-    InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse,
-    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode,
-    UpdateStatusSnapshot,
+    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel, BotTask,
+    BotTaskListResponse, BotTaskNote, BotTaskNotesResponse, BotTelegramStatus, ChatSteering,
+    CliProviderStatus, ConversationHistory, ConversationListResponse, ConversationRun,
+    ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
+    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
+    ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
+    TeamActivityPage, UpdateBotTaskPatch, UpdateMode, UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -553,6 +553,15 @@ impl ApiClient {
 
     // --- InputRequests ---
 
+    /// The questions, approvals and paused runs waiting for the user, across every chat.
+    pub async fn list_input_requests(&self) -> Result<Vec<crate::models::InputRequest>, ApiError> {
+        #[derive(serde::Deserialize)]
+        struct Pending {
+            items: Vec<crate::models::InputRequest>,
+        }
+        Ok(self.get::<Pending>("/api/input-requests").await?.items)
+    }
+
     pub async fn resolve_input_request(
         &self,
         request_id: &str,
@@ -691,8 +700,83 @@ impl ApiClient {
         self.get("/api/agents").await
     }
 
+    pub async fn task_retention(&self) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
+        self.get("/api/tasks/retention").await
+    }
+
+    pub async fn update_task_retention(
+        &self,
+        policy: crate::models::TaskRetentionPolicy,
+    ) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
+        self.send_json(Method::PUT, "/api/tasks/retention", Some(&json!(policy)))
+            .await
+    }
+
+    pub async fn keep_task(&self, id: &str, keep: bool) -> Result<Value, ApiError> {
+        self.send_json(
+            Method::PUT,
+            &format!("/api/tasks/{}/keep", Self::path_segment(id)),
+            Some(&json!({"keep":keep})),
+        )
+        .await
+    }
+
+    pub async fn link_evidence(&self, id: &str, url: &str) -> Result<Value, ApiError> {
+        self.post_json(
+            &format!("/api/tasks/{}/evidence", Self::path_segment(id)),
+            Some(&json!({"url":url})),
+        )
+        .await
+    }
+
     pub async fn list_tasks(&self) -> Result<BotTaskListResponse, ApiError> {
         self.get("/api/tasks").await
+    }
+
+    /// The status of every GitHub pull request linked to a task, as the server last saw it.
+    pub async fn task_pull_requests(&self) -> Result<crate::models::TrackedPulls, ApiError> {
+        self.get("/api/tasks/pull-requests").await
+    }
+
+    pub async fn delete_completed_task(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/api/tasks/{}/completed", Self::path_segment(id));
+        self.send_json::<Value>(Method::DELETE, &path, None).await?;
+        Ok(())
+    }
+
+    pub async fn list_task_notes(&self, id: &str) -> Result<BotTaskNotesResponse, ApiError> {
+        let path = format!("/api/tasks/{}/notes", Self::path_segment(id));
+        self.get(&path).await
+    }
+
+    pub async fn add_task_note(
+        &self,
+        id: &str,
+        body: &str,
+        reply_to_note_id: Option<&str>,
+    ) -> Result<BotTaskNote, ApiError> {
+        let path = format!("/api/tasks/{}/notes", Self::path_segment(id));
+        let mut payload = json!({ "body": body });
+        if let Some(reply_id) = reply_to_note_id.filter(|s| !s.trim().is_empty()) {
+            payload["replyToNoteId"] = json!(reply_id);
+        }
+        self.send_json(Method::POST, &path, Some(&payload)).await
+    }
+
+    pub async fn update_task(
+        &self,
+        id: &str,
+        patch: &UpdateBotTaskPatch,
+    ) -> Result<BotTask, ApiError> {
+        let path = format!("/api/tasks/{}", Self::path_segment(id));
+        let payload = serde_json::to_value(patch)
+            .map_err(|err| ApiError::new(err.to_string(), None, None))?;
+        self.send_json(Method::PATCH, &path, Some(&payload)).await
+    }
+
+    pub async fn dispatch_task(&self, id: &str) -> Result<Value, ApiError> {
+        let path = format!("/api/tasks/{}/dispatch", Self::path_segment(id));
+        self.send_json(Method::POST, &path, Some(&json!({}))).await
     }
 
     pub async fn get_attention(&self) -> Result<AttentionResponse, ApiError> {
@@ -794,21 +878,13 @@ impl ApiClient {
             .await
     }
 
-    /// Updates just one identity field, preserving the bot ID and other settings.
-    pub async fn update_agent_identity(
+    /// Updates the bot display name, preserving the bot ID and other settings.
+    pub async fn update_agent_name(
         &self,
         agent_id: &str,
-        display_name: Option<&str>,
-        description: Option<&str>,
+        display_name: &str,
     ) -> Result<AgentSummary, ApiError> {
-        let mut body = serde_json::Map::new();
-        if let Some(name) = display_name {
-            body.insert("displayName".into(), json!(name));
-        }
-        if let Some(label) = description {
-            body.insert("description".into(), json!(label));
-        }
-        self.update_agent_fields(agent_id, Value::Object(body))
+        self.update_agent_fields(agent_id, json!({ "displayName": display_name }))
             .await
     }
 
@@ -933,6 +1009,14 @@ impl ApiClient {
         self.post_json("/api/version/retry", None).await
     }
 
+    pub async fn post_version_deploy(&self, deployment_id: &str) -> Result<Value, ApiError> {
+        self.post_json(
+            "/api/version/deploy",
+            Some(&json!({ "deploymentId": deployment_id })),
+        )
+        .await
+    }
+
     /// Asks the managed launcher to install the staged update, as `rushdino upgrade` does.
     pub async fn post_version_upgrade(&self) -> Result<Value, ApiError> {
         self.post_json("/api/version/upgrade", None).await
@@ -948,10 +1032,10 @@ impl ApiClient {
         self.signed_ws_request("/api/ws/dictation")
     }
 
-    pub fn client_fs_ws_request(
+    pub fn client_gateway_ws_request(
         &self,
     ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ApiError> {
-        self.signed_ws_request("/api/ws/client-fs")
+        self.signed_ws_request("/api/ws/client-gateway")
     }
 
     fn signed_ws_request(

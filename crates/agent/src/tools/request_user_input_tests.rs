@@ -184,3 +184,73 @@ async fn missing_run_context_is_rejected() {
 
     assert!(error.to_string().contains("active run context"));
 }
+
+#[tokio::test]
+async fn offered_and_execute_allow_desktop_and_deny_non_desktop_conversations() {
+    let question = json!({
+        "kind": "question",
+        "prompt": "Continue?",
+        "type": "boolean"
+    });
+
+    for (conv_id, desktop_turn, actor_id, operator_chat_id) in [
+        ("desktop", false, "main", None),
+        ("session-1", false, "main", None),
+        ("desktop-peer:bot", true, "bot", Some("desktop-peer:bot")),
+    ] {
+        let broker = Arc::new(MockBroker {
+            last_request: Mutex::new(None),
+            response: InputRequestResult::submitted(json!({"answer": true})),
+        });
+        let tool = RequestUserInputTool::new(broker);
+        let ctx = ToolExecutionContext {
+            actor_id: actor_id.to_owned(),
+            desktop_turn,
+            operator_chat_id: operator_chat_id.map(str::to_owned),
+            conversation_id: Some(conv_id.to_owned()),
+            ..context()
+        };
+        assert!(
+            Tool::offered(&tool, &ctx),
+            "expected {conv_id} to be offered"
+        );
+        tool.execute_with_context(&ctx, question.clone())
+            .await
+            .unwrap_or_else(|err| panic!("expected {conv_id} to succeed: {err}"));
+    }
+
+    for (conv_id, channel_group, channel_receipt_id) in [
+        ("telegram-dm:123", false, None),
+        ("group-abc", false, None),
+        ("group:abc:main", false, None),
+        ("channel-vip", false, None),
+        ("routine:daily", false, None),
+        ("desktop", true, None),
+        ("desktop", false, Some("receipt-1")),
+    ] {
+        let broker = Arc::new(MockBroker {
+            last_request: Mutex::new(None),
+            response: InputRequestResult::cancelled(),
+        });
+        let tool = RequestUserInputTool::new(broker);
+        let ctx = ToolExecutionContext {
+            conversation_id: Some(conv_id.to_owned()),
+            channel_group,
+            channel_receipt_id: channel_receipt_id.map(str::to_owned),
+            ..context()
+        };
+        assert!(
+            !Tool::offered(&tool, &ctx),
+            "expected {conv_id} (channel_group={channel_group}) not to be offered"
+        );
+        let err = tool
+            .execute_with_context(&ctx, question.clone())
+            .await
+            .expect_err("non-desktop conversation should be rejected");
+        assert!(
+            err.to_string()
+                .contains("request_user_input is only available in desktop conversations"),
+            "unexpected error for {conv_id}: {err}"
+        );
+    }
+}

@@ -525,9 +525,10 @@ async fn desktop_peer_history_tracks_only_direct_exchanges() {
 #[tokio::test]
 async fn retiring_rooms_stops_only_legacy_work_and_preserves_history() {
     let home = tempfile::tempdir().unwrap();
-    let pool = open_and_migrate(&home.path().join("data.db"))
-        .await
-        .unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    for migration in MIGRATOR.iter().take_while(|m| m.version < 20261219000000) {
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+    }
     sqlx::raw_sql(
         "INSERT INTO team_rooms(id,title,lead,brief,phase,phase_started_at,created_at,updated_at)
             VALUES('r','project','lead','brief','work','t','t','t');
@@ -572,4 +573,123 @@ async fn retiring_rooms_stops_only_legacy_work_and_preserves_history() {
         history,
         ("closed".into(), "skipped".into(), "history".into())
     );
+}
+
+#[tokio::test]
+async fn task_status_upgrade_preserves_dependencies_and_operator_questions() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    for migration in MIGRATOR.iter().take_while(|m| m.version < 20261226000000) {
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+    }
+    sqlx::raw_sql(
+        "INSERT INTO bot_tasks(id,title,status,assigned_agent,created_at,updated_at) VALUES
+         ('a','Open','backlog','dev','t','t'),('b','Peer','blocked','dev','t','t'),
+         ('c','Operator','blocked','dev','t','t'),('d','Mention','review','dev','t','t'),
+         ('e','Answered','review','dev','t','t'),('f','Done','done','dev','t','t');
+         INSERT INTO task_waits(task_id,owner,waiting_for,reason,state,created_at) VALUES
+         ('b','dev','qa','Check','waiting','t'),('c','dev','operator','Approve','overdue','t');
+         INSERT INTO bot_task_notes(id,task_id,author,body,mentions_json,created_at) VALUES
+         ('1','d','dev','@operator question','[\"operator\"]','t'),
+         ('2','e','dev','@operator question','[\"operator\"]','t'),
+         ('3','e','operator','Answer',NULL,'t');
+         INSERT INTO bot_task_confirmations(task_id,review_token) VALUES('f','receipt');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let indexes = || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT name FROM pragma_index_list('bot_tasks') ORDER BY name",
+        )
+        .fetch_all(&pool)
+    };
+    let before = indexes().await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/20261226000000_task_status.sql"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(indexes().await.unwrap(), before);
+    assert!(sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .is_empty());
+    let cards: Vec<String> = sqlx::query_scalar("SELECT status FROM bot_tasks ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        cards,
+        [
+            "todo",
+            "in_progress",
+            "needs_you",
+            "needs_you",
+            "in_progress",
+            "completed"
+        ]
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT review_token FROM bot_task_confirmations WHERE task_id='f'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        "receipt"
+    );
+    sqlx::query("INSERT INTO bot_task_notes(id,task_id,author,body,created_at) VALUES('4','c','operator','Yes','u')").execute(&pool).await.unwrap();
+    let answered: (String,String,String) = sqlx::query_as("SELECT t.status,w.state,w.note_id FROM bot_tasks t JOIN task_waits w ON w.task_id=t.id WHERE t.id='c'").fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        answered,
+        ("in_progress".into(), "overdue".into(), "4".into())
+    );
+}
+
+#[tokio::test]
+async fn a_database_that_ran_the_misnumbered_cleanup_still_gets_the_context_graph() {
+    use std::borrow::Cow;
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    // The bad build: migrations up to 20270102000000, then the cleanup under 20270103000000.
+    let mut earlier: Vec<_> = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version < 20270103000000)
+        .cloned()
+        .collect();
+    let mut cleanup = MIGRATOR
+        .iter()
+        .find(|migration| migration.version == 20270104000000)
+        .unwrap()
+        .clone();
+    cleanup.version = 20270103000000;
+    earlier.push(cleanup);
+    let bad = sqlx::migrate::Migrator {
+        migrations: Cow::Owned(earlier),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    bad.run(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let graph: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kg_nodes')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(graph, "context_graph ran under its own version");
+    let applied: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT version, checksum FROM _sqlx_migrations WHERE version >= 20270103000000 ORDER BY version",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let expected: Vec<(i64, Vec<u8>)> = MIGRATOR
+        .iter()
+        .filter(|migration| migration.version >= 20270103000000)
+        .map(|migration| (migration.version, migration.checksum.to_vec()))
+        .collect();
+    assert_eq!(applied, expected);
+    // A healthy database is left alone on the next start.
+    run_migrations(&pool).await.unwrap();
 }

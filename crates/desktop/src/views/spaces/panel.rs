@@ -3,7 +3,7 @@
 use super::*;
 use crate::theme::TypeScale as _;
 
-use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, box_row_corners, inspector_section};
+use crate::views::inspector_box::inspector_section;
 
 /// The panel docks beside the files once the page (beside the app sidebar) is this wide;
 /// narrower, it stacks below them.
@@ -42,7 +42,6 @@ impl SpacesView {
         }
         let missing = state.spaces.tree_folder_missing(&space.id);
         let agents = state.agents.clone();
-        let last = presence.len() - 1;
         let rows = presence.into_iter().enumerate().map(|(ix, p)| {
             let agent = agents.iter().find(|a| a.id == p.bot_id);
             let name = agent
@@ -50,7 +49,7 @@ impl SpacesView {
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| {
                     if p.bot_name.is_empty() {
-                        p.bot_id.clone()
+                        crate::models::fallback_bot_label(&p.bot_id).to_owned()
                     } else {
                         p.bot_name.clone()
                     }
@@ -60,55 +59,54 @@ impl SpacesView {
                 .path
                 .clone()
                 .filter(|path| !missing && path.starts_with("@local/"));
-            box_row_corners(
-                h_flex()
-                    .id(SharedString::from(format!("space-presence-{ix}")))
-                    .w_full()
-                    .h(px(PANEL_ROW_HEIGHT))
-                    .px(px(INSPECTOR_ROW_PAD_X))
-                    .gap_2p5()
-                    .items_center()
-                    .when(path.is_some(), |s| {
-                        s.cursor_pointer().hover(|s| s.bg(rush.fill))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(path) = &path {
-                            this.app_state.update(cx, |state, cx| {
-                                state.open_file_window(&space_id, path, cx)
-                            });
-                        }
-                    }))
-                    .child(render_bot_avatar(agent, &p.bot_id, 22.0, cx))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .max_w(px(120.0))
-                            .truncate()
-                            .type_size(TYPE_SECONDARY)
-                            .text_color(rush.text)
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .type_size(TYPE_MICRO)
-                            .text_color(if p.path.is_some() {
-                                rush.accent_text
-                            } else {
-                                rush.text_subtle
-                            })
-                            .child(presence_line(&p)),
-                    ),
-                ix == 0,
-                ix == last,
-            )
-            .into_any_element()
+            h_flex()
+                .id(SharedString::from(format!("space-presence-{ix}")))
+                .w_full()
+                .h(px(PANEL_ROW_HEIGHT))
+                .rounded(crate::theme::RADIUS_MD)
+                .px_2()
+                .gap_2p5()
+                .items_center()
+                .smooth()
+                .when(path.is_some(), |s| {
+                    s.cursor_pointer()
+                        .hover_bg(rush.fill)
+                        .active_bg(rush.selection)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(path) = &path {
+                        this.app_state
+                            .update(cx, |state, cx| state.open_file_window(&space_id, path, cx));
+                    }
+                }))
+                .child(render_bot_avatar(agent, &p.bot_id, 22.0, cx))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(120.0))
+                        .truncate()
+                        .type_size(TYPE_SECONDARY)
+                        .text_color(rush.text)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .type_size(TYPE_MICRO)
+                        .text_color(if p.path.is_some() {
+                            rush.accent_text
+                        } else {
+                            rush.text_subtle
+                        })
+                        .child(presence_line(&p)),
+                )
+                .into_any_element()
         });
         Some(inspector_section(
             "Working now",
-            crate::theme::grouped_list(rows, &rush),
+            v_flex().w_full().children(rows),
             rush,
         ))
     }

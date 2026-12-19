@@ -8,11 +8,11 @@ use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
-use rushdino_agent::channel_turn::{channel_conversation_id, channel_of_conversation};
+use rushdino_agent::channel_turn::channel_of_conversation;
 use rushdino_common::{AppError, Result};
 
 use super::platform::ChannelPlatformRegistry;
-use crate::attention_service::{attention_message_cutoff, ATTENTION_MESSAGE_KINDS_SQL};
+use crate::attention_service::board_questions;
 
 const NEEDS_YOU_TITLE_CHARS: usize = 140;
 
@@ -21,7 +21,7 @@ const NEEDS_YOU_TITLE_CHARS: usize = 140;
 #[serde(rename_all = "camelCase")]
 pub struct ChannelWorkItem {
     pub id: String,
-    /// `task`, `question`, `blocker` or `review_request`.
+    /// `task` or `question`.
     pub kind: String,
     pub title: String,
     /// The assignee of a task, or the bot asking.
@@ -129,15 +129,10 @@ fn bot_of_conversation(conversation: &str, main_id: &str) -> String {
 }
 
 /// Tasks started from a channel and what from it needs the operator, the latter first.
-///
-/// Needs you: a question, blocker or review request between bots rooted at the channel, under the
-/// Attention List's rule, and any question a bot asked the operator from one of the channel's turns
-/// that is still unanswered.
 pub(crate) async fn channel_work(
     pool: &SqlitePool,
     channel_id: &str,
     pending_questions: &[PendingQuestion],
-    now: DateTime<Utc>,
 ) -> Result<Vec<ChannelWorkItem>> {
     require_channel(pool, channel_id).await?;
     let names = bot_names(pool).await?;
@@ -168,50 +163,16 @@ pub(crate) async fn channel_work(
         ));
     }
 
-    let rows = sqlx::query(&format!(
-        "SELECT id, from_agent, kind, content, created_at FROM agent_messages \
-         WHERE root_chat_conversation_id = ?1 AND kind IN {ATTENTION_MESSAGE_KINDS_SQL} \
-           AND (state = 'pending' OR created_at >= ?2) \
-         ORDER BY created_at DESC LIMIT 50"
-    ))
-    .bind(channel_conversation_id(channel_id))
-    .bind(attention_message_cutoff(now))
-    .fetch_all(pool)
-    .await?;
-    for row in rows {
-        let from: String = row.get("from_agent");
-        let at = instant(&row.get::<String, _>("created_at"));
-        let content: String = row.get("content");
-        needs_you.push((
-            at,
-            ChannelWorkItem {
-                id: format!("msg:{}", row.get::<String, _>("id")),
-                kind: row.get("kind"),
-                title: one_line(
-                    content
-                        .lines()
-                        .find(|line| !line.trim().is_empty())
-                        .unwrap_or(""),
-                    NEEDS_YOU_TITLE_CHARS,
-                ),
-                bot_name: Some(name_of(&names, &from)),
-                bot_id: Some(from),
-                status: "needs_you".to_owned(),
-                needs_you: true,
-                task_id: None,
-                request_id: None,
-                created_at: stamp(at),
-                updated_at: stamp(at),
-            },
-        ));
-    }
     needs_you.sort_by_key(|b| std::cmp::Reverse(b.0));
 
+    let board = board_questions(std::sync::Arc::new(pool.clone()), Some(channel_id)).await?;
     let tasks = sqlx::query(
         "SELECT id, title, status, assigned_agent, created_at, updated_at FROM bot_tasks \
-         WHERE origin_channel_id = ?1 ORDER BY created_at DESC LIMIT 100",
+         WHERE origin_channel_id = ?1 \
+         ORDER BY id IN (SELECT value FROM json_each(?2)) DESC, created_at DESC LIMIT 100",
     )
     .bind(channel_id)
+    .bind(serde_json::json!(board.keys().collect::<Vec<_>>()).to_string())
     .fetch_all(pool)
     .await?;
     let mut items: Vec<ChannelWorkItem> = needs_you.into_iter().map(|(_, item)| item).collect();
@@ -225,7 +186,7 @@ pub(crate) async fn channel_work(
             bot_name: assignee.as_deref().map(|bot| name_of(&names, bot)),
             bot_id: assignee,
             status: row.get("status"),
-            needs_you: false,
+            needs_you: board.contains_key(&id),
             task_id: Some(id),
             request_id: None,
             created_at: stamp(instant(&row.get::<String, _>("created_at"))),

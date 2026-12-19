@@ -54,6 +54,10 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                         ),
                         &rush,
                     ))
+                    .when_some(
+                        editor.error.as_deref().filter(|_| editor.name_invalid),
+                        |form, err| form.child(error_line(err, &rush)),
+                    )
                     .child(note(
                         "Set the bot’s role, sources and boundaries in chat.",
                         &rush,
@@ -72,9 +76,10 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                 color_picker(&view, &rush, cx),
                 &rush,
             ))
-            .when_some(editor.error.clone(), |form, err| {
-                form.child(error_line(&err, &rush))
-            });
+            .when_some(
+                editor.error.as_deref().filter(|_| !editor.name_invalid),
+                |form, err| form.child(error_line(err, &rush)),
+            );
         let (cancel, save, enter, guard, closed) = (
             view.clone(),
             view.clone(),

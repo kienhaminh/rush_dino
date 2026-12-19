@@ -42,30 +42,27 @@ pub(super) async fn stream(
         }
     }
 
-    if request.mcp_bridge.is_some() || request.cli_sandbox == CliSandbox::ChannelRestricted {
-        let mut opencode_json = json!({
-            "$schema": "https://opencode.ai/config.json",
-            "permissions": own_tools_denied(&request.cli_sandbox)
-        });
-        if let Some(bridge) = &request.mcp_bridge {
-            opencode_json["mcp"] = json!({
-                "servers": {
-                    &bridge.server_name: {
-                        "type": "remote",
-                        "url": &bridge.url,
-                        "headers": {
-                            "Authorization": format!("Bearer {}", bridge.bearer_token)
-                        },
-                        "disabled": false
-                    }
+    let mut opencode_json = json!({
+        "$schema": "https://opencode.ai/config.json",
+        "permissions": own_tools_denied()
+    });
+    if let Some(bridge) = &request.mcp_bridge {
+        opencode_json["mcp"] = json!({
+            "servers": {
+                &bridge.server_name: {
+                    "type": "remote",
+                    "url": &bridge.url,
+                    "headers": {
+                        "Authorization": format!("Bearer {}", bridge.bearer_token)
+                    },
+                    "disabled": false
                 }
-            });
-            // `--auto` approves what is not denied: RushDino's tools on the bridge, never
-            // opencode's own shell or edits.
-            cmd.arg("--auto");
-        }
-        temp.write_secret_file("opencode.json", &opencode_json.to_string())?;
+            }
+        });
+        // `--auto` approves what is not denied: RushDino's tools on the bridge and nothing else.
+        cmd.arg("--auto");
     }
+    temp.write_secret_file("opencode.json", &opencode_json.to_string())?;
 
     let system_prompt = extract_system_prompt(&request);
     let user_prompt = format_conversation_prompt(&request.messages);
@@ -75,28 +72,30 @@ pub(super) async fn stream(
     run_ndjson_cli(cmd, None, Some(temp), OpenCodeState::default())
 }
 
-/// OpenCode has no OS sandbox that could hold its own shell or edits inside the turn's
-/// workspace, so under every [`crate::types::CliSandbox`] they are denied and the bot changes
-/// files through RushDino's tools on the bridge, as on Claude Code. A denied tool is not offered
-/// to the model at all (checked with opencode 2.1.1). Project `policies` are ignored, so a rule
-/// in the operator's own global opencode config that allows them again would still win for normal
-/// turns. Channel turns isolate that config and also deny native reads, searches, other directories
-/// and subagents. Machine-managed policy may still apply.
-fn own_tools_denied(sandbox: &CliSandbox) -> Value {
-    let actions: &[&str] = if *sandbox == CliSandbox::ChannelRestricted {
-        &[
-            "shell",
-            "edit",
-            "read",
-            "glob",
-            "grep",
-            "external_directory",
-            "subagent",
-        ]
-    } else {
-        &["shell", "edit"]
-    };
-    actions
+/// OpenCode's own tools, by their permission action names (opencode 2.x).
+const OWN_ACTIONS: [&str; 12] = [
+    "shell",
+    "execute",
+    "edit",
+    "read",
+    "glob",
+    "grep",
+    "webfetch",
+    "websearch",
+    "generate_image",
+    "external_directory",
+    "subagent",
+    "skill",
+];
+
+/// OpenCode's own tools are denied on every call, so `--auto` approves only the bridge's tools,
+/// which no rule names. A denied tool is not offered to the model at all (checked with opencode
+/// 2.1.1). Only named actions are denied: an MCP server the operator added to their own
+/// opencode config stays reachable on normal turns, and channel turns leave that config out.
+/// Project `policies` are ignored, so a rule in the operator's own global opencode config could
+/// still widen a normal turn. Machine-managed policy may still apply.
+fn own_tools_denied() -> Value {
+    OWN_ACTIONS
         .iter()
         .map(|action| json!({ "action": action, "resource": "*", "effect": "deny" }))
         .collect()

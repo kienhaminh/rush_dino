@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use rushdino_agent::conversation::ConversationManager;
 use rushdino_agent::{AgentMessage, AgentMessageStore, BotTask, BotTaskStore};
-use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
+use rushdino_common::{chat_prompt, models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
 
 use super::files;
 use super::kinds::{self, FileKind};
@@ -512,7 +512,7 @@ async fn ensure_local_mission(pool: &SqlitePool, mission: &str) -> Result<()> {
 fn file_prompt(space: &Space, file: &SpaceFile, message: &str) -> String {
     let path = file.path.replace(['|', ']', '\n', '\r'], " ");
     format!(
-        include_str!("../../../catalog/prompts/chat/space-file.md"),
+        chat_prompt!(space.file),
         path = path,
         message = message,
         id = space.id,

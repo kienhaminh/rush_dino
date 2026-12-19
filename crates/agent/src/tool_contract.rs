@@ -19,12 +19,20 @@ use rushdino_common::{AppError, Result};
 /// Explicit execution context handed to every tool invocation without relying on `task_local!`.
 pub type ToolContext = crate::runtime_context::ToolExecutionContext;
 
+/// Where a tool executes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecutionTarget {
+    Cloud,
+    Client { client_id: String },
+}
+
 /// Origin of a tool inside the registry.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ToolSource {
     BuiltIn,
     ServerCore,
     Mcp(String),
+    Client(String),
 }
 
 impl ToolSource {
@@ -32,15 +40,32 @@ impl ToolSource {
         matches!(self, Self::Mcp(_))
     }
 
+    pub fn is_client(&self) -> bool {
+        matches!(self, Self::Client(_))
+    }
+
+    pub fn is_dynamic(&self) -> bool {
+        matches!(self, Self::Mcp(_) | Self::Client(_))
+    }
+
     pub fn is_core(&self) -> bool {
         matches!(self, Self::BuiltIn | Self::ServerCore)
     }
 
+    pub fn execution_target(&self) -> ExecutionTarget {
+        match self {
+            Self::Client(client_id) => ExecutionTarget::Client {
+                client_id: client_id.clone(),
+            },
+            Self::BuiltIn | Self::ServerCore | Self::Mcp(_) => ExecutionTarget::Cloud,
+        }
+    }
+
     pub fn source_label(&self) -> &'static str {
-        if self.is_external() {
-            "external"
-        } else {
-            "core"
+        match self {
+            Self::Client(_) => "client",
+            Self::Mcp(_) => "external",
+            Self::BuiltIn | Self::ServerCore => "core",
         }
     }
 }
@@ -140,6 +165,21 @@ impl ToolMetadata {
         }
     }
 
+    pub fn client(
+        client_id: impl Into<String>,
+        name: impl Into<Cow<'static, str>>,
+        category: ToolCategory,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            category,
+            source: ToolSource::Client(client_id.into()),
+            max_calls_per_turn: None,
+            concurrency_safe: false,
+            timeout: Some(Duration::from_secs(60)),
+        }
+    }
+
     pub fn with_concurrency_safe(mut self, safe: bool) -> Self {
         self.concurrency_safe = safe;
         self
@@ -216,6 +256,13 @@ pub trait Tool: Send + Sync {
     /// not instructions, before the model reads it, and remembers that the run read it.
     fn returns_outside_content(&self, _args: &Value) -> bool {
         self.metadata().source.is_external()
+    }
+
+    /// The part of this call that goes to people other than the operator (a post into a shared
+    /// chat, an email, a calendar invite), for the grounding check in
+    /// [`crate::safety::grounding`]. `None` when the call sends nothing to anyone else.
+    fn outbound_text(&self, _ctx: &ToolContext, _args: &Value) -> Option<String> {
+        None
     }
 
     /// Maximum number of times this tool may be called within a single react
@@ -318,6 +365,11 @@ pub trait TypedTool: Send + Sync {
         self.metadata().source.is_external()
     }
 
+    /// See [`Tool::outbound_text`].
+    fn outbound_text(&self, _ctx: &ToolContext, _args: &Value) -> Option<String> {
+        None
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output>;
 }
 
@@ -353,6 +405,10 @@ impl<T: TypedTool> Tool for T {
 
     fn returns_outside_content(&self, args: &Value) -> bool {
         TypedTool::returns_outside_content(self, args)
+    }
+
+    fn outbound_text(&self, ctx: &ToolContext, args: &Value) -> Option<String> {
+        TypedTool::outbound_text(self, ctx, args)
     }
 
     fn max_calls_per_turn(&self) -> Option<usize> {

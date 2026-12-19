@@ -45,7 +45,7 @@ pub fn work_area(
 /// past the traffic lights, on the page's own background. The shell lays it over the page's
 /// top left corner.
 pub fn show_sidebar_notch(window: &Window) -> AnyElement {
-    let fullscreen = window.is_fullscreen();
+    let fullscreen = super::traffic_lights_hidden(window);
     window_drag(h_flex().id("sidebar-notch"))
         .absolute()
         .top_0()
@@ -60,7 +60,7 @@ pub fn show_sidebar_notch(window: &Window) -> AnyElement {
 
 /// The sidebar button: "Hide sidebar" in the sidebar's header, "Show sidebar" in the notch.
 /// It sends the same action as ⌘\.
-pub fn sidebar_toggle(id: &'static str, visible: bool) -> gpui_component::button::Button {
+pub fn sidebar_toggle(id: &'static str, visible: bool) -> crate::theme::ThemeButton {
     let tooltip = if visible {
         "Hide sidebar"
     } else {

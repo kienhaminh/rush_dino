@@ -351,6 +351,15 @@ async fn connectors_refuse_bad_input() {
             json!({ "name": "both", "url": "https://example.com/mcp", "oauth": true, "auth_header": "Bearer x" }),
             "connector_auth_conflict",
         ),
+        // The machine's GitHub token only ever goes to GitHub's own MCP server.
+        (
+            json!({ "name": "github", "url": "https://example.com/mcp", "github_account": true }),
+            "connector_not_github",
+        ),
+        (
+            json!({ "name": "github", "url": "https://api.githubcopilot.com/mcp/", "github_account": true, "oauth": true }),
+            "connector_auth_conflict",
+        ),
     ] {
         let (status, error) = h
             .api
@@ -433,18 +442,73 @@ async fn connectors_refuse_bad_input() {
         ]
     );
     assert_eq!(presets[0]["client_setup"]["client_saved"], false);
-    // GitHub registers no clients: the operator makes an OAuth app once for both presets.
+    // GitHub's connectors use the account signed in on the server's machine: no OAuth app.
     for preset in &presets.as_array().unwrap()[3..5] {
-        assert_eq!(
-            preset["client_setup"]["issuer"], "https://github.com/login/oauth",
-            "{preset}"
-        );
-        assert_eq!(preset["client_setup"]["client_saved"], false);
+        assert!(preset["client_setup"].is_null(), "{preset}");
+        assert_eq!(preset["github_account"], true, "{preset}");
     }
     // Railway, Vercel and Supabase register RushDino themselves: nothing to set up first.
     for preset in &presets.as_array().unwrap()[5..] {
         assert!(preset["client_setup"].is_null(), "{preset}");
+        assert_eq!(preset["github_account"], false, "{preset}");
         assert!(preset["url"].as_str().unwrap().starts_with("https://"));
     }
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn githubs_connector_uses_the_machines_github_account() {
+    let home = tempfile::tempdir().expect("temp home");
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    // Test servers read no GitHub account and have no GitHub CLI.
+    let account = h.api.get("/api/github/account").await;
+    assert_eq!(account["signed_in"], false, "{account}");
+    assert_eq!(account["cli"], false, "{account}");
+    let (status, error) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/github/sign-in",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["code"], "github_cli_missing");
+
+    let added = h
+        .api
+        .post(
+            "/api/mcp/servers",
+            json!({ "name": "github", "url": "https://api.githubcopilot.com/mcp/", "github_account": true }),
+        )
+        .await;
+    assert_eq!(added["github_account"], true, "{added}");
+    assert_eq!(added["oauth"], false, "{added}");
+    let waiting = wait_for(&h, "github", "sign_in_required").await;
+    assert_eq!(
+        waiting["status"]["message"], "sign in to GitHub on the server's machine to use it",
+        "{waiting}"
+    );
+    // Signing out of it would sign the machine out of GitHub: that stays with `gh`.
+    let (status, error) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            "/api/mcp/servers/github/sign-out",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "connector_github_account");
+    let (status, error) = h
+        .api
+        .call(
+            reqwest::Method::PATCH,
+            "/api/mcp/servers/github",
+            Some(json!({ "url": "https://example.com/mcp" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "connector_not_github");
     h.stop().await;
 }

@@ -1,1 +1,0 @@
-For substantial work, check project guidance and search installed skills for the expertise needed. Load strong matches only if their instructions are not already present.

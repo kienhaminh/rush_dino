@@ -18,6 +18,7 @@
 
 mod auth;
 mod client;
+pub(crate) mod connectors;
 mod elicitation;
 mod legacy_sse;
 pub(crate) mod oauth;
@@ -47,7 +48,9 @@ pub(crate) use auth::{CredentialsSaved, SignInRequired};
 use client::{connect, Era, McpClient, McpDiscoveredTool};
 use tools::{mcp_tools, ToolEnv};
 
-use crate::{config_store::ConfigStore, pending_map::PendingExpiringMap};
+use crate::{
+    config_store::ConfigStore, github::account::Accounts, pending_map::PendingExpiringMap,
+};
 use pins::ToolPins;
 
 /// How long the operator has to finish a sign-in in the browser.
@@ -84,6 +87,8 @@ pub struct McpServerStatus {
     pub oauth: bool,
     /// Whether a sign-in is saved for it (OAuth servers only).
     pub signed_in: bool,
+    /// Reached as the GitHub account signed in on the server's machine.
+    pub github_account: bool,
     /// Whether it is reached with a fixed header, such as an API key. The value stays here.
     pub header: bool,
     pub scopes: Vec<String>,
@@ -126,6 +131,8 @@ pub struct McpManager {
     operator: Option<SharedUserInputBroker>,
     /// What each server's tools looked like when last listed; without it nothing is pinned.
     pins: Option<ToolPins>,
+    /// The GitHub account GitHub-account connectors are reached as.
+    github: std::sync::OnceLock<Arc<Accounts>>,
 }
 
 impl McpManager {
@@ -149,6 +156,7 @@ impl McpManager {
             sign_ins: PendingExpiringMap::new(SIGN_IN_TTL, SIGN_IN_LIMIT),
             operator,
             pins: pool.map(ToolPins::new),
+            github: std::sync::OnceLock::new(),
         })
     }
 
@@ -201,7 +209,29 @@ impl McpManager {
             self.store.as_ref(),
             self.http_client(),
             self.credentials_saved.clone(),
+            self.github.get(),
         )
+    }
+
+    /// Reaches GitHub-account connectors with the account `accounts` reads.
+    pub(crate) fn use_github_accounts(&self, accounts: Arc<Accounts>) {
+        let _ = self.github.set(accounts);
+    }
+
+    /// Connects again every connector that uses the machine's GitHub account, such as after
+    /// it signed in.
+    pub(crate) fn restart_github_account_servers(&self) {
+        let names: Vec<String> = self
+            .state
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|entry| entry.config.github_account)
+            .map(|entry| entry.config.name.clone())
+            .collect();
+        for name in names {
+            self.restart(&name);
+        }
     }
 
     /// Connects to `name` again from scratch, such as after the operator signed in.
@@ -402,6 +432,7 @@ impl McpManager {
                 protocol_version: s.protocol_version.clone(),
                 url: s.config.url.clone(),
                 oauth: s.config.oauth,
+                github_account: s.config.github_account,
                 signed_in: s.config.oauth
                     && grants.as_ref().is_some_and(|credentials| {
                         credentials

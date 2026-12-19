@@ -1,0 +1,482 @@
+//! Conversation history recall: read-only and source-attributed. It never changes the current
+//! transcript.
+use crate::runtime_context::ToolExecutionContext;
+use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::{Row, SqlitePool};
+use std::{collections::HashSet, sync::Arc};
+
+const MAX_SEARCH_TERMS: usize = 16;
+const MAX_SNIPPET_TOKENS: i64 = 24;
+const MAX_SNIPPET_CHARS: usize = 512;
+const MAX_READ_CHARS: usize = 4_000;
+
+pub struct HistoryRecall {
+    pool: Arc<SqlitePool>,
+}
+
+impl HistoryRecall {
+    /// The user conversation a recall runs from: the caller's own, the chat a delegate works for,
+    /// the origin of an inbox conversation, or, for a member working outside any, the desktop conversation.
+    async fn recall_conversation(&self, context: &ToolExecutionContext) -> Result<String> {
+        if let Some(root) = &context.root_chat {
+            return Ok(root.conversation_id.clone());
+        }
+        let own =
+            crate::agent_message_store::origin_of_conversation(context.conversation_id.as_deref())
+                .map(str::to_owned);
+        if let Some(own) = &own {
+            let is_user: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND kind='user')",
+            )
+            .bind(own)
+            .fetch_one(self.pool.as_ref())
+            .await?;
+            if is_user {
+                return Ok(own.clone());
+            }
+        }
+        Ok(own
+            .filter(|_| context.is_main())
+            .unwrap_or_else(|| DESKTOP_CONVERSATION_ID.to_owned()))
+    }
+
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Query {
+    action: String,
+    query: Option<String>,
+    conversation_id: Option<String>,
+    message_id: Option<String>,
+    offset: Option<usize>,
+    source: Option<String>,
+    before: Option<HistoryCursor>,
+    limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HistoryCursor {
+    created_at: String,
+    message_id: String,
+    rank: Option<f64>,
+}
+
+impl HistoryRecall {
+    /// Runs one `search`, `read` or `get` for `context`.
+    pub async fn run(&self, context: &ToolExecutionContext, args: Value) -> Result<String> {
+        let query: Query = serde_json::from_value(args)
+            .map_err(|e| AppError::Validation(format!("invalid history query: {e}")))?;
+        if !matches!(query.action.as_str(), "read" | "search" | "get")
+            || query.query.as_ref().is_some_and(|s| s.len() > 512)
+            || query.limit.is_some_and(|n| !(1..=30).contains(&n))
+            || query.before.as_ref().is_some_and(|cursor| {
+                chrono::DateTime::parse_from_rfc3339(&cursor.created_at).is_err()
+                    || cursor.message_id.is_empty()
+                    || cursor.message_id.len() > 256
+                    || cursor.rank.is_some_and(|rank| !rank.is_finite())
+            })
+        {
+            return Err(AppError::Validation("invalid history query".into()));
+        }
+
+        let search = query.action == "search";
+        let get = query.action == "get";
+        if (get
+            && (query.message_id.as_deref().is_none_or(str::is_empty)
+                || query.before.is_some()
+                || query.query.is_some()
+                || query.limit.is_some()))
+            || (!get && (query.message_id.is_some() || query.offset.is_some()))
+        {
+            return Err(AppError::Validation("invalid history query".into()));
+        }
+        let terms = if search {
+            let input = query.query.as_deref().unwrap_or_default();
+            let terms = search_terms(input);
+            if terms.is_empty() {
+                return Err(AppError::Validation(
+                    "search query must contain at least one word or number".into(),
+                ));
+            }
+            terms
+        } else {
+            Vec::new()
+        };
+        let match_expression = if search {
+            Some(
+                terms
+                    .iter()
+                    .map(|term| format!("\"{term}\""))
+                    .collect::<Vec<_>>()
+                    .join(" OR "),
+            )
+        } else {
+            None
+        };
+        if query.action == "read" && query.conversation_id.is_none() {
+            return Err(AppError::Validation(
+                "conversationId required for read".into(),
+            ));
+        }
+
+        // Memory is shared by every member of the workspace (ADR 0047): a teammate recalls from
+        // the user conversation it works for, as Main would there.
+        if context.operator_chat_id.is_some() && context.delegation_depth > 0 {
+            return Err(AppError::Validation(
+                "delegated turn cannot be an operator conversation".into(),
+            ));
+        }
+        let current = match &context.operator_chat_id {
+            Some(id) => id.clone(),
+            None => self.recall_conversation(context).await?,
+        };
+        let current_row = sqlx::query(
+            "SELECT source FROM conversations \
+             WHERE id=? AND owner_id='local' AND kind='user'",
+        )
+        .bind(&current)
+        .fetch_optional(self.pool.as_ref())
+        .await?
+        .ok_or_else(|| AppError::Validation("user conversation required".into()))?;
+        let current_source: String = current_row.get("source");
+
+        // Validate the direct operator surface and find its paired conversations.
+        // Existing delegated and background turns keep their original scope.
+        let operator_related = if context.operator_chat_id.is_some() {
+            Some(
+                crate::operator_chat::related_conversations(
+                    self.pool.as_ref(),
+                    &context.actor_id,
+                    &current,
+                )
+                .await?
+                .ok_or_else(|| AppError::Validation("invalid operator conversation".into()))?,
+            )
+        } else {
+            None
+        };
+        // Main's desktop retains workspace-wide history, including agent sessions.
+        let cross = current_source == "desktop";
+        let allow_agent_sessions = cross;
+        let related = if cross {
+            None
+        } else {
+            Some(operator_related.unwrap_or_else(|| vec![current.clone()]))
+        };
+        if let Some(related) = &related {
+            if query
+                .conversation_id
+                .as_deref()
+                .is_some_and(|id| !related.iter().any(|allowed| allowed == id))
+            {
+                return Err(AppError::NotFound("conversation not found".into()));
+            }
+        }
+        // JSON is bound as data rather than interpolating identifiers into SQL.
+        let scope_json = related.as_ref().map(|ids| json!(ids).to_string());
+        let dialogue_origin = if context.operator_chat_id.is_some() && !cross {
+            Some(current.as_str())
+        } else {
+            None
+        };
+        let conversation_scope = query.conversation_id.as_deref();
+        if query.action == "read" {
+            let target = query.conversation_id.as_deref().unwrap_or_default();
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM conversations c \
+                 WHERE c.id=? AND c.owner_id='local' \
+                   AND (c.kind='user' OR (? AND c.kind='agent')))",
+            )
+            .bind(target)
+            .bind(allow_agent_sessions)
+            .fetch_one(self.pool.as_ref())
+            .await?;
+            if !exists {
+                return Err(AppError::NotFound("conversation not found".into()));
+            }
+        }
+
+        let read_pattern = if !search {
+            query.query.as_ref().map(|text| {
+                format!(
+                    "%{}%",
+                    text.replace('#', "##")
+                        .replace('%', "#%")
+                        .replace('_', "#_")
+                )
+            })
+        } else {
+            None
+        };
+
+        let before_rank = if search {
+            match (&query.before, match_expression.as_deref()) {
+                (Some(cursor), Some(expression)) => Some(match cursor.rank {
+                    Some(rank) => rank,
+                    None => lookup_search_cursor_rank(
+                        self.pool.as_ref(),
+                        cursor,
+                        expression,
+                        &query,
+                        scope_json.as_deref(),
+                        dialogue_origin,
+                        allow_agent_sessions,
+                    )
+                    .await?
+                    .ok_or_else(|| AppError::NotFound("history cursor not found".into()))?,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let rows = if let Some(expression) = match_expression.as_deref() {
+            let cursor = query.before.as_ref();
+            sqlx::query(
+                "SELECT m.id, m.conversation_id, m.role, m.content, m.created_at, \
+                        c.source, c.title, c.kind, \
+                        snippet(messages_fts, 0, '\u{E000}', '\u{E001}', ' … ', ?) AS excerpt, \
+                        bm25(messages_fts) AS rank \
+                 FROM messages_fts \
+                 JOIN messages m ON messages_fts.rowid=m.rowid \
+                 JOIN conversations c ON c.id=m.conversation_id \
+                 WHERE messages_fts MATCH ? AND c.owner_id='local' \
+                   AND (c.kind='user' OR (? AND c.kind='agent')) \
+                   AND (? IS NULL OR c.id=?) \
+                   AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
+                   AND (? IS NULL OR c.id=? OR EXISTS \
+                        (SELECT 1 FROM operator_chat_dialogue d WHERE d.position=m.rowid)) \
+                   AND (? IS NULL OR c.source=?) \
+                   AND (? IS NULL OR bm25(messages_fts)>? \
+                        OR (bm25(messages_fts)=? AND \
+                            (m.created_at<? OR (m.created_at=? AND m.id<?)))) \
+                 ORDER BY bm25(messages_fts) ASC, m.created_at DESC, m.id DESC \
+                 LIMIT ?",
+            )
+            .bind(MAX_SNIPPET_TOKENS)
+            .bind(expression)
+            .bind(allow_agent_sessions)
+            .bind(conversation_scope)
+            .bind(conversation_scope)
+            .bind(&scope_json)
+            .bind(&scope_json)
+            .bind(dialogue_origin)
+            .bind(dialogue_origin)
+            .bind(&query.source)
+            .bind(&query.source)
+            .bind(before_rank)
+            .bind(before_rank)
+            .bind(before_rank)
+            .bind(cursor.map(|cursor| cursor.created_at.as_str()))
+            .bind(cursor.map(|cursor| cursor.created_at.as_str()))
+            .bind(cursor.map(|cursor| cursor.message_id.as_str()))
+            .bind(query.limit.unwrap_or(10))
+            .fetch_all(self.pool.as_ref())
+            .await?
+        } else {
+            let cursor = query.before.as_ref();
+            sqlx::query(
+                "SELECT m.id, m.conversation_id, m.role, m.content, m.created_at, \
+                        c.source, c.title, c.kind \
+                 FROM messages m JOIN conversations c ON c.id=m.conversation_id \
+                 WHERE c.owner_id='local' \
+                   AND (c.kind='user' OR (? AND c.kind='agent')) \
+                   AND (? IS NULL OR c.id=?) \
+                   AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
+                   AND (? IS NULL OR c.id=? OR EXISTS \
+                        (SELECT 1 FROM operator_chat_dialogue d WHERE d.position=m.rowid)) \
+                   AND (? IS NULL OR c.source=?) \
+                   AND (? IS NULL OR m.id=?) \
+                   AND (? IS NULL OR m.content LIKE ? ESCAPE '#') \
+                   AND (? IS NULL OR m.created_at<? OR (m.created_at=? AND m.id<?)) \
+                 ORDER BY m.created_at DESC, m.id DESC LIMIT ?",
+            )
+            .bind(allow_agent_sessions)
+            .bind(conversation_scope)
+            .bind(conversation_scope)
+            .bind(&scope_json)
+            .bind(&scope_json)
+            .bind(dialogue_origin)
+            .bind(dialogue_origin)
+            .bind(&query.source)
+            .bind(&query.source)
+            .bind(&query.message_id)
+            .bind(&query.message_id)
+            .bind(&read_pattern)
+            .bind(&read_pattern)
+            .bind(cursor.map(|cursor| cursor.created_at.as_str()))
+            .bind(cursor.map(|cursor| cursor.created_at.as_str()))
+            .bind(cursor.map(|cursor| cursor.created_at.as_str()))
+            .bind(cursor.map(|cursor| cursor.message_id.as_str()))
+            .bind(query.limit.unwrap_or(10))
+            .fetch_all(self.pool.as_ref())
+            .await?
+        };
+
+        if get && rows.is_empty() {
+            return Err(AppError::NotFound("message not found".into()));
+        }
+        let offset = query.offset.unwrap_or(0);
+        let mut next_offset = None;
+        if get {
+            let total = rows[0].get::<String, _>("content").chars().count();
+            if offset > total {
+                return Err(AppError::Validation("offset exceeds message length".into()));
+            }
+            let end = offset.saturating_add(MAX_READ_CHARS).min(total);
+            if end < total {
+                next_offset = Some(end);
+            }
+        }
+        let items: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                let full_content: String = row.get("content");
+                let excerpt: String = if search {
+                    bounded_snippet(&row.get::<String, _>("excerpt"))
+                } else {
+                    full_content
+                        .chars()
+                        .skip(offset)
+                        .take(MAX_READ_CHARS)
+                        .collect()
+                };
+                let truncated = excerpt != full_content;
+                json!({
+                    "messageId": row.get::<String, _>("id"),
+                    "conversationId": row.get::<String, _>("conversation_id"),
+                    "source": row.get::<String, _>("source"),
+                    "title": row.get::<String, _>("title"),
+                    "kind": row.get::<String, _>("kind"),
+                    "role": row.get::<String, _>("role"),
+                    "createdAt": row.get::<String, _>("created_at"),
+                    "content": excerpt,
+                    "truncated": truncated,
+                })
+            })
+            .collect();
+        let next = rows.last().map(|row| {
+            let mut cursor = json!({
+                "createdAt": row.get::<String, _>("created_at"),
+                "messageId": row.get::<String, _>("id"),
+            });
+            if search {
+                cursor["rank"] = json!(row.get::<f64, _>("rank"));
+            }
+            cursor
+        });
+        Ok(json!({
+            "items": items,
+            "nextBefore": if get { None } else { next },
+            "nextOffset": next_offset,
+            "instruction": include_str!("../../../../catalog/prompts/tools/history.md")
+        })
+        .to_string())
+    }
+}
+
+fn search_terms(query: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    query
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|term| !term.is_empty())
+        .filter(|term| seen.insert(term.to_lowercase()))
+        .take(MAX_SEARCH_TERMS)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn bounded_snippet(marked_excerpt: &str) -> String {
+    let mut excerpt = Vec::with_capacity(marked_excerpt.chars().count());
+    let mut match_start = None;
+    let mut match_end = None;
+    for character in marked_excerpt.chars() {
+        match character {
+            '\u{E000}' => match_start = Some(excerpt.len()),
+            '\u{E001}' => match_end = Some(excerpt.len()),
+            _ => excerpt.push(character),
+        }
+    }
+    if excerpt.len() <= MAX_SNIPPET_CHARS {
+        return excerpt.into_iter().collect();
+    }
+
+    let match_start = match_start.unwrap_or(0).min(excerpt.len());
+    let match_end = match_end.unwrap_or(match_start).min(excerpt.len());
+    let match_len = match_end.saturating_sub(match_start);
+    let include_ellipses = match_len <= MAX_SNIPPET_CHARS - 2;
+    let budget = if include_ellipses {
+        MAX_SNIPPET_CHARS - 2
+    } else {
+        MAX_SNIPPET_CHARS
+    };
+    let mut start = match_start.saturating_sub(budget.saturating_sub(match_len) / 2);
+    let mut end = (start + budget).min(excerpt.len());
+    if end < match_end {
+        end = match_end;
+        start = end.saturating_sub(budget);
+    }
+    if start > match_start {
+        start = match_start;
+        end = (start + budget).min(excerpt.len());
+    }
+    let mut bounded = String::with_capacity(MAX_SNIPPET_CHARS);
+    if include_ellipses && start > 0 {
+        bounded.push('…');
+    }
+    bounded.extend(excerpt[start..end].iter().copied());
+    if include_ellipses && end < excerpt.len() {
+        bounded.push('…');
+    }
+    bounded
+}
+
+async fn lookup_search_cursor_rank(
+    pool: &SqlitePool,
+    cursor: &HistoryCursor,
+    expression: &str,
+    query: &Query,
+    scope_json: Option<&str>,
+    dialogue_origin: Option<&str>,
+    allow_agent_sessions: bool,
+) -> Result<Option<f64>> {
+    let rank = sqlx::query_scalar(
+        "SELECT bm25(messages_fts) \
+         FROM messages_fts \
+         JOIN messages m ON messages_fts.rowid=m.rowid \
+         JOIN conversations c ON c.id=m.conversation_id \
+         WHERE messages_fts MATCH ? AND m.id=? AND c.owner_id='local' \
+           AND (c.kind='user' OR (? AND c.kind='agent')) \
+           AND (? IS NULL OR c.id=?) \
+           AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
+           AND (? IS NULL OR c.id=? OR EXISTS \
+                (SELECT 1 FROM operator_chat_dialogue d WHERE d.position=m.rowid)) \
+           AND (? IS NULL OR c.source=?)",
+    )
+    .bind(expression)
+    .bind(&cursor.message_id)
+    .bind(allow_agent_sessions)
+    .bind(&query.conversation_id)
+    .bind(&query.conversation_id)
+    .bind(scope_json)
+    .bind(scope_json)
+    .bind(dialogue_origin)
+    .bind(dialogue_origin)
+    .bind(&query.source)
+    .bind(&query.source)
+    .fetch_optional(pool)
+    .await?;
+    Ok(rank)
+}
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

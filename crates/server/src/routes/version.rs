@@ -30,13 +30,33 @@ pub struct UpdateModeRequest {
     pub mode: ApiUpdateMode,
 }
 
-pub async fn status_handler() -> Result<Json<UpdateStatusSnapshot>> {
-    Ok(Json(crate::update_maintenance::update_status()?))
+pub async fn status_handler(State(state): State<AppState>) -> Result<Json<UpdateStatusSnapshot>> {
+    Ok(Json(crate::update_maintenance::update_status(&state)?))
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeployRequest {
+    deployment_id: String,
+}
+
+pub async fn deploy_handler(
+    State(state): State<AppState>,
+    Json(req): Json<DeployRequest>,
+) -> Result<Json<serde_json::Value>> {
+    crate::update_maintenance::deploy(&state, &req.deployment_id).await?;
+    Ok(Json(json!({ "accepted": true })))
 }
 
 pub async fn set_mode_handler(
+    State(state): State<AppState>,
     Json(req): Json<UpdateModeRequest>,
 ) -> Result<Json<UpdateStatusSnapshot>> {
+    if state.hosted_update.is_some() {
+        return Err(rushdino_common::AppError::Conflict(
+            "Update scheduling is controlled by the host".into(),
+        ));
+    }
     Ok(Json(crate::update_maintenance::set_update_mode(
         req.mode.into(),
     )?))

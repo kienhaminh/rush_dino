@@ -55,6 +55,20 @@ pub enum RichContentBlock {
     LinkButtons {
         items: Vec<LinkTarget>,
     },
+    UiWidget {
+        id: String,
+        title: String,
+        spec: Value,
+        summary: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiWidgetData {
+    pub id: String,
+    pub title: String,
+    pub spec: Value,
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,13 +106,41 @@ impl RichContent {
                     let alt = alt.as_deref().unwrap_or("image");
                     out.push(format!("![{alt}]({url})"));
                 }
+                RichContentBlock::UiWidget { .. } => {}
             }
         }
-        if out.is_empty() {
-            (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone())
-        } else {
-            Some(out.join("\n\n"))
+        if !out.is_empty() {
+            return Some(out.join("\n\n"));
         }
+        let has_widgets = self
+            .blocks
+            .iter()
+            .any(|b| matches!(b, RichContentBlock::UiWidget { .. }));
+        if has_widgets {
+            None
+        } else {
+            (!self.fallback_text.is_empty()).then(|| self.fallback_text.clone())
+        }
+    }
+
+    pub fn ui_widgets(&self) -> Vec<UiWidgetData> {
+        self.blocks
+            .iter()
+            .filter_map(|block| match block {
+                RichContentBlock::UiWidget {
+                    id,
+                    title,
+                    spec,
+                    summary,
+                } => Some(UiWidgetData {
+                    id: id.clone(),
+                    title: title.clone(),
+                    spec: spec.clone(),
+                    summary: summary.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -458,12 +500,82 @@ pub struct InputRequestPayload {
     pub spec: InputRequestSpec,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalKind {
+    SandboxWiden,
+    ShellGuardLift,
+    Browser,
+    Connector,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalMetadata {
+    pub kind: ApprovalKind,
+    pub bot_name: String,
+    pub summary: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub warning: Option<String>,
+    #[serde(default)]
+    pub scope_note: Option<String>,
+    pub field_name: String,
+    pub allow_value: String,
+    pub allow_label: String,
+    #[serde(default)]
+    pub allow_once_value: Option<String>,
+    #[serde(default)]
+    pub allow_once_label: Option<String>,
+    pub deny_value: String,
+    pub deny_label: String,
+}
+
+/// How a paused run was going, as the server's check of its steps found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PausedVerdict {
+    Progressing,
+    Found,
+    Looping,
+}
+
+/// A routine run nobody watched reached its step limit and waits for Keep going or Stop here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPausedMetadata {
+    pub bot_name: String,
+    #[serde(default)]
+    pub routine: Option<String>,
+    pub verdict: PausedVerdict,
+    pub summary: String,
+    #[serde(default)]
+    pub found: Option<String>,
+    #[serde(default)]
+    pub repeated: Option<String>,
+    pub steps: usize,
+    pub field_name: String,
+    pub keep_going_value: String,
+    pub stop_value: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRequest {
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<crate::client::computer::ClientTask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ApprovalMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<RunPausedMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default)]
@@ -634,6 +746,8 @@ pub struct TeamMessage {
     pub mission_id: Option<String>,
     #[serde(default)]
     pub loop_id: Option<String>,
+    #[serde(default)]
+    pub rich_content: Option<RichContent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -699,7 +813,16 @@ pub struct InterruptedInstallInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HostedUpdateInfo {
+    pub deployment_id: String,
+    pub pending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateStatusSnapshot {
+    #[serde(default)]
+    pub hosted_update: Option<HostedUpdateInfo>,
     pub current_version: String,
     pub install_supported: bool,
     pub managed_service: bool,

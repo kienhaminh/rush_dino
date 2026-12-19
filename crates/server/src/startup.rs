@@ -31,7 +31,6 @@ pub(crate) struct ServerServices {
     pending_oauth: Arc<PendingOAuthStore>,
     mcp_manager: Arc<McpManager>,
     egress: Arc<crate::egress::EgressProxy>,
-    client_fs: Arc<crate::client_fs::ClientFsBridge>,
 }
 
 impl ServerServices {
@@ -57,12 +56,10 @@ impl ServerServices {
             credentials_path.clone(),
         ));
         let egress = Arc::new(crate::egress::EgressProxy::new(pool.clone()));
-        let client_fs = Arc::new(crate::client_fs::ClientFsBridge::new());
         let system_broker = Arc::new(
             LocalSystemBroker::new(input_gate.clone(), runtime.clone())
                 .with_config_store(config_store)
                 .with_egress(egress.clone())
-                .with_client_fs(client_fs.clone())
                 .with_codex_images(
                     config_path.clone(),
                     credentials_path.clone(),
@@ -114,7 +111,6 @@ impl ServerServices {
             pending_oauth,
             mcp_manager,
             egress,
-            client_fs,
         })
     }
 
@@ -131,7 +127,6 @@ impl ServerServices {
             pending_oauth,
             mcp_manager,
             egress,
-            client_fs,
         } = self;
         let hmac_auth = Arc::new(crate::request_auth::HmacAuthState::new(
             crate::request_auth::secret_bytes(credentials.api_secret().ok_or_else(|| {
@@ -217,8 +212,16 @@ impl ServerServices {
             devices,
             egress,
             remote,
-            client_fs,
+            client_gateway: runtime_state.client_gateway().clone(),
         });
+
+        // A replacement owns the home lock. Retire the old foreground process's
+        // admission lease before serving work. The launcher owns managed leases.
+        if state.hosted_update.is_some() {
+            sqlx::query("DELETE FROM update_maintenance")
+                .execute(state.pool().as_ref())
+                .await?;
+        }
 
         // Spawn non-critical startup work under the app worker supervisor.
         let runtime_weak = Arc::downgrade(&runtime_state);

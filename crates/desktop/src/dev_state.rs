@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::AppearancePreference;
 
-/// Set by `scripts/dev-server-desktop.sh` so the desktop app restores active navigation,
+/// Set by `scripts/run.sh` so the desktop app restores active navigation,
 /// bot selection, theme, and window geometry across `cargo-watch` restarts.
 pub const DEV_STATE_ENV: &str = "RUSHDINO_DESKTOP_DEV_STATE";
 
@@ -250,6 +250,7 @@ mod tests {
             ("connectors", SettingsSectionKind::Connectors),
             ("mcp_servers", SettingsSectionKind::McpServers),
             ("sandbox", SettingsSectionKind::Sandbox),
+            ("evals", SettingsSectionKind::Evals),
             ("app", SettingsSectionKind::App),
         ] {
             let parsed: SettingsSectionKind =

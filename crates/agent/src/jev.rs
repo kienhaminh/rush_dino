@@ -9,7 +9,7 @@ const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 pub const MODEL: &str = "jev-latest";
 const MAX_QUESTIONS: usize = 32;
 
-pub(crate) fn feedback_questions() -> BTreeMap<String, Value> {
+pub fn feedback_questions() -> BTreeMap<String, Value> {
     BTreeMap::from([(
         "feedback".to_owned(),
         json!({
@@ -23,7 +23,7 @@ pub(crate) fn feedback_questions() -> BTreeMap<String, Value> {
     )])
 }
 
-pub(crate) fn guidance_questions() -> BTreeMap<String, Value> {
+pub fn guidance_questions() -> BTreeMap<String, Value> {
     BTreeMap::from([
         (
             "opportunity".to_owned(),
@@ -50,7 +50,7 @@ pub(crate) fn guidance_questions() -> BTreeMap<String, Value> {
     ])
 }
 
-pub(crate) fn faithfulness_questions() -> BTreeMap<String, Value> {
+pub fn faithfulness_questions() -> BTreeMap<String, Value> {
     BTreeMap::from([(
         "faithful".to_owned(),
         json!({
@@ -62,6 +62,99 @@ pub(crate) fn faithfulness_questions() -> BTreeMap<String, Value> {
             }
         }),
     )])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ApprovalReplyScores {
+    pub grants_permission: f64,
+    pub denies_permission: f64,
+}
+
+pub fn approval_reply_questions() -> BTreeMap<String, Value> {
+    BTreeMap::from([
+        (
+            "grants_permission".to_owned(),
+            json!({
+                "type": "noul",
+                "instructions": include_str!("../../catalog/prompts/jobs/judge/approval-reply-allow.md"),
+                "criteria": {
+                    "true": include_str!("../../catalog/prompts/jobs/judge/approval-reply-allow-true.md"),
+                    "false": include_str!("../../catalog/prompts/jobs/judge/approval-reply-allow-false.md")
+                }
+            }),
+        ),
+        (
+            "denies_permission".to_owned(),
+            json!({
+                "type": "noul",
+                "instructions": include_str!("../../catalog/prompts/jobs/judge/approval-reply-deny.md"),
+                "criteria": {
+                    "true": include_str!("../../catalog/prompts/jobs/judge/approval-reply-deny-true.md"),
+                    "false": include_str!("../../catalog/prompts/jobs/judge/approval-reply-deny-false.md")
+                }
+            }),
+        ),
+    ])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChannelReplyScores {
+    pub needs_bot_response: f64,
+    pub allowed_by_agreements: f64,
+    pub has_relevant_knowledge: f64,
+    pub teammate_better_suited: Option<f64>,
+}
+
+pub fn channel_reply_questions(has_teammates: bool) -> BTreeMap<String, Value> {
+    let mut questions = BTreeMap::from([
+        (
+            "needs_bot_response".to_owned(),
+            json!({
+                "type": "noul",
+                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-needed.md"),
+                "criteria": {
+                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-needed-true.md"),
+                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-needed-false.md")
+                }
+            }),
+        ),
+        (
+            "allowed_by_agreements".to_owned(),
+            json!({
+                "type": "noul",
+                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-agreements.md"),
+                "criteria": {
+                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-agreements-true.md"),
+                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-agreements-false.md")
+                }
+            }),
+        ),
+        (
+            "has_relevant_knowledge".to_owned(),
+            json!({
+                "type": "noul",
+                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-knowledge.md"),
+                "criteria": {
+                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-knowledge-true.md"),
+                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-knowledge-false.md")
+                }
+            }),
+        ),
+    ]);
+    if has_teammates {
+        questions.insert(
+            "teammate_better_suited".to_owned(),
+            json!({
+                "type": "noul",
+                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-teammate.md"),
+                "criteria": {
+                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-teammate-true.md"),
+                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-teammate-false.md")
+                }
+            }),
+        );
+    }
+    questions
 }
 
 #[derive(Clone)]
@@ -147,6 +240,42 @@ impl JevClient {
             ),
         ]);
         self.evaluate(state, &questions).await
+    }
+
+    /// Judge whether a seated bot should reply to an ambient message in an external group chat.
+    pub async fn judge_channel_reply(
+        &self,
+        state: Value,
+        has_teammates: bool,
+    ) -> Result<ChannelReplyScores> {
+        let questions = channel_reply_questions(has_teammates);
+        let body = self.evaluate_once(state, &questions).await?;
+        let answers_val = body
+            .get("answers")
+            .filter(|v| v.is_object())
+            .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
+        let scores = parse_noul_answers(answers_val, &questions)?;
+        Ok(ChannelReplyScores {
+            needs_bot_response: scores["needs_bot_response"],
+            allowed_by_agreements: scores["allowed_by_agreements"],
+            has_relevant_knowledge: scores["has_relevant_knowledge"],
+            teammate_better_suited: scores.get("teammate_better_suited").copied(),
+        })
+    }
+
+    /// Judge whether an operator chat message grants or denies a pending approval request.
+    pub async fn judge_approval_reply(&self, state: Value) -> Result<ApprovalReplyScores> {
+        let questions = approval_reply_questions();
+        let body = self.evaluate_once(state, &questions).await?;
+        let answers_val = body
+            .get("answers")
+            .filter(|v| v.is_object())
+            .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
+        let scores = parse_noul_answers(answers_val, &questions)?;
+        Ok(ApprovalReplyScores {
+            grants_permission: scores["grants_permission"],
+            denies_permission: scores["denies_permission"],
+        })
     }
 
     async fn rank_candidates(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
@@ -275,22 +404,31 @@ impl JevClient {
         questions: &BTreeMap<String, Value>,
     ) -> Result<BTreeMap<String, f64>> {
         let answers_val = self.evaluate_raw(state, questions).await?;
-        let answers = answers_val.as_object().unwrap();
-        let mut result = BTreeMap::new();
-        for key in questions.keys() {
-            let answer = answers.get(key).ok_or_else(|| {
-                AppError::Provider(format!("TypeSafe response lacks answer for {key}"))
-            })?;
-            let probability = answer["noul"].as_f64().filter(|v| (0.0..=1.0).contains(v));
-            if answer["type"] != "noul" || probability.is_none() {
-                return Err(AppError::Provider(format!(
-                    "TypeSafe response lacks valid Noul for {key}"
-                )));
-            }
-            result.insert(key.clone(), probability.expect("validated probability"));
-        }
-        Ok(result)
+        parse_noul_answers(&answers_val, questions)
     }
+}
+
+fn parse_noul_answers(
+    answers_val: &Value,
+    questions: &BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, f64>> {
+    let answers = answers_val
+        .as_object()
+        .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
+    let mut result = BTreeMap::new();
+    for key in questions.keys() {
+        let answer = answers.get(key).ok_or_else(|| {
+            AppError::Provider(format!("TypeSafe response lacks answer for {key}"))
+        })?;
+        let probability = answer["noul"].as_f64().filter(|v| (0.0..=1.0).contains(v));
+        if answer["type"] != "noul" || probability.is_none() {
+            return Err(AppError::Provider(format!(
+                "TypeSafe response lacks valid Noul for {key}"
+            )));
+        }
+        result.insert(key.clone(), probability.expect("validated probability"));
+    }
+    Ok(result)
 }
 
 fn typesafe_estimated_cost(body: &Value) -> Option<f64> {
@@ -299,4 +437,138 @@ fn typesafe_estimated_cost(body: &Value) -> Option<f64> {
     }
     let input_tokens = body.pointer("/usage/input_tokens")?.as_u64()?;
     Some(input_tokens as f64 * 0.042 / 1_000_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::{extract::State, routing::post, Json, Router};
+
+    use super::*;
+
+    #[test]
+    fn channel_reply_questions_include_teammate_question_only_when_teammates_exist() {
+        let solo = channel_reply_questions(false);
+        assert_eq!(solo.len(), 3);
+        assert!(solo.contains_key("needs_bot_response"));
+        assert!(solo.contains_key("allowed_by_agreements"));
+        assert!(solo.contains_key("has_relevant_knowledge"));
+
+        let group = channel_reply_questions(true);
+        assert_eq!(group.len(), 4);
+        assert!(group.contains_key("teammate_better_suited"));
+        for spec in group.values() {
+            assert_eq!(spec["type"], "noul");
+            assert!(!spec["instructions"].as_str().unwrap_or("").is_empty());
+            assert!(!spec["criteria"]["true"].as_str().unwrap_or("").is_empty());
+            assert!(!spec["criteria"]["false"].as_str().unwrap_or("").is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn judge_channel_reply_parses_scores_and_rejects_malformed_answers() {
+        let mode = Arc::new(Mutex::new("ok"));
+        let app = Router::new()
+            .route(
+                "/jev",
+                post({
+                    let mode = Arc::clone(&mode);
+                    move |State(_): State<()>, Json(_): Json<Value>| {
+                        let mode = Arc::clone(&mode);
+                        async move {
+                            match *mode.lock().unwrap() {
+                                "ok" => Json(json!({
+                                    "model": "jev-latest",
+                                    "answers": {
+                                        "needs_bot_response": { "type": "noul", "noul": 0.92 },
+                                        "allowed_by_agreements": { "type": "noul", "noul": 0.85 },
+                                        "has_relevant_knowledge": { "type": "noul", "noul": 0.78 },
+                                        "teammate_better_suited": { "type": "noul", "noul": 0.18 }
+                                    }
+                                })),
+                                _ => Json(json!({
+                                    "model": "jev-latest",
+                                    "answers": {
+                                        "needs_bot_response": { "type": "noul", "noul": 1.5 }
+                                    }
+                                })),
+                            }
+                        }
+                    }
+                }),
+            )
+            .with_state(());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = JevClient::with_endpoint("test-key", format!("http://{addr}/jev")).unwrap();
+
+        let scores = client
+            .judge_channel_reply(json!({"current_message": {"text": "hi"}}), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            scores,
+            ChannelReplyScores {
+                needs_bot_response: 0.92,
+                allowed_by_agreements: 0.85,
+                has_relevant_knowledge: 0.78,
+                teammate_better_suited: Some(0.18),
+            }
+        );
+
+        *mode.lock().unwrap() = "malformed";
+        assert!(client
+            .judge_channel_reply(json!({"current_message": {"text": "hi"}}), false)
+            .await
+            .is_err());
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn approval_reply_questions_and_parser_work() {
+        let questions = approval_reply_questions();
+        assert_eq!(questions.len(), 2);
+        assert!(questions.contains_key("grants_permission"));
+        assert!(questions.contains_key("denies_permission"));
+        for spec in questions.values() {
+            assert_eq!(spec["type"], "noul");
+            assert!(!spec["instructions"].as_str().unwrap_or("").is_empty());
+            assert!(!spec["criteria"]["true"].as_str().unwrap_or("").is_empty());
+            assert!(!spec["criteria"]["false"].as_str().unwrap_or("").is_empty());
+        }
+
+        let app = Router::new().route(
+            "/jev",
+            post(|| async {
+                Json(json!({
+                    "model": "jev-latest",
+                    "answers": {
+                        "grants_permission": { "type": "noul", "noul": 0.94 },
+                        "denies_permission": { "type": "noul", "noul": 0.04 }
+                    }
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = JevClient::with_endpoint("test-key", format!("http://{addr}/jev")).unwrap();
+
+        let scores = client
+            .judge_approval_reply(json!({"operator_message": "đồng ý cho chạy"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            scores,
+            ApprovalReplyScores {
+                grants_permission: 0.94,
+                denies_permission: 0.04,
+            }
+        );
+
+        server.abort();
+    }
 }

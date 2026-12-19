@@ -10,9 +10,7 @@ use gpui::{
     relative,
 };
 use gpui_component::{
-    Disableable as _, Selectable as _,
-    button::Button,
-    h_flex,
+    Disableable as _, Selectable as _, h_flex,
     input::Input,
     scroll::ScrollableElement as _,
     tab::{Tab, TabBar},
@@ -30,7 +28,7 @@ use super::{
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control_sm, ghost_button,
+    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
     primary_button, secondary_button, section_heading,
 };
 use crate::theme::{page_content_padding, segmented, toolbar_title};
@@ -46,16 +44,21 @@ impl FileWindow {
     ) -> AnyElement {
         let v = &self.video;
         let Some(p) = v.project.as_ref() else {
+            if let Some(error) = &v.save_error {
+                return crate::theme::load_failed(
+                    "video-retry",
+                    "Couldn’t open video",
+                    error,
+                    cx.listener(|this, _, _, cx| this.load_video(cx)),
+                    &rush,
+                )
+                .into_any_element();
+            }
             return v_flex()
                 .size_full()
                 .items_center()
                 .justify_center()
-                .text_color(rush.text_muted)
-                .child(
-                    v.save_error
-                        .clone()
-                        .unwrap_or_else(|| "Opening video…".into()),
-                )
+                .child(crate::theme::loading_line("Opening video…", &rush))
                 .into_any_element();
         };
         let empty = p.clips.is_empty();
@@ -429,7 +432,7 @@ impl FileWindow {
         label: &'static str,
         op: Edit,
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> crate::theme::ThemeButton {
         ghost_button(id)
             .label(label)
             .on_click(cx.listener(move |this, _, window, cx| {

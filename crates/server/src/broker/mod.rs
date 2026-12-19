@@ -22,7 +22,6 @@ pub struct LocalSystemBroker {
     pub(super) codex_images: Option<Arc<crate::codex_images::CodexImageService>>,
     /// The proxy bots' commands connect through, so the egress log sees where they go.
     pub(super) egress: Option<Arc<crate::egress::EgressProxy>>,
-    pub(super) client_fs: Option<Arc<crate::client_fs::ClientFsBridge>>,
 }
 
 impl LocalSystemBroker {
@@ -34,17 +33,8 @@ impl LocalSystemBroker {
             config_store: None,
             codex_images: None,
             egress: None,
-            client_fs: None,
             antigravity_active: tokio::sync::Mutex::new(()),
         }
-    }
-
-    pub(crate) fn with_client_fs(
-        mut self,
-        client_fs: Arc<crate::client_fs::ClientFsBridge>,
-    ) -> Self {
-        self.client_fs = Some(client_fs);
-        self
     }
 
     pub(crate) fn with_local_clis(mut self, probe: LocalCliProbe) -> Self {
@@ -85,25 +75,6 @@ impl LocalSystemBroker {
             scratch_in,
         )));
         self
-    }
-}
-
-#[async_trait::async_trait]
-impl rushdino_agent::ClientFsBroker for LocalSystemBroker {
-    fn client_fs_connected(&self) -> bool {
-        self.client_fs
-            .as_ref()
-            .is_some_and(|bridge| bridge.is_connected())
-    }
-
-    async fn client_fs_call(&self, op: rushdino_agent::ClientFsOp) -> Result<serde_json::Value> {
-        let bridge = self.client_fs.as_ref().ok_or_else(|| {
-            rushdino_common::AppError::Agent(
-                "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
-                    .to_owned(),
-            )
-        })?;
-        bridge.call(op).await
     }
 }
 

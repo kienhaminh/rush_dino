@@ -31,9 +31,6 @@ pub struct ShellExecArgs {
     )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
-    /// Defaults to server. Omit cwd, process, async_after_ms and widen for client requests.
-    #[serde(default)]
-    pub target: super::computer::ComputerTarget,
     /// Supervised server process operation. For start, the top-level command and cwd are used.
     pub process: Option<super::background_process::ProcessOptions>,
     /// Start once under supervision and wait this many milliseconds before returning its handle.
@@ -116,10 +113,6 @@ impl TypedTool for ShellExecTool {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Runtime)
     }
 
-    fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
-        super::computer::is_client(args)
-    }
-
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let control = args.process.as_ref().is_some_and(|p| {
             !matches!(
@@ -130,11 +123,7 @@ impl TypedTool for ShellExecTool {
         if !control && args.command.trim().is_empty() {
             return Err(AppError::Validation("command is required".into()));
         }
-        if args.widen.is_some()
-            && (args.process.is_some()
-                || args.async_after_ms.is_some()
-                || matches!(args.target, super::computer::ComputerTarget::Client))
-        {
+        if args.widen.is_some() && (args.process.is_some() || args.async_after_ms.is_some()) {
             return Err(AppError::Validation(
                 "widen requires a foreground server command".into(),
             ));
@@ -153,21 +142,6 @@ impl TypedTool for ShellExecTool {
                 ));
             }
         };
-        if matches!(args.target, super::computer::ComputerTarget::Client) {
-            if args.process.is_some() || args.async_after_ms.is_some() {
-                return Err(AppError::Validation(
-                    "process options are only available on the server".into(),
-                ));
-            }
-            return super::computer::client_command(
-                self.operator.as_ref(),
-                ctx,
-                &args.command,
-                args.cwd.as_deref(),
-                timeout_secs,
-            )
-            .await;
-        }
         // Explicit process starts share the guard in BackgroundProcessTool.
         if args.process.is_none() {
             crate::shell_runner::check_server_coding_cli(&args.command)?;

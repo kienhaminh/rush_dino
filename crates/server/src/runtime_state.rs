@@ -79,6 +79,8 @@ pub struct RuntimeState {
     pub thinking_level_override: Arc<RwLock<Option<ThinkingLevel>>>,
     /// The outside-chat platforms, set once the app state builds them.
     channel_platforms: crate::channels::ChannelPlatformSlot,
+    /// Bidirectional WSS/RPC gateway for connected Local Clients.
+    client_gateway: Arc<crate::client_gateway::AxumClientGateway>,
 }
 
 impl RuntimeState {
@@ -93,6 +95,10 @@ impl RuntimeState {
 
     pub(crate) fn channel_platforms_slot(&self) -> crate::channels::ChannelPlatformSlot {
         self.channel_platforms.clone()
+    }
+
+    pub(crate) fn client_gateway(&self) -> &Arc<crate::client_gateway::AxumClientGateway> {
+        &self.client_gateway
     }
 
     pub fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
@@ -154,6 +160,7 @@ impl RuntimeState {
             live_stream_bus: Arc::new(rushdino_agent::engine::live_stream::LiveStreamBus::new()),
             system_broker,
             channel_platforms: crate::channels::ChannelPlatformSlot::default(),
+            client_gateway: Arc::new(crate::client_gateway::AxumClientGateway::new()),
             thinking_level_override: Arc::new(RwLock::new(initial_thinking)),
         }
     }

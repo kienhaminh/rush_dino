@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    Animation, AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
-    div, prelude::FluentBuilder as _, px, uniform_list,
+    AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
+    px, uniform_list,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
@@ -27,14 +27,23 @@ use crate::models::{
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_MICRO,
-    TYPE_SECONDARY, embedded_search, segmented,
+    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_MD, RushTheme, SmoothDiv,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, embedded_search, segmented,
 };
 
 /// Compact width: the 48px rail plus the list column.
 const PICKER_WIDTH: f32 = 340.0;
-/// Keep search and footer steady while the catalog, filter or effort controls change.
-const PICKER_HEIGHT: f32 = 408.0;
+const PICKER_MAX_HEIGHT: f32 = 384.0;
+const MODEL_ROW_HEIGHT: f32 = 36.0;
+const MODEL_ROW_GAP: f32 = 2.0;
+
+fn picker_height(has_profile: bool, has_effort: bool) -> f32 {
+    if has_profile {
+        PICKER_MAX_HEIGHT
+    } else {
+        16.0 + if has_effort { 112.0 } else { 36.0 }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IndexedModel {
@@ -255,12 +264,18 @@ impl Render for ModelPicker {
             self.sync_model_cache(&p.id, raw_models, conn_gen, &query_lower);
         }
 
-        // Left rail (mock `.mp-rail`): one logo tab per provider profile on the `item` shell.
+        // Keep the picker height fixed when a provider is active so switching providers or
+        // toggling effort never shifts or pushes the popover upward.
+        let height = picker_height(profile.is_some(), effort_row.is_some());
+
+        // Left rail (mock `.mp-rail`): one logo tab per provider profile.
         let mut rail = v_flex()
             .id("model-picker-rail")
             .overflow_y_scroll()
             .flex_shrink_0()
             .w(px(48.0))
+            .border_r_1()
+            .border_color(rush.hair)
             .py_2()
             .items_center()
             .gap_1();
@@ -313,7 +328,7 @@ impl Render for ModelPicker {
                                             && chosen_model_id.as_deref() == Some(item.id.as_str());
                                         let choice = (profile_id.clone(), item.id.clone());
                                         let tooltip_id = item.id.clone();
-                                        div().w_full().pb(px(2.0)).child(
+                                        div().w_full().pb(px(MODEL_ROW_GAP)).child(
                                             model_row(
                                                 ("model-picker-model", vis_ix),
                                                 item.label.clone(),
@@ -389,16 +404,14 @@ impl Render for ModelPicker {
                 )
         });
 
-        // Two layers (mock `.mp`): the rail sits on the `item` shell, and search, list, effort
-        // and "Manage providers" sit on a `raised` panel inset into it.
         let has_effort = effort_row.is_some();
         let panel = h_flex()
             .w(px(PICKER_WIDTH))
-            .h(px(PICKER_HEIGHT))
+            .h(px(height))
             .flex_shrink_0()
             .items_stretch()
             .rounded(RADIUS_LG)
-            .bg(rush.item)
+            .bg(rush.raised)
             .shadow(rush.shadow_float())
             .overflow_hidden()
             .child(rail)
@@ -407,14 +420,13 @@ impl Render for ModelPicker {
                     .flex_1()
                     .min_w_0()
                     .p_2()
-                    .rounded(crate::theme::RADIUS_MD)
-                    .bg(rush.raised)
                     .justify_end()
                     .children(body)
                     .children(effort_row)
                     .child(
                         h_flex()
                             .id("model-picker-manage")
+                            .flex_shrink_0()
                             .w_full()
                             .h(px(32.0))
                             .px_2()
@@ -426,7 +438,8 @@ impl Render for ModelPicker {
                             .cursor_pointer()
                             .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
-                            .hover(|s| s.text_color(rush.text))
+                            .smooth()
+                            .hover_text(rush.text)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.app_state.update(cx, |s, cx| {
                                     s.navigate_settings(SettingsSectionKind::Providers, cx)
@@ -448,8 +461,13 @@ impl Render for ModelPicker {
         panel
             .with_animation(
                 ("model-picker-enter", self.open_generation),
-                Animation::new(crate::theme::MOTION_FAST).with_easing(gpui::ease_out_quint()),
-                |panel, t| panel.relative().top(px(-6.0 * (1.0 - t))).opacity(t),
+                crate::theme::popover_entrance(),
+                |panel, t| {
+                    panel
+                        .relative()
+                        .top(crate::theme::POPOVER_TRAVEL * (1.0 - t))
+                        .opacity(t)
+                },
             )
             .into_any_element()
     }
@@ -457,11 +475,7 @@ impl Render for ModelPicker {
 
 /// 32px rail tab holding a 20px provider logo (mock `.mp-pv`); `active` is the browsed
 /// provider (`selection`). The saved choice is marked by its model row's check, not here.
-fn rail_tab(
-    id: impl Into<gpui::ElementId>,
-    active: bool,
-    rush: RushTheme,
-) -> gpui::Stateful<gpui::Div> {
+fn rail_tab(id: impl Into<gpui::ElementId>, active: bool, rush: RushTheme) -> SmoothDiv {
     div()
         .id(id)
         .relative()
@@ -472,9 +486,15 @@ fn rail_tab(
         .justify_center()
         .rounded(RADIUS_MD)
         .cursor_pointer()
-        .when(active, |this| this.bg(rush.selection))
-        .when(!active, |this| this.hover(|s| s.bg(rush.fill)))
-        .active(|s| s.bg(rush.selection))
+        .bg(if active {
+            rush.selection
+        } else {
+            gpui::transparent_black()
+        })
+        .smooth()
+        .transition_bg()
+        .when(!active, |this| this.hover_bg(rush.fill))
+        .active_bg(rush.selection)
 }
 
 /// One model in the list: readable name, check when it is the saved choice.
@@ -484,21 +504,22 @@ fn model_row(
     free: bool,
     checked: bool,
     rush: RushTheme,
-) -> gpui::Stateful<gpui::Div> {
+) -> SmoothDiv {
     h_flex()
+        .rounded(crate::theme::RADIUS_SM)
         .id(id)
         .w_full()
-        .h(px(36.0))
+        .h(px(MODEL_ROW_HEIGHT))
         .px_2()
         .gap_2()
         .items_center()
-        .rounded(crate::theme::RADIUS_SM)
         .cursor_pointer()
         .type_size(TYPE_SECONDARY)
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rush.text)
-        .hover(|s| s.bg(rush.fill))
-        .active(|s| s.bg(rush.selection))
+        .smooth()
+        .hover_bg(rush.fill)
+        .active_bg(rush.selection)
         .child(div().min_w_0().truncate().child(label))
         .when(free, |this| this.child(free_tag(rush)))
         .child(div().flex_1())
@@ -550,6 +571,7 @@ fn effort_row(
     Some(
         v_flex()
             .w_full()
+            .flex_shrink_0()
             .gap_1p5()
             .mt_1p5()
             .pt(px(10.0))
@@ -628,5 +650,12 @@ mod tests {
         assert_eq!(filter_indexed_models(&indexed, "anthropic/"), vec![0]);
         assert_eq!(filter_indexed_models(&indexed, "deepseek"), vec![1]);
         assert!(filter_indexed_models(&indexed, "nonexistent").is_empty());
+    }
+
+    #[test]
+    fn picker_height_stays_fixed_across_provider_catalogs() {
+        assert_eq!(picker_height(true, false), 384.0);
+        assert_eq!(picker_height(true, true), 384.0);
+        assert_eq!(picker_height(false, false), 52.0);
     }
 }

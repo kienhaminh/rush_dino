@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-use chrono::{TimeZone, Utc};
 use sqlx::SqlitePool;
 
 use super::*;
@@ -83,7 +82,6 @@ async fn task(
 #[tokio::test]
 async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     let (_dir, pool) = pool().await;
-    let now = Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap();
     let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     // Still pending, however old.
     agent_message(
@@ -161,7 +159,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
         "First task",
         Some("vip"),
         Some("00000000-0000-4000-8000-000000000015"),
-        "done",
+        "completed",
         "2026-12-01T10:00:00Z",
     )
     .await;
@@ -171,7 +169,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
         "Second task",
         Some("vip"),
         None,
-        "blocked",
+        "in_progress",
         "2026-12-03T10:00:00Z",
     )
     .await;
@@ -181,11 +179,29 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
         "Elsewhere",
         Some("other"),
         None,
-        "backlog",
+        "todo",
         "2026-12-03T10:00:00Z",
     )
     .await;
 
+    task(
+        &pool,
+        "t-ask",
+        "Pick a date",
+        Some("vip"),
+        Some(&main_id),
+        "needs_you",
+        "2026-11-01T10:00:00Z",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO task_waits (task_id,owner,waiting_for,reason,state,created_at)
+         VALUES ('t-ask',?1,'operator','Which date?','waiting',CURRENT_TIMESTAMP)",
+    )
+    .bind(&main_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     let questions = [
         PendingQuestion {
             request_id: "in-1".to_owned(),
@@ -200,7 +216,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
             created_at: "2026-12-04T11:30:00Z".to_owned(),
         },
     ];
-    let items = channel_work(&pool, "vip", &questions, now).await.unwrap();
+    let items = channel_work(&pool, "vip", &questions).await.unwrap();
     let rows: Vec<(&str, &str, &str, bool)> = items
         .iter()
         .map(|item| {
@@ -216,10 +232,9 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
         rows,
         [
             ("input:in-1", "question", "needs_you", true),
-            ("msg:b-recent", "blocker", "needs_you", true),
-            ("msg:q-pending", "question", "needs_you", true),
-            ("task:t-new", "task", "blocked", false),
-            ("task:t-old", "task", "done", false),
+            ("task:t-ask", "task", "needs_you", true),
+            ("task:t-new", "task", "in_progress", false),
+            ("task:t-old", "task", "completed", false),
         ]
     );
     assert_eq!(
@@ -228,8 +243,7 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     );
     assert_eq!(items[0].title, "Which date works?");
     assert_eq!(items[0].request_id.as_deref(), Some("in-1"));
-    assert_eq!(items[1].title, "SECRET-CONTENT");
-    assert_eq!(items[4].bot_name.as_deref(), Some("Researcher"));
+    assert_eq!(items[3].bot_name.as_deref(), Some("Researcher"));
 }
 
 #[tokio::test]

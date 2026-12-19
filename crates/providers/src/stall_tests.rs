@@ -173,20 +173,7 @@ async fn exercise(protocol: Protocol, scenario: Scenario) {
     });
     let start = tokio::time::Instant::now();
     let call = tokio::spawn(async move {
-        let stream = provider
-            .stream_chat(ChatRequest {
-                messages: vec![],
-                tools: None,
-                temperature: None,
-                max_tokens: None,
-                model: None,
-                thinking_level: None,
-                prompt_cache_key: None,
-                system_layers: None,
-                mcp_bridge: None,
-                cli_sandbox: Default::default(),
-            })
-            .await?;
+        let stream = provider.stream_chat(ChatRequest::default()).await?;
         ChatResponse::collect(stream).await
     });
     for _ in 0..250 {

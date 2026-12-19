@@ -1,0 +1,114 @@
+# One entry per desktop screen. Bots read it with the `app_guide` tool: an entry's own
+# fields, then the user docs it names (`page.md` or `page.md#heading-slug`), so the steps
+# live once, in landing/content/docs. `tools` are the bot tools that do the screen's work
+# for the user. The desktop test `every_screen_has_a_guide_entry` keeps the list whole.
+- id: home
+  name: Home
+  where: Sidebar › Home (⌘1). The panel on the right opens when you click the bot's name above the chat.
+  summary: Chat with Dino or a teammate. The right panel shows the bot's open work, its routines and its configuration (personality, Telegram, model).
+  docs:
+    - guides/bots.md#dino-and-peer-teammates
+    - guides/bots.md#bot-details
+    - guides/bots.md#creating-a-teammate
+    - guides/bots.md#deleting-a-teammate
+    - guides/routines.md
+    - start/getting-started.md#3-connect-a-model
+  tools: [manage_bots, routines]
+- id: brain
+  name: Brain
+  where: Sidebar › Brain (⌘2).
+  summary: What the bots remember and learn, in the Memory, Skills and Learning tabs.
+  docs:
+    - guides/memory.md
+    - guides/skills.md
+    - guides/dreaming.md
+  tools: [memory, knowledge]
+- id: board
+  name: Board
+  where: Sidebar › Board (⌘3).
+  summary: The tasks the bots work on, by status, as a board or a list, with each task's details, evidence and pull request.
+  docs:
+    - guides/bots.md#task-handoffs-board-cards
+    - guides/bots.md#automatic-archiving-and-cleanup
+  tools: [team_tasks]
+- id: channels
+  name: Channels
+  where: Sidebar › Channels (⌘4).
+  summary: The outside Telegram chats the bots meet, each to set Active, Paused or Blocked, with your rules for the bots there.
+  docs:
+    - channels/telegram.md
+  tools: []
+- id: my_space
+  name: My Space
+  where: Sidebar › My Space (⌘5).
+  summary: The files you and the bots work on, in My Space and linked folders; each file opens in its own window with a team chat.
+  docs:
+    - guides/spaces.md
+    - guides/music.md
+  tools: [space]
+- id: groups
+  name: Groups
+  where: Sidebar › Groups, under the bots. The + beside Groups starts a new group.
+  summary: Group chats where several bots and you share one thread, with a lead bot and linked Board tasks.
+  docs:
+    - guides/groups.md
+  tools: [group_chat]
+- id: providers
+  name: Settings › Providers
+  where: Settings (⌘, or the gear at the bottom of the sidebar) › Providers.
+  summary: The subscriptions, coding CLIs and API keys the bots think with, and which model each bot uses.
+  docs:
+    - models/providers.md
+  tools: []
+- id: connectors
+  name: Settings › Connectors
+  where: Settings (⌘,) › Connectors › Apps.
+  summary: Ready-made connectors such as Gmail, Drive and GitHub that every bot can use, and signing in to them.
+  docs:
+    - guides/bots.md#connecting-tools
+    - ops/safety.md#connector-actions
+  tools: []
+- id: mcp_servers
+  name: Settings › Connectors › MCP servers
+  where: Settings (⌘,) › Connectors › MCP servers.
+  summary: MCP servers added by address, whose tools every bot can use.
+  docs:
+    - guides/bots.md#connecting-tools
+  tools: []
+- id: usage
+  name: Settings › Usage
+  where: Settings (⌘,) › Usage.
+  summary: What the bots used and cost, by model and by bot; Developer mode adds diagnostic tabs.
+  docs:
+    - models/providers.md#see-what-bots-used
+  tools: []
+- id: sandbox
+  name: Settings › Sandbox
+  where: Settings (⌘,) › Sandbox.
+  summary: Undo a bot's run on a git repository, and remove what bots were allowed beyond one turn.
+  docs:
+    - ops/safety.md
+  tools: []
+- id: evals
+  name: Settings › Evals
+  where: Settings (⌘,) › Evals.
+  summary: Evaluate the whole setup through Dino and improve weak spots with hill-climbing.
+  docs:
+    - guides/evals.md
+  tools: []
+- id: server
+  name: Settings › Server
+  where: Settings (⌘,) › Server.
+  summary: The server this desktop uses, with its status and updates, switching server, the computers it lets in, task retention and moving data.
+  docs:
+    - start/getting-started.md#reconnect-to-a-server
+    - install/remote.md#pair-rushdino-desktop
+    - guides/bots.md#automatic-archiving-and-cleanup
+  tools: []
+- id: app
+  name: Settings › App
+  where: Settings (⌘,) › App.
+  summary: This desktop's appearance, your avatar, its version and updates, and Developer mode.
+  docs:
+    - start/getting-started.md#desktop-app-settings
+  tools: []

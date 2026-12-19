@@ -2,8 +2,7 @@ name: grep
 description: >-
   Search file contents using regex patterns. Returns matches with file paths and line numbers. Supports
   three output modes: `files` (file paths only), `content` (matching lines with context), `count` (match
-  counts per file). Skips binary files and common build directories. With target=client, searches directly
-  on the connected desktop computer.
+  counts per file). Skips binary files and common build directories.
 parameters:
   additionalProperties: false
   properties:
@@ -44,19 +43,12 @@ parameters:
         Output format: `files` (default) returns file paths, `content` returns matching lines with context,
         `count` returns match counts per file.
     path:
-      description: Server searches default to the workspace root. Client searches require an explicit absolute or ~/ project directory.
+      description: Directory to search in. Defaults to workspace root.
       type:
         - string
         - 'null'
     pattern:
       description: Regex pattern to search for in file contents (e.g., `fn\\s+\\w+`, `TODO|FIXME`)
-      type: string
-    target:
-      description: >-
-        Server by default. With target=client, searches directly on the connected desktop computer.
-      enum:
-        - server
-        - client
       type: string
   required:
     - pattern

@@ -38,7 +38,7 @@ pub struct EngineBuildInput {
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
     pub jev: Option<Arc<JevClient>>,
-    pub decisions: Option<Arc<crate::dreaming::judge::DecisionsClient>>,
+    pub decisions: Option<Arc<crate::engine::decisions::DecisionsClient>>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
     /// Optional live shared redactor owned by the server runtime so credential updates apply without rebuild.
@@ -174,6 +174,7 @@ pub fn build_engine_deps(
         tool_timeout_secs: config.tool_timeout_secs,
         pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         commit_notifier,
+        runtimes: registry.runtimes().clone(),
     });
     for contributor in tool_contributors {
         registry.register_contributor(contributor.as_ref());
@@ -189,6 +190,7 @@ pub fn build_engine_deps(
             session_ctx: weak.clone(),
             config: config.clone(),
             spans: spans.clone(),
+            operator: Some(system_broker.clone()),
         };
         turn_out = Some(turn_ctx);
         registry.set_disabled(capabilities.disabled_tools);

@@ -6304,8 +6304,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rushdino-client-rpc"
+version = "0.1.6"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rushdino-desktop"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -6315,7 +6323,6 @@ dependencies = [
  "dirs 5.0.1",
  "ed25519-dalek",
  "futures",
- "globset",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -6337,15 +6344,17 @@ dependencies = [
  "objc2-web-kit",
  "open",
  "rand 0.9.5",
- "regex",
  "reqwest",
  "rushdino-dino",
+ "rushdino-local-client",
+ "rushdino-ui-spec",
  "rushdino-video",
  "rustls",
  "rustls-webpki",
  "semver",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",
@@ -6355,20 +6364,52 @@ dependencies = [
  "toml 0.8.23",
  "usvg 0.46.0",
  "uuid",
- "walkdir",
 ]
 
 [[package]]
 name = "rushdino-dino"
 version = "0.1.0"
 dependencies = [
- "tiny-skia-path",
- "zeno",
+ "resvg 0.46.0",
+ "tiny-skia",
+ "usvg 0.46.0",
+]
+
+[[package]]
+name = "rushdino-local-client"
+version = "0.1.6"
+dependencies = [
+ "async-trait",
+ "dirs 5.0.1",
+ "futures",
+ "globset",
+ "hex",
+ "regex",
+ "rushdino-client-rpc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
+name = "rushdino-ui-spec"
+version = "0.1.6"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]
 name = "rushdino-video"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -6881,6 +6922,19 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "serde_yaml"
+version = "0.9.34+deprecated"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -7947,6 +8001,12 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

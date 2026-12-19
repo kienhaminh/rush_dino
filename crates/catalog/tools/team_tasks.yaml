@@ -1,10 +1,13 @@
 name: team_tasks
 description: >-
-  Manage shared Kanban board tasks (`backlog`, `in_progress`, `review`, `blocked`, `done`) and discover
+  Manage shared Kanban board tasks (`todo`, `in_progress`, `needs_you`, `completed`) and discover
   Main and teammates with `list_agents` or `get_agent` (id, description, claim tags, assigned skills).
   Check inbox_enabled and auto_paused before assigning work. An auto-paused bot cannot process new assignments
-  until resumed. For work that depends on a specific result, use wait_for with the card id and note.
-  Inspect get for evidence and wait status. Use `skill_load` to read an assigned skill's instructions.
+  until resumed. `create` and `split` do not wake or dispatch bots — call `dispatch` to start work.
+  Use `wait_for` with the card id and note to register a wake trigger. For a peer reply, register
+  their agent_id first, then use `add_note` to @mention a teammate who can respond on this card.
+  For an operator decision use agent_id operator and put the question in note. After sending any
+  needed request, stop the turn. Inspect `get` for evidence and wait status. Use `skill_load` to read an assigned skill's instructions.
 parameters:
   additionalProperties: false
   properties:
@@ -30,14 +33,16 @@ parameters:
           description: Your own board, and for a manager the boards of every bot below it.
           type: string
         - const: add_note
-          description: Leave a note on a task without changing it; the assignee reads it at its next
-            turn.
+          description: Leave a task comment. Mention a teammate by @slug to request a response on this card.
           type: string
         - const: claim
           description: Take a task and start it (one holder per task).
           type: string
         - const: complete
-          description: Mark your task done, review, or blocked, with a result note.
+          description: Report a completed task with a summary and evidence, or explain remaining work.
+          type: string
+        - const: confirm
+          description: Direct manager only. Confirm a verified completed result.
           type: string
         - const: team_now
           description: What every bot is doing now, and requests waiting between bots.
@@ -53,7 +58,7 @@ parameters:
           type: string
         - const: wait_for
           description: |-
-            Block your active card until one dependency completes, one review is decided,
+            Pause your active card until one dependency completes, one review is decided,
             or a new note from agent_id arrives. Send any request separately.
           type: string
         - const: cancel_wait
@@ -97,6 +102,13 @@ parameters:
       description: Optional RFC3339 deadline for a single escalation. Never implies approval.
       type:
         - string
+        - 'null'
+    evidence:
+      description: Links supporting the result (`complete`)
+      items:
+        type: string
+      type:
+        - array
         - 'null'
     expected_proof:
       description: Expected proof of completion (`create`, `update`)
@@ -147,19 +159,28 @@ parameters:
       type:
         - string
         - 'null'
+    reply_to_note_id:
+      description: Optional comment id being replied to (`add_note`).
+      type:
+        - string
+        - 'null'
     review_id:
       description: A pending document review requested by you for this card.
+      type:
+        - string
+        - 'null'
+    review_token:
+      description: Receipt from get for this completion (confirm only).
       type:
         - string
         - 'null'
     status:
       anyOf:
         - enum:
-            - backlog
+            - todo
             - in_progress
-            - review
-            - blocked
-            - done
+            - needs_you
+            - completed
           type: string
         - type: 'null'
       description: Filter status (`list`) or target status (`create`, `update`)

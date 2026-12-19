@@ -73,7 +73,12 @@ pub(super) fn render(
         _ => None,
     };
 
-    let list = if pending.is_empty() && yours.is_empty() && built_in.is_empty() {
+    let proposal_error = data.skill_proposals.error();
+    let list = if proposal_error.is_none()
+        && pending.is_empty()
+        && yours.is_empty()
+        && built_in.is_empty()
+    {
         if skills.is_empty() {
             parts::notice(
                 "No skills installed",
@@ -93,6 +98,21 @@ pub(super) fn render(
         }
     } else {
         let mut sections: Vec<AnyElement> = Vec::new();
+        if let Some(error) = proposal_error {
+            let app_state = view.app_state.clone();
+            sections.push(
+                crate::theme::section_error(
+                    &format!(
+                        "Couldn't load proposals. {}",
+                        crate::theme::plain_reason(error)
+                    ),
+                    crate::theme::retry_button("brain-proposals-retry")
+                        .on_click(move |_, _, cx| app_state.update(cx, |s, cx| s.load_brain(cx))),
+                    &rush,
+                )
+                .into_any_element(),
+            );
+        }
         if !pending.is_empty() {
             let count = pending.len();
             let rows: Vec<_> = pending
@@ -102,7 +122,7 @@ pub(super) fn render(
                     proposal_row(proposal, is_selected, rush, cx)
                 })
                 .collect();
-            sections.push(parts::group("Proposals", Some(count), rows, rush));
+            sections.push(parts::group("Proposals to review", Some(count), rows, rush));
         }
         for (label, items) in [("Yours", yours), ("Built-in", built_in)] {
             if items.is_empty() {

@@ -6,7 +6,7 @@ use rushdino_common::{AppError, Result};
 
 use super::{client, print_json, segment, with_query};
 
-const STATUSES: &[&str] = &["backlog", "in_progress", "review", "blocked", "done"];
+const STATUSES: &[&str] = &["todo", "in_progress", "needs_you", "completed"];
 const PRIORITIES: &[&str] = &["low", "medium", "high", "urgent"];
 
 #[derive(clap::Args, Debug)]

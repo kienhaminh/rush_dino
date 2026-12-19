@@ -87,21 +87,3 @@ async fn skips_credentials_env_and_runtime_db() {
     assert_eq!(files.len(), 1);
     assert!(files[0].as_str().unwrap().ends_with("notes.txt"));
 }
-
-#[tokio::test]
-async fn client_search_requires_an_explicit_root_before_dispatch() {
-    use crate::tools::grep_search::GrepSearchTool;
-
-    let dir = tempfile::tempdir().unwrap();
-    let glob = GlobSearchTool::new(dir.path().into());
-    let grep = GrepSearchTool::new(dir.path().into());
-    for tool in [&glob as &dyn Tool, &grep] {
-        for args in [
-            json!({"target":"client","pattern":"foo"}),
-            json!({"target":"client","pattern":"foo","path":"   "}),
-        ] {
-            let err = tool.execute(args).await.unwrap_err().to_string();
-            assert!(err.contains("explicit path"), "{err}");
-        }
-    }
-}

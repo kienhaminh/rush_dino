@@ -144,6 +144,7 @@ async fn claude_provider_reloads_the_pinned_connection_before_each_call() {
         system_layers: None,
         mcp_bridge: None,
         cli_sandbox: Default::default(),
+        tools_off: false,
     };
     let mut credentials = CredentialsConfig::default();
     for token in ["original-test-token", "rotated-test-token"] {
@@ -383,4 +384,55 @@ async fn refused_refresh_asks_to_sign_in_again_and_a_good_one_is_stored() {
             "tokenRequests": seen,
         }),
     );
+}
+
+#[tokio::test]
+async fn adding_two_more_subscriptions_persists_separate_sessions_and_preserves_the_default() {
+    async fn exchange(body: Bytes) -> Json<Value> {
+        let code = url::form_urlencoded::parse(&body)
+            .find(|(key, _)| key == "code")
+            .unwrap()
+            .1
+            .into_owned();
+        Json(json!({
+            "access_token": format!("fixture-{code}"),
+            "refresh_token": format!("renew-{code}"),
+            "expires_in": 3600
+        }))
+    }
+    let mut tokens = OwnedServer::start(Router::new().route("/openai/token", post(exchange))).await;
+    let mut main =
+        OwnedServer::start(crate::support::responses_mock::routes(post(main_reply))).await;
+    let home = tempfile::tempdir().unwrap();
+    let server = start(home.path(), vec![], &tokens.base, &main.base).await;
+    let original = stored(home.path(), "main-openai");
+    let mut accounts = Vec::new();
+    for name in ["Work", "Research"] {
+        let started = server
+            .api
+            .post(
+                "/api/providers/subscriptions/openai/accounts/start",
+                json!({"name":name}),
+            )
+            .await;
+        let id = started["profile_id"].as_str().unwrap();
+        assert_ne!(id, "main-openai");
+        let url = url::Url::parse(started["auth_url"].as_str().unwrap()).unwrap();
+        let state = url.query_pairs().find(|(key, _)| key == "state").unwrap().1;
+        let result = server.api.post(&format!("/api/providers/{id}/connect-oauth/complete"), json!({
+            "session_id": started["session_id"], "redirect_url": format!("http://localhost:1455/auth/callback?code={name}&state={state}")
+        })).await;
+        assert_eq!(result["status"], "connected");
+        accounts.push((id.to_owned(), name));
+    }
+    let config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
+    assert_eq!(config.chat_model_choice.unwrap().profile_id, "main-openai");
+    assert!(stored(home.path(), "main-openai") == original);
+    for (id, name) in accounts {
+        assert!(config.profiles.iter().any(|p| p.id == id && p.name == name));
+        assert!(stored(home.path(), &id).access_token == Some(format!("fixture-{name}")));
+    }
+    server.kill().await;
+    main.stop().await;
+    tokens.stop().await;
 }

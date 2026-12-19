@@ -1,23 +1,24 @@
 //! Whether the app sidebar shows: one window-wide state for every page, and the inset page
 //! header rows use to start after the notch that replaces the sidebar while it is hidden.
-//! Showing or hiding it by hand slides its width over `MOTION_PANEL`; the page beside it and
-//! the page's header row follow the edge on every frame.
+//! Showing or hiding it by hand slides its width over `theme::SIDEBAR_SLIDE`; the page beside
+//! it and the page's header row follow the edge on every frame.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{Pixels, px};
 
 use super::lights_padding;
 use crate::state::AppState;
+use crate::theme::SIDEBAR_SLIDE;
 
 /// The app sidebar's width.
-pub const APP_SIDEBAR_WIDTH: Pixels = px(256.0);
+pub const APP_SIDEBAR_WIDTH: Pixels = px(296.0);
+/// Side inset of what sits along the sidebar's bottom: the footer's rings and buttons, and the
+/// status card floating above them.
+pub const SIDEBAR_INSET: Pixels = px(10.0);
 
 /// Below this window width the sidebar hides itself (until the operator says otherwise).
 pub const AUTO_HIDE_WIDTH: Pixels = px(1000.0);
-
-/// How long the sidebar takes to slide in or out.
-pub const SIDEBAR_SLIDE: Duration = crate::theme::MOTION_PANEL;
 
 /// A notch button: the 28px square icon button of the header rows.
 pub const NOTCH_BUTTON: Pixels = px(28.0);
@@ -77,10 +78,7 @@ impl SidebarState {
         if t >= 1.0 {
             return target;
         }
-        let eased = crate::theme::motion_tokens()
-            .easing_move
-            .sample(t.max(0.0))
-            .clamp(0.0, 1.0);
+        let eased = crate::theme::sidebar_slide_eased(t);
         slide.from + (target - slide.from) * eased
     }
 
@@ -141,7 +139,10 @@ pub fn app_sidebar_width(state: &AppState) -> Pixels {
 /// [`header_inset_for`] for the current state and window: add it to the row's own padding, or
 /// use [`row_start`].
 pub fn header_inset(state: &AppState, window: &gpui::Window) -> Pixels {
-    header_inset_for(state.sidebar.shown(Instant::now()), window.is_fullscreen())
+    header_inset_for(
+        state.sidebar.shown(Instant::now()),
+        super::traffic_lights_hidden(window),
+    )
 }
 
 /// Left padding for a header row at the window's top-left edge (the first row of whatever is
@@ -154,6 +155,7 @@ pub fn row_start(pad: Pixels, state: &AppState, window: &gpui::Window) -> Pixels
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     // Failure cases: the sidebar starts hidden, or a press does not bring it back.
     #[test]

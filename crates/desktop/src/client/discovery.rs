@@ -26,6 +26,15 @@ pub struct TailnetHost {
     pub host_name: String,
 }
 
+/// A Tailscale DNS name is a UI hint, never a trust decision.
+pub(crate) fn is_tailnet_url(url: &str) -> bool {
+    reqwest::Url::parse(url).ok().is_some_and(|address| {
+        address
+            .host_str()
+            .is_some_and(|host| host.trim_end_matches('.').ends_with(".ts.net"))
+    })
+}
+
 pub async fn find_tailnet_servers() -> Result<Vec<FoundServer>, String> {
     let status = tailscale_status().await?;
     if status.get("BackendState").and_then(Value::as_str) != Some("Running") {
@@ -109,24 +118,6 @@ fn tailscale_candidates() -> Vec<String> {
     candidates
 }
 
-/// Whether Tailscale is installed here, so looking on the tailnet can find anything. Tailscale
-/// is optional: servers are reached at their own address too.
-pub fn tailscale_installed() -> bool {
-    let on_path = |name: &str| {
-        std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path)
-                .any(|dir| dir.join(name).is_file() || dir.join(format!("{name}.exe")).is_file())
-        })
-    };
-    tailscale_candidates().iter().any(|candidate| {
-        if candidate.contains(['/', '\\']) {
-            std::path::Path::new(candidate).is_file()
-        } else {
-            on_path(candidate)
-        }
-    })
-}
-
 /// `tailscale status --json`, from PATH or where the macOS and Windows apps keep the CLI.
 async fn tailscale_status() -> Result<Value, String> {
     for program in tailscale_candidates() {
@@ -144,12 +135,19 @@ async fn tailscale_status() -> Result<Value, String> {
             return Ok(status);
         }
     }
-    Err("Tailscale is not installed or not running on this computer.".to_owned())
+    Err("Open Tailscale on this computer and sign in, then search again. If you need to install it, see the setup guide.".to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_tailscale_hosts_independently_of_port_and_path() {
+        assert!(is_tailnet_url("https://Studio.Team.TS.NET:8443/"));
+        assert!(!is_tailnet_url("https://studio.ts.net.example.org"));
+        assert!(!is_tailnet_url("https://example.org/studio.ts.net"));
+    }
 
     #[test]
     fn lists_this_computer_and_online_peers() {

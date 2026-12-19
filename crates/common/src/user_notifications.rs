@@ -2,7 +2,7 @@
 use chrono::Utc;
 use sqlx::SqliteConnection;
 
-use crate::{models::Message, AppError, Result, RichContent};
+use crate::{models::Message, rich_content::RichContentBlock, AppError, Result, RichContent};
 
 pub async fn publish_progress(
     connection: &mut SqliteConnection,
@@ -51,16 +51,54 @@ pub async fn link_progress_final(
     let latest: Option<(String, String)> = sqlx::query_as("SELECT id,text FROM user_notifications WHERE conversation_id=? AND run_id=? AND kind='progress' ORDER BY created_at DESC,rowid DESC LIMIT 1")
         .bind(conversation_id).bind(run_id).fetch_optional(&mut *connection).await?;
     if let Some((id, text)) = latest {
-        let matches = match &message.rich_content {
-            Some(content) => *content == RichContent::from_markdown(text),
-            None => text == message.content.trim(),
-        };
-        if matches {
-            sqlx::query("UPDATE user_notifications SET final_message_id=? WHERE id=?")
-                .bind(&message.id)
-                .bind(id)
-                .execute(connection)
-                .await?;
+        let has_ui_widget = message.rich_content.as_ref().is_some_and(|content| {
+            content
+                .blocks
+                .iter()
+                .any(|block| matches!(block, RichContentBlock::UiWidget { .. }))
+        });
+        if has_ui_widget {
+            if let Some(content) = &message.rich_content {
+                let non_widget_blocks: Vec<&RichContentBlock> = content
+                    .blocks
+                    .iter()
+                    .filter(|block| !matches!(block, RichContentBlock::UiWidget { .. }))
+                    .collect();
+                let parsed_text = RichContent::from_markdown(&text);
+                let parsed_refs: Vec<&RichContentBlock> = parsed_text.blocks.iter().collect();
+                if parsed_refs == non_widget_blocks || text.trim() == message.content.trim() {
+                    let is_channel: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM channels WHERE conversation_id=?)",
+                    )
+                    .bind(conversation_id)
+                    .fetch_one(&mut *connection)
+                    .await?;
+                    if is_channel {
+                        sqlx::query("UPDATE user_notifications SET final_message_id=? WHERE id=?")
+                            .bind(&message.id)
+                            .bind(&id)
+                            .execute(&mut *connection)
+                            .await?;
+                    } else {
+                        sqlx::query("DELETE FROM user_notifications WHERE id=?")
+                            .bind(&id)
+                            .execute(&mut *connection)
+                            .await?;
+                    }
+                }
+            }
+        } else {
+            let matches = match &message.rich_content {
+                Some(content) => *content == RichContent::from_markdown(&text),
+                None => text == message.content.trim(),
+            };
+            if matches {
+                sqlx::query("UPDATE user_notifications SET final_message_id=? WHERE id=?")
+                    .bind(&message.id)
+                    .bind(&id)
+                    .execute(&mut *connection)
+                    .await?;
+            }
         }
     }
     Ok(())

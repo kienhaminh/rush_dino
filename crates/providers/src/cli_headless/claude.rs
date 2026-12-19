@@ -34,17 +34,18 @@ pub(super) async fn stream(
         "{\"disableAllHooks\":true}",
         "--model",
         &provider.model,
+        // Claude Code's own tools stay off on every call, and only the bridge's MCP server is
+        // loaded: the model acts through RushDino's tools alone.
         "--tools",
         "",
+        "--disallowedTools",
+        DISALLOWED_CLI_TOOLS,
+        "--strict-mcp-config",
     ]);
 
     if request.cli_sandbox == CliSandbox::ChannelRestricted {
         cmd.current_dir(temp.path());
-        cmd.args([
-            "--restricted",
-            "--disable-slash-commands",
-            "--strict-mcp-config",
-        ]);
+        cmd.args(["--restricted", "--disable-slash-commands"]);
     }
 
     if let Some(system_prompt) = extract_system_prompt(&request) {
@@ -71,11 +72,7 @@ pub(super) async fn stream(
         let mcp_path = temp.write_secret_file("mcp-config.json", &mcp_json.to_string())?;
         let allowed_pattern = format!("mcp__{}__*", bridge.server_name);
         cmd.arg("--mcp-config").arg(mcp_path);
-        if request.cli_sandbox != CliSandbox::ChannelRestricted {
-            cmd.arg("--strict-mcp-config");
-        }
         cmd.args(["--allowedTools", &allowed_pattern]);
-        cmd.args(["--disallowedTools", DISALLOWED_CLI_TOOLS]);
     }
 
     let prompt = format_conversation_prompt(&request.messages);

@@ -1,5 +1,5 @@
-//! Bot status and activity. Only the inspector animates the bot's work.
-//! Other views show a still portrait and retain attention badges.
+//! Bot status and activity. The inspector and any working bot row in the sidebar animate
+//! live mascots; other resting views show a still portrait and retain attention badges.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -11,15 +11,11 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 
-mod acting;
-mod choreography;
-mod gaze;
-mod pacing;
 mod transition;
 use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, ConversationState};
 use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY};
-use crate::views::chat::avatar::{AvatarPose, BotAvatarExpression};
+use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
+use rushdino_dino::portrait::State;
 pub(super) use transition::{render_presence_avatar, static_presence_avatar};
 
 /// Main waits on the operator only for its own questions. A teammate's question shows up in the
@@ -37,7 +33,7 @@ pub const DONE_HOLD: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BotPresence {
-    /// Nothing running: the bot's own resting face, still.
+    /// Nothing running. Show the bot's saved resting expression.
     Idle,
     /// A run started but has not picked a tool or written anything yet.
     Thinking,
@@ -119,19 +115,6 @@ impl BotPresence {
         matches!(self, Self::Waiting | Self::Blocked)
     }
 
-    /// The face this state wears, or `None` to keep the bot's own resting face. None of them
-    /// is a resting face, so a busy bot never looks idle.
-    pub fn expression(self) -> Option<BotAvatarExpression> {
-        match self {
-            Self::Idle => None,
-            Self::Thinking => Some(BotAvatarExpression::Confused),
-            Self::Working => Some(BotAvatarExpression::Excited),
-            Self::Waiting => Some(BotAvatarExpression::Surprised),
-            Self::Blocked => Some(BotAvatarExpression::Sad),
-            Self::Done => Some(BotAvatarExpression::Laughing),
-        }
-    }
-
     /// The short status set beside the avatar in the chat: the title of the plan step the bot
     /// is on, without the bot's name. Tool names stay in the hover so the line does not flicker
     /// with every tool call.
@@ -147,6 +130,44 @@ impl BotPresence {
         }
     }
 
+    /// Status line used above the input box while working: prefers the bot's explicit step
+    /// (`update_status` / `update_plan`), and falls back to the active tool, live streaming
+    /// reply, or peer activity when no step is set.
+    pub fn status_line_with_work(
+        self,
+        step: Option<&str>,
+        work: Work<'_>,
+        agent: Option<&AgentSummary>,
+    ) -> String {
+        let step = step.map(str::trim).filter(|s| !s.is_empty());
+        if matches!(self, Self::Thinking | Self::Working)
+            && let Some(step) = step
+        {
+            return step.to_owned();
+        }
+        if self == Self::Working {
+            if let Some(tool) = work.tool.map(str::trim).filter(|t| !t.is_empty())
+                && !matches!(tool, "update_status" | "update_plan" | "tool_search")
+            {
+                return tool_status_label(tool);
+            }
+            if work.replying {
+                return "Writing reply".to_owned();
+            }
+            if let Some(activity) = agent.and_then(|a| a.activity) {
+                return match activity {
+                    AgentActivity::Searching => "Searching".to_owned(),
+                    AgentActivity::Reading => "Reading".to_owned(),
+                    AgentActivity::Writing => "Writing".to_owned(),
+                    AgentActivity::Talking => "Coordinating".to_owned(),
+                    AgentActivity::Other => "Working".to_owned(),
+                };
+            }
+            return "Working".to_owned();
+        }
+        self.status_line(step)
+    }
+
     /// One line for the hover: what the bot is doing right now.
     pub fn describe(self, bot_name: &str, active_tool: Option<&str>) -> String {
         match self {
@@ -160,6 +181,22 @@ impl BotPresence {
             Self::Blocked => format!("{bot_name} needs you to continue"),
             Self::Done => format!("{bot_name} is done"),
         }
+    }
+}
+
+fn tool_status_label(tool: &str) -> String {
+    match tool.trim() {
+        "web_search" => "Searching the web".to_owned(),
+        "web_fetch" | "browser" => "Checking a web page".to_owned(),
+        "read" | "glob" | "grep" | "view_image" | "skill_load" | "context_source"
+        | "channel_history" => "Reading files".to_owned(),
+        "edit" | "write" => "Editing files".to_owned(),
+        "bash" | "background_process" => "Running a command".to_owned(),
+        "render_ui" | "render_preview" | "generate_image" => "Building visual".to_owned(),
+        "message_agent" | "group_chat" | "context_handoff" => "Coordinating with team".to_owned(),
+        "memory" | "knowledge" => "Checking memory".to_owned(),
+        "team_tasks" => "Updating tasks".to_owned(),
+        other => format!("Using {}", humanize_tool(other)),
     }
 }
 
@@ -263,25 +300,6 @@ pub fn repaint_after<V: 'static>(wake: Option<Duration>, cx: &mut gpui::Context<
     }
 }
 
-/// The action that accompanies each expression in the roster and conversation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Motion {
-    /// Idle: tilted to one side, looking off; faces the operator on hover.
-    Rest,
-    /// Play the species’ thinking loop beneath a thought bubble.
-    Ponder,
-    /// Scanning an open book with two passes and a page turn.
-    Glance,
-    /// The eyes follow the tip of a pencil as it writes on a sheet of paper.
-    Writing,
-    /// Other work keeps a gentle sway, with no misleading tool icon.
-    Sway,
-    /// Waiting or blocked: face the operator, with only a small breath and tilt.
-    Still,
-    /// Play the species’ celebration once, then hold its final expression.
-    Celebrate,
-}
-
 /// Activity observed in the live run. Only a real tool name is shown in the tooltip.
 #[derive(Clone, Copy, Default)]
 pub struct Work<'a> {
@@ -309,114 +327,70 @@ impl<'a> Work<'a> {
         )
     }
 
-    fn activity(self, agent: Option<&AgentSummary>) -> Option<AgentActivity> {
+    fn portrait_state(self, agent: Option<&AgentSummary>) -> State {
         // A running tool takes precedence over partial text and the slower roster feed.
         if let Some(name) = self.tool {
             let contains = |words: &[&str]| {
                 name.split(|c: char| !c.is_ascii_alphanumeric())
                     .any(|part| words.iter().any(|w| part.eq_ignore_ascii_case(w)))
             };
-            return Some(if contains(&["write", "edit", "patch"]) {
-                AgentActivity::Writing
-            } else if name.eq_ignore_ascii_case("skill_load")
-                || contains(&[
-                    "search", "fetch", "browse", "read", "grep", "find", "lookup", "research",
-                    "glob",
+            let named = |tools: &[&str]| tools.iter().any(|tool| name.eq_ignore_ascii_case(tool));
+            return if contains(&["write", "edit", "patch"]) {
+                State::Writing
+            } else if contains(&["search", "grep", "find", "lookup", "research", "glob"]) {
+                State::Searching
+            } else if contains(&["fetch", "browse", "read"])
+                || named(&[
+                    "skill_load",
+                    "view_image",
+                    "context_source",
+                    "channel_history",
                 ])
             {
-                AgentActivity::Reading
+                State::Reading
+            } else if named(&[
+                "message_agent",
+                "agent_inbox",
+                "send_user",
+                "channel_send",
+                "group_chat",
+                "context_handoff",
+                "channel_react",
+            ]) {
+                State::Collaborating
             } else {
-                AgentActivity::Other
-            });
+                State::Focused
+            };
         }
         if self.replying {
-            return Some(AgentActivity::Writing);
+            return State::Writing;
         }
-        let agent = agent?;
-        agent
-            .activity
-            .or_else(|| (agent.mood == AgentMood::Researching).then_some(AgentActivity::Reading))
-    }
-}
-
-impl Motion {
-    fn for_agent(presence: BotPresence, work: Work<'_>, agent: Option<&AgentSummary>) -> Self {
-        match presence {
-            BotPresence::Idle => Self::Rest,
-            BotPresence::Thinking => Self::Ponder,
-            BotPresence::Working => match work.activity(agent) {
-                Some(AgentActivity::Reading) => Self::Glance,
-                Some(AgentActivity::Writing) => Self::Writing,
-                _ => Self::Sway,
-            },
-            BotPresence::Waiting | BotPresence::Blocked => Self::Still,
-            BotPresence::Done => Self::Celebrate,
-        }
-    }
-
-    #[cfg(test)]
-    fn of(presence: BotPresence, tool: Option<&str>) -> Self {
-        Self::for_agent(presence, Work::new(tool, false), None)
-    }
-
-    /// The face the motion wears over the presence's own (glancing uses arched eyes,
-    /// swaying tall ones).
-    fn expression(self, presence: BotPresence) -> Option<BotAvatarExpression> {
-        match self {
-            Self::Glance => Some(BotAvatarExpression::Excited),
-            Self::Writing | Self::Sway => Some(BotAvatarExpression::Focused),
-            _ => presence.expression(),
-        }
-    }
-
-    /// Repeating background motion. Thinking and completion have their own timelines.
-    fn cycle(self) -> Option<Duration> {
-        match self {
-            Self::Rest | Self::Ponder | Self::Celebrate => None,
-            Self::Glance => Some(Duration::from_millis(3200)),
-            Self::Writing | Self::Sway => Some(Duration::from_millis(4400)),
-            Self::Still => Some(Duration::from_millis(5200)),
-        }
-    }
-
-    /// The pose and vertical offset (px, negative = up) at `phase` in `0.0..1.0`. Poses move
-    /// continuously with eased starts and stops.
-    pub fn frame(self, phase: f32, rest: AvatarPose) -> (AvatarPose, f32) {
-        use std::f32::consts::TAU;
-        let straight = AvatarPose::default();
-        // A slow breath: the body rises a little and settles, twice a cycle.
-        let breath = |cycles: f32| -0.8 * (0.5 - 0.5 * (phase * cycles * TAU).cos());
-        match self {
-            Self::Rest => (rest, 0.0),
-            Self::Glance | Self::Still => (straight, breath(1.0)),
-            Self::Writing | Self::Sway => {
-                let wave = (phase * 2.0 * TAU).sin();
-                let pose = AvatarPose {
-                    tilt_tenths: wave * 40.0,
-                    ..straight
-                };
-                (pose, breath(2.0))
-            }
-            // Species-specific timelines are sampled by the transition layer.
-            Self::Ponder | Self::Celebrate => (straight, 0.0),
+        // Older servers group searches and reads under "reading".
+        let Some(agent) = agent else {
+            return State::Focused;
+        };
+        match agent.activity {
+            Some(AgentActivity::Searching) => State::Searching,
+            Some(AgentActivity::Reading) => State::Reading,
+            Some(AgentActivity::Writing) => State::Writing,
+            Some(AgentActivity::Talking) => State::Collaborating,
+            _ if agent.mood == AgentMood::Collaborating => State::Collaborating,
+            None if agent.mood == AgentMood::Researching => State::Reading,
+            _ => State::Focused,
         }
     }
 }
 
-/// Eases `t` in `0.0..=1.0` in and out.
-fn smoothstep(t: f32) -> f32 {
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// The resting pose: leaning to one side (which side follows the bot's id), eyes looking off
-/// the way it leans.
-pub fn rest_pose(bot_id: &str) -> AvatarPose {
-    let right = crate::views::chat::avatar::hash_seed(bot_id) & 1 == 1;
-    AvatarPose {
-        tilt_tenths: if right { 70.0 } else { -70.0 },
-        yaw: if right { 4.0 } else { -4.0 },
-        eye_dx_tenths: if right { 20.0 } else { -20.0 },
-        ..AvatarPose::default()
+impl BotPresence {
+    fn portrait_state(self, work: Work<'_>, agent: Option<&AgentSummary>) -> State {
+        match self {
+            Self::Idle => State::Rest,
+            Self::Thinking => State::Thinking,
+            Self::Working => work.portrait_state(agent),
+            Self::Waiting => State::Waiting,
+            Self::Blocked => State::Blocked,
+            Self::Done => State::Done,
+        }
     }
 }
 
@@ -435,7 +409,7 @@ pub fn render_presence_row(
     let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
     let (presence, _) = settle_presence(&element_id, presence);
     let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
-    let status = SharedString::from(presence.status_line(step));
+    let status = SharedString::from(presence.status_line_with_work(step, work, agent));
     let avatar = static_presence_avatar(agent, id_hint, 36.0, presence, cx);
     let line = div()
         .type_size(TYPE_SECONDARY)
@@ -458,6 +432,78 @@ pub fn render_presence_row(
                 .child(avatar)
                 .when(presence != BotPresence::Idle, |this| this.child(line)),
         )
+        .into_any_element()
+}
+
+/// Compact live status bar pinned directly above the chat input box while a bot is busy.
+#[allow(clippy::too_many_arguments)]
+pub fn render_pinned_status_bar(
+    element_id: impl Into<SharedString>,
+    agent: Option<&AgentSummary>,
+    id_hint: &str,
+    presence: BotPresence,
+    step: Option<&str>,
+    work: Work<'_>,
+    trailing: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let element_id: SharedString = element_id.into();
+    let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
+    let (presence, _) = settle_presence(&element_id, presence);
+    let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
+    let status = SharedString::from(presence.status_line_with_work(step, work, agent));
+    let avatar = if presence.is_busy() {
+        render_presence_avatar("chat-status-face", agent, id_hint, 24.0, presence, work)
+    } else {
+        static_presence_avatar(agent, id_hint, 24.0, presence, cx)
+    };
+    let line = div()
+        .min_w_0()
+        .truncate()
+        .type_size(TYPE_SECONDARY)
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(if presence.needs_you() {
+            rush.attention
+        } else {
+            rush.text_muted
+        })
+        .child(status);
+    let pill = gpui_component::h_flex()
+        .id(element_id)
+        .max_w_full()
+        .min_w_0()
+        .h(px(30.0))
+        .pl(px(5.0))
+        .pr(px(12.0))
+        .items_center()
+        .gap_1p5()
+        .rounded(RADIUS_PILL)
+        .bg(rush.surface)
+        .border_1()
+        .border_color(if presence.needs_you() {
+            rush.attention.opacity(0.45)
+        } else {
+            rush.hair
+        })
+        .shadow(rush.shadow_control())
+        .cursor_default()
+        .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
+        .child(avatar)
+        .when(presence != BotPresence::Idle, |this| this.child(line));
+    gpui_component::h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            gpui_component::h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .child(pill),
+        )
+        .children(trailing)
         .into_any_element()
 }
 
@@ -574,30 +620,6 @@ mod tests {
     }
 
     #[test]
-    fn idle_keeps_the_bots_own_face_and_each_other_state_has_a_distinct_one() {
-        assert_eq!(BotPresence::Idle.expression(), None);
-        let faces = [
-            BotPresence::Thinking,
-            BotPresence::Working,
-            BotPresence::Waiting,
-            BotPresence::Blocked,
-            BotPresence::Done,
-        ]
-        .map(|p| p.expression().expect("non-idle states change the face"));
-        for face in faces {
-            assert!(
-                !BotAvatarExpression::CALM.contains(&face),
-                "{face:?} is a resting face"
-            );
-        }
-        for (i, a) in faces.iter().enumerate() {
-            for b in &faces[i + 1..] {
-                assert_ne!(a, b);
-            }
-        }
-    }
-
-    #[test]
     fn hover_names_the_current_tool_in_plain_words() {
         assert_eq!(
             BotPresence::Working.describe("Dino", Some("web_search")),
@@ -655,158 +677,151 @@ mod tests {
 
     #[test]
     fn each_presence_moves_its_own_way() {
-        assert_eq!(Motion::of(BotPresence::Idle, None), Motion::Rest);
-        assert_eq!(Motion::of(BotPresence::Thinking, None), Motion::Ponder);
         assert_eq!(
-            Motion::of(BotPresence::Working, Some("web_search")),
-            Motion::Glance
+            BotPresence::Blocked.portrait_state(Work::default(), None),
+            State::Blocked
         );
         assert_eq!(
-            Motion::of(BotPresence::Working, Some("fs.read_file")),
-            Motion::Glance
+            BotPresence::Idle.portrait_state(Work::new(None, false), None),
+            State::Rest
         );
         assert_eq!(
-            Motion::of(BotPresence::Working, Some("shell")),
-            Motion::Sway
+            BotPresence::Thinking.portrait_state(Work::new(None, false), None),
+            State::Thinking
         );
-        assert_eq!(Motion::of(BotPresence::Working, None), Motion::Sway);
-        assert_eq!(Motion::of(BotPresence::Waiting, None), Motion::Still);
-        assert_eq!(Motion::of(BotPresence::Done, None), Motion::Celebrate);
+        assert_eq!(
+            BotPresence::Working.portrait_state(Work::new(Some("web_search"), false), None),
+            State::Searching
+        );
+        assert_eq!(
+            BotPresence::Working.portrait_state(Work::new(Some("fs.read_file"), false), None),
+            State::Reading
+        );
+        assert_eq!(
+            BotPresence::Working.portrait_state(Work::new(Some("shell"), false), None),
+            State::Focused
+        );
+        assert_eq!(
+            BotPresence::Working.portrait_state(Work::new(None, false), None),
+            State::Focused
+        );
+        assert_eq!(
+            BotPresence::Waiting.portrait_state(Work::new(None, false), None),
+            State::Waiting
+        );
+        assert_eq!(
+            BotPresence::Done.portrait_state(Work::new(None, false), None),
+            State::Done
+        );
     }
 
     #[test]
     fn work_props_follow_the_live_tool_then_text_then_peer_activity() {
         for name in [
-            "read",
             "glob",
             "grep",
+            "skill_search",
+            "tool_search",
+            "fs.Find_file",
+        ] {
+            assert_eq!(
+                BotPresence::Working.portrait_state(Work::new(Some(name), true), None),
+                State::Searching
+            );
+        }
+        for name in [
+            "read",
             "web_fetch",
             "skill_load",
             "fs.Read_file",
+            "context_handoff_read",
         ] {
-            assert_eq!(Motion::of(BotPresence::Working, Some(name)), Motion::Glance);
+            assert_eq!(
+                BotPresence::Working.portrait_state(Work::new(Some(name), false), None),
+                State::Reading
+            );
         }
         for name in ["write", "edit", "fs.write_file", "apply_patch"] {
             assert_eq!(
-                Motion::of(BotPresence::Working, Some(name)),
-                Motion::Writing
+                BotPresence::Working.portrait_state(Work::new(Some(name), false), None),
+                State::Writing
             );
         }
-        for name in ["thread", "web_publish", "bash", "message_agent"] {
-            assert_eq!(Motion::of(BotPresence::Working, Some(name)), Motion::Sway);
+        for name in [
+            "message_agent",
+            "send_user",
+            "channel_send",
+            "group_chat",
+            "agent_inbox",
+        ] {
+            assert_eq!(
+                BotPresence::Working.portrait_state(Work::new(Some(name), true), None),
+                State::Collaborating
+            );
+        }
+        for name in ["thread", "web_publish", "bash", "researcher"] {
+            assert_eq!(
+                BotPresence::Working.portrait_state(Work::new(Some(name), false), None),
+                State::Focused
+            );
         }
         for (activity, expected) in [
-            ("reading", Motion::Glance),
-            ("writing", Motion::Writing),
-            ("running", Motion::Sway),
-            ("talking", Motion::Sway),
-            ("future_activity", Motion::Sway),
+            ("reading", State::Reading),
+            ("writing", State::Writing),
+            ("running", State::Focused),
+            ("talking", State::Collaborating),
+            ("searching", State::Searching),
+            ("future_activity", State::Focused),
         ] {
             let agent: AgentSummary = serde_json::from_value(serde_json::json!({
                 "id": "peer", "name": "Peer", "mood": "focused", "activity": activity
             }))
             .unwrap();
-            let motion =
-                |p, tool, replying| Motion::for_agent(p, Work::new(tool, replying), Some(&agent));
+            let motion = |p: BotPresence, tool, replying| {
+                p.portrait_state(Work::new(tool, replying), Some(&agent))
+            };
             assert_eq!(
                 motion(BotPresence::of_peer(&agent, false), None, false),
                 expected
             );
             assert_eq!(
                 motion(BotPresence::Working, Some("  "), true),
-                Motion::Writing
+                State::Writing
             );
             assert_eq!(
                 motion(BotPresence::Working, Some("read"), true),
-                Motion::Glance
+                State::Reading
             );
             assert_eq!(
                 motion(BotPresence::Working, Some("bash"), true),
-                Motion::Sway
+                State::Focused
             );
-            assert_eq!(motion(BotPresence::Waiting, None, true), Motion::Still);
+            assert_eq!(motion(BotPresence::Waiting, None, true), State::Waiting);
         }
         let legacy: AgentSummary = serde_json::from_value(serde_json::json!({
             "id": "peer", "name": "Peer", "mood": "researching"
         }))
         .unwrap();
         assert_eq!(
-            Motion::for_agent(BotPresence::Working, Work::default(), Some(&legacy)),
-            Motion::Glance
+            BotPresence::Working.portrait_state(Work::default(), Some(&legacy)),
+            State::Reading
         );
-    }
-
-    #[test]
-    fn a_resting_bot_leans_and_looks_off_while_busy_ones_face_the_operator() {
-        let rest = rest_pose("architect");
-        assert_ne!(rest.tilt_tenths, 0.0);
-        assert_eq!(rest.tilt_tenths.signum(), rest.eye_dx_tenths.signum());
-        assert_eq!(Motion::Rest.frame(0.3, rest).0, rest);
-        for motion in [Motion::Glance, Motion::Still] {
-            for step in 0..20 {
-                assert_eq!(
-                    motion.frame(step as f32 / 20.0, rest).0.tilt_tenths,
-                    0.0,
-                    "{motion:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn working_sways_gently() {
-        let rest = AvatarPose::default();
-        let tilt = |phase| Motion::Sway.frame(phase, rest).0.tilt_tenths;
-        assert!((tilt(0.125) - 40.0).abs() < 0.01);
-        assert!((tilt(0.375) + 40.0).abs() < 0.01);
-        assert!((tilt(0.124) - tilt(0.125)).abs() < 0.01);
-        assert!((tilt(0.126) - tilt(0.125)).abs() < 0.01);
-    }
-
-    #[test]
-    fn rex_celebration_anticipates_rebounds_and_settles() {
-        let at = |ms| {
-            let action = choreography::sample(
-                crate::views::chat::avatar::BotAvatarShape::Rex,
-                Motion::Celebrate,
-                Duration::from_millis(ms),
-                0,
-                false,
-            )
-            .unwrap();
-            (action.pose, action.y)
-        };
-        assert_eq!(at(0), (AvatarPose::default(), 0.0));
-        assert!(at(320).1 > 0.0 && at(320).0.pitch > 0.0);
-        assert!(at(750).1 < -3.0 && at(750).0.pitch < 0.0);
-        assert!(at(1130).1 > 0.0 && at(1450).1 < 0.0);
-        assert_eq!(at(2000), (AvatarPose::default(), 0.0));
-    }
-
-    #[test]
-    fn motion_steps_finely_and_eases_so_it_reads_smooth() {
-        let rest = rest_pose("reviewer");
-        // Between two neighbouring 60 fps frames no pose jumps more than a small step.
-        for motion in [Motion::Glance, Motion::Sway] {
-            let frames = (motion.cycle().unwrap().as_secs_f32() * 60.0) as usize;
-            for i in 1..frames {
-                let a = motion.frame((i - 1) as f32 / frames as f32, rest).0;
-                let b = motion.frame(i as f32 / frames as f32, rest).0;
-                let turn = (b.tilt_tenths - a.tilt_tenths)
-                    .rem_euclid(3600.0)
-                    .min((a.tilt_tenths - b.tilt_tenths).rem_euclid(3600.0));
-                assert!(
-                    turn <= 16.0,
-                    "{motion:?} frame {i}: tilt {} -> {}",
-                    a.tilt_tenths,
-                    b.tilt_tenths
-                );
-                assert!(
-                    (b.eye_dx_tenths - a.eye_dx_tenths).abs() <= 10.0,
-                    "{motion:?} frame {i}"
-                );
-            }
-        }
+        let mut peer = legacy;
+        peer.mood = AgentMood::Collaborating;
+        let working = BotPresence::of_peer(&peer, false);
+        assert_eq!(
+            working.portrait_state(Work::default(), Some(&peer)),
+            State::Collaborating
+        );
+        peer.activity = Some(AgentActivity::Writing);
+        assert_eq!(
+            working.portrait_state(Work::default(), Some(&peer)),
+            State::Writing
+        );
+        assert_eq!(
+            working.portrait_state(Work::new(Some("web_search"), true), Some(&peer)),
+            State::Searching
+        );
     }
 
     #[test]
@@ -885,6 +900,67 @@ mod tests {
         assert_eq!(
             memory.settle("a", BotPresence::Thinking, t0).0,
             BotPresence::Thinking
+        );
+    }
+
+    #[test]
+    fn status_line_with_work_prefers_explicit_step_then_falls_back_to_work() {
+        let peer: AgentSummary = serde_json::from_value(serde_json::json!({
+            "id": "peer", "name": "Peer", "mood": "focused", "activity": "searching"
+        }))
+        .unwrap();
+
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(
+                Some("  Đang kiểm tra cấu hình "),
+                Work::new(Some("read"), true),
+                Some(&peer),
+            ),
+            "Đang kiểm tra cấu hình"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(
+                None,
+                Work::new(Some("web_search"), false),
+                Some(&peer),
+            ),
+            "Searching the web"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(
+                None,
+                Work::new(Some("update_status"), false),
+                Some(&peer),
+            ),
+            "Searching"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(None, Work::new(None, true), Some(&peer)),
+            "Writing reply"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(None, Work::default(), Some(&peer)),
+            "Searching"
+        );
+        assert_eq!(
+            BotPresence::Working.status_line_with_work(None, Work::default(), None),
+            "Working"
+        );
+        assert_eq!(
+            BotPresence::Thinking.status_line_with_work(
+                Some("Chuẩn bị phân tích"),
+                Work::default(),
+                None,
+            ),
+            "Chuẩn bị phân tích"
+        );
+        assert_eq!(
+            BotPresence::Waiting.status_line_with_work(
+                Some("Ignored while waiting"),
+                Work::default(),
+                None,
+            ),
+            "Waiting for your answer"
         );
     }
 }

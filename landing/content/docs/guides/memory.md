@@ -20,4 +20,10 @@ RushDino keeps one local memory store on your server so your team remembers cont
 
 Foreground chat tools never overwrite derived memory directly. Instead, a single background [Dreaming](dreaming.md) process reviews recent activity and maintains derived memory and guidance safely between runs.
 
-You can inspect, edit, or clear memory entries directly from the RushDino Desktop app.
+## The Brain page
+
+Open **Brain** in the sidebar to see what your bots know and learn:
+
+- **Memory** lists records and pins grouped by scope. **History** shows each change, with **Undo change** to take one back.
+- **Skills** lists skill updates proposed by [Dreaming](dreaming.md), each with **Apply update** or **Dismiss**, above your installed skills.
+- **Learning** shows the improvement ledger, the learning gaps queued for research and the research briefs.

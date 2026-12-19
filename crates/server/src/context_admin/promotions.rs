@@ -1,6 +1,6 @@
 //! Operator review of Dreaming's Space Knowledge proposals.
-use rushdino_agent::dreaming::promotion::{self, Promotion};
 use rushdino_common::Result;
+use rushdino_dreaming::promotion::{self, Promotion};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;

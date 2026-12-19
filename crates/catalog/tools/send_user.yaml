@@ -1,9 +1,12 @@
 name: send_user
 description: >-
-  Send text directly to the user in the active conversation: a brief acknowledgement, a meaningful progress
-  update or blocker, or your answer. For Telegram photos and videos, use channel_send. Set `final: true`
-  on a text answer to end your turn after it is sent. Give your answer either this way or as your closing
-  text, never both; plain text alongside tool calls stays internal.
+  Send a message directly to the user in the active conversation while working: use it (without
+  `final: true`) right away on multi-step, slow, or delegated tasks to acknowledge and say what
+  you're checking or doing next, and again for meaningful progress updates or blockers. Skip
+  acknowledgements for quick one-step answers. Plain text alongside tool calls stays internal and
+  is never shown to the user. For Telegram photos and videos, use channel_send.
+  Set `final: true` only for your final text answer (ends your turn immediately). Give your final
+  answer either via `send_user` (`final: true`) or as closing text, never both.
 parameters:
   additionalProperties: false
   properties:
@@ -18,6 +21,21 @@ parameters:
       maxLength: 20000
       minLength: 1
       type: string
+    ui:
+      default: null
+      description: >-
+        Optional compact YAML string (like Slack Block Kit) for an interactive native view in the
+        same message bubble: cards, KPIs, sliders, toggles, tabs, charts, tables, diagrams or action
+        buttons (optional `title`, `summary`, `state`, plus `blocks` array of native nodes). Quick
+        example:
+        `title: Status\nblocks:\n  - {type: kpi, label: Active, value: 12}`.
+        For multi-widget layouts, interactive controls, live formulas, charts, diagrams, and full
+        node specs, load the `interactive-ui` skill.
+      maxLength: 65536
+      minLength: 1
+      type:
+        - string
+        - 'null'
   required:
     - text
   type: object

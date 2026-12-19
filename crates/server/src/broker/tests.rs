@@ -309,6 +309,8 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
                     run_id: Some("run-x".into()),
                     payload: InputRequestPayload { spec },
                     computer: None,
+                    approval: None,
+                    paused: None,
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
                 .await
@@ -326,6 +328,8 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
                     run_id: Some("run-x".into()),
                     payload: InputRequestPayload { spec },
                     computer: None,
+                    approval: None,
+                    paused: None,
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
                 .await

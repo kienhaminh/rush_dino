@@ -1,4 +1,5 @@
 pub mod app_sidebar;
+pub mod needs_you;
 pub mod notch;
 pub mod quota;
 pub mod root;
@@ -51,6 +52,63 @@ pub fn lights_inset(left: gpui::Pixels, fullscreen: bool) -> gpui::Pixels {
 /// more so its content clears the traffic lights (no more in full screen).
 pub fn lights_padding(pad: gpui::Pixels, left: gpui::Pixels, fullscreen: bool) -> gpui::Pixels {
     pad.max(lights_inset(left, fullscreen))
+}
+
+/// Whether the OS traffic lights are absent (always on non-macOS, or fullscreen on macOS).
+pub fn traffic_lights_hidden(window: &gpui::Window) -> bool {
+    !cfg!(target_os = "macos") || window.is_fullscreen()
+}
+
+/// Custom window title bar for non-macOS platforms (provides app icon, title, drag, and
+/// Minimize/Maximize/Close buttons). Returns `None` on macOS where traffic lights overlay the header.
+#[cfg(target_os = "macos")]
+pub fn window_titlebar(
+    _title: impl Into<gpui::SharedString>,
+    _cx: &gpui::App,
+) -> Option<gpui::AnyElement> {
+    None
+}
+
+/// Custom window title bar for non-macOS platforms (provides app icon, title, drag, and
+/// Minimize/Maximize/Close buttons).
+#[cfg(not(target_os = "macos"))]
+pub fn window_titlebar(
+    title: impl Into<gpui::SharedString>,
+    cx: &gpui::App,
+) -> Option<gpui::AnyElement> {
+    use gpui::{ParentElement as _, Styled as _, div, img};
+    use gpui_component::{TitleBar, h_flex};
+
+    use crate::theme::{ActiveRushTheme as _, ICON_LG, RADIUS_SM, TYPE_SECONDARY, TypeScale as _};
+
+    let rush = *cx.rush_theme();
+    Some(
+        TitleBar::new()
+            .bg(rush.chrome_frame())
+            .border_color(rush.hair)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        img(crate::assets::APP_ICON)
+                            .size(ICON_LG)
+                            .rounded(RADIUS_SM)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .type_size(TYPE_SECONDARY)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rush.text_subtle)
+                            .child(title.into()),
+                    ),
+            )
+            .into_any_element(),
+    )
 }
 
 /// Marks a press on the element as taken, so the `window_drag` row it sits in does not drag
@@ -283,7 +341,7 @@ pub fn header_icon_button(
     id: impl Into<gpui::ElementId>,
     icon: gpui_kit_assets::IconName,
     tooltip: impl Into<gpui::SharedString>,
-) -> gpui_component::button::Button {
+) -> crate::theme::ThemeButton {
     use gpui::{ParentElement as _, Styled as _};
     crate::theme::icon_button(id)
         .w(sidebar_state::NOTCH_BUTTON)

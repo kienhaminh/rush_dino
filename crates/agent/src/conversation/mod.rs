@@ -5,9 +5,26 @@ use sqlx::SqlitePool;
 
 use rushdino_common::models::Conversation;
 
+pub(crate) mod channel_discussion;
+pub mod channel_receipt;
+pub mod channel_turn;
+pub mod checkpoint;
+pub(crate) mod compaction;
+pub(crate) mod completion;
 mod context;
+pub mod context_policy;
+pub(crate) mod context_window;
+pub mod handoff;
+pub(crate) mod idle_compaction;
 mod lifecycle;
+pub(crate) mod mapper;
 mod messages;
+pub mod operator_chat;
+pub(crate) mod operator_intent;
+pub mod reply_surface;
+pub(crate) mod storage;
+pub mod updates;
+pub mod user_input;
 
 #[cfg(test)]
 #[allow(unused_imports)]

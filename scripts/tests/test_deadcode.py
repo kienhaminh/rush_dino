@@ -1,5 +1,6 @@
 """Regression tests for workspace isolation in the nightly dead-code report."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -46,6 +47,14 @@ class WorkspaceScan(unittest.TestCase):
         self.assertEqual(deadcode.orphan_files(), ["crates/video/src/lib.rs"])
 
     def test_cache_invalidates_only_affected_workspaces_and_shared_dependencies(self):
+        # Desktop -> local client -> shared crate. A transitive change affects both indexes.
+        client = self.root / "crates/local-client"
+        client.mkdir()
+        (client / "Cargo.toml").write_text('[dependencies]\nvideo={path="../video"}\n')
+        (self.video.parents[1] / "Cargo.toml").write_text('[package]\nname="video"\n')
+        with (self.desktop / "Cargo.toml").open("a") as manifest:
+            manifest.write('[dependencies]\nlocal-client={path="../local-client"}\n')
+
         def keys():
             return tuple(deadcode.index_key(w) for w in deadcode.workspaces())
 
@@ -65,6 +74,8 @@ class WorkspaceScan(unittest.TestCase):
             g, h = keys()
             self.assertNotEqual(g, e)
             self.assertNotEqual(h, f)
+            (client / "lib.rs").write_text("pub fn connect() {}")
+            self.assertNotEqual(deadcode.index_key(self.desktop), h)
 
     def test_semantic_cache_keeps_cross_workspace_references_and_rechecks_on_change(self):
         def collect(workspace, _index, _tracked, definitions, used):
@@ -74,8 +85,13 @@ class WorkspaceScan(unittest.TestCase):
                 definitions["ui/run"] = ("crates/desktop/src/lib.rs", 1, "fn", "run")
                 used.add("video/run")
 
-        def invoke(command, **_kwargs):
-            Path(command[4]).touch()
+        def invoke(command, *, cwd, **_kwargs):
+            if cwd == self.desktop:
+                config = Path(command[command.index("--config-path") + 1])
+                self.assertIn("visual-snapshot", json.loads(config.read_text())["cargo"]["features"])
+            else:
+                self.assertNotIn("--config-path", command)
+            Path(command[command.index("--output") + 1]).touch()
             return subprocess.CompletedProcess(command, 0, stderr="")
 
         files = deadcode.git_files("crates/*.rs")
@@ -92,6 +108,19 @@ class WorkspaceScan(unittest.TestCase):
             with mock.patch.object(deadcode, "FRESH", True):
                 self.assertEqual(deadcode.semantic_unused_exports(), expected)
             self.assertEqual(runner.run.call_count, 4)
+
+    def test_serde_callback_does_not_hide_unrelated_functions(self):
+        self.ui.write_text(
+            '#[serde(default, deserialize_with = "decode")]\n'
+            '// #[serde(default = "unused")]\n'
+            'pub fn decode() {}\npub fn unused() {}\n'
+        )
+        ui = str(self.ui.relative_to(self.root))
+        server = str(self.server.relative_to(self.root))
+        definitions = {"ui/decode": (ui, 3, "fn", "decode"), "ui/unused": (ui, 4, "fn", "unused"),
+                       "server/decode": (server, 1, "fn", "decode")}
+        self.assertEqual(deadcode.unused_symbols([ui, server], definitions, set()),
+                         [f"{ui}:4 fn unused", f"{server}:1 fn decode"])
 
     def test_gated_targets_reach_only_their_declared_modules(self):
         manifest = self.desktop / "Cargo.toml"

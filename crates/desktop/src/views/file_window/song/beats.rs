@@ -1,7 +1,6 @@
 //! Repeating one-bar drum sequencer.
 use super::*;
 use crate::theme::TypeScale as _;
-use gpui_component::button::ButtonVariants as _;
 
 impl FileWindow {
     pub(super) fn render_beats(
@@ -39,7 +38,7 @@ impl FileWindow {
                         .child("A one-bar pattern repeats throughout the song."),
                 )
                 .child(
-                    Button::new("add-drum-track")
+                    crate::theme::ThemeButton::default_smooth("add-drum-track")
                         .label("Add drum track")
                         .on_click(cx.listener(|this, _, _, cx| {
                             let Some(song) = this.song.song.as_mut() else {
@@ -75,7 +74,7 @@ impl FileWindow {
         let steps = track.drum_steps();
         let selectors = drum_tracks.iter().map(|(track_ix, track)| {
             let track_ix = *track_ix;
-            Button::new(piece_id("beats-track", track_ix))
+            crate::theme::ThemeButton::default_smooth(piece_id("beats-track", track_ix))
                 .label(format!("{} {}", part_label(&track.part), track_ix + 1))
                 .selected(track_ix == ix)
                 .toggled(track_ix == ix)
@@ -87,8 +86,7 @@ impl FileWindow {
             .map(|(row, label)| {
                 let cells = (0..16).map(|step| {
                     let active = steps[row][step];
-                    Button::new(piece_id(&format!("beat-{row}"), step))
-                        .ghost()
+                    crate::theme::ThemeButton::ghost_raw(piece_id(&format!("beat-{row}"), step))
                         .w(px(30.0))
                         .h(px(30.0))
                         .p_0()

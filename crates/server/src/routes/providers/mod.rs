@@ -59,12 +59,11 @@ pub async fn list_provider_models(
     let config = state.config();
     if rushdino_common::config::is_cli_profile_id(&profile_id) {
         let probe = state.runtime.local_cli_cache().probe(&config.local_clis);
-        let statuses = if query.refresh {
-            state.runtime.cli_providers().force_refresh(&probe).await
-        } else {
-            state.runtime.cli_providers().cached_or_probe(&probe).await
-        };
-        let (profile, models) = crate::cli_providers::cli_profile_models(&statuses, &profile_id)
+        let (profile, models) = state
+            .runtime
+            .cli_providers()
+            .profile_models(&probe, &profile_id, query.refresh)
+            .await
             .ok_or_else(|| AppError::Validation(format!("Profile not found: {profile_id}")))?;
         return Ok(catalog_response(models, "cli_discovery", &profile));
     }

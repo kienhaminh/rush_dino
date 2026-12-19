@@ -1,0 +1,1 @@
+`bot` is at least as well suited as any teammate by agreements and knowledge, owns the matching specialty or active thread in `recent_messages`, or holds the `lead` seat for a general question with no better-matching specialist.

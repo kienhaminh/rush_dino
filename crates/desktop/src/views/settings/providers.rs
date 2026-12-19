@@ -1,13 +1,5 @@
-//! Settings › Providers: the models the bots think with and the services they call with a key.
-//! Subscriptions are the accounts RushDino signs in to and keeps the session of (ChatGPT,
-//! Claude); CLIs are the coding agent CLIs found on the server's machine, each with its own
-//! sign-in; API keys are the saved model keys. The two kinds of sign-in never share a row. Each
-//! row says whether it is ready, its plan, and the quota closest to running out; a row with quota
-//! opens to every window. Services (web search, image generation, memory review) are keys too,
-//! so they live here and not on Connectors, which holds MCP servers. What can still be added
-//! follows in two columns, as on Connectors.
-
-use std::collections::HashMap;
+//! Group server subscriptions and coding CLIs by provider. Each has its own
+//! sign-in and usage reading. Model and service API keys remain separate.
 
 use gpui::{
     Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
@@ -25,8 +17,10 @@ use crate::brand_logos::render_provider_logo;
 use crate::models::{CliProviderStatus, SubscriptionMetrics};
 use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
 
+pub(super) mod cli_install;
+pub(super) mod subscription_oauth;
+
 use super::SettingsView;
-use super::cli_install::CliDialog;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_title_row, settings_group, settings_row,
     settings_row_with_leading, status_line,
@@ -36,6 +30,8 @@ use super::usage::{
     awaiting_usage, headline_window, plan_label, quota_meter, render_quota_details,
 };
 use crate::theme::TypeScale as _;
+use cli_install::CliDialog;
+use subscription_oauth::SignInTarget;
 
 pub fn credential_is_set(credentials: Option<&Value>, field: &str) -> bool {
     credentials
@@ -152,14 +148,31 @@ impl SettingsView {
     }
 }
 
-/// What people call the account behind a provider: ChatGPT, not OpenAI Codex.
-fn provider_account_name(provider: &str) -> Option<&'static str> {
-    match provider {
-        "openai" => Some("ChatGPT"),
-        "anthropic" => Some("Claude"),
-        _ => None,
-    }
+#[derive(Clone, Copy)]
+pub(super) struct Provider {
+    pub(super) kind: &'static str,
+    title: &'static str,
+    pub(super) subscription: &'static str,
+    cli: &'static str,
+    cli_name: &'static str,
 }
+
+pub(super) const PROVIDERS: [Provider; 2] = [
+    Provider {
+        kind: "openai",
+        title: "OpenAI",
+        subscription: "ChatGPT",
+        cli: "codex",
+        cli_name: "Codex CLI",
+    },
+    Provider {
+        kind: "anthropic",
+        title: "Anthropic",
+        subscription: "Claude",
+        cli: "claude",
+        cli_name: "Claude Code CLI",
+    },
+];
 
 /// Whether a usage reading is a coding CLI's own (`cli:<id>`), read through that CLI, rather
 /// than a subscription RushDino signed in to.
@@ -182,9 +195,7 @@ pub(crate) struct Account<'a> {
     pub key_field: Option<&'static str>,
 }
 
-/// Providers' model rows, in their groups. A subscription and a coding CLI of the same provider
-/// stay apart: RushDino signs in to a subscription and keeps its session, while a CLI is only
-/// found on the machine and keeps its own sign-in.
+/// Keep sources distinct until rendering, so each row retains its own usage and actions.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Accounts<'a> {
     pub subscriptions: Vec<Account<'a>>,
@@ -192,10 +203,25 @@ pub(crate) struct Accounts<'a> {
     pub keys: Vec<Account<'a>>,
 }
 
-/// Every model row: the subscriptions in the order the server reports them, each named for its
-/// provider's account (ChatGPT, Claude) unless two share a provider; then every coding agent CLI
-/// RushDino supports, installed or not, in the server's order, each with its own usage reading,
-/// and readings whose CLI was not listed (the server's own); then the saved model keys.
+impl<'a> Accounts<'a> {
+    /// Direct profiles first. The CLI is matched by id even if the only data is a usage record.
+    pub(super) fn take_provider(&mut self, provider: Provider) -> Vec<Account<'a>> {
+        let mut rows: Vec<_> = self
+            .subscriptions
+            .extract_if(.., |row| {
+                row.subscription()
+                    .is_some_and(|sub| sub.provider == provider.kind)
+            })
+            .collect();
+        let cli_key = format!("cli:{}", provider.cli);
+        for mut row in self.clis.extract_if(.., |row| row.key == cli_key) {
+            row.name = provider.cli_name.to_owned();
+            rows.push(row);
+        }
+        rows
+    }
+}
+
 pub(crate) fn accounts<'a>(
     subs: &'a [SubscriptionMetrics],
     clis: &'a [CliProviderStatus],
@@ -204,19 +230,33 @@ pub(crate) fn accounts<'a>(
     let (readings, plans): (Vec<&SubscriptionMetrics>, Vec<&SubscriptionMetrics>) =
         subs.iter().partition(|sub| is_cli_reading(sub));
 
-    let mut per_provider: HashMap<&str, usize> = HashMap::new();
-    for sub in &plans {
-        *per_provider.entry(sub.provider.as_str()).or_default() += 1;
-    }
     let subscriptions = plans
-        .into_iter()
+        .iter()
+        .copied()
         .map(|sub| Account {
             key: sub.profile_id.clone(),
-            name: match provider_account_name(&sub.provider) {
-                Some(name) if per_provider.get(sub.provider.as_str()) == Some(&1) => {
-                    name.to_owned()
+            name: match PROVIDERS.iter().find(|p| p.kind == sub.provider) {
+                Some(p) => {
+                    let name = sub.profile_name.trim();
+                    let legacy_default = matches!(
+                        (p.kind, name),
+                        ("openai", "OpenAI Codex") | ("anthropic", "Claude Code")
+                    );
+                    if name.is_empty()
+                        || name == p.subscription
+                        || (legacy_default
+                            && plans
+                                .iter()
+                                .filter(|other| other.provider == sub.provider)
+                                .count()
+                                == 1)
+                    {
+                        format!("{} subscription", p.subscription)
+                    } else {
+                        format!("{} subscription · {name}", p.subscription)
+                    }
                 }
-                _ => sub.profile_name.clone(),
+                None => sub.profile_name.clone(),
             },
             logo: sub.provider.clone(),
             sub: Some(sub),
@@ -287,7 +327,7 @@ pub(crate) fn account_status(
     let terminal = if remote {
         "in a terminal on the server"
     } else {
-        "in your terminal"
+        "in a terminal on the local server"
     };
     match account.cli {
         // Install (with its official script) and a command to copy carry the how-to; without
@@ -300,11 +340,7 @@ pub(crate) fn account_status(
             return (DotTone::Idle, "Not installed", how);
         }
         Some(cli) if cli.auth_state == "needs_login" => {
-            return (
-                DotTone::Attention,
-                "Sign in required",
-                Some(format!("Run `{}` {terminal}", cli.login_command)),
-            );
+            return (DotTone::Idle, "Signed out", None);
         }
         Some(cli) if cli.auth_state != "ready" => {
             return (DotTone::Bad, "Check failed", cli.note.clone());
@@ -381,7 +417,7 @@ pub fn render_providers_section(
     )
     .loading(view.cli_providers_loading)
     .disabled(view.cli_providers_loading || !server_ready)
-    .on_click(cx.listener(|this, _, _, cx| this.refresh_models(cx)));
+    .on_click(cx.listener(|this, _, _, cx| this.refresh_models(true, cx)));
 
     let mut notes: Vec<AnyElement> = Vec::new();
     if let Some(note) = chat_blocker(view, cx) {
@@ -405,7 +441,7 @@ pub fn render_providers_section(
             div()
                 .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
-                .child("Models your bots think with and services they use with a key."),
+                .child("Auto prefers a subscription. CLIs use their own sign-in on the connected server."),
         )
         .when(!notes.is_empty(), |this| {
             this.child(v_flex().pt_2().gap_1().children(notes))
@@ -414,9 +450,6 @@ pub fn render_providers_section(
 
     if let Some(oauth_card) = render_oauth_card(view, rush, cx) {
         root = root.child(oauth_card);
-    }
-    if let Some(sign_in) = super::subscription_oauth::render_sign_in_session(view, rush, cx) {
-        root = root.child(sign_in);
     }
     root = root.children(render_accounts(view, rush, cx));
     if let Some(services) = render_services(view, rush, cx) {
@@ -428,9 +461,6 @@ pub fn render_providers_section(
     root.into_any_element()
 }
 
-/// The model groups: Subscriptions (signed in from RushDino, which keeps the session), CLIs
-/// (found on the machine, each with its own sign-in) and API keys. Each row shows its state, the
-/// quota closest to running out and what can be done with it.
 fn render_accounts(
     view: &SettingsView,
     rush: &RushTheme,
@@ -449,7 +479,7 @@ fn render_accounts(
         .map(|(field, _, _)| *field)
         .filter(|field| view.key_saved(field))
         .collect();
-    let list = accounts(&subs, &clis, &saved_keys);
+    let mut list = accounts(&subs, &clis, &saved_keys);
 
     // Row ids run on across the groups, so no two rows share one.
     let mut next_idx = 0;
@@ -472,14 +502,79 @@ fn render_accounts(
     };
 
     let mut groups: Vec<AnyElement> = Vec::new();
-    let subscriptions = rows_of(&list.subscriptions, cx);
-    if !subscriptions.is_empty() {
+    let busy = !state.server_status.is_ready()
+        || view.subscription_sign_in_busy
+        || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy);
+    for (idx, provider) in PROVIDERS.into_iter().enumerate() {
+        let accounts = list.take_provider(provider);
+        let mut rows = Vec::new();
+        let has_subscription = accounts.iter().any(|row| row.subscription().is_some());
+        let add = has_subscription.then(|| {
+            secondary_button(("add-subscription", idx))
+                .icon(KitIcon::Plus)
+                .label("Add account")
+                .disabled(busy || view.subscription_pending())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_add_subscription(provider, window, cx)
+                }))
+                .into_any_element()
+        });
+        let inline_sign_in = view.subscription_sign_in.as_ref().filter(|s| {
+            s.provider_kind() == provider.kind
+                && !accounts.iter().any(|a| s.matches_profile(&a.key))
+        });
+        if !has_subscription {
+            if let Some(session) = inline_sign_in {
+                rows.push(subscription_oauth::render_sign_in_row(
+                    session,
+                    format!("{} subscription", provider.subscription),
+                    rush,
+                    cx,
+                ));
+            } else {
+                let sign_in = secondary_button(("add-plan-sign-in", idx))
+                    .label("Sign in")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_subscription_sign_in(
+                            provider.kind,
+                            provider.subscription,
+                            SignInTarget::First,
+                            window,
+                            cx,
+                        )
+                    }));
+                rows.push(
+                    settings_row_with_leading(
+                        render_provider_logo(provider.kind, 20.0, cx),
+                        format!("{} subscription", provider.subscription),
+                        None,
+                        None,
+                        [sign_in.into_any_element()],
+                        rush,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        rows.extend(rows_of(&accounts, cx));
+        if has_subscription && let Some(session) = inline_sign_in {
+            rows.push(subscription_oauth::render_sign_in_row(
+                session,
+                format!("{} subscription", provider.subscription),
+                rush,
+                cx,
+            ));
+        }
+        groups.push(settings_group(Some(provider.title), add, None, rows, rush).into_any_element());
+    }
+    if !list.subscriptions.is_empty() {
         groups.push(
             settings_group(
-                Some("Subscriptions"),
+                Some("Other subscriptions"),
                 None,
-                Some(SUBSCRIPTIONS_FOOTER),
-                subscriptions,
+                None,
+                rows_of(&list.subscriptions, cx),
                 rush,
             )
             .into_any_element(),
@@ -488,10 +583,10 @@ fn render_accounts(
 
     let mut cli_rows: Vec<AnyElement> = Vec::new();
     match &view.cli_providers {
-        None if list.clis.is_empty() => cli_rows.push(
+        None => cli_rows.push(
             div()
                 .py_3()
-                .child(crate::theme::loading_line("Looking for CLIs…", rush))
+                .child(crate::theme::loading_line("Checking server CLIs…", rush))
                 .into_any_element(),
         ),
         Some(Err(err)) => cli_rows.push(
@@ -511,18 +606,7 @@ fn render_accounts(
     cli_rows.extend(rows_of(&list.clis, cx));
     if !cli_rows.is_empty() {
         groups.push(
-            settings_group(
-                Some("CLIs"),
-                None,
-                Some(if remote {
-                    CLIS_FOOTER_ON_SERVER
-                } else {
-                    CLIS_FOOTER
-                }),
-                cli_rows,
-                rush,
-            )
-            .into_any_element(),
+            settings_group(Some("Server CLIs"), None, None, cli_rows, rush).into_any_element(),
         );
     }
 
@@ -533,13 +617,11 @@ fn render_accounts(
     groups
 }
 
-/// Under Subscriptions: what makes one.
-pub(crate) const SUBSCRIPTIONS_FOOTER: &str =
-    "Signed in from RushDino, which keeps the session itself.";
-/// Under CLIs: what makes one, on this computer or on the server.
-pub(crate) const CLIS_FOOTER: &str = "Found on this computer. Each CLI keeps its own sign-in.";
-pub(crate) const CLIS_FOOTER_ON_SERVER: &str =
-    "Found on the server. Each CLI keeps its own sign-in.";
+impl Account<'_> {
+    pub(super) fn subscription(&self) -> Option<&SubscriptionMetrics> {
+        self.sub.filter(|sub| !is_cli_reading(sub))
+    }
+}
 
 fn account_row(
     view: &SettingsView,
@@ -550,6 +632,13 @@ fn account_row(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    if let Some(session) = view
+        .subscription_sign_in
+        .as_ref()
+        .filter(|s| s.matches_profile(&account.key))
+    {
+        return subscription_oauth::render_sign_in_row(session, account.name.clone(), rush, cx);
+    }
     let not_installed = account.cli.filter(|cli| cli.auth_state == "not_installed");
     // A CLI's own install, while it runs or after it failed, speaks for its row.
     let install = not_installed.and_then(|cli| {
@@ -558,8 +647,18 @@ fn account_row(
             .filter(|install| install.cli == cli.id)
     });
     let (tone, label, detail) = install
-        .and_then(super::cli_install::install_status)
+        .and_then(cli_install::install_status)
         .unwrap_or_else(|| account_status(account, developer_mode, remote));
+    let health = view.app_state.read(cx).health.as_ref();
+    let label = if label == "Ready"
+        && health.is_some_and(|h| {
+            h.chat_ready == Some(true)
+                && h.effective_profile_id.as_deref() == Some(account.key.as_str())
+        }) {
+        "Server default"
+    } else {
+        label
+    };
     let expandable = account.sub.is_some_and(has_usage_details);
     let expanded = expandable && view.expanded_accounts.contains(&account.key);
     let busy = !view.app_state.read(cx).server_status.is_ready()
@@ -577,24 +676,29 @@ fn account_row(
 
     // A subscription that lost its sign-in signs in again from here, wherever the server runs.
     // A CLI's reading never does: the CLI signs in on its own.
-    let sign_in_kind = account
-        .sub
-        .filter(|sub| account.cli.is_none() && !is_cli_reading(sub))
-        .and_then(|sub| match sub.provider.as_str() {
-            "openai" => Some(("openai", "ChatGPT")),
-            "anthropic" => Some(("anthropic", "Claude")),
-            _ => None,
-        });
+    let sign_in_kind = account.subscription().and_then(|sub| {
+        PROVIDERS
+            .iter()
+            .find(|p| p.kind == sub.provider)
+            .map(|p| (p.kind, p.subscription))
+    });
     let signed_out = account.sub.is_some_and(|sub| sub.status == "disconnected");
     if let Some((kind, name)) = sign_in_kind
         && signed_out
     {
+        let profile = account.key.clone();
         trailing.push(
             secondary_button(("account-sign-in", idx))
                 .label("Sign in")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_subscription_sign_in(kind, name, window, cx)
+                    this.start_subscription_sign_in(
+                        kind,
+                        name,
+                        SignInTarget::Reconnect(profile.clone()),
+                        window,
+                        cx,
+                    )
                 }))
                 .into_any_element(),
         );
@@ -680,6 +784,7 @@ fn account_row(
     if !menu_items.is_empty() {
         let view_entity = cx.entity();
         let danger = rush.danger;
+        let profile_id = account.key.clone();
         trailing.push(
             action_icon(
                 ("account-more", idx),
@@ -691,11 +796,18 @@ fn account_row(
                 let mut menu = menu.min_w(px(160.0));
                 for item in &menu_items {
                     let entity = view_entity.clone();
+                    let profile = profile_id.clone();
                     menu = match *item {
                         MenuItem::SignInAgain(kind, name) => menu.item(
                             PopupMenuItem::new("Sign in again").on_click(move |_, window, cx| {
                                 entity.update(cx, |this, cx| {
-                                    this.start_subscription_sign_in(kind, name, window, cx)
+                                    this.start_subscription_sign_in(
+                                        kind,
+                                        name,
+                                        SignInTarget::Reconnect(profile.clone()),
+                                        window,
+                                        cx,
+                                    )
                                 });
                             }),
                         ),
@@ -725,10 +837,16 @@ fn account_row(
         );
     }
 
+    // Setup actions explain unused CLIs. Keep progress, failures and manual instructions visible.
+    let setup_only = install.is_none()
+        && account.cli.is_some_and(|cli| {
+            cli.auth_state == "needs_login"
+                || (cli.auth_state == "not_installed" && cli.install_command.is_some())
+        });
     let row = settings_row_with_leading(
         render_provider_logo(&account.logo, 20.0, cx),
         account.name.clone(),
-        Some(status_line(tone, label, detail.as_deref(), false, rush)),
+        (!setup_only).then(|| status_line(tone, label, detail.as_deref(), false, rush)),
         None,
         trailing,
         rush,
@@ -832,24 +950,7 @@ enum MenuItem {
     RemoveKey(&'static str),
 }
 
-/// The subscriptions still to sign in to: ChatGPT and Claude, unless the server has one of
-/// theirs. A CLI's reading of the same provider is no subscription.
-pub(crate) fn missing_subscriptions(
-    subs: &[SubscriptionMetrics],
-) -> Vec<(&'static str, &'static str)> {
-    [("openai", "ChatGPT"), ("anthropic", "Claude")]
-        .into_iter()
-        .filter(|(kind, _)| {
-            !subs
-                .iter()
-                .any(|sub| sub.provider == *kind && !is_cli_reading(sub))
-        })
-        .collect()
-}
-
-/// Add: what can still think for the bots. ChatGPT and Claude sign in from here when the server
-/// has no subscription of theirs; OpenRouter and Vercel take a key. Coding CLIs not installed yet
-/// stay in CLIs, with Install.
+/// Add a model or service key.
 fn render_add(
     view: &SettingsView,
     rush: &RushTheme,
@@ -857,32 +958,7 @@ fn render_add(
 ) -> Option<AnyElement> {
     let state = view.app_state.read(cx);
     let server_ready = state.server_status.is_ready();
-    let busy = !server_ready
-        || view.subscription_sign_in_busy
-        || view.subscription_sign_in.as_ref().is_some_and(|s| s.busy);
-    let missing_plans = missing_subscriptions(&state.subscriptions);
-
     let mut rows: Vec<AnyElement> = Vec::new();
-    for (idx, (kind, name)) in missing_plans.into_iter().enumerate() {
-        let sign_in = secondary_button(("add-plan-sign-in", idx))
-            .label("Sign in")
-            .disabled(busy)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.start_subscription_sign_in(kind, name, window, cx)
-            }));
-        rows.push(
-            RowView {
-                id: ("add-plan", idx).into(),
-                logo: logo_or_blank(kind, cx),
-                title: name.to_owned(),
-                tone: None,
-                detail: format!("Use your {name} plan."),
-                actions: vec![sign_in.into_any_element()],
-                selected: false,
-            }
-            .render(None, rush, cx),
-        );
-    }
     for (idx, (field, name, does)) in MODEL_KEYS.into_iter().enumerate() {
         if view.key_saved(field) {
             continue;

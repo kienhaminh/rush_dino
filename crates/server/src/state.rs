@@ -55,13 +55,19 @@ pub struct AppState {
     pub(crate) transfers: Arc<crate::state_transfer::TransferJobs>,
     /// Coding agent CLI installs and sign-ins a desktop started on this machine.
     pub(crate) cli_setup: Arc<crate::cli_setup::CliSetupRegistry>,
-    /// Serializes operator-initiated release checks via `POST /api/version/check`.
+    /// The operator's GitHub account and the pull requests linked to tasks.
+    pub(crate) github: Arc<crate::github::GithubService>,
+    pub(crate) hosted_update: Option<Arc<crate::update_maintenance::HostedDeployment>>,
+    /// Serialize release checks and hosted deployment requests.
     pub(crate) update_check_lock: Arc<tokio::sync::Mutex<()>>,
     /// The proxy bots' commands connect through; it records where they go.
     pub(crate) egress: Arc<crate::egress::EgressProxy>,
     /// The remote port: its mode, certificate pin and the addresses it has shut out.
     pub(crate) remote: Arc<crate::remote::Remote>,
-    pub(crate) client_fs: Arc<crate::client_fs::ClientFsBridge>,
+    pub(crate) client_gateway: Arc<crate::client_gateway::AxumClientGateway>,
+    pub(crate) eval_runs_cancel: Arc<
+        tokio::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
+    >,
 }
 
 /// The application composes the chat runtime with its owners.
@@ -77,7 +83,7 @@ pub(crate) struct AppStateConfig {
     pub devices: Arc<crate::devices::DeviceRegistry>,
     pub egress: Arc<crate::egress::EgressProxy>,
     pub remote: Arc<crate::remote::Remote>,
-    pub client_fs: Arc<crate::client_fs::ClientFsBridge>,
+    pub client_gateway: Arc<crate::client_gateway::AxumClientGateway>,
 }
 
 impl AppState {
@@ -90,6 +96,10 @@ impl AppState {
         platforms.register(telegram.clone());
         let channel_platforms = Arc::new(platforms);
         cfg.runtime.set_channel_platforms(channel_platforms.clone());
+        let github = Arc::new(crate::github::GithubService::new(Arc::clone(
+            cfg.runtime.config_store(),
+        )));
+        cfg.mcp_manager.use_github_accounts(github.accounts());
         Self {
             workers: crate::workers::WorkerSupervisor::new(),
             workers_started: Arc::new(tokio::sync::OnceCell::new()),
@@ -120,10 +130,13 @@ impl AppState {
             uploads: Arc::default(),
             transfers: Arc::default(),
             cli_setup: Arc::default(),
+            github,
+            hosted_update: crate::update_maintenance::HostedDeployment::configured().map(Arc::new),
             update_check_lock: Arc::new(tokio::sync::Mutex::new(())),
             egress: cfg.egress,
             remote: cfg.remote,
-            client_fs: cfg.client_fs,
+            client_gateway: cfg.client_gateway,
+            eval_runs_cancel: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -152,6 +165,19 @@ impl AppState {
     #[cfg(feature = "test-support")]
     pub fn set_oauth_callback_port_for_tests(&self, port: u16) {
         self.oauth_callback.set_port_for_tests(port);
+    }
+
+    /// Sends GitHub requests to `base` as the GitHub connector's sign-in only (never the
+    /// machine's `gh` or `RUSHDINO_GITHUB_TOKEN`).
+    #[cfg(feature = "test-support")]
+    pub fn use_github_for_tests(&self, base: &str) {
+        self.github.use_github_for_tests(base, None, false);
+    }
+
+    /// Runs one refresh of the pull requests linked to tasks.
+    #[cfg(feature = "test-support")]
+    pub async fn refresh_pull_requests_for_tests(&self) -> rushdino_common::Result<()> {
+        self.github.refresh(&self.pool()).await
     }
 
     #[cfg(feature = "test-support")]

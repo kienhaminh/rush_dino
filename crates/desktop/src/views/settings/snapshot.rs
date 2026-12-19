@@ -10,6 +10,7 @@ use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateStatusSnaps
 use crate::state::TransferServer;
 
 pub use super::connectors::{Panel as ConnectorPanel, ServerAuth};
+pub use super::usage::snapshot as usage;
 
 #[derive(Debug, Clone, Default)]
 pub struct SettingsFixture {
@@ -19,7 +20,7 @@ pub struct SettingsFixture {
     pub connectors: Option<Result<Value, String>>,
     /// Raw `/api/mcp/presets` body.
     pub connector_presets: Option<Value>,
-    /// The dialog Settings › Connectors or MCP servers has open.
+    /// The dialog Settings › Connectors has open.
     pub connector_panel: Option<ConnectorPanel>,
     /// The connector whose removal waits to be confirmed.
     pub connector_removing: Option<String>,
@@ -41,6 +42,8 @@ pub struct SettingsFixture {
     pub profiles: Option<Vec<ProviderProfileSummary>>,
     /// Providers rows opened to every quota window, by profile id.
     pub expanded_accounts: Vec<String>,
+    /// Provider kind and the name entered in Add account.
+    pub add_subscription: Option<(&'static str, &'static str)>,
     /// A ChatGPT or Claude sign-in waiting in the browser, and whether the server catches its
     /// redirect itself.
     pub subscription_sign_in: Option<(&'static str, bool)>,

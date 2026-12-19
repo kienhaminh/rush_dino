@@ -34,7 +34,18 @@ pub async fn run(args: InitArgs) -> Result<()> {
     println!("{} Operator API secret in credentials.toml", "✔".green());
 
     asset_sync::ensure_bundled_core_skills(&home)?;
-    println!("{} Bundled skills installed", "✔".green());
+    match asset_sync::sync_skills_online(&home).await {
+        Ok(report) => println!(
+            "{} Synced shipped skills (installed: {}, updated: {})",
+            "✔".green(),
+            report.installed,
+            report.updated
+        ),
+        Err(err) => println!(
+            "{} Could not sync skills online ({err}); run `rushdino skills sync` later",
+            "⚠".yellow()
+        ),
+    }
 
     let connect_hint = if args.remote {
         Some(configure_remote(&args, &home.join("config.toml"))?)

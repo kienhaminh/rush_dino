@@ -10,6 +10,7 @@ fn attachments_follow_the_text_by_their_local_paths() {
             path: "/tmp/lyrics-v2.md".into(),
             name: "lyrics-v2.md".into(),
             is_dir: false,
+            size_bytes: None,
         }],
     };
     assert_eq!(
@@ -126,4 +127,172 @@ fn out_of_order_copy_completion_persists_selection_order_across_scopes() {
     assert_eq!(restored.attachments, snapshots);
     assert_eq!(state.drafts.get("two"), Some(&other));
     std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn image_attachment_and_drop_overlay_copy_detect_file_kinds() {
+    assert!(is_image_attachment_path("/tmp/photo.PNG"));
+    assert!(is_image_attachment_path("/tmp/photo.webp"));
+    assert!(!is_image_attachment_path("/tmp/notes.md"));
+
+    let img_attachment = Attachment {
+        path: "/tmp/screenshot.jpg".into(),
+        name: "screenshot.jpg".into(),
+        is_dir: false,
+        size_bytes: Some(2_048),
+    };
+    assert!(img_attachment.is_image());
+    assert_eq!(img_attachment.subtitle(), "JPG · 2 KB");
+
+    let dir_attachment = Attachment {
+        path: "/tmp/images.png".into(),
+        name: "images.png".into(),
+        is_dir: true,
+        size_bytes: None,
+    };
+    assert!(!dir_attachment.is_image());
+    assert_eq!(dir_attachment.category(), AttachmentCategory::Folder);
+    assert_eq!(dir_attachment.subtitle(), "Folder");
+
+    assert_eq!(
+        drop_overlay_copy(&[PathBuf::from("/tmp/a.png")]),
+        (KitIcon::Image, "Drop to attach image".to_owned())
+    );
+    assert_eq!(
+        drop_overlay_copy(&[PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.jpeg")]),
+        (KitIcon::Images, "Drop to attach 2 images".to_owned())
+    );
+    assert_eq!(
+        drop_overlay_copy(&[PathBuf::from("/tmp/report.pdf")]),
+        (KitIcon::FileText, "Drop to attach PDF".to_owned())
+    );
+    assert_eq!(
+        drop_overlay_copy(&[
+            PathBuf::from("/tmp/brief.docx"),
+            PathBuf::from("/tmp/notes.md")
+        ]),
+        (KitIcon::FileText, "Drop to attach 2 documents".to_owned())
+    );
+    assert_eq!(
+        drop_overlay_copy(&[PathBuf::from("/tmp/budget.xlsx")]),
+        (
+            KitIcon::FileSpreadsheet,
+            "Drop to attach spreadsheet".to_owned()
+        )
+    );
+    assert_eq!(
+        drop_overlay_copy(&[PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/spec.md")]),
+        (KitIcon::Files, "Drop to attach 2 files".to_owned())
+    );
+
+    let tmp_dir = std::env::temp_dir();
+    assert_eq!(
+        drop_overlay_copy(&[tmp_dir]),
+        (KitIcon::Folder, "Drop to attach folder".to_owned())
+    );
+}
+
+#[test]
+fn attachment_category_size_and_badges_cover_rich_file_types() {
+    assert_eq!(
+        attachment_category("contract.pdf", false),
+        AttachmentCategory::Pdf
+    );
+    assert_eq!(
+        attachment_category("proposal.docx", false),
+        AttachmentCategory::Document
+    );
+    assert_eq!(
+        attachment_category("sheet.xlsx", false),
+        AttachmentCategory::Spreadsheet
+    );
+    assert_eq!(
+        attachment_category("schema.json", false),
+        AttachmentCategory::Data
+    );
+    assert_eq!(
+        attachment_category("main.rs", false),
+        AttachmentCategory::Code
+    );
+    assert_eq!(
+        attachment_category("voice.mp3", false),
+        AttachmentCategory::Audio
+    );
+    assert_eq!(
+        attachment_category("demo.mp4", false),
+        AttachmentCategory::Video
+    );
+    assert_eq!(
+        attachment_category("bundle.zip", false),
+        AttachmentCategory::Archive
+    );
+
+    assert_eq!(AttachmentCategory::Pdf.badge_label("contract.pdf"), "PDF");
+    assert_eq!(
+        AttachmentCategory::Document.badge_label("notes.markdown"),
+        "DOC"
+    );
+    assert_eq!(
+        AttachmentCategory::Document.kind_description("notes.markdown"),
+        "Markdown"
+    );
+    assert_eq!(
+        AttachmentCategory::Document.kind_description("proposal.docx"),
+        "Document"
+    );
+    assert_eq!(
+        AttachmentCategory::Spreadsheet.kind_description("budget.csv"),
+        "Spreadsheet"
+    );
+
+    assert_eq!(format_file_size(512), "512 B");
+    assert_eq!(format_file_size(1536), "2 KB");
+    assert_eq!(format_file_size(2 * 1024 * 1024 + 512 * 1024), "2.5 MB");
+
+    let base = std::env::temp_dir().join(format!("composer-meta-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let pdf = base.join("brief.pdf");
+    std::fs::write(&pdf, b"0123456789").unwrap();
+    let attachment = Attachment::from_path(&pdf);
+    assert_eq!(attachment.category(), AttachmentCategory::Pdf);
+    assert_eq!(attachment.size_bytes, Some(10));
+    assert_eq!(attachment.subtitle(), "PDF · 10 B");
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn the_mention_button_opens_the_picker_wherever_the_caret_is() {
+    for before in ["", "Check ", "Check", "line one\n", "Ask @Designer"] {
+        let typed = mention_typing(before);
+        let text = format!("{before}{typed}");
+        assert_eq!(
+            mention_query(&text, text.len()),
+            Some((text.len() - 1, "")),
+            "{before:?} + {typed:?}"
+        );
+    }
+    assert_eq!(mention_typing("Check"), " @");
+    assert_eq!(mention_typing("Check "), "@");
+}
+
+#[test]
+fn the_dictation_wave_stays_in_its_row_and_fades_at_both_ends() {
+    let count = 120;
+    for step in 0..40 {
+        let t = step as f32 * 0.137;
+        for i in 0..count {
+            let h = wave_bar_height(i, count, t);
+            assert!(
+                (WAVE_REST..=WAVE_HEIGHT).contains(&h),
+                "bar {i} at {t}: {h}"
+            );
+        }
+        let faded = WAVE_REST + (WAVE_HEIGHT - WAVE_REST) / 6.0 + 0.001;
+        assert!(wave_bar_height(0, count, t) <= faded);
+        assert!(wave_bar_height(count - 1, count, t) <= faded);
+    }
+    // Bars move on their own: a frame later the wave has changed.
+    let a: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.0)).collect();
+    let b: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.1)).collect();
+    assert_ne!(a, b);
 }

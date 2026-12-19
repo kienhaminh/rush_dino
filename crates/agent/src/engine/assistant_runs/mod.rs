@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
+use rushdino_common::chat_prompt;
 use rushdino_common::models::{Message, Role};
 #[cfg(test)]
 use rushdino_common::Result;
@@ -174,17 +175,10 @@ pub(crate) fn selected_skills_prompt(
     if skills.is_empty() {
         return None;
     }
-    let mut prompt = String::from(concat!(
-        include_str!("../../../../catalog/prompts/chat/selected-skills.md"),
-        "\n"
-    ));
+    let mut prompt = String::from(concat!(chat_prompt!(context.selected_skills), "\n"));
     for skill in skills {
         prompt.push_str(&format!(
-            concat!(
-                "\n",
-                include_str!("../../../../catalog/prompts/chat/selected-skill.md"),
-                "\n"
-            ),
+            concat!("\n", chat_prompt!(context.selected_skill), "\n"),
             skill.name, skill.description, skill.path, skill.hash, skill.instructions
         ));
     }

@@ -1,1 +1,0 @@
-In this Telegram DM, attach documents with a short caption. If already answered, reply exactly [NO_REPLY] to suppress another post.

@@ -441,15 +441,30 @@ async fn bot_completes_its_task_and_sees_whats_next() {
     )
     .await;
     assert!(blocked.is_err(), "blocked needs a reason");
+    let get = json!({"action":"get","id":id});
+    assert!(run(
+        &tool,
+        "dev",
+        json!({"action":"complete","id":id,"evidence":["javascript:bad"]})
+    )
+    .await
+    .is_err());
+    assert_eq!(
+        run(&tool, "dev", get.clone()).await.unwrap()["status"],
+        "in_progress"
+    );
     let done = run(
         &tool,
         "dev",
-        json!({"action": "complete", "id": id, "note": "shipped"}),
+        json!({"action": "complete", "id": id, "note": "shipped","evidence":["https://example.org/report"]}),
     )
     .await
     .unwrap();
-    assert_eq!(done["task"]["status"], "done");
+    assert_eq!(done["task"]["status"], "completed");
     assert_eq!(done["next_on_board"]["title"], "B");
+    let card = run(&tool, "pm", get).await.unwrap();
+    assert_eq!(card["summary"], "shipped");
+    assert_eq!(card["evidence"], json!(["https://example.org/report"]));
 }
 
 #[tokio::test]
@@ -501,8 +516,12 @@ async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
     crate::task_waits::tick(&store).await.unwrap();
     let get = json!({"action":"get","id":a["id"]});
     let blocked = run(&tool, "pm", get.clone()).await.unwrap();
-    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["status"], "in_progress");
     assert_eq!(blocked["wait"]["dependency_id"], b["id"]);
+    let retry = run(&tool, "pm", json!({"action":"dispatch","id":a["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(retry["status"], "already_dispatched");
     run(
         &tool,
         "pm",
@@ -654,5 +673,154 @@ async fn review_feedback_resumes_only_the_requester_and_preserves_group_scope() 
     assert_eq!(
         wake.root_chat_conversation_id,
         Some(crate::groups::wakes::conversation_id(&group.id, &dev))
+    );
+}
+
+#[tokio::test]
+async fn only_the_manager_can_confirm_the_current_completion() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let pm = tool.agent_manager.resolve("pm").unwrap();
+    let card = run(
+        &tool,
+        "pm",
+        json!({"action":"create","title":"Ship","assigned_agent":"dev"}),
+    )
+    .await
+    .unwrap();
+    let id = &card["id"];
+    let done = json!({"action":"complete","id":id,"note":"Shipped"});
+    run(&tool, "dev", done.clone()).await.unwrap();
+    let inbox = store.inbox(&pm, false).await.unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert!(inbox[0].content.contains(id.as_str().unwrap()));
+    let get = json!({"action":"get","id":id});
+    assert!(run(&tool, "dev", get.clone())
+        .await
+        .unwrap()
+        .get("review_token")
+        .is_none());
+    let review = run(&tool, "pm", get.clone()).await.unwrap();
+    let confirm = json!({"action":"confirm","id":id,"review_token":review["review_token"]});
+    for actor in ["dev", "qa", "main"] {
+        assert!(run(&tool, actor, confirm.clone()).await.is_err());
+    }
+    run(&tool, "pm", confirm.clone()).await.unwrap();
+    assert!(run(&tool, "pm", get.clone())
+        .await
+        .unwrap()
+        .get("review_token")
+        .is_none());
+    assert!(run(&tool, "pm", confirm.clone()).await.is_err());
+    run(
+        &tool,
+        "pm",
+        json!({"action":"update","id":id,"status":"review"}),
+    )
+    .await
+    .unwrap();
+    run(&tool, "dev", done).await.unwrap();
+    assert!(run(&tool, "pm", confirm).await.is_err());
+    let fresh = run(&tool, "pm", get).await.unwrap();
+    assert_ne!(fresh["review_token"], review["review_token"]);
+    run(
+        &tool,
+        "pm",
+        json!({"action":"confirm","id":id,"review_token":fresh["review_token"]}),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dispatched_result_requests_review_once_and_only_from_its_manager() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let pm = tool.agent_manager.resolve("pm").unwrap();
+    let task = run(
+        &tool,
+        "pm",
+        json!({"action":"create","title":"Ship","assigned_agent":"dev"}),
+    )
+    .await
+    .unwrap();
+    let id = &task["id"];
+    let dev = tool.agent_manager.resolve("dev").unwrap();
+    let qa = tool.agent_manager.resolve("qa").unwrap();
+    let sent = store
+        .send(
+            &pm,
+            &dev,
+            "Ship",
+            crate::agent_message_store::AgentMessageState::Pending,
+            None,
+        )
+        .await
+        .unwrap();
+    crate::bot_tasks::BotTaskStore::new(store.pool().clone())
+        .mark_dispatched(id.as_str().unwrap(), &dev, &sent.id)
+        .await
+        .unwrap();
+    let message = store.claim_next_pending(&dev).await.unwrap().unwrap();
+    run(
+        &tool,
+        "dev",
+        json!({"action":"complete","id":id,"note":"Shipped"}),
+    )
+    .await
+    .unwrap();
+    assert!(store.inbox(&pm, false).await.unwrap().is_empty());
+    for recipient in [pm.as_str(), qa.as_str(), "operator"] {
+        let request = crate::team_board::completion_review(
+            store.pool().clone(),
+            &message.id,
+            &dev,
+            recipient,
+        )
+        .await
+        .unwrap();
+        assert_eq!(request.is_some(), recipient == pm);
+    }
+}
+
+#[tokio::test]
+async fn operator_wait_clears_on_cancel_and_resumes_once_on_reply() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let card = run(
+        &tool,
+        "pm",
+        json!({"action":"create","title":"Launch","assigned_agent":"dev","status":"in_progress"}),
+    )
+    .await
+    .unwrap();
+    let id = card["id"].as_str().unwrap();
+    let wait = json!({"action":"wait_for","id":id,"agent_id":"operator","note":"Launch now?"});
+    let get = json!({"action":"get","id":id});
+    run(&tool, "dev", wait.clone()).await.unwrap();
+    assert_eq!(
+        run(&tool, "dev", get.clone()).await.unwrap()["status"],
+        "needs_you"
+    );
+    let cancelled = run(&tool, "dev", json!({"action":"cancel_wait","id":id}))
+        .await
+        .unwrap();
+    assert_eq!(cancelled["status"], "in_progress");
+    run(&tool, "dev", wait).await.unwrap();
+    crate::BotTaskStore::new(store.pool().clone())
+        .add_note(id, "operator", "Yes")
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        crate::task_waits::tick(&store).await.unwrap();
+    }
+    let ready = run(&tool, "dev", get).await.unwrap();
+    assert_eq!(ready["status"], "in_progress");
+    assert_eq!(ready["wait"]["state"], "resumed");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:board'"
+        )
+        .fetch_one(store.pool().as_ref())
+        .await
+        .unwrap(),
+        1
     );
 }

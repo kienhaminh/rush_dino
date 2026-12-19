@@ -94,6 +94,62 @@ impl TypedTool for ChannelSendTool {
         ActionScope::PublicOrCurrentChat
     }
 
+    /// What a post shows people in a shared chat; nothing for the operator's own paired DM.
+    fn outbound_text(&self, ctx: &ToolContext, args: &Value) -> Option<String> {
+        let to_operator = match args
+            .get("channel_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|channel| !channel.is_empty())
+        {
+            Some(channel) => channel == "paired_dm",
+            // The current chat: a paired DM, whether this turn runs in it or in an inbox lane
+            // that reports to it.
+            None => ctx
+                .conversation_id
+                .iter()
+                .map(String::as_str)
+                .chain(
+                    ctx.root_chat
+                        .as_ref()
+                        .map(|root| root.conversation_id.as_str()),
+                )
+                .any(|id| id.contains("telegram-dm:")),
+        };
+        if to_operator {
+            return None;
+        }
+        let mut parts: Vec<&str> = ["text", "caption"]
+            .iter()
+            .filter_map(|key| args.get(*key).and_then(Value::as_str))
+            .collect();
+        parts.extend(args.pointer("/media/url").and_then(Value::as_str));
+        for row in args
+            .get("buttons")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for button in row.as_array().into_iter().flatten() {
+                parts.extend(
+                    ["text", "url"]
+                        .iter()
+                        .filter_map(|key| button.get(*key)?.as_str()),
+                );
+            }
+        }
+        for option in args
+            .get("poll_options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            parts.extend(option.as_str());
+        }
+        let text = parts.join("\n");
+        (!text.trim().is_empty()).then_some(text)
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         if args.list_channels {
             if args.channel_id.is_some()

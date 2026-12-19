@@ -73,15 +73,20 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tower.workspace = true
 governor = "0.6"
 rushdino-common = { path = "../common" }
+rushdino-ui-spec = { path = "../ui-spec" }
+rushdino-context = { path = "../context" }
+rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-auth = { path = "../auth" }
 rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
+rushdino-dreaming = { path = "../dreaming" }
 rushdino-security = { path = "../security" }
 tempfile = "3"
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 rushdino-video = { path = "../video" }
+rushdino-local-client = { path = "../local-client" }
 rushdino-common = { path = "../common", features = ["test-support"] }
 rushdino-agent = { path = "../agent", features = ["test-support"] }
 rushdino-server = { path = ".", features = ["test-support"] }

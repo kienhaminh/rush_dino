@@ -51,10 +51,12 @@ pub struct GroupChatArgs {
     remove: Option<Vec<String>>,
     /// Shared Space ID. An empty string unlinks it on update.
     space_id: Option<String>,
-    /// Required for complete_task: done, review or blocked.
+    /// Required for complete_task: completed, in_progress or needs_you.
     status: Option<String>,
     /// Message to send, or a one-line result for complete_task.
     body: Option<String>,
+    /// Links supporting the result (`complete_task`)
+    evidence: Option<Vec<String>>,
     /// Message ID when posting a reply.
     parent_id: Option<String>,
     /// Read messages older than this sequence number.
@@ -187,14 +189,28 @@ impl TypedTool for GroupChatTool {
                 json!({"items":items})
             }
             Action::Get => {
-                self.groups
+                let detail = self
+                    .groups
                     .detail(
                         &actor,
                         &id()?,
                         args.before,
                         args.limit.unwrap_or(20).clamp(1, 50),
                     )
-                    .await?
+                    .await?;
+                if let Some(last_id) = detail["messages"]
+                    .as_array()
+                    .and_then(|arr| arr.last())
+                    .and_then(|m| m["id"].as_str())
+                {
+                    crate::tools::context_map::record_passive_read(
+                        self.groups.pool(),
+                        ctx,
+                        &rushdino_context::gmsg_node_id(last_id),
+                    )
+                    .await;
+                }
+                detail
             }
             Action::Create => json!(
                 self.groups
@@ -247,7 +263,12 @@ impl TypedTool for GroupChatTool {
                     .board
                     .for_turn(ctx)
                     .await?
-                    .complete(Some(task_id), Some(&status), Some(note))
+                    .complete(
+                        Some(task_id),
+                        Some(&status),
+                        Some(note),
+                        args.evidence.unwrap_or_default(),
+                    )
                     .await?;
                 json!({"id":task.id, "status":task.status})
             }

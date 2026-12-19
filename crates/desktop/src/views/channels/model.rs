@@ -414,7 +414,7 @@ pub struct ChannelWork {
     #[serde(default)]
     pub bot_name: Option<String>,
     /// The task's board status, or `needs_you`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::models::board::read_task_status")]
     pub status: String,
     #[serde(default)]
     pub needs_you: bool,
@@ -459,13 +459,11 @@ impl ChannelWork {
     }
 
     pub fn link(&self) -> Option<WorkLink> {
-        if self.needs_you {
-            return Some(WorkLink::Attention);
-        }
         self.task_id
             .as_deref()
             .filter(|id| !id.is_empty())
             .map(|id| WorkLink::Task(id.to_owned()))
+            .or_else(|| self.needs_you.then_some(WorkLink::Attention))
     }
 
     pub fn icon(&self) -> WorkIcon {

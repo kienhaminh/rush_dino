@@ -2,13 +2,13 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, h_flex,
+    Disableable, Icon, h_flex,
     input::{InputEvent, TextareaState},
     v_flex,
 };
@@ -20,8 +20,12 @@ use crate::{
     client::ApiError,
     state::AppState,
     theme::{
-        ActiveRushTheme as _, COLUMN_MAX_WIDTH, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-        TypeScale as _, field_area, ghost_button, secondary_button,
+        ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
+        field_area, ghost_button, secondary_button,
+    },
+    views::chat::message_row::{
+        MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_clock_time,
+        message_divider, operator_avatar, should_group_consecutive,
     },
     views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
 };
@@ -65,6 +69,8 @@ struct Work {
     id: String,
     title: String,
     status: String,
+    #[serde(default)]
+    archived_at: Option<String>,
     assigned_agent: Option<String>,
 }
 #[derive(Deserialize)]
@@ -100,6 +106,9 @@ pub struct GroupFeed {
     board: bool,
     details_open: bool,
     scroll: ScrollHandle,
+    drag_over: bool,
+    drag_icon: gpui_kit_assets::IconName,
+    drag_label: String,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -167,6 +176,9 @@ impl GroupFeed {
             board: false,
             details_open: false,
             scroll: ScrollHandle::new(),
+            drag_over: false,
+            drag_icon: gpui_kit_assets::IconName::Upload,
+            drag_label: String::new(),
             _tasks: Vec::new(),
             _subscriptions: vec![sub, task_sub],
         };
@@ -448,7 +460,7 @@ impl GroupFeed {
             },
         );
     }
-    fn name(&self, id: &str) -> String {
+    fn name(&self, id: &str, cx: &App) -> String {
         if id == "operator" {
             return "You".into();
         }
@@ -456,9 +468,25 @@ impl GroupFeed {
             .as_ref()
             .and_then(|g| g.members.iter().find(|m| m.id == id))
             .map(|m| m.display_name.clone())
-            .unwrap_or_else(|| id.to_owned())
+            .or_else(|| {
+                self.app_state
+                    .read(cx)
+                    .agents
+                    .iter()
+                    .find(|a| a.matches_id(id))
+                    .map(|a| a.name.trim())
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| crate::models::fallback_bot_label(id).to_owned())
     }
-    fn message_row(&self, index: usize, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    fn message_row(
+        &self,
+        index: usize,
+        compact: bool,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let m = &self.messages[index];
         let is_user = m.author == "operator";
         let reply_id = m.id.clone();
@@ -474,7 +502,7 @@ impl GroupFeed {
                 let author = if original.author == "operator" {
                     "you".to_owned()
                 } else {
-                    self.name(&original.author)
+                    self.name(&original.author, cx)
                 };
                 let preview: String = original.body.chars().take(240).collect();
                 (author, Some(preview))
@@ -487,142 +515,171 @@ impl GroupFeed {
             .iter()
             .find(|a| a.matches_id(&m.author))
             .cloned();
-        v_flex()
-            .relative()
-            .group("group-message")
-            .w_full()
-            .gap_1()
-            .when(!is_user || m.silent || parent.is_some(), |row| {
-                row.child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap_1p5()
-                        .items_center()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .when(is_user, |v| v.justify_end().pl_8())
-                        .when(!is_user, |v| {
-                            v.pr_8()
-                                .child(div().flex_shrink_0().child(
-                                    crate::views::chat::avatar::render_bot_avatar(
-                                        agent.as_ref(),
-                                        &m.author,
-                                        22.,
-                                        cx,
-                                    ),
-                                ))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rush.text)
-                                        .child(self.name(&m.author)),
-                                )
-                        })
-                        .when(m.silent, |v| v.child("Note"))
-                        .when_some(parent, |v, (author, preview)| {
-                            let verb = if is_user { "Reply to" } else { "replied to" };
-                            v.child(
-                                div()
-                                    .id(SharedString::from(format!("group-parent-{}", m.id)))
-                                    .min_w_0()
-                                    .truncate()
-                                    .when_some(preview, |v, text| {
-                                        v.tooltip(move |window, cx| {
-                                            gpui_component::tooltip::Tooltip::new(text.clone())
-                                                .build(window, cx)
-                                        })
-                                    })
-                                    .child(format!("{verb} {author}")),
-                            )
-                        }),
-                )
-            })
-            .child(crate::views::chat::group_bubble(
-                &m.id, &m.body, is_user, cx,
-            ))
-            .when_some(failed, |v, d| {
-                v.child(
-                    h_flex().when(is_user, |v| v.justify_end()).child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.danger)
-                            .child(format!(
-                                "{} could not receive this{}",
-                                self.name(&d.bot_id),
-                                d.error
-                                    .as_ref()
-                                    .map(|e| format!(": {e}"))
-                                    .unwrap_or_default()
-                            )),
-                    ),
-                )
-            })
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .when(is_user, |v| v.left_0())
-                    .when(!is_user, |v| v.right_0())
-                    .invisible()
-                    .group_hover("group-message", |s| s.visible())
-                    .child(
-                        crate::theme::icon_button_xs(SharedString::from(format!("reply-{}", m.id)))
-                            .icon(gpui_kit_assets::IconName::Reply)
-                            .tooltip("Reply")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.reply = Some(reply_id.clone());
-                                let focus = this.composer.read(cx).focus_handle(cx);
-                                window.focus(&focus, cx);
-                                cx.notify();
-                            })),
-                    ),
+        let author = m.author.clone();
+        let msg_id = m.id.clone();
+        let reply_error = failed.map(|d| {
+            format!(
+                "{} could not receive this{}",
+                self.name(&d.bot_id, cx),
+                d.error
+                    .as_ref()
+                    .map(|e| format!(": {e}"))
+                    .unwrap_or_default()
             )
-            .into_any_element()
+        });
+        let author_name: SharedString = if is_user {
+            "You".into()
+        } else {
+            self.name(&author, cx).into()
+        };
+        let author_tombstone =
+            !is_user && agent.is_none() && uuid::Uuid::parse_str(&author).is_ok();
+        let author_avatar = if is_user {
+            operator_avatar(rush, cx)
+        } else {
+            bot_message_avatar(agent.as_ref(), &author, cx)
+        };
+        let feed = cx.entity().downgrade();
+        let on_send: crate::native_ui::renderer::ActionHandler =
+            std::rc::Rc::new(move |text, _, cx| {
+                let message = ComposerMessage {
+                    text,
+                    attachments: Vec::new(),
+                    request_id: uuid::Uuid::new_v4().to_string(),
+                    draft: None,
+                };
+                let _ = feed.update(cx, |feed, cx| feed.send(message, cx));
+            });
+        let body_el = crate::views::chat::group_bubble(&msg_id, &m.body, is_user, on_send, cx);
+        let copy_text = if is_user {
+            let plain = crate::models::spaces::tags_as_text(&m.body);
+            crate::views::chat::parse_operator_message(&plain).text
+        } else {
+            m.body.clone()
+        };
+        let mut actions = vec![
+            crate::theme::icon_button_xs(SharedString::from(format!("reply-{msg_id}")))
+                .icon(gpui_kit_assets::IconName::Reply)
+                .tooltip("Reply")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.reply = Some(reply_id.clone());
+                    let focus = this.composer.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        if !copy_text.trim().is_empty() {
+            actions.push(copy_action_button(
+                SharedString::from(format!("group-copy-{msg_id}")),
+                copy_text,
+            ));
+        }
+        let meta_line = parent.map(|(parent_author, preview)| {
+            let verb = if is_user { "Reply to" } else { "replied to" };
+            h_flex()
+                .id(SharedString::from(format!("group-parent-{msg_id}")))
+                .min_w_0()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_muted)
+                .when_some(preview, |v, text| {
+                    v.tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+                    })
+                })
+                .child(div().truncate().child(format!("{verb} {parent_author}")))
+                .into_any_element()
+        });
+        let footer = reply_error.map(|err_text| {
+            div()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.danger)
+                .child(err_text)
+                .into_any_element()
+        });
+
+        SlackMessageRow::new(
+            SharedString::from(format!("group-message-{msg_id}")),
+            MessageAuthor {
+                avatar: author_avatar,
+                name: author_name,
+                name_muted: author_tombstone,
+                badge: m.silent.then(|| SharedString::from("Note")),
+            },
+            body_el,
+            rush,
+        )
+        .compact(compact)
+        .timestamp(message_clock_time(Some(&m.created_at)).map(SharedString::from))
+        .meta_line(meta_line)
+        .footer(footer)
+        .actions(actions)
+        .into_any_element()
     }
     fn render_board(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let stages: std::collections::HashMap<_, _> = self
+            .app_state
+            .read(cx)
+            .bot_tasks
+            .iter()
+            .map(|task| (task.id.as_str(), task.board_stage()))
+            .collect();
         let columns = crate::models::board::BOARD_COLUMNS
             .iter()
             .map(|column| {
-                let rows = self
-                    .tasks
-                    .iter()
-                    .filter(|t| t.status == column.status)
-                    .map(|task| {
-                        v_flex()
-                            .p_3()
-                            .gap_1()
-                            .rounded(RADIUS_LG)
-                            .bg(rush.item)
+                let rows =
+                    self.tasks
+                        .iter()
+                        .filter(|t| {
+                            let stage = stages.get(t.id.as_str()).copied().unwrap_or(
+                                match t.status.as_str() {
+                                    "review" | "blocked" => "in_progress",
+                                    "backlog" => "todo",
+                                    "done" => "completed",
+                                    other => other,
+                                },
+                            );
+                            t.archived_at.is_none() && column.matches(stage)
+                        })
+                        .map(|task| {
+                            v_flex()
+                                .p_3()
+                                .gap_1()
+                                .rounded(RADIUS_LG)
+                                .bg(rush.item)
+                                .child(
+                                    div()
+                                        .type_size(TYPE_SECONDARY)
+                                        .text_color(rush.text)
+                                        .child(task.title.clone()),
+                                )
+                                .when_some(task.assigned_agent.as_ref(), |v, id| {
+                                    v.child(
+                                        div()
+                                            .type_size(TYPE_MICRO)
+                                            .text_color(rush.text_muted)
+                                            .child(self.name(id, cx)),
+                                    )
+                                })
+                                .into_any_element()
+                        })
+                        .collect::<Vec<_>>();
+                v_flex()
+                    .flex_1()
+                    .min_w(px(180.0))
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(crate::views::board::board_dot(column.tone, rush))
                             .child(
                                 div()
                                     .type_size(TYPE_SECONDARY)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(rush.text)
-                                    .child(task.title.clone()),
-                            )
-                            .when_some(task.assigned_agent.as_ref(), |v, id| {
-                                v.child(
-                                    div()
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_muted)
-                                        .child(self.name(id)),
-                                )
-                            })
-                            .into_any_element()
-                    })
-                    .collect::<Vec<_>>();
-                v_flex()
-                    .w(px(180.0))
-                    .flex_shrink_0()
-                    .gap_2()
-                    .child(
-                        div()
-                            .type_size(TYPE_SECONDARY)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rush.text)
-                            .child(format!("{}  {}", column.label, rows.len())),
+                                    .child(format!("{}  {}", column.label, rows.len())),
+                            ),
                     )
                     .children(rows)
                     .into_any_element()
@@ -654,7 +711,7 @@ impl GroupFeed {
                     .child(
                         v_flex()
                             .gap_4()
-                            .child(h_flex().items_start().gap_3().children(columns)),
+                            .child(h_flex().w_full().items_start().gap_3().children(columns)),
                     ),
             )
             .into_any_element()
@@ -668,8 +725,14 @@ impl Render for GroupFeed {
         let mut rows = Vec::new();
         let today = chrono::Local::now().date_naive();
         let mut previous_day = None;
+        let mut prev_author: Option<&str> = None;
+        let mut prev_created_at: Option<&str> = None;
         for (index, message) in self.messages.iter().enumerate() {
+            let mut has_seq_gap = false;
             if index > 0 && message.seq > self.messages[index - 1].seq + 1 {
+                has_seq_gap = true;
+                prev_author = None;
+                prev_created_at = None;
                 let before = message.seq;
                 rows.push(
                     ghost_button(SharedString::from(format!("group-gap-{before}")))
@@ -689,7 +752,8 @@ impl Render for GroupFeed {
             }
             let day =
                 crate::views::chat::format_day_label_with_today(Some(&message.created_at), today);
-            if day != previous_day {
+            let show_day = day != previous_day;
+            if show_day {
                 if let Some(label) = day.as_ref() {
                     rows.push(crate::views::chat::render_day_divider(
                         label.clone().into(),
@@ -697,8 +761,37 @@ impl Render for GroupFeed {
                     ));
                 }
                 previous_day = day;
+                prev_author = None;
+                prev_created_at = None;
             }
-            rows.push(self.message_row(index, rush, cx));
+            let is_user = message.author == "operator";
+            let has_visible_parent = message
+                .parent_id
+                .as_deref()
+                .is_some_and(|id| is_user || index == 0 || self.messages[index - 1].id != id);
+            let compact = index > 0
+                && !has_seq_gap
+                && !show_day
+                && !message.silent
+                && !has_visible_parent
+                && should_group_consecutive(
+                    prev_author == Some(message.author.as_str()),
+                    prev_created_at,
+                    Some(&message.created_at),
+                );
+            let row = self.message_row(index, compact, rush, cx);
+            if !compact && index > 0 && !show_day && !has_seq_gap {
+                rows.push(
+                    div()
+                        .w_full()
+                        .py(px(3.0))
+                        .child(message_divider(rush))
+                        .into_any_element(),
+                );
+            }
+            rows.push(row);
+            prev_author = Some(message.author.as_str());
+            prev_created_at = Some(&message.created_at);
         }
         // A member can have several queued messages. Show one presence row per bot,
         // and keep work from its other conversations out of this transcript.
@@ -715,7 +808,7 @@ impl Render for GroupFeed {
                     bot,
                     &delivery.bot_id,
                     BotPresence::Working,
-                    None,
+                    bot.and_then(|a| a.current_step.as_deref()),
                     Default::default(),
                     cx,
                 ));
@@ -725,13 +818,59 @@ impl Render for GroupFeed {
             self.messages
                 .iter()
                 .find(|m| &m.id == id)
-                .map(|m| format!("Replying to {}", self.name(&m.author)))
+                .map(|m| format!("Replying to {}", self.name(&m.author, cx)))
                 .unwrap_or_else(|| "Replying to a message".into())
         });
+        if self.drag_over && !cx.has_active_drag() {
+            self.drag_over = false;
+            self.drag_icon = gpui_kit_assets::IconName::Upload;
+            self.drag_label.clear();
+        }
+        let show_drop_overlay = !self.board && self.drag_over && cx.has_active_drag();
+        let drop_icon = self.drag_icon;
+        let drop_label = self.drag_label.clone();
         v_flex()
+            .id("group-feed-pane")
+            .relative()
             .size_full()
             .min_h_0()
             .bg(rush.surface)
+            .when(!self.board, |pane| {
+                pane.on_drag_move::<ExternalPaths>(cx.listener(
+                    |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+                        let over = event.bounds.contains(&event.event.position);
+                        let (icon, label) =
+                            crate::views::composer::drop_overlay_copy(event.drag(cx).paths());
+                        if over != this.drag_over
+                            || icon != this.drag_icon
+                            || label != this.drag_label
+                        {
+                            this.drag_over = over;
+                            this.drag_icon = icon;
+                            this.drag_label = label;
+                            cx.notify();
+                        }
+                    },
+                ))
+                .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                    if this.drag_over {
+                        this.drag_over = false;
+                        this.drag_icon = gpui_kit_assets::IconName::Upload;
+                        this.drag_label.clear();
+                        cx.notify();
+                    }
+                }))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    this.drag_over = false;
+                    this.drag_icon = gpui_kit_assets::IconName::Upload;
+                    this.drag_label.clear();
+                    let items: Vec<_> = paths.paths().to_vec();
+                    this.composer.update(cx, |composer, cx| {
+                        composer.add_attachments(items, cx);
+                    });
+                    cx.notify();
+                }))
+            })
             .when_some(self.error.clone(), |v, error| {
                 v.child(
                     h_flex()
@@ -761,6 +900,7 @@ impl Render for GroupFeed {
                 v.child(
                     div()
                         .id("group-transcript")
+                        .w_full()
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
@@ -770,10 +910,8 @@ impl Render for GroupFeed {
                                 .w_full()
                                 .min_h_full()
                                 .justify_end()
-                                .max_w(COLUMN_MAX_WIDTH)
-                                .mx_auto()
                                 .p(padding)
-                                .gap_1()
+                                .gap(px(2.0))
                                 .when(self.has_more, |v| {
                                     v.child(
                                         ghost_button("group-earlier")
@@ -808,8 +946,6 @@ impl Render for GroupFeed {
                 .child(
                     v_flex()
                         .w_full()
-                        .max_w(COLUMN_MAX_WIDTH)
-                        .mx_auto()
                         .px(padding)
                         .pb(padding)
                         .gap_2()
@@ -833,6 +969,24 @@ impl Render for GroupFeed {
                         })
                         .flex_shrink_0()
                         .child(self.composer.clone()),
+                )
+            })
+            .when(show_drop_overlay, |pane| {
+                pane.child(
+                    h_flex()
+                        .absolute()
+                        .inset_3()
+                        .rounded(RADIUS_LG)
+                        .border_1()
+                        .border_color(rush.accent)
+                        .bg(rush.accent_surface.opacity(0.92))
+                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .type_size(TYPE_SECONDARY)
+                        .text_color(rush.accent_text)
+                        .child(Icon::new(drop_icon).size(crate::theme::ICON_LG))
+                        .child(drop_label),
                 )
             })
     }

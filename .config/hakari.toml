@@ -8,6 +8,11 @@ platforms = [
     "x86_64-unknown-linux-gnu",
 ]
 
-# The desktop imports this shared crate without the server workspace dependencies.
+# Keep server workspace dependencies out of the crates shared with desktop.
 [traversal-excludes]
-workspace-members = ["rushdino-video"]
+workspace-members = [
+    "rushdino-video",
+    "rushdino-client-rpc",
+    "rushdino-local-client",
+    "rushdino-ui-spec",
+]

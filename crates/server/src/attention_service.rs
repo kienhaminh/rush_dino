@@ -1,6 +1,8 @@
 //! Operator attention inbox aggregation service.
 
-use chrono::{Duration, SecondsFormat, Utc};
+use std::{collections::HashMap, sync::Arc};
+
+use chrono::Utc;
 use serde::Serialize;
 use sqlx::Row;
 
@@ -8,14 +10,6 @@ use rushdino_agent::safety::{ItemKind, SpendBudgetStatus};
 use rushdino_common::Result;
 
 use crate::state::AppState;
-
-/// Bot messages that ask for the operator's attention, as an SQL list.
-pub(crate) const ATTENTION_MESSAGE_KINDS_SQL: &str = "('blocker', 'question', 'review_request')";
-
-/// Such a message needs the operator while pending, or for 24 hours after it was sent.
-pub(crate) fn attention_message_cutoff(now: chrono::DateTime<Utc>) -> String {
-    (now - Duration::hours(24)).to_rfc3339_opts(SecondsFormat::Secs, true)
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,45 +118,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
         });
     }
 
-    // 3. Active blockers, questions, and review requests from bots.
     let pool = state.pool();
-    let cutoff = attention_message_cutoff(Utc::now());
-    let msg_rows = sqlx::query(&format!(
-        "SELECT id, from_agent, to_agent, content, kind, state, created_at \
-         FROM agent_messages \
-         WHERE kind IN {ATTENTION_MESSAGE_KINDS_SQL} \
-           AND (state = 'pending' OR created_at >= ?1) \
-         ORDER BY created_at DESC LIMIT 20"
-    ))
-    .bind(&cutoff)
-    .fetch_all(pool.as_ref())
-    .await?;
-    for row in msg_rows {
-        blockers += 1;
-        let id: String = row.get("id");
-        let from_agent: String = row.get("from_agent");
-        let to_agent: String = row.get("to_agent");
-        let content: String = row.get("content");
-        let kind: String = row.get("kind");
-        let created_at: String = row.get("created_at");
-        items.push(AttentionItem {
-            id: format!("msg:{id}"),
-            kind: kind.clone(),
-            severity: if kind == "blocker" {
-                "high".to_owned()
-            } else {
-                "medium".to_owned()
-            },
-            title: format!("{from_agent} → {to_agent} ({})", kind.replace('_', " ")),
-            detail: content,
-            agent_id: Some(from_agent),
-            conversation_id: None,
-            loop_id: None,
-            request_id: None,
-            timestamp: created_at,
-        });
-    }
-
     // One blocker per follow-up awaiting restored access.
     for row in sqlx::query(
         "SELECT g.id, g.updated_at, c.id AS chat_id FROM heartbeat_goals g
@@ -193,6 +149,10 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
             timestamp: row.get("updated_at"),
         });
     }
+
+    let board = board_questions(pool.clone(), None).await?;
+    questions += board.len();
+    items.extend(board.into_values());
 
     // Recent failed recurring routines (latest run per loop when currently failed).
     let loop_rows = sqlx::query(
@@ -317,4 +277,68 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
         budget,
         items,
     })
+}
+
+/// One outstanding question per card. Prefer the explicit mention when a bot
+/// also armed a wait. A recorded answer clears the wait before the next tick.
+pub(crate) async fn board_questions(
+    pool: Arc<sqlx::SqlitePool>,
+    channel: Option<&str>,
+) -> Result<HashMap<String, AttentionItem>> {
+    let summaries = rushdino_agent::BotTaskStore::new(pool.clone())
+        .comment_summaries()
+        .await?;
+    let rows = sqlx::query(
+        "SELECT t.id, t.title, coalesce(w.owner,t.assigned_agent) AS owner, w.reason, coalesce(w.created_at,t.updated_at) AS created_at
+         FROM bot_tasks t LEFT JOIN task_waits w ON w.task_id=t.id
+           AND w.owner=t.assigned_agent AND t.status='needs_you'
+           AND w.waiting_for='operator' AND w.state IN ('waiting','overdue') AND w.note_id IS NULL
+         WHERE t.status='needs_you' AND (?1 IS NULL OR t.origin_channel_id=?1)",
+    )
+    .bind(channel)
+
+    .fetch_all(pool.as_ref())
+    .await?;
+    let mut questions = HashMap::new();
+    for row in rows {
+        let task_id: String = row.get("id");
+        let task_title: String = row.get("title");
+        let (id, title, detail, agent, timestamp) = if let Some(note) = summaries
+            .get(&task_id)
+            .and_then(|s| s.latest_operator_mention.as_ref())
+        {
+            (
+                format!("task-comment:{}", note.id),
+                format!("{} mentioned you on \"{}\"", note.author, task_title),
+                note.body.clone(),
+                note.author.clone(),
+                note.created_at.clone(),
+            )
+        } else {
+            (
+                format!("task-wait:{task_id}"),
+                format!("Input needed on \"{task_title}\""),
+                row.get::<Option<String>, _>("reason")
+                    .unwrap_or_else(|| task_title.clone()),
+                row.get::<Option<String>, _>("owner").unwrap_or_default(),
+                row.get("created_at"),
+            )
+        };
+        questions.insert(
+            task_id,
+            AttentionItem {
+                id,
+                kind: "question".to_owned(),
+                severity: "high".to_owned(),
+                title,
+                detail,
+                agent_id: Some(agent),
+                conversation_id: None,
+                loop_id: None,
+                request_id: None,
+                timestamp,
+            },
+        );
+    }
+    Ok(questions)
 }

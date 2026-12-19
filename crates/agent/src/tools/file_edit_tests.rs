@@ -149,39 +149,48 @@ async fn malformed_edit_arguments_are_refused() {
 }
 
 #[tokio::test]
-async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
-    use std::sync::Mutex;
+async fn remote_client_tool_dispatches_for_teammates_and_blocks_channels() {
+    use std::{sync::Mutex, time::Duration};
 
     use crate::{
         caller::Turn,
-        system_broker::{ClientFsBroker, ClientFsOp},
+        client_gateway::{ClientGateway, RemoteClientTool},
         tool_contract::ToolContext,
     };
+    use rushdino_client_rpc::RemoteToolSpec;
 
-    struct MockClientFs(Mutex<Vec<ClientFsOp>>);
+    struct MockGateway(Mutex<Vec<(String, String, serde_json::Value)>>);
 
     #[async_trait::async_trait]
-    impl ClientFsBroker for MockClientFs {
-        fn client_fs_connected(&self) -> bool {
-            true
-        }
-
-        async fn client_fs_call(
+    impl ClientGateway for MockGateway {
+        async fn invoke_tool(
             &self,
-            op: ClientFsOp,
+            client_id: &str,
+            tool_name: &str,
+            arguments: serde_json::Value,
+            _timeout: Option<Duration>,
         ) -> rushdino_common::Result<serde_json::Value> {
-            self.0.lock().unwrap().push(op);
+            self.0
+                .lock()
+                .unwrap()
+                .push((client_id.to_owned(), tool_name.to_owned(), arguments));
             Ok(json!("Edited ~/Code/app.rs (1 edit, 1 replacement)."))
         }
     }
 
-    let fixture = Fixture::new();
-    let broker = Arc::new(MockClientFs(Mutex::new(Vec::new())));
-    let tool = FileEditTool::new(
-        fixture.dir.path().to_path_buf(),
-        Arc::new(FileStateStore::default()),
-    )
-    .with_client_fs(broker.clone());
+    let gateway = Arc::new(MockGateway(Mutex::new(Vec::new())));
+    let tool = RemoteClientTool::new(
+        "desktop-1",
+        RemoteToolSpec {
+            name: "edit".into(),
+            description: "Edit local file".into(),
+            parameters: json!({"type": "object"}),
+            category: Some("files".into()),
+            concurrency_safe: false,
+            timeout_secs: Some(30),
+        },
+        gateway.clone(),
+    );
 
     let teammate_ctx = ToolContext {
         turn: Turn::Agent,
@@ -193,7 +202,6 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .execute_with_context(
             &teammate_ctx,
             json!({
-                "target": "client",
                 "path": "~/Code/app.rs",
                 "expected_revision": "rev",
                 "old_text": "foo",
@@ -203,38 +211,7 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .await
         .unwrap();
     assert!(out.contains("Edited ~/Code/app.rs"));
-    assert!(matches!(broker.0.lock().unwrap().as_slice(),
-        [ClientFsOp::Edit { expected_revision, .. }] if expected_revision == "rev"));
-    let err = tool
-        .execute_with_context(
-            &teammate_ctx,
-            json!({
-                "target": "client", "path": "~/Code/app.rs", "old_text": "foo", "new_text": "bar"
-            }),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("expected_revision"));
-
-    let write = FileWriteTool::new(
-        fixture.dir.path().to_path_buf(),
-        Arc::new(FileStateStore::default()),
-    )
-    .with_client_fs(broker.clone());
-    for revision in [None, Some("rev")] {
-        write
-            .execute_with_context(
-                &teammate_ctx,
-                json!({
-                    "target": "client", "path": "~/Code/app.rs", "content": "changed",
-                    "expected_revision": revision
-                }),
-            )
-            .await
-            .unwrap();
-        assert!(matches!(broker.0.lock().unwrap().last(),
-            Some(ClientFsOp::Write { expected_revision, .. }) if expected_revision.as_deref() == revision));
-    }
+    assert_eq!(gateway.0.lock().unwrap().len(), 1);
 
     let channel_ctx = ToolContext {
         channel_group: true,
@@ -244,7 +221,6 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .execute_with_context(
             &channel_ctx,
             json!({
-                "target": "client",
                 "path": "~/Code/app.rs",
                 "expected_revision": "rev",
                 "old_text": "foo",
@@ -255,4 +231,64 @@ async fn client_target_dispatches_edit_for_teammates_and_blocks_channels() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("external channels"), "{err}");
+}
+
+#[tokio::test]
+async fn allowing_absolute_paths_edits_outside_workspace_when_unfenced_and_blocks_sensitive_or_fenced(
+) {
+    let home = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("app.rs");
+    let env_file = outside.path().join(".env");
+    std::fs::write(&target, "let x = 1;\n").unwrap();
+    std::fs::write(&env_file, "API_KEY=secret\n").unwrap();
+
+    let states = Arc::new(FileStateStore::default());
+    let read = FileReadTool::new(home.path().to_path_buf(), states.clone());
+    let edit = FileEditTool::new(home.path().to_path_buf(), states).allowing_absolute_paths();
+
+    read.execute(json!({"path": target.to_str().unwrap()}))
+        .await
+        .unwrap();
+
+    let out = edit
+        .execute(json!({
+            "path": target.to_str().unwrap(),
+            "old_text": "let x = 1;",
+            "new_text": "let x = 2;"
+        }))
+        .await
+        .unwrap();
+    assert!(out.contains("1 replacement"), "{out}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "let x = 2;\n");
+
+    let env_err = edit
+        .execute(json!({
+            "path": env_file.to_str().unwrap(),
+            "old_text": "API_KEY=secret",
+            "new_text": "API_KEY=hacked"
+        }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(env_err.contains("Access denied"), "{env_err}");
+
+    let fenced_ctx = ToolContext {
+        workspace_fenced: true,
+        workspace_override: Some(home.path().to_path_buf()),
+        ..Default::default()
+    };
+    let fenced_err = edit
+        .execute_with_context(
+            &fenced_ctx,
+            json!({
+                "path": target.to_str().unwrap(),
+                "old_text": "let x = 2;",
+                "new_text": "let x = 3;"
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(fenced_err.contains("invalid path"), "{fenced_err}");
 }

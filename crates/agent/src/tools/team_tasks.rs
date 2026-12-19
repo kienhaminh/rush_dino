@@ -33,12 +33,14 @@ pub enum TeamTaskAction {
     GetAgent,
     /// Your own board, and for a manager the boards of every bot below it.
     MyBoard,
-    /// Leave a note on a task without changing it; the assignee reads it at its next turn.
+    /// Leave a task comment. Mention a teammate by @slug to request a response on this card.
     AddNote,
     /// Take a task and start it (one holder per task).
     Claim,
-    /// Mark your task done, review, or blocked, with a result note.
+    /// Report a completed task with a summary and evidence, or explain remaining work.
     Complete,
+    /// Direct manager only. Confirm a verified completed result.
+    Confirm,
     /// What every bot is doing now, and requests waiting between bots.
     TeamNow,
     /// Ask for work on another branch: goes to that bot's manager to decide.
@@ -47,7 +49,7 @@ pub enum TeamTaskAction {
     Split,
     /// Pause or resume a bot pulling its next task by itself.
     PauseAutopull,
-    /// Block your active card until one dependency completes, one review is decided,
+    /// Pause your active card until one dependency completes, one review is decided,
     /// or a new note from agent_id arrives. Send any request separately.
     WaitFor,
     /// Stop waiting without automatically restarting work.
@@ -57,21 +59,22 @@ pub enum TeamTaskAction {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TeamTaskStatusArg {
-    Backlog,
+    #[serde(alias = "backlog")]
+    Todo,
+    #[serde(alias = "blocked", alias = "review", alias = "in-progress")]
     InProgress,
-    Review,
-    Blocked,
-    Done,
+    NeedsYou,
+    #[serde(alias = "done")]
+    Completed,
 }
 
 impl TeamTaskStatusArg {
     fn as_str(&self) -> &'static str {
         match self {
-            Self::Backlog => "backlog",
+            Self::Todo => "todo",
             Self::InProgress => "in_progress",
-            Self::Review => "review",
-            Self::Blocked => "blocked",
-            Self::Done => "done",
+            Self::NeedsYou => "needs_you",
+            Self::Completed => "completed",
         }
     }
 }
@@ -82,6 +85,8 @@ pub struct TeamTasksArgs {
     pub action: TeamTaskAction,
     /// Task id (for `get`, `update`, `delete`, `dispatch`, `complete`) or bot id (for `get_agent`)
     pub id: Option<String>,
+    /// Receipt from get for this completion (confirm only).
+    pub review_token: Option<String>,
     /// Task title (`create`, `update`)
     pub title: Option<String>,
     /// Task details (`create`, `update`)
@@ -105,8 +110,12 @@ pub struct TeamTasksArgs {
     pub agent: Option<String>,
     /// Search query on `list`
     pub q: Option<String>,
-    /// Note text (`add_note`) or result note (`complete`)
+    /// Note text (`add_note`) or result note (`complete`).
     pub note: Option<String>,
+    /// Links supporting the result (`complete`)
+    pub evidence: Option<Vec<String>>,
+    /// Optional comment id being replied to (`add_note`).
+    pub reply_to_note_id: Option<String>,
     /// Work areas such as `desktop/chat` or a folder (`create`, `update`, `claim`)
     pub areas: Option<Vec<String>>,
     /// `pause_autopull`: true pauses, false resumes
@@ -202,8 +211,24 @@ impl TeamTasksTool {
             TeamTaskAction::Get => {
                 let (task, notes) = board.get(args.id).await?;
                 let mut value = json!(task);
+                if let Some(token) = board.review_token(&task).await? {
+                    value["review_token"] = json!(token);
+                }
+                if let Some((summary, urls)) =
+                    crate::task_evidence::summary_and_urls(&self.pool, &task.id).await?
+                {
+                    value["summary"] = json!(summary);
+                    value["evidence"] =
+                        serde_json::from_str(&urls).map_err(|e| AppError::Agent(e.to_string()))?;
+                }
                 value["notes"] = json!(notes);
                 crate::task_waits::decorate(&self.pool, std::slice::from_mut(&mut value)).await?;
+                crate::tools::context_map::record_passive_read(
+                    &self.pool,
+                    ctx,
+                    &rushdino_context::task_node_id(&task.id),
+                )
+                .await;
                 Ok(value)
             }
             TeamTaskAction::WaitFor | TeamTaskAction::CancelWait => {
@@ -216,7 +241,8 @@ impl TeamTasksTool {
                 let id = require_non_empty(args.id, "id")?;
                 if matches!(args.action, TeamTaskAction::CancelWait) {
                     task_waits::cancel(&self.pool, &actor, &id).await?;
-                    return Ok(json!({"state":"cancelled","status":"blocked"}));
+                    let (task, _) = board.get(Some(id)).await?;
+                    return Ok(json!({"state":"cancelled","status":task.status}));
                 }
                 let reason = require_non_empty(args.note, "note")?;
                 let signal = match (args.dependency_id, args.review_id, args.agent_id) {
@@ -341,7 +367,11 @@ impl TeamTasksTool {
             TeamTaskAction::MyBoard => Ok(json!(board.my_board().await?)),
             TeamTaskAction::AddNote => {
                 let note = board
-                    .add_note(args.id, args.note.or(args.description))
+                    .add_note(
+                        args.id,
+                        args.note.or(args.description),
+                        args.reply_to_note_id,
+                    )
                     .await?;
                 Ok(json!(note))
             }
@@ -349,9 +379,20 @@ impl TeamTasksTool {
                 let (task, overlaps) = board.claim(args.id, args.areas).await?;
                 Ok(json!({ "task": task, "possible_overlaps": overlaps }))
             }
+            TeamTaskAction::Confirm => {
+                board.confirm(args.id, args.review_token).await?;
+                Ok(json!({"confirmed": true}))
+            }
             TeamTaskAction::Complete => {
                 let status = args.status.map(|s| s.as_str());
-                let (task, next) = board.complete(args.id, status, args.note).await?;
+                let (task, next) = board
+                    .complete(
+                        args.id,
+                        status,
+                        args.note,
+                        args.evidence.unwrap_or_default(),
+                    )
+                    .await?;
                 Ok(json!({ "task": task, "next_on_board": next }))
             }
             TeamTaskAction::TeamNow => Ok(json!({ "items": board.team_now().await? })),

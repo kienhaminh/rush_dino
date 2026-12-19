@@ -32,6 +32,8 @@ pub struct ToolRegistry {
     activity: Arc<crate::tool_activity::ToolActivityLog>,
     /// The repository notes bots were given, shared by every turn's registry.
     repo_context: Arc<crate::repo_context::RepoContextNotes>,
+    /// Unified runtime registry (`Cloud Sandbox` + connected devices), shared by every turn's registry.
+    runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
 }
 
 impl ToolRegistry {
@@ -44,7 +46,13 @@ impl ToolRegistry {
             cached_external_defs: RwLock::new(None),
             activity: Arc::new(crate::tool_activity::ToolActivityLog::new()),
             repo_context: Arc::new(crate::repo_context::RepoContextNotes::new()),
+            runtimes: Arc::new(crate::runtime_registry::RuntimeRegistry::new()),
         }
+    }
+
+    /// Unified registry of execution runtimes (`Cloud Sandbox` and connected devices).
+    pub fn runtimes(&self) -> &Arc<crate::runtime_registry::RuntimeRegistry> {
+        &self.runtimes
     }
 
     /// Whether this turn has the enabled background process facility.
@@ -104,7 +112,17 @@ impl ToolRegistry {
         self.invalidate_caches();
     }
 
-    /// Drops tools of every MCP source not in `servers`; core sources stay.
+    /// Replaces the tools provided by `client_id`. Passing an empty vector clears it.
+    pub fn replace_client_tools(&self, client_id: impl Into<String>, tools: Vec<Arc<dyn Tool>>) {
+        self.replace_source(ToolSource::Client(client_id.into()), tools);
+    }
+
+    /// Removes all tools registered for `client_id`.
+    pub fn remove_client(&self, client_id: &str) {
+        self.replace_source(ToolSource::Client(client_id.to_owned()), Vec::new());
+    }
+
+    /// Drops tools of every MCP source not in `servers`; core and client sources stay.
     pub fn retain_mcp_sources(&self, servers: &[&str]) {
         self.entries
             .write()
@@ -171,13 +189,32 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// Every registered tool across all sources (core and MCP), deduplicated.
+    /// Dynamic tools (`Mcp` and connected `Client`), deduplicated by name.
+    pub fn dynamic_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        dedup_tools(
+            entries
+                .iter()
+                .filter(|(source, _)| source.is_dynamic())
+                .flat_map(|(_, tools)| tools.iter().cloned()),
+        )
+    }
+
+    /// Dynamic tools (`Mcp` and connected `Client`) the live configuration offers.
+    pub fn enabled_dynamic_tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.dynamic_tools()
+            .into_iter()
+            .filter(|tool| !self.is_disabled(tool.name()))
+            .collect()
+    }
+
+    /// Every registered tool across all sources (core, MCP, and client), deduplicated.
     pub fn all_registered_tools(&self) -> Vec<Arc<dyn Tool>> {
         let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
         dedup_tools(entries.values().flat_map(|tools| tools.iter().cloned()))
     }
 
-    /// A tool the live configuration offers.
+    /// A tool the live configuration offers (first-wins across `ToolSource` priority).
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         if self.is_disabled(name) {
             return None;
@@ -186,6 +223,38 @@ impl ToolRegistry {
         entries
             .values()
             .flat_map(|tools| tools.iter())
+            .find(|tool| tool.name() == name)
+            .cloned()
+    }
+
+    /// Cloud-side provider (`BuiltIn`, `ServerCore`, `Mcp`) for `name`, if enabled.
+    pub fn get_cloud(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        if self.is_disabled(name) {
+            return None;
+        }
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        entries
+            .iter()
+            .filter(|(source, _)| !source.is_client())
+            .flat_map(|(_, tools)| tools.iter())
+            .find(|tool| tool.name() == name)
+            .cloned()
+    }
+
+    /// Client-side provider (`ToolSource::Client`) for `name`, optionally pinned to `device_id`.
+    pub fn get_client(&self, name: &str, device_id: Option<&str>) -> Option<Arc<dyn Tool>> {
+        if self.is_disabled(name) {
+            return None;
+        }
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        entries
+            .iter()
+            .filter(|(source, _)| match (source, device_id) {
+                (ToolSource::Client(id), Some(target)) => id == target,
+                (ToolSource::Client(_), None) => true,
+                _ => false,
+            })
+            .flat_map(|(_, tools)| tools.iter())
             .find(|tool| tool.name() == name)
             .cloned()
     }
@@ -353,6 +422,15 @@ impl SessionToolContext {
         }
     }
 
+    /// Appends `extra` tools, replacing any existing tool with the same name.
+    pub fn with_added_tools(mut self, extra: Vec<Arc<dyn Tool>>) -> Self {
+        let mut combined = self.tools;
+        combined.extend(extra);
+        self.tools = dedup_tools(combined);
+        self.cached_base_defs = OnceLock::new();
+        self
+    }
+
     pub fn with_tool_metrics(
         mut self,
         store: Arc<crate::tool_call_metrics::ToolCallMetricsStore>,
@@ -429,7 +507,7 @@ impl SessionToolContext {
         let external = self
             .external
             .as_ref()
-            .map(|registry| registry.enabled_external_tools())
+            .map(|registry| registry.enabled_dynamic_tools())
             .unwrap_or_default();
         dedup_tools(self.visible_tools().cloned().chain(external))
             .into_iter()
@@ -449,6 +527,7 @@ impl SessionToolContext {
         scoped.disabled = registry.disabled.clone();
         scoped.activity = registry.activity.clone();
         scoped.repo_context = registry.repo_context.clone();
+        scoped.runtimes = registry.runtimes.clone();
         scoped.background_process_available = self.tools.iter().any(|tool| {
             tool.name() == "background_process"
                 && matches!(tool.metadata().source, ToolSource::BuiltIn)
@@ -457,10 +536,10 @@ impl SessionToolContext {
         let external = self
             .external
             .as_ref()
-            .map(|registry| registry.enabled_external_tools())
+            .map(|registry| registry.enabled_dynamic_tools())
             .unwrap_or_default();
         for tool in self.visible_tools().chain(&external) {
-            if !registry.is_disabled(tool.name()) && scoped.get(tool.name()).is_none() {
+            if !registry.is_disabled(tool.name()) {
                 scoped.insert(tool.clone());
             }
         }
@@ -613,6 +692,14 @@ impl SessionToolContext {
                     fields.remove("deliver_now");
                     fields.remove("reply_to_message_id");
                     fields.remove("edit_message_id");
+                }
+            }
+        }
+        if crate::channel_turn::serves_telegram(ctx) {
+            // Telegram shows plain text; `render_ui` already leaves itself out.
+            if let Some(send) = defs.iter_mut().find(|t| t.name == "send_user") {
+                if let Some(fields) = send.parameters["properties"].as_object_mut() {
+                    fields.remove("ui");
                 }
             }
         }

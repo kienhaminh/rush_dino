@@ -1,6 +1,20 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub const DELETED_BOT_LABEL: &str = "Deleted bot";
+
+/// Friendly fallback when a bot ID is not present in the active roster.
+/// Active bot IDs are UUIDs, so an unresolved UUID refers to a deleted bot.
+pub fn fallback_bot_label(id: &str) -> &str {
+    if id == "main" {
+        "Dino"
+    } else if uuid::Uuid::parse_str(id).is_ok() {
+        DELETED_BOT_LABEL
+    } else {
+        id
+    }
+}
+
 /// Resolve an agent's current display name while preserving its stable routing ID.
 pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a str {
     agents
@@ -8,10 +22,10 @@ pub fn agent_display_name<'a>(id: &'a str, agents: &'a [AgentSummary]) -> &'a st
         .find(|agent| agent.matches_id(id))
         .map(|agent| agent.name.trim())
         .filter(|name| !name.is_empty())
-        .unwrap_or(if id == "main" { "Dino" } else { id })
+        .unwrap_or_else(|| fallback_bot_label(id))
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMood {
     #[default]
@@ -23,11 +37,12 @@ pub enum AgentMood {
     Blocked,
 }
 
-/// Only the two concrete work activities with portrait props need to be
-/// distinguished here. Unknown values from newer servers stay neutral.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Work activities with portrait cues. Unknown server values stay neutral.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActivity {
+    Searching,
+    Talking,
     Reading,
     Writing,
     #[serde(other)]
@@ -38,6 +53,18 @@ pub enum AgentActivity {
 #[serde(rename_all = "camelCase")]
 pub struct AgentListResponse {
     pub items: Vec<AgentSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDirectMessagePreview {
+    pub id: String,
+    pub from_agent: String,
+    pub to_agent: String,
+    pub content: String,
+    #[serde(default)]
+    pub rich_content: Option<super::RichContent>,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,6 +135,8 @@ pub struct AgentSummary {
     pub last_completed_at: Option<String>,
     #[serde(default)]
     pub last_outcome_at: Option<String>,
+    #[serde(default)]
+    pub last_direct_message: Option<AgentDirectMessagePreview>,
 }
 
 impl AgentSummary {

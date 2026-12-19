@@ -104,6 +104,16 @@ pub fn resolve_base_url(base_url: Option<&str>) -> Result<(String, OpenCodePlan)
     Ok((raw.to_owned(), plan))
 }
 
+/// Whether an OpenCode model is free per token under `plan`.
+pub fn infer_is_free(plan: OpenCodePlan, id: &str) -> bool {
+    if plan == OpenCodePlan::Go {
+        return false;
+    }
+    let bare = id.strip_prefix("opencode/").unwrap_or(id);
+    rushdino_common::pricing::is_free_for_provider("opencode", bare)
+        .unwrap_or_else(|| bare.ends_with("-free") || bare.ends_with(":free"))
+}
+
 /// The models a plan serves, for the model picker.
 pub fn catalog(base_url: Option<&str>) -> Vec<ModelInfo> {
     let plan = resolve_base_url(base_url).map_or(OpenCodePlan::Zen, |(_, plan)| plan);
@@ -116,7 +126,7 @@ pub fn catalog(base_url: Option<&str>) -> Vec<ModelInfo> {
             context_window: (model.context_window > 0).then_some(model.context_window),
             is_reasoning: Some(model.reasoning),
             openrouter: None,
-            is_free: None,
+            is_free: Some(infer_is_free(plan, model.id)),
             released_at: None,
         })
         .collect()
@@ -301,6 +311,7 @@ mod tests {
                 system_layers: None,
                 mcp_bridge: None,
                 cli_sandbox: Default::default(),
+                tools_off: false,
             })
             .await
             .unwrap();
@@ -309,5 +320,29 @@ mod tests {
         let body = raw.split_once("\r\n\r\n").unwrap().1;
         let payload: serde_json::Value = serde_json::from_str(body).unwrap();
         assert_eq!(payload["reasoning"]["effort"], "high");
+    }
+
+    #[test]
+    fn zen_and_go_catalogs_mark_free_models_accurately() {
+        let zen = catalog(None);
+        let big_pickle = zen
+            .iter()
+            .find(|m| m.id == "big-pickle")
+            .expect("big-pickle");
+        assert_eq!(big_pickle.is_free, Some(true));
+        let cat_jam = zen
+            .iter()
+            .find(|m| m.id == "cat-jam-free")
+            .expect("cat-jam-free");
+        assert_eq!(cat_jam.is_free, Some(true));
+        let opus = zen
+            .iter()
+            .find(|m| m.id == "claude-opus-4-6")
+            .expect("claude-opus-4-6");
+        assert_eq!(opus.is_free, Some(false));
+
+        let go = catalog(Some("https://opencode.ai/inference/go"));
+        assert!(!go.is_empty());
+        assert!(go.iter().all(|m| m.is_free == Some(false)));
     }
 }

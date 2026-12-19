@@ -11,6 +11,9 @@ use serde::Serialize;
 
 use crate::state::AppState;
 
+mod hosted;
+pub(crate) use hosted::{deploy, HostedDeployment};
+
 static PREPARE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const MAINTENANCE_LEASE: Duration = Duration::from_secs(60);
@@ -91,6 +94,13 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
         ));
     }
 
+    acquire_lease(state, MAINTENANCE_LEASE).await
+}
+
+async fn acquire_lease(
+    state: &AppState,
+    lease: Duration,
+) -> rushdino_common::Result<UpdateReadiness> {
     let _prepare = PREPARE.lock().await;
     let admission = &state.runtime.safety().maintenance;
     let pool = state.pool();
@@ -110,8 +120,8 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
         });
     }
     let generation = admission.begin_maintenance().await;
-    if let Err(error) = sqlx::query("INSERT INTO update_maintenance (singleton,generation,expires_at) VALUES (1,?,unixepoch()+60) ON CONFLICT(singleton) DO UPDATE SET generation=excluded.generation,expires_at=excluded.expires_at")
-        .bind(generation as i64).execute(&mut *tx).await {
+    if let Err(error) = sqlx::query("INSERT INTO update_maintenance (singleton,generation,expires_at) VALUES (1,?,unixepoch()+?) ON CONFLICT(singleton) DO UPDATE SET generation=excluded.generation,expires_at=excluded.expires_at")
+        .bind(generation as i64).bind(lease.as_secs() as i64).execute(&mut *tx).await {
         admission.release_maintenance(generation).await;
         return Err(error.into());
     }
@@ -126,7 +136,7 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
         .spawn_cancellable(move |cancel| async move {
             tokio::select! {
                 _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(MAINTENANCE_LEASE) => {}
+                _ = tokio::time::sleep(lease) => {}
             }
             let _prepare = PREPARE.lock().await;
             clear_lease(pool.as_ref(), generation).await;
@@ -137,7 +147,7 @@ pub async fn prepare_update(state: &AppState) -> rushdino_common::Result<UpdateR
     Ok(UpdateReadiness {
         ready: true,
         busy,
-        lease_seconds: MAINTENANCE_LEASE.as_secs(),
+        lease_seconds: lease.as_secs(),
     })
 }
 
@@ -147,6 +157,10 @@ pub async fn cancel_update(state: &AppState) -> rushdino_common::Result<()> {
             "update maintenance requires the managed service".to_owned(),
         ));
     }
+    release_lease(state).await
+}
+
+async fn release_lease(state: &AppState) -> rushdino_common::Result<()> {
     let _prepare = PREPARE.lock().await;
     sqlx::query("DELETE FROM update_maintenance")
         .execute(state.pool().as_ref())
@@ -188,12 +202,16 @@ pub fn update_status_at(
     updates::read_status_snapshot(home, install_supported, managed_service)
 }
 
-pub fn update_status() -> rushdino_common::Result<UpdateStatusSnapshot> {
-    update_status_at(
+pub fn update_status(state: &AppState) -> rushdino_common::Result<UpdateStatusSnapshot> {
+    let mut status = update_status_at(
         &rushdino_common::init::default_home_dir(),
         install_supported(),
         managed_service(),
-    )
+    )?;
+    if let Some(host) = &state.hosted_update {
+        status.hosted_update = Some(host.status(state));
+    }
+    Ok(status)
 }
 
 pub fn set_update_mode_at(
@@ -218,6 +236,10 @@ pub fn set_update_mode(mode: UpdateMode) -> rushdino_common::Result<UpdateStatus
 }
 
 pub async fn check_for_updates(state: &AppState) -> rushdino_common::Result<UpdateStatusSnapshot> {
+    if state.hosted_update.is_some() {
+        // A hosted image is selected by the deployer, never by the CLI release feed.
+        return update_status(state);
+    }
     let _guard = state
         .update_check_lock
         .try_lock()
@@ -236,7 +258,7 @@ pub async fn check_for_updates(state: &AppState) -> rushdino_common::Result<Upda
     if let Some(staged) = result? {
         updates::persist_staged(&home, &staged)?;
     }
-    update_status()
+    update_status(state)
 }
 
 pub async fn retry_update_at(

@@ -5,5 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-zeno = "0.3.3"
-tiny-skia-path = "0.11.4"
+resvg = { version = "=0.46.0", default-features = false }
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
+usvg = { version = "=0.46.0", default-features = false }

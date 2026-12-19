@@ -5,11 +5,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::Result;
 
 use crate::{
     file_search,
-    system_broker::{ClientFsOp, SharedClientFsBroker},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -24,9 +23,6 @@ pub enum GrepOutputMode {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GrepSearchArgs {
-    /// Server by default. Client searches require an explicit absolute or ~/ desktop path.
-    #[serde(default)]
-    pub target: super::computer::ComputerTarget,
     /// Regex pattern to search for in file contents (e.g., `fn\\s+\\w+`, `TODO|FIXME`)
     pub pattern: String,
     /// Directory to search in. Defaults to workspace root.
@@ -53,7 +49,6 @@ pub struct GrepSearchTool {
     /// A search without a path, or with a relative one, of a bot without a workspace of its
     /// own starts in the `work` folder.
     start_in_work: bool,
-    client_fs: Option<SharedClientFsBroker>,
 }
 
 impl GrepSearchTool {
@@ -61,13 +56,7 @@ impl GrepSearchTool {
         Self {
             workspace,
             start_in_work: false,
-            client_fs: None,
         }
-    }
-
-    pub fn with_client_fs(mut self, broker: SharedClientFsBroker) -> Self {
-        self.client_fs = Some(broker);
-        self
     }
 
     /// Starts searches in the workspace's `work` folder when the turn has no workspace of its
@@ -91,32 +80,6 @@ impl TypedTool for GrepSearchTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let output_mode = args.output_mode.unwrap_or_default();
-        if args.target == super::computer::ComputerTarget::Client {
-            super::computer::ensure_client_fs_allowed(ctx)?;
-            let path = super::computer::client_search_path(args.path)?;
-            let broker = self.client_fs.as_ref().ok_or_else(|| {
-                AppError::Agent(
-                    "No desktop client is connected to serve local files. Open the RushDino desktop app to access local paths."
-                        .to_owned(),
-                )
-            })?;
-            let mode = match output_mode {
-                GrepOutputMode::Files => "files",
-                GrepOutputMode::Content => "content",
-                GrepOutputMode::Count => "count",
-            };
-            return broker
-                .client_fs_call(ClientFsOp::Grep {
-                    pattern: args.pattern,
-                    path,
-                    glob: args.glob,
-                    output_mode: mode.to_owned(),
-                    context_lines: args.context_lines.unwrap_or(0),
-                    case_insensitive: args.case_insensitive.unwrap_or(false),
-                    max_results: args.max_results.unwrap_or(50),
-                })
-                .await;
-        }
         let root = file_search::search_root(
             &self.workspace,
             self.start_in_work,

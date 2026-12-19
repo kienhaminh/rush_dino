@@ -253,3 +253,104 @@ async fn update_probe_migrates_a_disposable_database_clone_only() {
         &[],
     );
 }
+
+#[tokio::test]
+async fn hosted_update_requires_an_idle_authenticated_instance_and_triggers_once() {
+    use axum::{http::StatusCode, routing::post, Json, Router};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook = format!("http://{}/private-deploy", listener.local_addr().unwrap());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let router = Router::new().route(
+        "/private-deploy",
+        post(
+            move |headers: axum::http::HeaderMap, Json(payload): Json<Value>| {
+                let seen = seen.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer local-fixture");
+                    assert_eq!(payload, json!({"action":"deploy"}));
+                    if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                        (StatusCode::BAD_GATEWAY, "sensitive host response")
+                    } else {
+                        (StatusCode::ACCEPTED, "")
+                    }
+                }
+            },
+        ),
+    );
+    let mock = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let config = write_home(home.path(), port, SECRET, None);
+    let start = || {
+        ChildGuard(
+            Command::new(env!("CARGO_BIN_EXE_rushdino"))
+                .env("RUSHDINO_HOME", home.path())
+                .env_remove("RUSHDINO_MANAGED_SERVICE")
+                .env_remove("RUSHDINO_DEPLOY_RAILWAY_TOKEN")
+                .env("RUSHDINO_DEPLOY_WEBHOOK_URL", &hook)
+                .env("RUSHDINO_DEPLOY_WEBHOOK_TOKEN", "local-fixture")
+                .args(["start", "--foreground"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let mut server = start();
+    wait_for_health(port, false).await;
+    let http = Http::new(port, Some(SECRET));
+    let (_, status) = http.get("/api/version/status").await;
+    assert_eq!(status["hostedUpdate"]["pending"], false, "{status}");
+    assert!(!status.to_string().contains("local-fixture"));
+    assert!(!status.to_string().contains("private-deploy"));
+    let body = json!({"deploymentId":status["hostedUpdate"]["deploymentId"]});
+    let path = "/api/version/deploy";
+    assert!(matches!(
+        Http::new(port, None).post(path, &body).await.0,
+        401 | 403
+    ));
+    let mut conn = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new().filename(&config.db_path),
+    )
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO dream_runs (id,trigger,status,started_at) VALUES ('work','manual','running','test')")
+        .execute(&mut conn).await.unwrap();
+    assert_eq!(http.post(path, &body).await.0, 409);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    sqlx::query("UPDATE dream_runs SET status='completed' WHERE id='work'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    let (code, error) = http.post(path, &body).await;
+    assert!(code >= 400, "{error}");
+    assert!(!error.to_string().contains("sensitive host response"));
+    insert_running_dream(&config.db_path, "after-rejection")
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(http.post(path, &body), http.post(path, &body));
+    assert!(matches!((a.0, b.0), (200, 409) | (409, 200)), "{a:?} {b:?}");
+    assert_eq!(
+        http.get("/api/version/status").await.1["hostedUpdate"]["pending"],
+        true
+    );
+    assert_eq!(http.post(path, &body).await.0, 409);
+    server.stop();
+    let mut replacement = start();
+    wait_for_health(port, false).await;
+    insert_running_dream(&config.db_path, "after-replacement")
+        .await
+        .unwrap();
+    assert_eq!(http.post(path, &body).await.0, 409);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    replacement.stop();
+    mock.abort();
+}

@@ -4,6 +4,7 @@ pub(crate) mod cursors;
 mod files;
 pub(crate) mod hybrid;
 pub(crate) mod kinds;
+pub(crate) mod knowledge;
 pub(crate) mod local_jobs;
 pub(crate) mod safe_fs;
 mod store;

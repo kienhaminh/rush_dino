@@ -188,6 +188,9 @@ impl CodexResponsesProvider {
 
         if let Some(tools) = &request.tools {
             body["tools"] = json!(convert_responses_tools(tools, None));
+            if request.tools_off {
+                body["tool_choice"] = json!("none");
+            }
         }
 
         if is_reasoning {

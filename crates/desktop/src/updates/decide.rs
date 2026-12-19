@@ -110,6 +110,7 @@ pub enum Action {
     Later,
     UpdateApp,
     InstallServer,
+    DeployServer,
     RetryServer,
     /// Server first, then the app.
     UpdateBoth,
@@ -168,7 +169,7 @@ impl UpdateView {
             FooterState::Failed => "Update failed",
             FooterState::Mismatch => "App and server can't talk",
             FooterState::Checking => "Checking for updates",
-            FooterState::UpToDate => "Up to date",
+            FooterState::UpToDate => "Updates",
         }
     }
 }
@@ -222,6 +223,14 @@ fn server_target(inputs: &Inputs) -> Option<String> {
             .and_then(|s| s.staged.as_ref())
             .map(|s| s.version.clone())
             .filter(|staged| newer(staged, current)),
+        ServerPlacement::Hosted { .. }
+            if inputs
+                .server_status
+                .as_ref()
+                .is_some_and(|s| s.hosted_update.is_some()) =>
+        {
+            None
+        }
         ServerPlacement::Hosted { .. } => inputs
             .server_latest
             .as_ref()
@@ -282,7 +291,8 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
     let placement = inputs.placement.as_ref();
     let app_bound = placement == Some(&ServerPlacement::AppBound);
     let managed = placement == Some(&ServerPlacement::Managed);
-    let interrupted = status.is_some_and(|s| s.interrupted_install.is_some());
+    let hosted = status.is_some_and(|s| s.hosted_update.is_some());
+    let interrupted = !hosted && status.is_some_and(|s| s.interrupted_install.is_some());
 
     let mut rows: Vec<RowSpec> = Vec::new();
 
@@ -304,7 +314,10 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
 
     // The server, when it updates apart from the app.
     if !app_bound {
-        if let Some(i) = status.and_then(|s| s.interrupted_install.as_ref()) {
+        if let Some(i) = status
+            .filter(|_| !hosted)
+            .and_then(|s| s.interrupted_install.as_ref())
+        {
             let hint = format!(
                 "Interrupted during {}. Run `{REPAIR_COMMAND}` on the host.",
                 i.phase
@@ -315,15 +328,21 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                 Some(hint),
                 RowStatus::Failed,
             ));
-        } else if let Some(f) = status.and_then(|s| s.failure.as_ref()) {
+        } else if let Some(f) = status.filter(|_| !hosted).and_then(|s| s.failure.as_ref()) {
             rows.push(server_row(
                 inputs,
                 Some(f.version.clone()),
                 Some(f.message.clone()),
                 RowStatus::Failed,
             ));
-        } else if status.is_some_and(|s| s.apply_requested) || inputs.server_installing {
+        } else if status.is_some_and(|s| {
+            (!hosted && s.apply_requested) || s.hosted_update.as_ref().is_some_and(|h| h.pending)
+        }) || inputs.server_installing
+        {
             let to = server_target(inputs).or_else(|| {
+                if hosted {
+                    return None;
+                }
                 status
                     .and_then(|s| s.staged.as_ref())
                     .map(|s| s.version.clone())
@@ -549,14 +568,34 @@ fn mismatch(inputs: &Inputs, issue: CompatIssue) -> UpdateView {
 /// [`decide`], plus the two quiet states that only show while the popover is open after
 /// Check for Updates…: a check running, and "up to date".
 pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView> {
-    if let Some(view) = decide(inputs) {
+    if let Some(mut view) = decide(inputs) {
+        if open
+            && !checking
+            && !view.popover.rows.iter().any(|r| r.part == Part::Server)
+            && inputs
+                .server_status
+                .as_ref()
+                .and_then(|s| s.hosted_update.as_ref())
+                .is_some_and(|h| !h.pending)
+            && !inputs.server_installing
+        {
+            let mut row = server_row(inputs, None, None, RowStatus::Ready);
+            row.action = Some(button("Update now", Action::DeployServer, false));
+            view.popover.rows.push(row);
+        }
         return Some(view);
     }
     if !open {
         return None;
     }
+    let hosted = inputs
+        .server_status
+        .as_ref()
+        .and_then(|s| s.hosted_update.as_ref());
     let (footer, title) = if checking {
         (FooterState::Checking, "Checking for updates")
+    } else if hosted.is_some() {
+        (FooterState::UpToDate, "Updates")
     } else {
         (FooterState::UpToDate, "RushDino is up to date")
     };
@@ -579,7 +618,9 @@ pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView
             to: None,
             hint: None,
             status: RowStatus::Ready,
-            action: None,
+            action: hosted
+                .filter(|h| !h.pending && !checking)
+                .map(|_| button("Update now", Action::DeployServer, false)),
         });
     }
     Some(UpdateView {
@@ -602,6 +643,7 @@ mod tests {
 
     fn status(managed: bool, staged: Option<&str>) -> UpdateStatusSnapshot {
         UpdateStatusSnapshot {
+            hosted_update: None,
             current_version: "0.2.0".to_owned(),
             install_supported: managed,
             managed_service: managed,
@@ -662,6 +704,57 @@ mod tests {
         i.placement = None;
         i.server_status = None;
         assert_eq!(decide(&i), None);
+    }
+
+    #[test]
+    fn configured_hosted_update_is_available_without_claiming_a_release() {
+        use crate::models::chat::HostedUpdateInfo;
+        let mut i = base();
+        let mut s = status(false, Some("9.0.0"));
+        s.failure = Some(UpdateFailureReceipt {
+            version: "9.0.0".into(),
+            message: "old failure".into(),
+            at: "2026-12-13".into(),
+        });
+        s.hosted_update = Some(HostedUpdateInfo {
+            deployment_id: "old".into(),
+            pending: false,
+        });
+        i.server_status = Some(s);
+        i.placement = Some(ServerPlacement::Hosted { image: true });
+        set_latest(&mut i, None, Some("9.0.0"));
+        assert_eq!(decide(&i), None);
+        let view = present(&i, true, false).unwrap();
+        assert_eq!(view.popover.title, "Updates");
+        let row = view
+            .popover
+            .rows
+            .iter()
+            .find(|r| r.part == Part::Server)
+            .unwrap();
+        assert_eq!(row.from.as_deref(), Some("0.2.0"));
+        assert_eq!(row.to, None);
+        assert_eq!(row.action.as_ref().unwrap().action, Action::DeployServer);
+        i.server_status
+            .as_mut()
+            .unwrap()
+            .hosted_update
+            .as_mut()
+            .unwrap()
+            .pending = true;
+        let view = present(&i, true, false).unwrap();
+        assert_eq!(view.footer, FooterState::Installing);
+        assert!(view.popover.rows.iter().all(|r| r.action.is_none()));
+    }
+
+    #[test]
+    fn hosted_update_field_is_optional_for_older_servers() {
+        let json = r#"{"currentVersion":"0.2.0","installSupported":false,"managedService":false,"effectiveMode":"auto"}"#;
+        let status: UpdateStatusSnapshot = serde_json::from_str(json).unwrap();
+        assert!(status.hosted_update.is_none());
+        let json = r#"{"currentVersion":"0.2.0","installSupported":false,"managedService":false,"effectiveMode":"auto","hostedUpdate":{"deploymentId":"abc","pending":true}}"#;
+        let status: UpdateStatusSnapshot = serde_json::from_str(json).unwrap();
+        assert_eq!(status.hosted_update.unwrap().deployment_id, "abc");
     }
 
     #[test]

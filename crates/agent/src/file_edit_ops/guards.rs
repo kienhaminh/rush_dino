@@ -114,6 +114,52 @@ pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result
     Ok(())
 }
 
+/// Checks whether an unrestricted absolute write outside the workspace is permitted.
+/// Blocks protected runtime state, `.env*` / `credentials.toml`, operator credential
+/// stores under `$HOME`, and system password/sudoers files (including via symlinks).
+pub(crate) fn check_unrestricted_write_allowed(path: &Path, runtime_home: &Path) -> Result<()> {
+    protect_runtime_config(path, runtime_home)?;
+    if is_read_denied(path, runtime_home) {
+        return Err(AppError::Validation(
+            "Access denied: this file contains private credentials or protected runtime state."
+                .to_owned(),
+        ));
+    }
+    let resolved = resolve_with_existing_ancestor(path);
+    for candidate in [path, resolved.as_path()] {
+        for sys_path in ["/etc/shadow", "/etc/master.passwd", "/etc/sudoers"] {
+            let sys = Path::new(sys_path);
+            if candidate == sys || candidate.starts_with(sys) {
+                return Err(AppError::Validation(
+                    "Access denied: system security files cannot be modified.".to_owned(),
+                ));
+            }
+        }
+    }
+    if let Some(user_home) = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        let user_home_canon = resolve_with_existing_ancestor(&user_home);
+        for entry in rushdino_security::shell_guard::USER_CREDENTIAL_STORES {
+            let p1 = user_home.join(entry);
+            let p2 = user_home_canon.join(entry);
+            for candidate in [path, resolved.as_path()] {
+                if candidate == p1
+                    || candidate.starts_with(&p1)
+                    || candidate == p2
+                    || candidate.starts_with(&p2)
+                {
+                    return Err(AppError::Validation(
+                        "Access denied: operator credential stores cannot be modified.".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whether `path` is inside the runtime home's folder `name` (`updates/`, `state-transfer/`),
 /// by any spelling.
 fn is_operator_state(path: &Path, home: &Path, name: &str) -> bool {

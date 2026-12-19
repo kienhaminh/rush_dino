@@ -48,6 +48,7 @@ pub(super) fn to_anthropic_body(
     is_oauth: bool,
 ) -> Value {
     let mut breakpoints_count = 0usize;
+    let tools_off = request.tools_off;
 
     let mut tools = request.tools.map(|defs| {
         defs.into_iter()
@@ -416,6 +417,9 @@ pub(super) fn to_anthropic_body(
     if let Some(tools_vec) = tools {
         if !tools_vec.is_empty() {
             body["tools"] = json!(tools_vec);
+            if tools_off {
+                body["tool_choice"] = json!({ "type": "none" });
+            }
         }
     }
 

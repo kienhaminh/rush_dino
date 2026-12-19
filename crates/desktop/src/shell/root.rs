@@ -3,7 +3,7 @@ use gpui::{
     IntoElement, ParentElement, Render, Styled, Subscription, Window, WindowBounds, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{WindowExt as _, h_flex, v_flex};
 
 use crate::app_menu::{
     CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize,
@@ -11,7 +11,7 @@ use crate::app_menu::{
 };
 use crate::dev_state::{self, SavedWindowBounds};
 
-use crate::fonts::UI_FONT_FAMILY;
+use crate::fonts::{UI_BODY_WEIGHT, UI_FONT_FAMILY};
 use crate::shell::{
     TRAFFIC_LIGHTS_ORIGIN, TRAFFIC_LIGHTS_REACH, TrafficLightsGuide, window_drag_tracker,
 };
@@ -206,13 +206,13 @@ impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let now = std::time::Instant::now();
-        let (active_section, active_space, server_status, show_server_connect, shown, sliding) = {
+        let (active_section, active_space, server_status, show_connect, shown, sliding) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
                 s.spaces.current_folder().map(|space| space.name.clone()),
                 s.server_status.clone(),
-                s.show_server_connect,
+                s.connection_chooser_visible(),
                 s.sidebar.shown(now),
                 s.sidebar.sliding(now),
             )
@@ -221,8 +221,6 @@ impl Render for RootShell {
             window.request_animation_frame();
         }
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
-        let show_connect =
-            show_server_connect || (is_unconfigured && active_section != NavSection::Settings);
         let window_title = crate::macos_app::window_title(active_section, active_space.as_deref());
         if self.window_title != window_title {
             self.window_title = window_title.clone();
@@ -238,7 +236,8 @@ impl Render for RootShell {
         let chat_view = self.ensure_chat_view(window, cx);
         let groups_view = self.ensure_groups_view(window, cx);
         // Settings lists its own pages in the sidebar, in place of the app's.
-        let settings_view = (active_section == NavSection::Settings && !show_connect)
+        let settings_view = (active_section == NavSection::Settings
+            && !(show_connect && is_unconfigured))
             .then(|| self.ensure_settings_view(window, cx));
         // While it slides, the sidebar keeps its full layout and the edge clips it, so its
         // header row (lights, Hide sidebar) stays put as the page follows the edge.
@@ -257,14 +256,24 @@ impl Render for RootShell {
                     cx,
                 ))
         });
-        let notch_el = (!is_unconfigured && super::notch_shows(shown, window.is_fullscreen()))
-            .then(|| notch::show_sidebar_notch(window));
-        let active_view = if show_connect {
-            let app_state = self.app_state.clone();
-            self.connect_view
-                .get_or_insert_with(|| cx.new(|cx| ServerConnectView::new(app_state, window, cx)))
-                .clone()
-                .into_any_element()
+        let notch_el = (!is_unconfigured
+            && super::notch_shows(shown, super::traffic_lights_hidden(window)))
+        .then(|| notch::show_sidebar_notch(window));
+        // The connection state owns this dialog. A successful connection, a
+        // cancelled switch and navigation to Settings all dismiss it here.
+        if show_connect != self.connect_view.is_some() {
+            cx.defer_in(window, |this, window, cx| {
+                if this.app_state.read(cx).connection_chooser_visible() {
+                    this.connect_view.get_or_insert_with(|| {
+                        ServerConnectView::open(this.app_state.clone(), window, cx)
+                    });
+                } else if this.connect_view.take().is_some() {
+                    window.close_dialog(cx);
+                }
+            });
+        }
+        let active_view = if is_unconfigured && show_connect {
+            div().size_full().bg(rush.sunken).into_any_element()
         } else {
             self.active_view(active_section, window, cx)
         };
@@ -305,11 +314,15 @@ impl Render for RootShell {
             .bg(rush.chrome_frame())
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
+            .font_weight(UI_BODY_WEIGHT)
+            .font_features(crate::fonts::ui_font_features())
             .type_size(TYPE_BODY)
-            // No window header row: pages run to the top and their own header rows (which
-            // drag the window) share the traffic lights' centre line.
+            .children(super::window_titlebar(window_title, cx))
+            // On macOS there is no window header row: pages run to the top and their own header
+            // rows (which drag the window) share the traffic lights' centre line.
             .child(
                 h_flex()
+                    .relative()
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -324,8 +337,7 @@ impl Render for RootShell {
                             .h_full()
                             .when(is_unconfigured, |page| page.bg(rush.canvas))
                             .when(
-                                !is_unconfigured
-                                    && (show_connect || !paints_own_panel(active_section)),
+                                !is_unconfigured && !paints_own_panel(active_section),
                                 |page| rush.work_panel(page),
                             )
                             .child(
@@ -336,13 +348,15 @@ impl Render for RootShell {
                                     .overflow_hidden()
                                     .child(active_view),
                             ),
-                    ),
+                    )
+                    .children(notch_el),
             )
-            .children(notch_el)
             .child(window_drag_tracker())
             // The status card floats over the bottom-left of the work area.
             .relative()
             .children(status_banner)
+            // Needs you floats at the right, over every page.
+            .children(super::needs_you::render_sheet(&self.app_state, cx))
             .when_some(
                 cx.try_global::<TrafficLightsGuide>()
                     .filter(|_| !window.is_fullscreen()),

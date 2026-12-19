@@ -964,56 +964,118 @@ fn embedded_fonts_register_layout_and_rasterize_nonzero_glyphs() {
         .add_fonts(rushdino_desktop::fonts::embedded_font_bytes())
         .expect("embedded RushDino fonts should register");
 
-    for descriptor in [
-        rushdino_desktop::fonts::ui_font(gpui::FontWeight::NORMAL),
-        rushdino_desktop::fonts::ui_font(gpui::FontWeight::MEDIUM),
-        rushdino_desktop::fonts::ui_font(gpui::FontWeight::SEMIBOLD),
-        rushdino_desktop::fonts::mono_font(gpui::FontWeight::NORMAL),
-        rushdino_desktop::fonts::mono_font(gpui::FontWeight::MEDIUM),
+    let mut ui_font_ids = std::collections::HashSet::new();
+    let mut display_font_ids = std::collections::HashSet::new();
+    let mut tabular_ui_font = rushdino_desktop::fonts::ui_font(gpui::FontWeight::NORMAL);
+    tabular_ui_font.features = rushdino_desktop::fonts::ui_tabular_features();
+
+    enum Kind {
+        Ui,
+        Display,
+        Other,
+    }
+
+    for (kind, descriptor) in [
+        (
+            Kind::Ui,
+            rushdino_desktop::fonts::ui_font(gpui::FontWeight::NORMAL),
+        ),
+        (
+            Kind::Ui,
+            rushdino_desktop::fonts::ui_font(gpui::FontWeight::MEDIUM),
+        ),
+        (
+            Kind::Ui,
+            rushdino_desktop::fonts::ui_font(gpui::FontWeight::SEMIBOLD),
+        ),
+        (Kind::Ui, rushdino_desktop::fonts::ui_italic_font()),
+        (
+            Kind::Display,
+            rushdino_desktop::fonts::display_font(gpui::FontWeight::MEDIUM),
+        ),
+        (
+            Kind::Display,
+            rushdino_desktop::fonts::display_font(gpui::FontWeight::SEMIBOLD),
+        ),
+        (Kind::Other, tabular_ui_font),
+        (
+            Kind::Other,
+            rushdino_desktop::fonts::mono_font(gpui::FontWeight::NORMAL),
+        ),
+        (
+            Kind::Other,
+            rushdino_desktop::fonts::mono_font(gpui::FontWeight::MEDIUM),
+        ),
     ] {
         let font_id = text_system
             .font_id(&descriptor)
             .expect("embedded font family should resolve");
-        let glyph_id = text_system
-            .glyph_for_char(font_id, 'R')
-            .expect("font should contain glyph for 'R'");
+        match kind {
+            Kind::Ui => {
+                assert!(
+                    ui_font_ids.insert(font_id),
+                    "each Inter UI font face (Regular/Medium/SemiBold/Italic) must resolve to a distinct face"
+                );
+            }
+            Kind::Display => {
+                assert!(
+                    display_font_ids.insert(font_id),
+                    "each Inter Display font face (Medium/SemiBold) must resolve to a distinct face"
+                );
+                assert!(
+                    !ui_font_ids.contains(&font_id),
+                    "Inter Display must resolve distinctly from Inter"
+                );
+            }
+            Kind::Other => {}
+        }
 
-        let line = text_system.layout_line(
-            "RushDino",
-            gpui::px(14.0),
-            &[gpui::FontRun { font_id, len: 8 }],
-        );
-        assert!(line.width > gpui::px(0.0), "line width should be > 0");
-        assert!(
-            !line.runs.is_empty(),
-            "line layout should produce glyph runs"
-        );
+        for (sample, probe_ch) in [("RushDino", 'R'), ("Tiếng Việt — ế ộ ử ắ ữ", 'ế')]
+        {
+            let glyph_id = text_system
+                .glyph_for_char(font_id, probe_ch)
+                .unwrap_or_else(|| panic!("font should contain glyph for '{probe_ch}'"));
 
-        let params = gpui::RenderGlyphParams {
-            font_id,
-            glyph_id,
-            font_size: gpui::px(14.0),
-            subpixel_variant: gpui::Point::default(),
-            scale_factor: 2.0,
-            is_emoji: false,
-            subpixel_rendering: false,
-            dilation: 0,
-        };
-        let bounds = text_system
-            .glyph_raster_bounds(&params)
-            .expect("raster bounds should compute");
-        assert!(
-            bounds.size.width.0 > 0 && bounds.size.height.0 > 0,
-            "glyph raster bounds must be non-empty"
-        );
-        let (bitmap_size, bytes) = text_system
-            .rasterize_glyph(&params, bounds)
-            .expect("glyph should rasterize");
-        assert!(bitmap_size.width.0 > 0 && bitmap_size.height.0 > 0);
-        assert!(
-            bytes.iter().any(|&b| b > 0),
-            "rasterized glyph bitmap must contain non-zero alpha pixels"
-        );
+            let line = text_system.layout_line(
+                sample,
+                gpui::px(14.0),
+                &[gpui::FontRun {
+                    font_id,
+                    len: sample.len(),
+                }],
+            );
+            assert!(line.width > gpui::px(0.0), "line width should be > 0");
+            assert!(
+                !line.runs.is_empty(),
+                "line layout should produce glyph runs"
+            );
+
+            let params = gpui::RenderGlyphParams {
+                font_id,
+                glyph_id,
+                font_size: gpui::px(14.0),
+                subpixel_variant: gpui::Point::default(),
+                scale_factor: 2.0,
+                is_emoji: false,
+                subpixel_rendering: false,
+                dilation: 0,
+            };
+            let bounds = text_system
+                .glyph_raster_bounds(&params)
+                .expect("raster bounds should compute");
+            assert!(
+                bounds.size.width.0 > 0 && bounds.size.height.0 > 0,
+                "glyph raster bounds must be non-empty"
+            );
+            let (bitmap_size, bytes) = text_system
+                .rasterize_glyph(&params, bounds)
+                .expect("glyph should rasterize");
+            assert!(bitmap_size.width.0 > 0 && bitmap_size.height.0 > 0);
+            assert!(
+                bytes.iter().any(|&b| b > 0),
+                "rasterized glyph bitmap must contain non-zero alpha pixels"
+            );
+        }
     }
 }
 

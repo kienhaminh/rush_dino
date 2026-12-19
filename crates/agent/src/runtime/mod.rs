@@ -1,5 +1,17 @@
+pub(crate) mod background_process_output;
+pub mod background_processes;
+pub(crate) mod background_scope;
+pub mod context;
+pub(crate) mod event_triggers;
+pub(crate) mod heartbeat;
+pub mod process_wake;
+pub(crate) mod registry;
 pub(crate) mod service;
+pub mod sessions;
 pub(crate) mod store;
+pub mod system_broker;
+pub mod task_waits;
+pub(crate) mod trigger_condition;
 mod types;
 
 pub use service::{AbortRunOutcome, AgentRuntime, AssistantRunParams, NewRunRecord};

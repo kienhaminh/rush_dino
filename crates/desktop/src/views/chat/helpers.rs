@@ -36,7 +36,7 @@ pub struct AgentTurn {
 
 impl AgentTurn {
     pub fn has_reply_text(&self) -> bool {
-        !self.reply_markdowns.is_empty()
+        !self.replies.is_empty()
     }
 
     pub fn combined_text_len(&self) -> usize {
@@ -155,12 +155,18 @@ pub fn group_messages_into_turns(messages: &[ChatMessage]) -> Vec<TranscriptTurn
                 });
             }
         } else {
+            let has_widgets = message
+                .rich_content
+                .as_ref()
+                .is_some_and(|rich| !rich.ui_widgets().is_empty());
             let markdown = renderable_message_markdown(message);
-            if !markdown.is_empty() {
-                if !turn.reply_markdowns.is_empty() {
-                    turn.combined_text_len += 2; // "\n\n"
+            if !markdown.is_empty() || has_widgets {
+                if !markdown.is_empty() {
+                    if !turn.reply_markdowns.is_empty() {
+                        turn.combined_text_len += 2; // "\n\n"
+                    }
+                    turn.combined_text_len += markdown.len();
                 }
-                turn.combined_text_len += markdown.len();
                 turn.reply_markdowns.push(SharedString::from(markdown));
                 turn.replies.push(message.clone());
             }
@@ -192,6 +198,9 @@ fn has_renderable_content(message: &ChatMessage) -> bool {
         return true;
     }
     if let Some(rich) = &message.rich_content {
+        if !rich.ui_widgets().is_empty() {
+            return true;
+        }
         if !rich.fallback_text.trim().is_empty() {
             return true;
         }
@@ -205,6 +214,11 @@ fn has_renderable_content(message: &ChatMessage) -> bool {
 /// Resolves Markdown/text content for a chat message, falling back cleanly when rich content or
 /// plain content is empty.
 pub fn renderable_message_markdown(message: &ChatMessage) -> String {
+    if let Some(rich) = &message.rich_content
+        && !rich.ui_widgets().is_empty()
+    {
+        return rich.markdown().unwrap_or_default().trim().to_owned();
+    }
     let raw = message.display_content();
     let trimmed = raw.trim();
     if !trimmed.is_empty() {
@@ -335,7 +349,7 @@ pub fn choice_field_for_request(spec: &InputRequestSpec) -> Option<&InputFieldSp
     if field.visible_when.is_some()
         || !matches!(
             field.field_type,
-            InputFieldType::Select | InputFieldType::Multiselect
+            InputFieldType::Select | InputFieldType::Radio | InputFieldType::Multiselect
         )
         || field.options.len() < 2
     {
@@ -450,16 +464,33 @@ pub struct AgentNoteGroup {
     pub id: String,
     pub created_at: String,
     pub target_agent_ids: Vec<String>,
+    /// The dispatches themselves, oldest first.
+    pub messages: Vec<TeamMessage>,
+}
+
+pub fn is_human(actor: &str) -> bool {
+    matches!(actor, "operator" | "user")
+}
+
+pub fn is_main_actor(actor: &str, main_id: Option<&str>) -> bool {
+    actor == "main" || main_id == Some(actor)
 }
 
 pub fn is_human_or_main(actor: &str, main_id: Option<&str>) -> bool {
-    matches!(actor, "operator" | "user" | "main") || main_id == Some(actor)
+    is_human(actor) || is_main_actor(actor, main_id)
 }
 
-/// A wake the system queued for a bot (`system:greeting`, `system:process`), not a message
-/// anyone wrote: chats show what the bot answers, never the wake itself.
+/// A wake the system queued for a bot (`system:greeting`, `system:process`, `system:board`), or
+/// a deliverable sent back to a system wake: direct chats show user-facing messages, never
+/// system wakes.
 pub fn is_system_wake(item: &TeamMessage) -> bool {
-    item.from_agent.starts_with("system:")
+    item.from_agent.starts_with("system:") || item.to_agent.starts_with("system:")
+}
+
+/// A board-task dispatch wake (`[Board task: ...]`), kept on the Board rather than in
+/// a bot's direct chat.
+pub fn is_board_task_wake(item: &TeamMessage) -> bool {
+    item.content.trim_start().starts_with("[Board task:")
 }
 
 /// Whether a message went to or came from an outside chat (`channel:<id>`, a Telegram group or
@@ -475,7 +506,39 @@ fn is_outside_chat(actor: &str) -> bool {
 
 /// Whether a message shows in a peer bot's own conversation.
 pub fn shows_in_peer_chat(item: &TeamMessage) -> bool {
-    !is_system_wake(item) && !involves_outside_chat(item)
+    !is_system_wake(item) && !is_board_task_wake(item) && !involves_outside_chat(item)
+}
+
+/// Collects IDs of legacy operator-attributed `[Board task: ...]` dispatches so both the wake
+/// and the peer bot's direct reply to it stay hidden in direct chat.
+pub fn legacy_operator_board_wake_ids<'a>(
+    messages: impl IntoIterator<Item = &'a TeamMessage>,
+) -> HashSet<&'a str> {
+    messages
+        .into_iter()
+        .filter(|item| is_human(&item.from_agent) && is_board_task_wake(item))
+        .map(|item| item.id.as_str())
+        .collect()
+}
+
+pub fn is_visible_peer_chat_item(
+    item: &TeamMessage,
+    legacy_operator_board_ids: &HashSet<&str>,
+) -> bool {
+    shows_in_peer_chat(item)
+        && !(is_human(&item.to_agent)
+            && item
+                .reply_to_message_id
+                .as_deref()
+                .is_some_and(|rid| legacy_operator_board_ids.contains(rid)))
+}
+
+pub fn visible_peer_chat_messages(messages: &[TeamMessage]) -> Vec<&TeamMessage> {
+    let legacy_ids = legacy_operator_board_wake_ids(messages);
+    messages
+        .iter()
+        .filter(|item| is_visible_peer_chat_item(item, &legacy_ids))
+        .collect()
 }
 
 pub fn is_agent_to_agent_dispatch(item: &TeamMessage, main_id: Option<&str>) -> bool {
@@ -485,7 +548,7 @@ pub fn is_agent_to_agent_dispatch(item: &TeamMessage, main_id: Option<&str>) -> 
         && !is_human_or_main(&item.to_agent, main_id)
 }
 
-fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
+pub(crate) fn parse_timestamp_ms(timestamp: Option<&str>) -> Option<i64> {
     let ts = timestamp?.trim();
     if ts.is_empty() {
         return None;
@@ -606,9 +669,73 @@ pub fn group_agent_notes_by_turn_index(
                 id: format!("agent-note-{index}-{}", first.id),
                 created_at: first.created_at.clone(),
                 target_agent_ids,
+                messages: items.iter().map(|item| (*item).clone()).collect(),
             }],
         );
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{InputFieldOption, InputRequestPayload};
+
+    #[test]
+    fn choice_field_for_request_classifies_radio_as_question() {
+        let req = InputRequest {
+            request_id: "req-radio".to_owned(),
+            computer: None,
+            approval: None,
+            paused: None,
+            agent_id: None,
+            session_id: None,
+            conversation_id: Some("desktop".to_owned()),
+            run_id: None,
+            payload: InputRequestPayload {
+                spec: InputRequestSpec {
+                    kind: "question".to_owned(),
+                    version: 1,
+                    columns: 1,
+                    sections: Vec::new(),
+                    title: "Pick one".to_owned(),
+                    description: None,
+                    submit_label: None,
+                    cancel_label: None,
+                    fields: vec![InputFieldSpec {
+                        name: "mode".to_owned(),
+                        label: "Mode".to_owned(),
+                        description: None,
+                        field_type: InputFieldType::Radio,
+                        required: true,
+                        placeholder: None,
+                        default_value: None,
+                        options: vec![
+                            InputFieldOption {
+                                label: "Fast".to_owned(),
+                                value: "fast".to_owned(),
+                            },
+                            InputFieldOption {
+                                label: "Safe".to_owned(),
+                                value: "safe".to_owned(),
+                            },
+                        ],
+                        section: None,
+                        visible_when: None,
+                        min: None,
+                        max: None,
+                        min_length: None,
+                        max_length: None,
+                    }],
+                },
+            },
+            created_at: None,
+        };
+
+        assert!(matches!(
+            classify_input_request(&req),
+            InputRequestCategory::Question(field) if field.field_type == InputFieldType::Radio
+        ));
+    }
 }

@@ -2,7 +2,6 @@ name: glob
 description: >-
   Find files by glob pattern. Returns matching file paths sorted by modification time (newest first).
   Supports: `**/*.rs` (recursive), `*.ts` (single dir), `{a,b}` (alternation), `[abc]` (character class).
-  With target=client, searches on the connected desktop computer.
 parameters:
   additionalProperties: false
   properties:
@@ -14,19 +13,12 @@ parameters:
         - integer
         - 'null'
     path:
-      description: Server searches default to the workspace root. Client searches require an explicit absolute or ~/ project directory.
+      description: Directory to search in. Defaults to workspace root. Supports absolute paths.
       type:
         - string
         - 'null'
     pattern:
       description: Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)
-      type: string
-    target:
-      description: >-
-        Server by default. With target=client, searches directly on the connected desktop computer.
-      enum:
-        - server
-        - client
       type: string
   required:
     - pattern

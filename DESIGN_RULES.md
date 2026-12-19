@@ -1,17 +1,48 @@
-# Desktop design
+# Desktop design rules
 
-These conventions apply to RushDino controls in `crates/desktop/`. Choose the composition, imagery and interaction that best fit the task. Documents, canvases and other user-created content follow their own brief.
+Rules for RushDino's own controls in `crates/desktop/`. Documents, canvases and other user content follow their own brief.
 
-- Use the shared theme. Indigo `accent` signals state or focus and fills the one primary button per view. Other buttons use neutral surfaces: tonal secondary, ghost for Cancel. Separate items with `item` fill, regions with `hair` and floating layers with `shadow_float()`. Avoid nested cards.
-- Put fields on the page or dialog surface. An `item` group holds list rows, never a multi-field form: a form that edits a row takes the list's place. Editing one value inside its row is fine: it sits under the row's name with `row_body()`, never in a row of its own.
-- Build lists with `grouped_list()`: `item` fill, `lg` corners, hair dividers, 16px row inset. A box holding one row of its own uses `list_surface()`. Side panels and Brain use the same list.
-- Build every dialog with `dialog_frame()`: centred, 360, 440 or 560 px wide, `dialog_title()` and a `dialog_footer()` with ghost Cancel before the action. Return never closes a dialog; a form dialog saves on Return through `on_ok`. Confirm a change that is hard to undo with `confirm_dialog()`: a specific verb, and only its button confirms.
-- Put labels above fields with `form_field()`. A dropdown inside a form is `select_button()`, as tall as the fields beside it; a field beside `sm` buttons is `field_control_sm()`. Mark the field that stopped a save with `field_invalid()` and say why in an `error_line()`. A grid of picks (shapes, colours) is `choice_grid()`: equal columns across the field's full width. A command to copy and run in a terminal is `command_field()`.
-- Show states with the theme: `loading_line()`, `notice()` for an empty or failed page, `section_error()` for a failed part, `retry_button()` ("Try again") and `plain_reason()` for what went wrong. Show status with `status_dot()` and a `DotTone`; amber `Attention` means the operator is needed.
-- Use `work_panel()` for the main canvas and `shadow_panel()` for the collapsed layout. Apply `page_content_padding()` once at each outside edge, below any fixed toolbar. Leave the bottom inset after the last item.
-- Use `page_title()` for standalone titles, `toolbar_title()` for compact titles and `section_heading()` for groups. Use sentence case and specific verbs for actions. Keep internal IDs and raw JSON out of ordinary flows.
-- Set text with `type_size()` (labels, titles, rows: 11/14, 12/16, 13/18, 14/20, 15/20, 20/26, 24/30) or `prose_size()` for paragraphs read as text (1.5 lines). Size icons `ICON_SM` 12 beside a secondary line, `ICON_MD` 14 in buttons and rows, `ICON_LG` 16 in navigation; `ICON_TILE` only stands in for a logo or picture. Round corners `RADIUS_SM` 5 (small controls, tags), `RADIUS_MD` 10 (fields, rows, menus), `RADIUS_LG` 14 (lists, panels, dialogs) or `RADIUS_PILL`; data marks use `RADIUS_MARK`. A short label beside a name is `tag()`. Theme buttons keep their size; a dense row uses `icon_button_xs()`.
-- Prefer recognizable icons for common actions and official logos for services. Give icon-only controls a tooltip and keep text for ambiguous actions and states. Pair color with a label or icon for status. Reserve `Eyebrow` for alerts and approval gates.
-- Give each region one scroll owner. Keep close controls and action footers reachable. Honor Reduce Motion and keep routine transitions under 300 ms with ease-out.
+The design system is the theme in `crates/desktop/src/theme/`. Before writing or changing a view, list what it offers (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read the doc comment of the one that fits (it says what it is for and holds its values), and copy how a view already calls it. A missing component goes into the theme first, with a doc comment, a test and an example in `crates/desktop/examples/gallery/`; a look changes in the theme, never in one view. This file holds only the rules a doc comment can't; `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable ones.
 
-See `crates/desktop/clippy.toml`, `theme_tests.rs` and `design_rules_tests.rs` for enforced checks. The `capture_ui` example provides screenshots for visual review.
+## Habits that cause slop
+
+RushDino is a tool the operator works in, not a landing page. Generated UI drifts toward decoration and demo-data looks ("AI slop"), and it gets there through habits more than through any one value. Work against these:
+
+- **Flattering demo data.** A view that only looks right with short names and tidy counts is unfinished. Look at it with the worst realistic data before calling it done: a long Vietnamese name with diacritics, a one-letter name, an unbroken path or email, a missing optional field, zero, one and a thousand items, a huge number. Names wrap; secondary text truncates at the end; file names and paths truncate in the middle; numbers and dates never truncate; a count of one reads singular; a missing field leaves no orphaned dash. Add those states to the capture scenes.
+- **Motion by default.** Motion shows feedback, a change of state or where something came from, or it goes. Keyboard-triggered actions and surfaces seen many times a day don't animate, data doesn't re-animate on refresh, and a spinner appears only for work that takes noticeably long. Every duration, easing and spring lives in `crates/desktop/src/theme/animation.rs`; a new motion adds its timing there.
+- **References from memory.** When a pattern comes from another product, open the real thing, take the reason behind the detail and keep RushDino's own look. A detail whose constraint we don't share doesn't transfer.
+- **Extras for polish.** Build what the task needs. A badge, stat, tile, icon or animation added "to make it feel finished" is the slop.
+- **Fixing the instance.** When the operator corrects a look, fix the class in the theme rather than this screen, and record the rule with their reason here, or as a lint when code can show the violation. An unrecorded correction comes back next session.
+
+## Restraint
+
+Every container, colour, icon, number and word earns its place.
+
+- Containers: a section is a heading and its content on the page surface. A container appears only where the person handles the group as one thing (a list, a dialog, a floating menu) and never holds another container; inside it, separate with spacing, type weight or one hairline where a divider clarifies, such as before a destructive action. Repeated things are rows in a list, not a grid of identical tiles.
+- Colour carries meaning: neutral surfaces; the accent for state, focus and the one primary button per view; a status colour beside its word. Gradients, glows, glass and tinted panels stay out of the work area, a one-sided stripe marks only selection or status, and shadows belong to floating layers.
+- Icons come from the app's icon set and logos from the services; emoji belong to user content. Use the familiar glyph (a pencil to edit, a plus to create, a down chevron for a choice) and keep text for ambiguous actions. An icon tile stands in only for a missing logo or picture.
+- Numbers and charts appear when they drive a decision, from real data: no hero stats, metric tiles or decorative sparklines.
+- Words say each thing once: a subtitle adds what the title doesn't, and nothing restates the heading. Sentence case, specific verbs, no filler such as "seamless" or "powerful", and no internal IDs or raw JSON in ordinary flows.
+- Text aligns left; only a page's empty or failed notice is centred.
+- Work happens in place first (an inline edit, a disclosure row, the side panel); a dialog is for a short focused task or a confirmation.
+
+## Controls
+
+- One size: every control has the one control height wherever it sits. A view picks a kind, never a size.
+- Buttons stay flat: a fill, no outline or shadow.
+
+## Layout
+
+- Each region has one scroll owner; close controls and action footers stay reachable.
+- Rows put the label and explanation on the left, the value or action on the right, at a stable height. Fills mark only hover, selection and focus. Navigation, groups, conversations and task queues have no row dividers. In the chat inspector the trailing control holds the click target and a visible verb.
+- Disclose progressively: lead with what it is, its state in one line, a short summary and the main action. Lists, long text, logs and occasional actions go behind a disclosure row; empty parts are hidden. Each row and dialog does one job.
+
+## Forms and dialogs
+
+- Fields sit on the page or dialog surface, never inside an item fill. A multi-field form that edits a row takes the list's place.
+- An invalid value is marked at its field. A footer error is only for a failure of the whole form.
+- A change that is hard to undo goes through the confirm dialog with a specific verb.
+
+## States
+
+- Put the next action beside its reason: a missing prerequisite in the empty workspace, one clearable notice for a filtered-out board, one reconnect action for a dropped server.

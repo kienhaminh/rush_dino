@@ -57,8 +57,8 @@ api_routes! {
     "/api/ws/dictation" {
         GET routes::dictation::socket => "Dictation WebSocket",
     }
-    "/api/ws/client-fs" {
-        GET routes::client_fs::socket => "Desktop client filesystem WebSocket",
+    "/api/ws/client-gateway" {
+        GET routes::client_gateway::socket => "Desktop client WSS/RPC gateway",
     }
     "/api/dictation/capabilities" {
         GET routes::dictation::capabilities => "Dictation engines available here",
@@ -276,6 +276,9 @@ api_routes! {
     "/api/event-triggers/:id/fire" {
         POST routes::event_triggers::fire_trigger [body rushdino_agent::FireEventTriggerInput] => "Fire an event trigger and wake the target bot if actionable",
     }
+    "/api/event-triggers/:id/test" {
+        POST routes::event_triggers::test_trigger [body rushdino_agent::TestEventTriggerInput] => "Check a trigger's condition against its latest events without waking the bot",
+    }
     "/api/event-triggers/:id/deliveries" {
         GET routes::event_triggers::list_deliveries => "List recent deliveries for an event trigger",
     }
@@ -300,6 +303,37 @@ api_routes! {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
         POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
     }
+    "/api/tasks/retention" {
+        GET routes::bot_tasks::retention => "View server task retention policy",
+        PUT routes::bot_tasks::set_retention [body rushdino_agent::task_retention::Policy] => "Change server task retention policy",
+    }
+    "/api/tasks/:id/keep" {
+        PUT routes::bot_tasks::keep [body crate::routes::bot_tasks::KeepRequest] => "Protect a task from cleanup",
+    }
+    "/api/tasks/:id/evidence" {
+        POST routes::bot_tasks::link_evidence [body crate::routes::bot_tasks::LinkEvidence] => "Attach an evidence URL to a task",
+    }
+    "/api/tasks/pull-requests" {
+        GET routes::task_github::statuses => "Statuses of the GitHub pull requests linked to tasks, as of the last refresh",
+    }
+    "/api/tasks/:id/pull-request" {
+        GET routes::task_github::inspect => "Inspect a linked GitHub pull request: status, description, checks, reviews, comments and files",
+    }
+    "/api/tasks/:id/pull-request/merge" {
+        POST routes::task_github::merge [body crate::routes::task_github::MergeRequest] => "Merge a reviewed GitHub pull request at the approved SHA",
+    }
+    "/api/tasks/:id/pull-request/review" {
+        POST routes::task_github::review [body crate::routes::task_github::ReviewRequest] => "Approve, request changes on or review a linked GitHub pull request at the reviewed SHA",
+    }
+    "/api/tasks/:id/pull-request/comment" {
+        POST routes::task_github::comment [body crate::routes::task_github::CommentRequest] => "Comment on a linked GitHub pull request",
+    }
+    "/api/tasks/:id/pull-request/ready" {
+        POST routes::task_github::ready [body crate::routes::task_github::ReadyRequest] => "Mark a linked draft GitHub pull request ready for review",
+    }
+    "/api/tasks/:id/pull-request/update-branch" {
+        POST routes::task_github::update_branch [body crate::routes::task_github::UpdateBranchRequest] => "Update a linked GitHub pull request's branch with its base, if it still ends at the seen SHA",
+    }
     "/api/tasks/board-grants" {
         GET routes::bot_tasks::list_board_grants => "Inspect temporary board grants",
         POST routes::bot_tasks::create_board_grant [body crate::routes::bot_tasks::CreateBoardGrantRequest] => "Grant temporary board access",
@@ -311,6 +345,9 @@ api_routes! {
         GET routes::bot_tasks::get_task => "Get one Kanban board bot task",
         PATCH routes::bot_tasks::update_task [body rushdino_agent::UpdateBotTaskInput] => "Update a Kanban board bot task",
         DELETE routes::bot_tasks::delete_task => "Delete a Kanban board bot task",
+    }
+    "/api/tasks/:id/completed" {
+        DELETE routes::bot_tasks::delete_completed_task => "Delete a board task only if it is still done",
     }
     "/api/tasks/:id/notes" {
         GET routes::bot_tasks::list_notes => "List notes left on a board task",
@@ -420,7 +457,7 @@ api_routes! {
     }
     "/api/dreams/learning-agenda" {
         GET routes::dreams::list_learning_agenda => "List gap-driven Learning Agenda items",
-        POST routes::dreams::enqueue_learning_agenda [body rushdino_agent::dreaming::research::NewAgendaItemInput] => "Enqueue a Learning Agenda item for quarantined web research",
+        POST routes::dreams::enqueue_learning_agenda [body rushdino_dreaming::research::NewAgendaItemInput] => "Enqueue a Learning Agenda item for quarantined web research",
     }
     "/api/dreams/learning-agenda/:id/dismiss" {
         POST routes::dreams::dismiss_learning_agenda => "Dismiss a queued Learning Agenda item",
@@ -465,6 +502,9 @@ api_routes! {
         GET routes::skills::list_skills => "List installed skills",
         POST routes::skills::upsert_skill [body crate::routes::skills::UpsertSkillRequest] => "Install or update a skill",
     }
+    "/api/skills/sync" {
+        POST routes::skills::sync_skills => "Sync shipped skills from the remote catalog",
+    }
     "/api/skill-catalog" {
         GET routes::skills::skill_catalog => "Skills available to install",
     }
@@ -495,6 +535,13 @@ api_routes! {
     }
     "/api/mcp/servers/:name/sign-out" {
         POST routes::connectors::sign_out [body crate::routes::common::EmptyBody] => "Sign out of a connector and revoke its sign-in",
+    }
+    "/api/github/account" {
+        GET routes::github_account::account => "The GitHub account this server acts as",
+    }
+    "/api/github/sign-in" {
+        POST routes::github_account::sign_in [body crate::routes::common::EmptyBody] => "Sign this server's machine in to GitHub with a one-time code",
+        DELETE routes::github_account::cancel_sign_in => "Stop a GitHub sign-in that waits for its code",
     }
     "/api/mcp/servers/:name/tools-reviewed" {
         POST routes::connectors::tools_reviewed [body crate::routes::common::EmptyBody] => "Mark a connector's changed tools reviewed",
@@ -665,6 +712,9 @@ api_routes! {
     "/api/providers/subscriptions/:kind/profile" {
         POST routes::providers::subscription_oauth::ensure_subscription_profile => "Find or create the server subscription profile for sign-in",
     }
+    "/api/providers/subscriptions/:kind/accounts/start" {
+        POST routes::providers::subscription_oauth::start_add_account [body routes::providers::subscription_oauth::AddAccount] => "Start sign-in for a new named subscription without replacing another account",
+    }
     "/api/providers/:profile_id/connect-oauth/start" {
         POST routes::providers::connect_profile_oauth_start => "Start OAuth for a provider profile",
     }
@@ -701,7 +751,50 @@ api_routes! {
     "/api/version/cancel" {
         POST routes::version::cancel_handler [body crate::routes::common::EmptyBody] => "Release update maintenance",
     }
+    "/api/version/deploy" {
+        POST routes::version::deploy_handler [body crate::routes::version::DeployRequest] => "Ask the configured host to update an idle server",
+    }
     "/api/version/upgrade" {
         POST routes::version::trigger_upgrade [body crate::routes::common::EmptyBody] => "Upgrade to the newest release",
+    }
+    "/api/evals/suites" {
+        GET routes::evals::list_suites => "List imported golden eval suites",
+    }
+    "/api/evals/suites/import" {
+        POST routes::evals::import_suite [body crate::eval_tuning_service::ImportSuiteRequest] => "Import and validate a TOML, JSON, or YAML eval suite",
+    }
+    "/api/evals/suites/:id" {
+        DELETE routes::evals::delete_suite => "Delete an imported eval suite",
+    }
+    "/api/evals/templates" {
+        GET routes::evals::list_templates => "List built-in starter eval suite templates",
+    }
+    "/api/evals/models" {
+        GET routes::evals::list_models => "List selectable eval execution, judge, and optimizer models with per-1M pricing",
+    }
+    "/api/evals/estimate" {
+        POST routes::evals::estimate_run [body crate::eval_tuning_service::EstimateEvalRunRequest] => "Estimate baseline and hill-climb USD and token cost before running",
+    }
+    "/api/evals/runs" {
+        GET routes::evals::list_runs => "List hill-climb eval runs",
+        POST routes::evals::start_run [body crate::eval_tuning_service::StartEvalRunRequest] => "Start an isolated hill-climb evaluation run",
+    }
+    "/api/evals/runs/:id" {
+        GET routes::evals::get_run_detail => "Inspect a hill-climb run and its iteration trajectory",
+    }
+    "/api/evals/runs/:id/stop" {
+        POST routes::evals::stop_run [body crate::routes::common::EmptyBody] => "Cancel a running hill-climb evaluation",
+    }
+    "/api/evals/runs/:id/apply" {
+        POST routes::evals::apply_run [body crate::eval_tuning_service::ApplyEvalRunRequest] => "Apply a tuned prompt, rules, or skill candidate to the live bot with rollback snapshot",
+    }
+    "/api/evals/versions" {
+        GET routes::evals::list_versions => "List applied eval tuning versions eligible for rollback",
+    }
+    "/api/evals/versions/:id/rollback" {
+        POST routes::evals::rollback_version [body crate::routes::common::EmptyBody] => "Roll back an applied eval tuning version",
+    }
+    "/api/evals/bundles/:id/rollback" {
+        POST routes::evals::rollback_bundle [body crate::routes::common::EmptyBody] => "Roll back an entire applied eval change bundle",
     }
 }

@@ -21,8 +21,8 @@ use crate::{
     caller::Turn,
     safety::{AutoPause, ItemKind},
     system_broker::{
-        InputFieldOption, InputFieldSpec, InputFieldType, InputRequestKind, InputRequestSpec,
-        InputRequestStatus,
+        ApprovalKind, ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType,
+        InputRequestKind, InputRequestSpec, InputRequestStatus,
     },
     tool_contract::ToolContext,
 };
@@ -298,13 +298,14 @@ impl ShellExecTool {
                 "the reviewer was not sure and the command is too long to show the operator".into(),
             );
         }
-        let request = crate::user_input::input_request_for(
-            ctx,
-            widen_spec(ctx.actor_or_main(), command, paths, hosts, reason, outside),
-        )
-        .map_err(|_| {
-            "the reviewer was not sure and this turn has no chat to ask the operator in".to_owned()
-        })?;
+        let who = crate::user_input::bot_display_name(ctx).await;
+        let spec = widen_spec(&who, command, paths, hosts, reason, outside);
+        let approval = widen_approval(&who, command, paths, hosts, reason, outside);
+        let request =
+            crate::user_input::approval_request_for(ctx, spec, approval).map_err(|_| {
+                "the reviewer was not sure and this turn has no chat to ask the operator in"
+                    .to_owned()
+            })?;
         let answer = operator
             .request_user_input(request)
             .await
@@ -332,6 +333,63 @@ impl ShellExecTool {
 
 const ALLOW: &str = "allow";
 const DONT_ALLOW: &str = "deny";
+
+fn widen_approval(
+    who: &str,
+    command: &str,
+    paths: &[PathBuf],
+    hosts: &[String],
+    reason: &str,
+    outside: &[String],
+) -> ApprovalMetadata {
+    let summary = match (paths.len(), hosts.len()) {
+        (0, 0) => "Widen sandbox permissions".to_owned(),
+        (p, 0) => {
+            if p == 1 {
+                "Write 1 path outside the sandbox".to_owned()
+            } else {
+                format!("Write {p} paths outside the sandbox")
+            }
+        }
+        (0, h) => {
+            if h == 1 {
+                format!("Connect to {}", hosts[0])
+            } else {
+                format!("Connect to {h} hosts")
+            }
+        }
+        (p, h) => {
+            let p_word = if p == 1 { "path" } else { "paths" };
+            let h_word = if h == 1 { "host" } else { "hosts" };
+            format!("Write {p} {p_word} and connect to {h} {h_word}")
+        }
+    };
+    ApprovalMetadata {
+        kind: ApprovalKind::SandboxWiden,
+        bot_name: who.to_owned(),
+        summary,
+        reason: (!reason.trim().is_empty()).then(|| reason.trim().to_owned()),
+        paths: paths.iter().map(|p| p.display().to_string()).collect(),
+        hosts: hosts.to_vec(),
+        command: Some(command.to_owned()),
+        warning: (!outside.is_empty()).then(|| {
+            format!(
+                "This turn read outside content ({}); verify the request was not planted there.",
+                outside.join(", ")
+            )
+        }),
+        scope_note: Some(format!(
+            "Saved for {who} until revoked in Settings → Security."
+        )),
+        field_name: "answer".to_owned(),
+        allow_value: ALLOW.to_owned(),
+        allow_label: "Allow".to_owned(),
+        allow_once_value: None,
+        allow_once_label: None,
+        deny_value: DONT_ALLOW.to_owned(),
+        deny_label: "Deny".to_owned(),
+    }
+}
 
 /// The question shown to the operator when the reviewer is not sure.
 fn widen_spec(

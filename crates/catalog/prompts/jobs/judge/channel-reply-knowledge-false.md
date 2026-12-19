@@ -1,0 +1,1 @@
+`current_message` asks about a subject outside `bot`'s mission, skills, claim tags, seat notes, relevant knowledge, and channel tasks where `bot` could only guess or add generic filler, and `bot` is neither continuing its own active exchange nor fulfilling a `lead` greeting or coordination role.

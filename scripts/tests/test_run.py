@@ -1,0 +1,278 @@
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / 'scripts' / 'run.sh'
+
+
+class DevScriptTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / 'scripts').mkdir()
+        (self.root / 'crates' / 'desktop').mkdir(parents=True)
+        (self.root / 'target' / 'debug').mkdir(parents=True)
+        (self.root / 'bin').mkdir()
+        (self.root / 'home').mkdir()
+
+        self.script = self.root / 'scripts' / 'run.sh'
+        shutil.copy(SCRIPT, self.script)
+        self.script.chmod(self.script.stat().st_mode | stat.S_IXUSR)
+
+        self.log = self.root / 'stub.log'
+        self.env = os.environ.copy()
+        self.env['PATH'] = f"{self.root / 'bin'}:{os.environ.get('PATH', '')}"
+        self.env['HOME'] = str(self.root / 'home')
+        self.env['TMPDIR'] = str(self.root / 'tmp')
+        (self.root / 'tmp').mkdir()
+        self.env['LOG'] = str(self.log)
+        self.env.pop('RUSHDINO_URL', None)
+        self.env.pop('RUSH_DINO_API_SECRET', None)
+        self.env.pop('RUSHDINO_PORT', None)
+        self.env.pop('RUSHDINO_SERVER_BIN', None)
+        self.env.pop('RUSHDINO_DEV_ENV', None)
+
+        self._write_stub(
+            'curl',
+            'echo "curl:$*" >> "$LOG"\nexit 0\n',
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _write_stub(self, name, body):
+        path = self.root / 'bin' / name
+        path.write_text(f"#!/usr/bin/env bash\nset -euo pipefail\n{body}")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
+
+    def test_uses_rushdino_cli_package_and_cleans_up_server(self):
+        server_pid_file = self.root / 'server.pid'
+        self.env['SERVER_PID_FILE'] = str(server_pid_file)
+        self._write_stub('curl', '[[ -s "$SERVER_PID_FILE" ]]\n')
+
+        self._write_stub(
+            'cargo',
+            f'''echo "cargo:$PWD:$*" >> "$LOG"
+if [[ "${{1:-}}" == "build" ]]; then
+  if [[ "$*" != *"-p rushdino-cli --bin rushdino"* ]]; then
+    echo "wrong package args: $*" >&2
+    exit 101
+  fi
+  cat > "{self.root}/target/debug/rushdino" <<'SRV'
+#!/usr/bin/env bash
+echo $$ > "$SERVER_PID_FILE"
+trap 'exit 0' TERM INT
+while true; do sleep 0.2; done
+SRV
+  chmod +x "{self.root}/target/debug/rushdino"
+  exit 0
+fi
+exit 0
+''',
+        )
+
+        result = subprocess.run(
+            ['bash', str(self.script), '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        events = self.log.read_text().splitlines()
+        self.assertIn(f"cargo:{self.root}:build -p rushdino-cli --bin rushdino", events)
+        self.assertIn(f"cargo:{self.root / 'crates' / 'desktop'}:run", events)
+
+        server_pid = int(server_pid_file.read_text().strip())
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                os.kill(server_pid, 0)
+                time.sleep(0.05)
+            except ProcessLookupError:
+                break
+        with self.assertRaises(ProcessLookupError):
+            os.kill(server_pid, 0)
+
+    def test_fails_fast_when_initial_build_fails(self):
+        self._write_stub(
+            'cargo',
+            'echo "error: mock compile failure" >&2\nexit 101\n',
+        )
+        self._write_stub('cargo-watch', 'exit 0\n')
+
+        started = time.monotonic()
+        result = subprocess.run(
+            ['bash', str(self.script)],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        elapsed = time.monotonic() - started
+        self.assertNotEqual(result.returncode, 0)
+        self.assertLess(elapsed, 5.0)
+        self.assertIn('mock compile failure', result.stderr)
+
+    def test_aborts_immediately_when_cargo_watch_inner_command_fails(self):
+        self._write_stub(
+            'cargo',
+            '''if [[ "${1:-}" == "watch" ]]; then
+  echo "[Finished running. Exit status: 101]"
+  while true; do sleep 0.2; done
+fi
+exit 0
+''',
+        )
+        self._write_stub('curl', 'exit 1\n')
+        self._write_stub('cargo-watch', 'exit 0\n')
+
+        started = time.monotonic()
+        result = subprocess.run(
+            ['bash', str(self.script)],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        elapsed = time.monotonic() - started
+        self.assertNotEqual(result.returncode, 0)
+        self.assertLess(elapsed, 5.0)
+        self.assertIn('Backend build/start failed', result.stderr)
+
+    def test_server_once_writes_env_and_reuses_secret_until_reset(self):
+        dev_env = self.root / 'tmp' / 'custom-dev.env'
+        self.env['RUSHDINO_DEV_ENV'] = str(dev_env)
+
+        self._write_stub(
+            'cargo',
+            f'''echo "cargo:$PWD:$*" >> "$LOG"
+if [[ "${{1:-}}" == "build" ]]; then
+  cat > "{self.root}/target/debug/rushdino" <<'SRV'
+#!/usr/bin/env bash
+echo "server:$RUSHDINO_HOST:$RUSHDINO_PORT:$RUSH_DINO_API_SECRET:$*" >> "$LOG"
+SRV
+  chmod +x "{self.root}/target/debug/rushdino"
+fi
+exit 0
+''',
+        )
+
+        first = subprocess.run(
+            ['bash', str(self.script), '--server', '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(first.returncode, 0, first.stderr + first.stdout)
+        self.assertTrue(dev_env.exists())
+        first_env = dict(
+            line.split('=', 1) for line in dev_env.read_text().splitlines() if '=' in line
+        )
+        self.assertEqual(first_env.get('RUSHDINO_URL'), 'http://127.0.0.1:28848')
+        secret1 = first_env.get('RUSH_DINO_API_SECRET', '')
+        self.assertEqual(len(secret1), 64)
+
+        events = self.log.read_text().splitlines()
+        self.assertIn(f"cargo:{self.root}:build -p rushdino-cli --bin rushdino", events)
+        self.assertIn(f"server:127.0.0.1:28848:{secret1}:start --foreground", events)
+
+        second = subprocess.run(
+            ['bash', str(self.script), '--server', '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(second.returncode, 0, second.stderr + second.stdout)
+        second_env = dict(
+            line.split('=', 1) for line in dev_env.read_text().splitlines() if '=' in line
+        )
+        self.assertEqual(second_env.get('RUSH_DINO_API_SECRET'), secret1)
+
+        reset = subprocess.run(
+            ['bash', str(self.script), '--server', '--once', '--reset'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(reset.returncode, 0, reset.stderr + reset.stdout)
+        reset_env = dict(
+            line.split('=', 1) for line in dev_env.read_text().splitlines() if '=' in line
+        )
+        secret3 = reset_env.get('RUSH_DINO_API_SECRET', '')
+        self.assertEqual(len(secret3), 64)
+        self.assertNotEqual(secret3, secret1)
+
+    def test_desktop_once_reads_dev_env_without_building_server(self):
+        dev_env = self.root / 'tmp' / 'rushdino-dev-server.env'
+        dev_env.write_text(
+            'RUSHDINO_URL=http://127.0.0.1:28848\n'
+            'RUSH_DINO_API_SECRET=deadbeef0123456789\n'
+        )
+        self.env['RUSHDINO_DEV_ENV'] = str(dev_env)
+
+        self._write_stub(
+            'cargo',
+            'echo "cargo:$PWD:$*:url=${RUSHDINO_URL:-}:secret=${RUSH_DINO_API_SECRET:-}" >> "$LOG"\nexit 0\n',
+        )
+
+        result = subprocess.run(
+            ['bash', str(self.script), '--desktop', '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        events = self.log.read_text().splitlines()
+        self.assertFalse(any(':build ' in line for line in events), events)
+        self.assertIn(
+            f"cargo:{self.root / 'crates' / 'desktop'}:run:url=http://127.0.0.1:28848:secret=deadbeef0123456789",
+            events,
+        )
+
+    def test_desktop_once_fails_clearly_without_server_env(self):
+        result = subprocess.run(
+            ['bash', str(self.script), '--desktop', '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--server', result.stderr)
+
+    def test_rejects_server_and_desktop_flags_together(self):
+        result = subprocess.run(
+            ['bash', str(self.script), '--server', '--desktop', '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('cannot be combined', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

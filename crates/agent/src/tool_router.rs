@@ -7,6 +7,7 @@ use std::sync::Arc;
 use futures::future::join_all;
 use rushdino_common::{
     models::{Message, Role, ToolCall},
+    rich_content::RichContentBlock,
     RichContent,
 };
 use rushdino_providers::Provider;
@@ -55,6 +56,9 @@ pub(crate) struct DispatchContext<'a> {
     pub observer: Option<&'a crate::tool_call_metrics::ToolCallObserver>,
     pub provider: Option<Arc<Provider>>,
     pub exec_ctx: &'a ToolExecutionContext,
+    /// The conversation the model saw before these calls: the sources a send to other people is
+    /// checked against.
+    pub history: &'a [Message],
 }
 
 pub(crate) struct DispatchOutcome {
@@ -62,6 +66,8 @@ pub(crate) struct DispatchOutcome {
     pub messages: Vec<Message>,
     /// The last successful `send_user` payload in this batch.
     pub presented: Option<RichContent>,
+    /// Any `UiWidget` blocks produced by `render_ui` calls in this batch.
+    pub ui_widgets: Vec<RichContentBlock>,
     pub timing: Vec<ToolTimingRecord>,
 }
 
@@ -78,19 +84,33 @@ pub(crate) async fn dispatch_tool_calls(
         observer,
         provider,
         exec_ctx,
+        history,
     } = ctx;
     let mut messages = Vec::new();
     let mut refused: Vec<(ToolCall, crate::react_loop_guard::Refusal)> = Vec::new();
     let mut allowed: Vec<ToolCall> = Vec::new();
+    let mut evidence: Option<String> = None;
 
     for call in calls {
-        let max_per_turn = registry
-            .get(&call.name)
-            .and_then(|tool| tool.max_calls_per_turn());
-        match guard.refusal(&call, max_per_turn) {
-            Some(refusal) => refused.push((call, refusal)),
-            None => allowed.push(call),
+        let tool = registry.get(&call.name);
+        let max_per_turn = tool.as_ref().and_then(|tool| tool.max_calls_per_turn());
+        if let Some(refusal) = guard.refusal(&call, max_per_turn) {
+            refused.push((call, refusal));
+            continue;
         }
+        let outbound = tool
+            .as_ref()
+            .and_then(|tool| tool.outbound_text(exec_ctx, &call.arguments));
+        if let Some(text) = outbound {
+            let evidence =
+                evidence.get_or_insert_with(|| crate::safety::grounding::evidence(history));
+            let unsupported = crate::safety::grounding::unsupported(&text, evidence);
+            if let Some(refusal) = guard.hold_unsupported(&call.name, &unsupported) {
+                refused.push((call, refusal));
+                continue;
+            }
+        }
+        allowed.push(call);
     }
 
     let redactor = trace
@@ -143,6 +163,7 @@ pub(crate) async fn dispatch_tool_calls(
     });
 
     let mut presented_content = None;
+    let mut ui_widgets = Vec::new();
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
     // Append refused tool results first.
@@ -213,7 +234,20 @@ pub(crate) async fn dispatch_tool_calls(
         let kind = outcome.failure_kind.filter(|_| outcome.is_error);
         if !outcome.is_error && tool_name == "send_user" {
             if let Some(rich_content) = outcome.presented {
+                for block in &rich_content.blocks {
+                    if matches!(block, RichContentBlock::UiWidget { .. }) {
+                        ui_widgets.push(block.clone());
+                    }
+                }
                 presented_content = Some(rich_content);
+            }
+        } else if !outcome.is_error && tool_name == "render_ui" {
+            if let Some(rich_content) = outcome.presented {
+                for block in rich_content.blocks {
+                    if matches!(block, RichContentBlock::UiWidget { .. }) {
+                        ui_widgets.push(block);
+                    }
+                }
             }
         }
         let span_id = crate::tracing::hooks::note_tool_call(
@@ -270,6 +304,7 @@ pub(crate) async fn dispatch_tool_calls(
     DispatchOutcome {
         messages,
         presented: presented_content,
+        ui_widgets,
         timing: timing_records,
     }
 }

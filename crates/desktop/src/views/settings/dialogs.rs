@@ -21,10 +21,10 @@ use gpui_component::{
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
-    ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
-    destructive_button, dialog_footer, dialog_frame, error_line, field_area, field_control,
-    field_invalid, form_field, form_label, ghost_button, primary_button, section_heading,
-    segmented, toolbar_title,
+    ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _,
+    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button, dialog_footer, dialog_frame,
+    error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_button,
+    primary_button, section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -40,6 +40,7 @@ const TITLE_LOGO: f32 = 20.0;
 /// A dialog Settings can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsDialog {
+    AddSubscription,
     /// Add or replace the key saved under this credentials field.
     Key(&'static str),
     /// Choose how to add the package of this name (Gmail or Gmail read only).
@@ -54,6 +55,17 @@ pub enum SettingsDialog {
     Remove(String),
     /// Confirm undoing the bot run of this checkpoint.
     UndoRun(String),
+    /// Confirm applying a tuned eval candidate to the live bot.
+    EvalApply {
+        run_id: String,
+        iteration: i64,
+        label: String,
+    },
+    /// Confirm rolling back an applied eval tuning version.
+    EvalRollback {
+        version_id: String,
+        label: String,
+    },
     /// Confirm installing the coding CLI of this id.
     CliInstall(String),
     /// How to sign in to the coding CLI of this id.
@@ -166,10 +178,31 @@ impl SettingsView {
                     .map(SettingsDialog::UndoRun)
             })
             .or_else(|| {
+                self.evals
+                    .confirm_apply
+                    .clone()
+                    .map(|(run_id, iteration, label)| SettingsDialog::EvalApply {
+                        run_id,
+                        iteration,
+                        label,
+                    })
+            })
+            .or_else(|| {
+                self.evals
+                    .confirm_rollback
+                    .clone()
+                    .map(|(version_id, label)| SettingsDialog::EvalRollback { version_id, label })
+            })
+            .or_else(|| {
                 self.cli_dialog.clone().map(|dialog| match dialog {
                     super::cli_install::CliDialog::Install(id) => SettingsDialog::CliInstall(id),
                     super::cli_install::CliDialog::SignIn(id) => SettingsDialog::CliSignIn(id),
                 })
+            })
+            .or_else(|| {
+                self.add_subscription
+                    .as_ref()
+                    .map(|_| SettingsDialog::AddSubscription)
             })
             .or_else(|| {
                 wanted_dialog(
@@ -205,6 +238,11 @@ impl SettingsView {
 
     fn focus_dialog_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.dialog_kind {
+            Some(SettingsDialog::AddSubscription) => {
+                if let Some(form) = &self.add_subscription {
+                    form.input.update(cx, |input, cx| input.focus(window, cx));
+                }
+            }
             Some(SettingsDialog::Key(field)) => {
                 if let Some(input) = self.credential_inputs.get(*field) {
                     input.update(cx, |input, cx| input.focus(window, cx));
@@ -225,6 +263,7 @@ impl SettingsView {
     /// × , Escape or the backdrop closed the dialog: forget what it was for and what was typed.
     fn dialog_closed(&mut self, cx: &mut Context<Self>) {
         self.dialog_open = false;
+        self.add_subscription = None;
         match &self.connectors.panel {
             Some(Panel::Key(field)) => self
                 .pending_clear_credential_inputs
@@ -236,6 +275,8 @@ impl SettingsView {
         self.connectors.client_form = None;
         self.connectors.confirm_remove = None;
         self.sandbox.confirm_undo = None;
+        self.evals.confirm_apply = None;
+        self.evals.confirm_rollback = None;
         self.cli_dialog = None;
         self.cli_command_copied = false;
         self.stop_cli_sign_in(cx);
@@ -262,8 +303,12 @@ impl SettingsView {
 
     fn dialog_busy(&self) -> bool {
         match self.dialog_kind {
+            Some(SettingsDialog::AddSubscription) => self.subscription_sign_in_busy,
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
             Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
+            Some(SettingsDialog::EvalApply { .. } | SettingsDialog::EvalRollback { .. }) => {
+                self.evals.busy
+            }
             Some(SettingsDialog::MoveData) => self.move_data.as_ref().is_some_and(|d| d.running()),
             Some(SettingsDialog::CliInstall(_) | SettingsDialog::CliSignIn(_)) => false,
             Some(_) => self.connectors.busy,
@@ -277,6 +322,7 @@ impl SettingsView {
             return;
         }
         match self.dialog_kind.clone() {
+            Some(SettingsDialog::AddSubscription) => self.submit_add_subscription(window, cx),
             Some(SettingsDialog::Key(field)) => {
                 if self.key_typed(field, cx) {
                     self.save_credential_field(field, false, Some(window), cx);
@@ -294,9 +340,13 @@ impl SettingsView {
                     self.check_cli_sign_in(cx);
                 }
             }
-            // Enter never removes: only the red button does.
+            // Enter never removes or applies/rolls back: only the explicit button does.
             Some(
-                SettingsDialog::MoveData | SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_),
+                SettingsDialog::MoveData
+                | SettingsDialog::Remove(_)
+                | SettingsDialog::UndoRun(_)
+                | SettingsDialog::EvalApply { .. }
+                | SettingsDialog::EvalRollback { .. },
             )
             | None => {}
         }
@@ -322,12 +372,21 @@ impl SettingsView {
         let rush = *cx.rush_theme();
         let kind = self.dialog_kind.clone()?;
         Some(match kind {
+            SettingsDialog::AddSubscription => self.add_subscription_parts(&rush, cx)?,
             SettingsDialog::Key(field) => self.key_parts(field, &rush, cx),
             SettingsDialog::Package(name) => self.package_parts(&name, &rush, cx)?,
             SettingsDialog::Custom => self.custom_parts(&rush, cx),
             SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
             SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
             SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
+            SettingsDialog::EvalApply {
+                run_id,
+                iteration,
+                label,
+            } => self.eval_apply_parts(&run_id, iteration, &label, cx),
+            SettingsDialog::EvalRollback { version_id, label } => {
+                self.eval_rollback_parts(&version_id, &label, cx)
+            }
             SettingsDialog::CliInstall(id) => self.cli_parts(&id, true, &rush, cx)?,
             SettingsDialog::CliSignIn(id) if self.signs_in_from_app(&id) => {
                 self.cli_sign_in_parts(&id, &rush, cx)?
@@ -350,6 +409,46 @@ impl SettingsView {
                 setup_url,
                 issuer,
             } => self.client_parts(&connector, setup_url, issuer.as_deref(), &rush, cx),
+        })
+    }
+
+    fn add_subscription_parts(&self, rush: &RushTheme, cx: &mut Context<Self>) -> Option<Parts> {
+        let form = self.add_subscription.as_ref()?;
+        let busy = self.subscription_sign_in_busy;
+        let ready = self.app_state.read(cx).server_status.is_ready();
+        let field = field_invalid(
+            field_control(Input::new(&form.input)),
+            form.name_error.is_some(),
+            rush,
+        )
+        .disabled(busy);
+        let body = form_field("Account name", field, rush)
+            .child(match form.name_error {
+                Some(reason) => error_line(reason, rush),
+                None => note_line(
+                    "Use a name you’ll recognize when choosing a model.".to_owned(),
+                    rush,
+                ),
+            })
+            .children(form.error.as_ref().map(|message| error_line(message, rush)));
+        let footer = dialog_footer()
+            .child(self.cancel_button("account-cancel", busy, cx))
+            .child(
+                main_button(
+                    "account-start",
+                    if busy { "Starting…" } else { "Sign in" },
+                    busy || !ready,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.dialog_submit(window, cx))),
+            );
+        Some(Parts {
+            title: dialog_title(
+                logo(form.provider.kind, rush, cx),
+                format!("Add a {} account", form.provider.subscription),
+            ),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
         })
     }
 
@@ -764,6 +863,69 @@ impl SettingsView {
         })
     }
 
+    fn eval_apply_parts(
+        &mut self,
+        run_id: &str,
+        iteration: i64,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> Parts {
+        let busy = self.evals.busy;
+        let run_owned = run_id.to_owned();
+        let body = div().prose_size(TYPE_SECONDARY).child(format!(
+            "Update live bot configuration ({label}). The current text will be saved in version \
+             history so you can roll back anytime."
+        ));
+        let footer = dialog_footer()
+            .child(self.cancel_button("dialog-eval-apply-cancel", busy, cx))
+            .child(
+                main_button("dialog-eval-apply-confirm", "Apply to bot", busy).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.confirm_apply_eval_run(run_owned.clone(), iteration, cx);
+                    }),
+                ),
+            );
+        Parts {
+            title: crate::theme::dialog_title("Apply tuned prompt?")
+                .mr_6()
+                .into_any_element(),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
+        }
+    }
+
+    fn eval_rollback_parts(
+        &mut self,
+        version_id: &str,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> Parts {
+        let busy = self.evals.busy;
+        let ver_owned = version_id.to_owned();
+        let body = div().prose_size(TYPE_SECONDARY).child(format!(
+            "Restore {label} to the exact text saved before this eval version was applied."
+        ));
+        let footer = dialog_footer()
+            .child(self.cancel_button("dialog-eval-rollback-cancel", busy, cx))
+            .child(
+                destructive_button("dialog-eval-rollback-confirm")
+                    .label("Rollback")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.confirm_rollback_eval_version(ver_owned.clone(), cx);
+                    })),
+            );
+        Parts {
+            title: crate::theme::dialog_title("Roll back prompt version?")
+                .mr_6()
+                .into_any_element(),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
+        }
+    }
+
     /// Install closes the dialog and runs in the CLI's row.
     fn confirm_cli_install(&mut self, id: String, cx: &mut Context<Self>) {
         self.cli_dialog = None;
@@ -823,7 +985,7 @@ impl SettingsView {
         let place = if self.app_state.read(cx).server_is_remote() {
             "on the server"
         } else {
-            "on this computer"
+            "on the local server"
         };
         let run = self.cli_sign_in.as_ref().filter(|run| run.cli == id);
         let session = run.and_then(|run| run.session.as_ref());
@@ -1016,7 +1178,7 @@ impl SettingsView {
         let place = if remote {
             "on the server"
         } else {
-            "on this computer"
+            "on the local server"
         };
         let (title, explain, label, command, after, main, guide_label) = if install {
             let command = cli.install_command.clone()?;
@@ -1181,12 +1343,7 @@ impl SettingsView {
         }
     }
 
-    fn cancel_button(
-        &self,
-        id: &'static str,
-        busy: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui_component::button::Button {
+    fn cancel_button(&self, id: &'static str, busy: bool, cx: &mut Context<Self>) -> ThemeButton {
         ghost_button(id)
             .label("Cancel")
             .disabled(busy)
@@ -1238,7 +1395,7 @@ fn main_button(
     id: &'static str,
     label: impl Into<gpui::SharedString>,
     disabled: bool,
-) -> gpui_component::button::Button {
+) -> ThemeButton {
     primary_button(id).label(label).disabled(disabled)
 }
 
@@ -1272,7 +1429,7 @@ fn option_row(
     detail: String,
     selected: bool,
     rush: &RushTheme,
-) -> gpui::Stateful<gpui::Div> {
+) -> SmoothDiv {
     let accent = rush.accent;
     h_flex()
         .id(("dialog-option", idx))
@@ -1284,8 +1441,16 @@ fn option_row(
         .rounded(RADIUS_MD)
         .border_1()
         .border_color(if selected { rush.accent } else { rush.border })
-        .when(selected, |row| row.bg(rush.selection))
-        .when(!selected, |row| row.hover(|s| s.bg(rush.fill)))
+        .bg(if selected {
+            rush.selection
+        } else {
+            gpui::transparent_black()
+        })
+        .smooth()
+        .transition_bg()
+        .transition_border()
+        .when(!selected, |row| row.hover_bg(rush.fill))
+        .active_bg(rush.selection)
         .cursor_pointer()
         .tab_index(0)
         .focus_visible(move |s| s.border_color(accent))

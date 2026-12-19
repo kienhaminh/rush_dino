@@ -96,7 +96,7 @@ if [[ $target == *apple-darwin ]]; then
   ditto -x -k "$cache/dist/$artifact" "$tmp/unzip"
   arch=${target%%-*}; [[ $arch == aarch64 ]] && arch=arm64
   [[ ! -e "$tmp/unzip/RushDino.app/Contents/Resources/rushdino" ]] || die "Cached macOS app includes a server; remove $cache/dist to rebuild"
-  lipo -verify_arch "$arch" "$tmp/unzip/RushDino.app/Contents/MacOS/RushDino"
+  lipo "$tmp/unzip/RushDino.app/Contents/MacOS/RushDino" -verify_arch "$arch"
   codesign --verify --strict "$tmp/unzip/RushDino.app/Contents/MacOS/RushDino"
   codesign --verify --strict "$tmp/unzip/RushDino.app"
   hdiutil verify "$cache/dist/${artifact%.zip}.dmg" >/dev/null

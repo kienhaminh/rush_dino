@@ -38,6 +38,13 @@ pub struct SendUserArgs {
     /// Progress or answer message sent directly to the user.
     #[schemars(length(min = 1, max = 20000))]
     pub text: String,
+    /// Optional compact YAML string describing a native UI card attached to this message (with
+    /// optional `title` and `state`, plus `blocks` array of native nodes such as `kpi`, `slider`,
+    /// `toggle`, `tabs`, `segmented`, `table`, `chart`, `diagram`, `card`, `callout`, `button`,
+    /// `text`, `badge`, `progress`, `accordion`, `grid`, `row`, `stack`, `divider`).
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 65536))]
+    pub ui: Option<String>,
     /// `true` when this message is your final answer: your turn ends right after it is sent.
     /// Leave it out for an acknowledgement or progress update and keep working.
     #[serde(default, rename = "final")]
@@ -60,8 +67,20 @@ impl TypedTool for SendUserTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let sent =
-            crate::bot_messages::send(self.pool.as_ref(), ctx, &args.text, args.is_final).await?;
+        let ui_widget = match args.ui.as_deref() {
+            Some(yaml) => Some(crate::tools::render_ui::build_ui_widget_from_yaml(
+                yaml, &args.text,
+            )?),
+            None => None,
+        };
+        let sent = crate::bot_messages::send(
+            self.pool.as_ref(),
+            ctx,
+            &args.text,
+            ui_widget,
+            args.is_final,
+        )
+        .await?;
         if let Some(notifier) = &self.commit_notifier {
             notifier.notify_conversation(&sent.conversation_id);
         }

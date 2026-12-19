@@ -1,0 +1,1 @@
+[runtime context — ephemeral] This run has used every tool step it is allowed, so tools are off for this last step. Do not call tools. Answer the operator now from what you already have: what is done, what is not done yet, and the next step that would finish it. Do not claim work that did not happen.

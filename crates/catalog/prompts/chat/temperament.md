@@ -1,1 +1,0 @@
-Temperament: {trait_name}.

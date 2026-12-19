@@ -5,16 +5,13 @@ pub mod chat;
 pub mod composer;
 pub mod connect;
 pub mod file_window;
+pub mod github_sign_in;
 pub mod groups;
 pub mod inspector_box;
 pub mod links;
-pub mod metrics;
-pub mod revision_view;
-pub mod routines;
 pub mod settings;
 pub mod spaces;
 pub mod team_feed;
-pub mod telegram;
 
 pub use board::BoardView;
 pub use brain::BrainView;

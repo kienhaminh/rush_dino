@@ -18,7 +18,7 @@ use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control,
-    ghost_button, segmented_control,
+    ghost_button, segmented,
 };
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, RequestDraft, request_action_button};
@@ -46,7 +46,6 @@ pub fn render_form_card(
         .filter(|(k, _)| visible_names.contains(k))
         .collect();
 
-    // Ask box (DESIGN.md §4): `item` fill, borderless; no eyebrow (gates and alerts only).
     v_flex()
         .id(SharedString::from(format!("form-card-{}", req.request_id)))
         .w_full()
@@ -55,16 +54,35 @@ pub fn render_form_card(
         .gap_3()
         .rounded(RADIUS_LG)
         .bg(rush.item)
+        .border_1()
+        .border_color(rush.border)
         .child(
             v_flex()
                 .w_full()
                 .gap_1()
                 .child(
-                    div()
-                        .type_size(TYPE_HEADLINE)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(req.payload.spec.title.clone()),
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .type_size(TYPE_HEADLINE)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(req.payload.spec.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .type_size(TYPE_MICRO)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text_subtle)
+                                .child("Form"),
+                        ),
                 )
                 .when_some(req.payload.spec.description.as_ref(), |this, desc| {
                     this.child(
@@ -214,7 +232,7 @@ fn render_form_field(
                     .collect();
                 // Wrapped so the column does not stretch the track to the card's width.
                 h_flex()
-                    .child(segmented_control(
+                    .child(segmented(
                         id,
                         &options,
                         selected.unwrap_or(usize::MAX),
@@ -224,15 +242,11 @@ fn render_form_field(
                     .into_any_element()
             } else {
                 RadioGroup::vertical(SharedString::from(id))
-                    .gap_2()
+                    .gap_0()
                     .selected_index(selected)
-                    .children(
-                        field
-                            .options
-                            .iter()
-                            .enumerate()
-                            .map(|(index, opt)| Radio::new(index).label(opt.label.clone())),
-                    )
+                    .children(field.options.iter().enumerate().map(|(index, opt)| {
+                        Radio::new(index).w_full().py_1().label(opt.label.clone())
+                    }))
                     .on_change(move |index, _, cx| choose(*index, cx))
                     .into_any_element()
             }
@@ -250,7 +264,6 @@ fn render_form_field(
                 })
                 .unwrap_or_default();
             v_flex()
-                .gap_2()
                 .children(field.options.iter().map(|opt| {
                     let is_sel = current.contains(&opt.value);
                     let req_id = req.request_id.clone();
@@ -260,6 +273,8 @@ fn render_form_field(
                         "form-multi-{}-{}-{}",
                         req.request_id, field.name, opt.value
                     )))
+                    .w_full()
+                    .py_1()
                     .checked(is_sel)
                     .label(opt.label.clone())
                     .on_change(cx.listener(move |this, _, _, cx| {

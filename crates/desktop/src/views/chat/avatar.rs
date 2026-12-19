@@ -1,12 +1,16 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
+use futures::FutureExt as _;
 use gpui::{
     AnyElement, App, Global, Hsla, ImageCacheError, Img, IntoElement as _, RenderImage,
     Styled as _, Window, img, px,
 };
 
-use rushdino_dino::{ExpressionMix, Marking, Pose};
+use rushdino_dino::{
+    Marking,
+    portrait::{Appearance, Frame, State},
+};
 use serde_json::Value;
 
 use crate::models::AgentSummary;
@@ -33,6 +37,48 @@ pub struct ResolvedBotAvatar {
     pub expression: BotAvatarExpression,
     pub color: &'static BotAvatarColorSpec,
     marking: Marking,
+}
+
+impl ResolvedBotAvatar {
+    // Slots in BOT_AVATAR_COLORS that show the original SVG without tinting.
+    fn original(shape: BotAvatarShape) -> &'static BotAvatarColorSpec {
+        const IDS: [&str; 16] = [
+            "blue",
+            "amber",
+            "coral",
+            "turquoise",
+            "green",
+            "red",
+            "pink",
+            "purple",
+            "sky",
+            "orange",
+            "brown",
+            "plum",
+            "cream",
+            "grey",
+            "lime",
+            "ink",
+        ];
+        find_color_by_id(IDS[shape as usize]).expect("portrait palette entry")
+    }
+
+    pub(super) fn with_shape(mut self, shape: BotAvatarShape) -> Self {
+        if self.color == Self::original(self.shape) {
+            self.color = Self::original(shape);
+        }
+        self.shape = shape;
+        self
+    }
+
+    fn appearance(self, dark: bool) -> Appearance {
+        Appearance {
+            species: self.shape,
+            expression: self.expression,
+            marking: self.marking,
+            skin: (self.color != Self::original(self.shape)).then(|| self.color.skin(dark)),
+        }
+    }
 }
 
 /// FNV-1a 32-bit hash that picks a bot's default avatar from its seed.
@@ -128,36 +174,33 @@ impl AvatarCutout {
     }
 }
 
-/// Live pose in tenths of degrees / face units before frame caching.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct AvatarPose {
-    pub tilt_tenths: f32,
-    pub body_dx_tenths: f32,
-    pub pitch: f32,
-    pub yaw: f32,
-    pub breath: f32,
-    pub eye_dx_tenths: f32,
-    pub eye_dy_tenths: f32,
-    pub lid_closure: f32, // percent closed
-    pub wink: f32,        // extra closure of the near eye, 0..1
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct AvatarCacheKey {
+    face: Appearance,
+    cutout: Option<AvatarCutout>,
+    pixels: u16,
 }
 
-impl AvatarPose {
-    pub(super) fn rotation(self) -> gpui::Radians {
-        gpui::Radians((self.tilt_tenths / 10.0).to_radians())
+impl AvatarCacheKey {
+    fn bytes(self) -> usize {
+        usize::from(self.pixels).pow(2) * 4
+    }
+
+    fn render(self, frame: &Frame) -> Arc<RenderImage> {
+        let outline = self.cutout.map(|cutout| {
+            let width = (cutout.width() * f32::from(self.pixels) / (64.0 + 2.0 * cutout.width()))
+                .round() as u16;
+            (width, cutout.surface_rgb)
+        });
+        let data = self.face.render(frame, self.pixels, outline);
+        let side = u32::from(self.pixels);
+        let buffer =
+            image::RgbaImage::from_raw(side, side, data).expect("one BGRA pixel per canvas pixel");
+        Arc::new(RenderImage::new([image::Frame::new(buffer)]))
     }
 }
 
-type AvatarCacheKey = (
-    BotAvatarShape,
-    ExpressionMix,
-    u32,
-    Pose,
-    Option<AvatarCutout>,
-    u16,
-);
-
-// Image data and GPUI's atlas entries share this bounded, per-App lifetime.
+// Only non-animated portraits share the roster cache.
 #[derive(Default)]
 struct AvatarCache {
     images: HashMap<AvatarCacheKey, Arc<RenderImage>>,
@@ -165,7 +208,30 @@ struct AvatarCache {
     bytes: usize,
 }
 impl Global for AvatarCache {}
-const AVATAR_CACHE_BYTES: usize = 24 * 1024 * 1024;
+const AVATAR_CACHE_BYTES: usize = 20 * 1024 * 1024;
+
+impl AvatarCache {
+    fn image(&mut self, key: AvatarCacheKey) -> (Arc<RenderImage>, Vec<Arc<RenderImage>>) {
+        let mut evicted = Vec::new();
+        if let Some(image) = self.images.get(&key) {
+            return (image.clone(), evicted);
+        }
+        let image = key.render(&Frame::still(State::Rest));
+        while self.bytes + key.bytes() > AVATAR_CACHE_BYTES {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(image) = self.images.remove(&old) {
+                self.bytes -= old.bytes();
+                evicted.push(image);
+            }
+        }
+        self.bytes += key.bytes();
+        self.order.push_back(key);
+        self.images.insert(key, image.clone());
+        (image, evicted)
+    }
+}
 
 /// The layout size including the band around an overlapping stack.
 pub fn avatar_canvas_px(face_px: f32, pad: f32) -> f32 {
@@ -179,50 +245,17 @@ fn avatar_image(
     face_px: f32,
     is_dark: bool,
     cutout: Option<AvatarCutout>,
-    live: Option<(Pose, ExpressionMix)>,
 ) -> Img {
-    let (pose, expression) = live.unwrap_or_else(|| (Pose::default(), resolved.expression.into()));
-    let pose = pose.with_marking(resolved.marking);
     let canvas = avatar_canvas_px(face_px, cutout.map_or(0.0, AvatarCutout::width));
+    let face = resolved.appearance(is_dark);
     img(move |window: &mut Window, cx: &mut App| {
         let pixels = (canvas * window.scale_factor()).round().clamp(1.0, 1024.0) as u16;
-        let key = (
-            resolved.shape,
-            expression,
-            resolved.color.skin(is_dark),
-            pose,
+        let key = AvatarCacheKey {
+            face,
             cutout,
             pixels,
-        );
-        if let Some(image) = cx.default_global::<AvatarCache>().images.get(&key) {
-            return Some(Ok::<_, ImageCacheError>(image.clone()));
-        }
-        let outline = cutout.map(|cutout| {
-            let width =
-                (cutout.width() * f32::from(pixels) / (64.0 + 2.0 * cutout.width())).round() as u16;
-            (width, cutout.surface_rgb)
-        });
-        let data = rushdino_dino::render(key.0, key.1, key.2, key.3, pixels, outline);
-        let buffer = image::RgbaImage::from_raw(u32::from(pixels), u32::from(pixels), data)
-            .expect("dinosaur renderer returns one BGRA pixel per canvas pixel");
-        let image = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
-        let bytes = usize::from(pixels) * usize::from(pixels) * 4;
-        let mut evicted = Vec::new();
-        {
-            let cache = cx.default_global::<AvatarCache>();
-            while cache.bytes + bytes > AVATAR_CACHE_BYTES {
-                let Some(old) = cache.order.pop_front() else {
-                    break;
-                };
-                if let Some(image) = cache.images.remove(&old) {
-                    cache.bytes -= usize::from(old.5) * usize::from(old.5) * 4;
-                    evicted.push(image);
-                }
-            }
-            cache.bytes += bytes;
-            cache.order.push_back(key);
-            cache.images.insert(key, image.clone());
-        }
+        };
+        let (image, evicted) = cx.default_global::<AvatarCache>().image(key);
         if !evicted.is_empty() {
             // Earlier sprites in this frame may still reference these atlas
             // tiles. Retire them only after GPUI has submitted the frame.
@@ -232,41 +265,71 @@ fn avatar_image(
                 }
             });
         }
-        Some(Ok(image))
+        Some(Ok::<_, ImageCacheError>(image))
     })
     .size(px(canvas))
 }
 
-pub(super) fn animated_avatar(
-    face: ResolvedBotAvatar,
-    size: f32,
-    dark: bool,
-    (pose, y): (AvatarPose, f32),
-    expression: ExpressionMix,
-    props: rushdino_dino::Props,
-    scale: f32,
-) -> Img {
-    let (rig, [x, y]) = project(pose, y, size, scale);
-    let rig = rig.with_props(props);
-    avatar_image(face, size, dark, None, Some((rig, expression)))
-        .absolute()
-        .left(px(x))
-        .top(px(y))
+type Sample = (Frame, Arc<RenderImage>);
+
+/// Per mounted inspector. Present the last complete frame while a worker
+/// rasterizes the next one. A slow worker never accumulates a queue.
+pub(super) struct LiveAvatar {
+    key: AvatarCacheKey,
+    shown: Sample,
+    pending: Option<gpui::Task<Sample>>,
 }
 
-fn project(pose: AvatarPose, y: f32, size: f32, scale: f32) -> (Pose, [f32; 2]) {
-    // GPUI snaps image bounds to device pixels. Split off only whole pixels
-    // for layout so slow weight shifts stay continuous across snap points.
-    let offset = [pose.body_dx_tenths * size / 640., y].map(|v| v * scale);
-    let [x, y] = offset.map(|v| v.round() / scale);
-    let rig = Pose::new(
-        [pose.pitch, pose.yaw, pose.tilt_tenths / 10.],
-        [pose.eye_dx_tenths / 10., pose.eye_dy_tenths / 10.],
-        pose.lid_closure,
-    )
-    .with_motion(offset.map(|v| v - v.round()), pose.breath)
-    .with_wink(pose.wink);
-    (rig, [x, y])
+impl LiveAvatar {
+    pub(super) fn release(self, window: &mut Window, cx: &mut App) {
+        cx.drop_image(self.shown.1, Some(window));
+    }
+
+    fn present(&mut self, next: Sample, window: &mut Window) {
+        let (_, old) = std::mem::replace(&mut self.shown, next);
+        window.on_next_frame(move |window, cx| cx.drop_image(old, Some(window)));
+    }
+
+    pub(super) fn show(
+        slot: &mut Option<Self>,
+        face: ResolvedBotAvatar,
+        size: f32,
+        frame: Frame,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Img, Frame) {
+        let key = AvatarCacheKey {
+            face: face.appearance(cx.rush_theme().is_dark),
+            pixels: (size * window.scale_factor()).round().clamp(1., 1024.) as u16,
+            cutout: None,
+        };
+        // The first frame is synchronous so mounting or switching a bot
+        // never shows a placeholder or the previous bot's face.
+        let live = slot.get_or_insert_with(|| Self {
+            key,
+            shown: (frame, key.render(&frame)),
+            pending: None,
+        });
+        if live.key != key || frame.is_still() {
+            live.pending = None;
+            if live.key != key || live.shown.0 != frame {
+                live.key = key;
+                live.present((frame, key.render(&frame)), window);
+            }
+        } else {
+            if let Some(result) = live.pending.as_mut().and_then(|task| task.now_or_never()) {
+                live.pending = None;
+                live.present(result, window);
+            }
+            if live.pending.is_none() && live.shown.0 != frame {
+                live.pending = Some(
+                    cx.background_executor()
+                        .spawn(async move { (frame, key.render(&frame)) }),
+                );
+            }
+        }
+        (img(live.shown.1.clone()).size(px(size)), live.shown.0)
+    }
 }
 
 pub fn resolve_shown_avatar(agent: Option<&AgentSummary>, id_hint: &str) -> ResolvedBotAvatar {
@@ -304,18 +367,12 @@ pub fn render_stacked_bot_avatar(
     let resolved = resolve_shown_avatar(agent, id_hint);
     let gap = size_px * STACK_GAP_SHARE;
     let cutout = AvatarCutout::new(gap, size_px, surface);
-    avatar_image(
-        resolved,
-        size_px,
-        cx.rush_theme().is_dark,
-        Some(cutout),
-        None,
-    )
-    .m(px(
-        -(avatar_canvas_px(size_px, cutout.width()) - size_px) / 2.0
-    ))
-    .flex_shrink_0()
-    .into_any_element()
+    avatar_image(resolved, size_px, cx.rush_theme().is_dark, Some(cutout))
+        .m(px(
+            -(avatar_canvas_px(size_px, cutout.width()) - size_px) / 2.0
+        ))
+        .flex_shrink_0()
+        .into_any_element()
 }
 
 /// Renders a dinosaur portrait for a bot.
@@ -333,7 +390,7 @@ pub(super) fn render_avatar_preview(
     size_px: f32,
     cx: &App,
 ) -> AnyElement {
-    avatar_image(avatar, size_px, cx.rush_theme().is_dark, None, None)
+    avatar_image(avatar, size_px, cx.rush_theme().is_dark, None)
         .flex_shrink_0()
         .into_any_element()
 }
@@ -451,14 +508,9 @@ mod tests {
                 assert_eq!(face.shape, species);
                 assert_eq!(face.expression, BotAvatarExpression::Curious);
                 assert_eq!(face.color.id, color.id);
-                let preview = rushdino_dino::render(
-                    face.shape,
-                    face.expression,
-                    face.color.skin(false),
-                    Pose::default(),
-                    32,
-                    None,
-                );
+                let preview = face
+                    .appearance(false)
+                    .render(&Frame::still(State::Rest), 32, None);
                 assert!(portraits.insert(preview), "{species:?} / {}", color.id);
             }
         }
@@ -470,314 +522,59 @@ mod tests {
     }
 
     #[test]
-    fn portraits_keep_their_silhouette_on_a_blink_and_fit_during_a_turn() {
-        use rushdino_dino::{Pose, render};
-        let skin = resolve_bot_avatar("main", None).color.skin(false);
-        let alpha = |frame: &[u8]| {
-            frame
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|p| p[3])
-                .collect::<Vec<_>>()
-        };
-        let mut silhouettes = std::collections::HashSet::new();
+    fn original_palette_follows_species_and_custom_colors_survive_switches() {
+        let rex = resolve_bot_avatar("main", None);
         for species in BotAvatarShape::ALL {
-            let draw = |pose| render(species, BotAvatarExpression::Happy, skin, pose, 84, None);
-            let rest = draw(Pose::default());
-            let blink = draw(Pose::new([0.; 3], [0.; 2], 100.));
-            let mask = alpha(&rest);
-            assert!(
-                silhouettes.insert(mask.clone()),
-                "{species:?} needs a unique outline"
-            );
-            assert_ne!(rest, blink);
-            // Both eyes close while the crown stays in place. The jaw may shift.
-            assert_eq!(mask[..84 * 36], alpha(&blink)[..84 * 36]);
-            for (x, y, roll) in [(-3.3, -1.5, 45.), (3.3, 1.5, -45.), (3.3, -1.5, 135.)] {
-                let turned = alpha(&draw(Pose::new([y * 3.5, x * 3.4, roll], [x, y], 0.)));
-                assert_ne!(turned, mask);
-                for (i, a) in turned.iter().enumerate() {
-                    if matches!(i % 84, 0 | 83) || matches!(i / 84, 0 | 83) {
-                        assert_eq!(*a, 0, "{species:?} clipped at {roll} degrees");
-                    }
-                }
+            let original = rex.with_shape(species);
+            for dark in [false, true] {
+                assert_eq!(original.appearance(dark), Appearance::new(species));
             }
         }
+        let custom = resolve_bot_avatar("main", Some(&json!({"color":"red"})));
+        let stego = custom.with_shape(BotAvatarShape::Stegosaurus);
+        assert_eq!(stego.appearance(false).skin, Some(custom.color.skin(false)));
     }
 
     #[test]
-    fn species_keep_different_eyes_and_smiles_in_the_same_colour_and_pose() {
-        use BotAvatarShape::{
-            Ankylosaurus, Brachiosaurus, Carnotaurus, Parasaurolophus, Raptor, Rex,
+    fn a_hundred_roster_images_survive_live_playback() {
+        use rushdino_dino::portrait::Motion;
+        let mut cache = AvatarCache::default();
+        let key = |i: usize| AvatarCacheKey {
+            face: Appearance {
+                skin: Some(BOT_AVATAR_COLORS[i / 16].skin(false)),
+                ..Appearance::new(BotAvatarShape::ALL[i % 16])
+            },
+            pixels: 68,
+            cutout: None,
         };
-        let features = |shape| {
-            let draw = |blink| {
-                rushdino_dino::render(
-                    shape,
-                    BotAvatarExpression::Happy,
-                    0x6584ff,
-                    Pose::new([0., -16., 0.], [0.; 2], blink),
-                    112,
-                    None,
-                )
-            };
-            // A blink isolates the moving lids and brows from the static crest.
-            let open = draw(0.);
-            let shut = draw(100.);
-            let pixels = open.as_chunks::<4>().0;
-            let eyes = pixels
-                .iter()
-                .zip(shut.as_chunks::<4>().0)
-                .filter(|(a, b)| a != b)
-                .count();
-            // Measure the dark mouth below the nose, excluding warm bills and
-            // cream chins. The long-neck's mouth sits higher than the others.
-            let smile = pixels.as_chunks::<112>().0[61..]
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .filter(|&&[b, g, r, a]| a == 255 && g < 95 && b < 125 && r > b)
-                        .count()
-                })
-                .max()
-                .unwrap();
-            (eyes, smile)
+        let start = std::time::Instant::now();
+        let roster: Vec<_> = (0..100).map(|i| cache.image(key(i)).0).collect();
+        let cold = start.elapsed();
+        let mut motion = Motion::default();
+        let live = AvatarCacheKey {
+            pixels: 288,
+            ..key(0)
         };
-        let (rex_eyes, _) = features(Rex);
-        let (button_eyes, _) = features(Ankylosaurus);
-        let (almond_eyes, grin) = features(Raptor);
-        let (_, wide) = features(Carnotaurus);
-        let (_, small) = features(Brachiosaurus);
-        let (_, bill) = features(Parasaurolophus);
-        assert!(button_eyes * 5 < almond_eyes * 4 && almond_eyes * 5 < rex_eyes * 4);
-        assert!(small * 5 < grin * 4 && grin * 5 < bill * 4 && bill < wide);
-    }
-
-    #[test]
-    fn all_saved_expressions_and_the_working_face_render_at_chip_size() {
-        use rushdino_dino::{Pose, render};
-        for species in BotAvatarShape::ALL {
-            for expression in BotAvatarExpression::ALL {
-                let image = render(species, expression, 0x747bf7, Pose::default(), 16, None);
-                assert_eq!(image.len(), 16 * 16 * 4);
-                let opaque = image
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|p| p[3] == 255)
-                    .count();
-                assert!(
-                    (45..200).contains(&opaque),
-                    "{species:?} / {expression:?} covers {opaque} pixels"
-                );
-            }
+        for _ in 0..64 {
+            let frame = motion.advance(State::Reading, 1. / 60., false);
+            std::hint::black_box(live.render(&frame));
         }
-        assert!(BotAvatarExpression::from_str_name("focused").is_none());
-    }
-
-    #[test]
-    fn a_closed_smile_stays_attached_to_the_head_when_gaze_changes() {
-        for shape in BotAvatarShape::ALL {
-            let render = |x, y| {
-                let pose = Pose::new([0.; 3], [x, y], 0.);
-                rushdino_dino::render(
-                    shape,
-                    BotAvatarExpression::Laughing,
-                    0x747bf7,
-                    pose,
-                    84,
-                    None,
-                )
-            };
-            assert!(
-                render(-3., -1.) == render(3., 1.),
-                "{shape:?} slid its closed lids"
-            );
+        let start = std::time::Instant::now();
+        for (i, old) in roster.iter().enumerate() {
+            assert!(Arc::ptr_eq(old, &cache.image(key(i)).0));
         }
-    }
-
-    // At inspector size, count warm ivory pixels on either side of the
-    // smile. The tongue and even the warmest chin are darker than enamel.
-    fn visible_teeth(shape: BotAvatarShape, face: ExpressionMix, yaw: f32) -> [usize; 2] {
-        let image = rushdino_dino::render(
-            shape,
-            face,
-            resolve_bot_avatar("main", None).color.skin(false),
-            Pose::new([0., yaw, 0.], [0.; 2], 0.),
-            112,
-            None,
+        eprintln!(
+            "100 portraits at 68px: cold {cold:?}, warm {:?}",
+            start.elapsed()
         );
-        let pixels = image.as_chunks::<4>().0;
-        [34..52, 52..70].map(|xs| {
-            (76..95)
-                .flat_map(|y| &pixels[y * 112 + xs.start..y * 112 + xs.end])
-                .filter(|&&[b, g, r, a]| a == 255 && r > 230 && g > 204 && b.saturating_add(6) < r)
-                .count()
-        })
-    }
-
-    #[test]
-    fn both_teeth_show_head_on_and_only_the_far_one_recedes_on_a_turn() {
-        use BotAvatarExpression::{Excited, Happy, Laughing, Neutral};
-        use BotAvatarShape::{Carnotaurus, Raptor, Rex};
-        for shape in [Rex, Carnotaurus, Raptor] {
-            for smile in [Happy, Excited, Laughing] {
-                let teeth = |yaw| visible_teeth(shape, smile.into(), yaw);
-                let [far, near] = teeth(-16.);
-                let [rest, _] = teeth(0.);
-                let [turned, visible] = teeth(10.);
-                assert!(far > rest && rest > turned, "{shape:?} {smile:?}");
-                assert!(near > 0 && visible > near / 2, "{shape:?} {smile:?}");
-            }
-            assert_eq!(visible_teeth(shape, Neutral.into(), -16.), [0, 0]);
-        }
-    }
-
-    #[test]
-    fn toothless_expressions_do_not_flash_a_fang_during_a_blend() {
-        use BotAvatarExpression::{Focused, Happy, Laughing, Sad, Surprised};
-        let teeth = |from: BotAvatarExpression, to: BotAvatarExpression, step: u8| {
-            let mut weights = [0.; BotAvatarExpression::ALL.len()];
-            weights[from as usize] = f32::from(10 - step);
-            weights[to as usize] = f32::from(step);
-            visible_teeth(BotAvatarShape::Rex, ExpressionMix::new(weights), 0.)
-        };
-        for step in 0..=10 {
-            assert_eq!(teeth(Focused, Surprised, step), [0, 0]);
-            assert_eq!(teeth(Surprised, Sad, step), [0, 0]);
-            assert!(teeth(Happy, Laughing, step).iter().all(|&n| n > 0));
-        }
-    }
-
-    #[test]
-    fn blended_expressions_are_independent_of_total_weight() {
-        let portrait = |working, done| {
-            let mut weights = [0.; BotAvatarExpression::ALL.len()];
-            weights[BotAvatarExpression::Focused as usize] = working;
-            weights[BotAvatarExpression::Laughing as usize] = done;
-            rushdino_dino::render(
-                BotAvatarShape::Rex,
-                ExpressionMix::new(weights),
-                0x747bf7,
-                Pose::default(),
-                84,
-                None,
-            )
-        };
-        let mid = portrait(0.5, 0.5);
-        assert!(mid == portrait(0.125, 0.125));
-        assert!(mid != portrait(1., 0.) && mid != portrait(0., 1.));
-    }
-
-    #[test]
-    fn slow_weight_shifts_cross_physical_pixel_boundaries_without_a_jump() {
-        for scale in [1., 1.5, 2.] {
-            let side = (56. * scale) as u16;
-            let center = |y: f32| {
-                let (rig, [_, top]) = project(AvatarPose::default(), y, 56., scale);
-                let frame = rushdino_dino::render(
-                    BotAvatarShape::Rex,
-                    BotAvatarExpression::Happy,
-                    0x747bf7,
-                    rig,
-                    side,
-                    None,
-                );
-                let mut moment = 0u64;
-                let mut mass = 0u64;
-                for (row, pixels) in frame.chunks_exact(usize::from(side) * 4).enumerate() {
-                    let alpha: u64 = pixels
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|p| u64::from(p[3]))
-                        .sum();
-                    moment += row as u64 * alpha;
-                    mass += alpha;
-                }
-                top * scale + moment as f32 / mass as f32
-            };
-            let origin = center(0.);
-            for i in -24..=24 {
-                let y = i as f32 / 24.;
-                let drift = (center(y) - origin - y * scale).abs();
-                assert!(drift < 0.04, "at {scale}x moving {y}pt drifted {drift}px");
-            }
-        }
-    }
-
-    #[test]
-    fn a_wink_only_changes_the_near_eye() {
-        let draw = |wink| {
-            rushdino_dino::render(
-                BotAvatarShape::Raptor,
-                BotAvatarExpression::Happy,
-                0x747bf7,
-                Pose::new([-4., -15., 0.], [0., 0.], 0.).with_wink(wink),
-                128,
-                None,
-            )
-        };
-        let (open, wink) = (draw(0.), draw(1.));
-        assert_ne!(open, wink);
-        for (a, b) in open
-            .as_chunks::<512>()
-            .0
-            .iter()
-            .zip(wink.as_chunks::<512>().0)
-        {
-            assert_eq!(&a[..256], &b[..256]);
-        }
-    }
-
-    #[test]
-    fn thinking_keeps_the_face_visible_below_a_moving_bubble() {
-        for species in BotAvatarShape::ALL {
-            let draw = |phase| {
-                rushdino_dino::render(
-                    species,
-                    BotAvatarExpression::Confused,
-                    0x747bf7,
-                    Pose::default().with_thought(1., phase),
-                    56,
-                    None,
-                )
-            };
-            let start = draw(0.);
-            let floated = draw(0.25);
-            let split = 20 * 56 * 4;
-            assert!(
-                start[..split] != floated[..split],
-                "{species:?} bubble stayed still"
-            );
-            assert!(
-                start[split..] == floated[split..],
-                "bubble motion moved {species:?}'s face"
-            );
-            let solid = start[split..]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|p| p[3] == 255)
-                .count();
-            assert!(solid > 450, "{species:?} lost its portrait when thinking");
-        }
+        assert_eq!(cache.bytes, 100 * 68 * 68 * 4);
     }
 
     #[test]
     fn stacked_band_follows_the_head_without_resizing_or_recoloring_it() {
-        use rushdino_dino::{Pose, render};
         for species in BotAvatarShape::ALL {
             let face = |side, band| {
-                render(
-                    species,
-                    BotAvatarExpression::Happy,
-                    0x747bf7,
-                    Pose::default(),
-                    side,
-                    band,
-                )
+                Appearance::new(species).render(&Frame::still(State::Rest), side, band)
             };
             let bare = face(16, None);
             let stack = face(20, Some((2, 0x1a2b3c)));

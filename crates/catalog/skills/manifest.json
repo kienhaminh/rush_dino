@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "art-direction/SKILL.md",
+      "sha256": "fea82f7583be9a40648f608f1c38de820654fb00b1d6223e56225aa2bb47a786"
+    },
+    {
+      "path": "cli-delegation/SKILL.md",
+      "sha256": "6ec12719ceaae6a367df0f00bbb7421dcfc18ec446037f8bf14f7391b888f85e"
+    },
+    {
+      "path": "design-handoff/SKILL.md",
+      "sha256": "1917f650e405f1894f56ca247c2bc7e6211e6fdb80ba105668277d9a8683559e"
+    },
+    {
+      "path": "design-iteration/SKILL.md",
+      "sha256": "d7d2468186bafca59f7031b6ec4bb68827c26b9731e520a1933c808b78a89148"
+    },
+    {
+      "path": "emil-design-eng/LICENSE.txt",
+      "sha256": "4ff5bdb7887ec1435c9cab0e8d1a7caee704d894d65c2a008ccc68b1cc2f260b"
+    },
+    {
+      "path": "emil-design-eng/SKILL.md",
+      "sha256": "8cefb14fcaff56d435c68f0b147c62e960ceadea0bb8e3c79b7d4d54f60a5752"
+    },
+    {
+      "path": "emil-design-eng/references/interactions.md",
+      "sha256": "027bace13f3b9ceec2a8147e65680e460457a70a615e698591b70707de567842"
+    },
+    {
+      "path": "frontend-design/LICENSE.txt",
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "path": "frontend-design/SKILL.md",
+      "sha256": "3cebb1cc63515f9fb9a6f33da82368e1d7ede1846a0de4e2464f42e1641f001a"
+    },
+    {
+      "path": "frontend-design/references/studio.md",
+      "sha256": "0f5ad332cd17397cd3cbce65006dee68dabd870641f40c7a3b3994f6b52b116c"
+    },
+    {
+      "path": "git-worktrees/SKILL.md",
+      "sha256": "c3ecadca6c07df9d03fcad15cede120af94aac08f48d9ba47397e73aa8171303"
+    },
+    {
+      "path": "interactive-ui/SKILL.md",
+      "sha256": "711ed01889c74ea5f34f529178d4d38fee44b488efae474b1e399205bfea1895"
+    },
+    {
+      "path": "modern-web-guidance/LICENSE.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "modern-web-guidance/SKILL.md",
+      "sha256": "eb4a4671e66a1dff5ee093482269049ebe979a1b74439dfb8bce8711b7a1a31d"
+    },
+    {
+      "path": "modern-web-guidance/guides/accessibility.md",
+      "sha256": "315fb2bcb0f2fc0d7cd5c50b9ed9299aa2925d615c255f93ecfb9b5a6a3bf008"
+    },
+    {
+      "path": "modern-web-guidance/guides/color.md",
+      "sha256": "5289fd7610d68d284256006f52c9c0966804ad9e62192030329358313cada1c5"
+    },
+    {
+      "path": "modern-web-guidance/guides/css-layout.md",
+      "sha256": "db08866415d4c962dfaf9f43c2e137d7aaf7e2f384301d3454fa4b7b999f7511"
+    },
+    {
+      "path": "modern-web-guidance/guides/dialog.md",
+      "sha256": "18f36e053a6ef8cb620833c8b0c3c29cf43f641b08901338a18bed806e4e6666"
+    },
+    {
+      "path": "modern-web-guidance/guides/forms.md",
+      "sha256": "86703a9de4e6c12853a0b08e79534d135ee75467306d00020cd3acaca5c37e79"
+    },
+    {
+      "path": "modern-web-guidance/guides/motion.md",
+      "sha256": "26b86c876dc8e80ab4f4fdc5181f8d1ec1769887898c7c8c38cefa41480342ca"
+    },
+    {
+      "path": "modern-web-guidance/guides/navigation-drawer.md",
+      "sha256": "20b5542a9a142cf0930fb11c11494bbae21f07f96c3d84ee1fd4aae168bfb54d"
+    },
+    {
+      "path": "modern-web-guidance/guides/optimize-image-priority.md",
+      "sha256": "8758966baeeedb34ba2fb9a68f1cd4f0f7229d7285f0375deeb06155af00f93e"
+    },
+    {
+      "path": "modern-web-guidance/guides/performance.md",
+      "sha256": "b6b9f9dff869818f5c7fca73e01c156459006c7b4065553d6793aa480e56f7fe"
+    },
+    {
+      "path": "modern-web-guidance/guides/responsive-design.md",
+      "sha256": "4f8c7434c171fa9f1807b759d65c3526abe8e41e2ee4fec50094723ffd489f10"
+    },
+    {
+      "path": "modern-web-guidance/guides/size-aware-styling.md",
+      "sha256": "f98e5fe95fabe66226c4aa4381d02d8094c083002fd7ff85d49a5a9631287bc9"
+    },
+    {
+      "path": "modern-web-guidance/guides/typography.md",
+      "sha256": "851e268aef6d7592330e7d633f1a446834032cc442170b5a2541a5c3482396c8"
+    },
+    {
+      "path": "product-marketing/SKILL.md",
+      "sha256": "eb0c14964cc24ce2cbe618a990bd3d514e4f8b91283385a87a8336ee399805b6"
+    },
+    {
+      "path": "visual-critique/SKILL.md",
+      "sha256": "a7d93daa35ca2034f2c132ebafaea3f0daa68a7f5cbd881b21d77268a956bbbe"
+    },
+    {
+      "path": "visual-design/SKILL.md",
+      "sha256": "d0a8b3ce6639f0c2721366318342bc32500927828495177f2f01be9c210e0c3c"
+    },
+    {
+      "path": "visual-research/SKILL.md",
+      "sha256": "cc412cc1bbc4392b821be90d6f3830f42797b740b8d83170235c7e24d727ec2f"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+To render interactive native UI cards, charts, or diagrams in chat, use `send_user(ui: ...)` with compact YAML or an inline ```ui fence (load skill `interactive-ui` for full node specs and recipes, or load `render_ui` for standalone structured `spec` objects).

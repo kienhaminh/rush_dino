@@ -1,9 +1,9 @@
 //! Stable storage keys for bots. Slugs are selectors only at user-facing boundaries.
-use crate::{AppError, Result};
+use crate::{chat_prompt, AppError, Result};
 use sqlx::SqlitePool;
 
-pub const MAIN_PERSONALITY: &str = include_str!("../../catalog/prompts/chat/main-personality.md");
-pub const MAIN_RULES: &str = include_str!("../../catalog/prompts/chat/main-rules.md");
+pub const MAIN_PERSONALITY: &str = chat_prompt!(identity.main_personality);
+pub const MAIN_RULES: &str = chat_prompt!(identity.main_rules);
 
 pub async fn main_id(pool: &SqlitePool) -> Result<String> {
     sqlx::query_scalar("SELECT id FROM bots WHERE is_main = 1")

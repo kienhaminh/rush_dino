@@ -512,7 +512,7 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
     assert_sums_to_prompt_tokens(chat_two);
     let schema_tokens = part(chat_two, "toolDefinitions");
     assert!(
-        (1..=2500).contains(&schema_tokens),
+        (1..=2700).contains(&schema_tokens),
         "Desktop core schemas: {schema_tokens}"
     );
     assert_eq!(part(chat_one, "skillIndex"), 0);

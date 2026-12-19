@@ -1,0 +1,18 @@
+name: update_status
+description: >-
+  Update the live Thinking/Working status line shown above the input box while you work, using a
+  short phrase (1 to 80 characters) in the user's language (for example, `Reading chat layout` or
+  `Đang kiểm tra 3 file cấu hình`). Call when starting or shifting to a distinct phase that takes
+  more than a few seconds; skip for quick one-step answers and avoid calling on every minor tool
+  call. Never posts a chat message, and clears automatically when the turn ends.
+parameters:
+  additionalProperties: false
+  properties:
+    text:
+      description: Short active status phrase in the user's language, 1 to 80 characters.
+      maxLength: 80
+      minLength: 1
+      type: string
+  required:
+    - text
+  type: object

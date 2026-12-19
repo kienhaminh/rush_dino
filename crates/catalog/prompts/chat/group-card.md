@@ -1,1 +1,0 @@
-This card belongs to a group with {}. To consult teammates before completing the card, use group_chat (get to read the group, send_message to share context or ask for input, optionally targeting @slug). Ask only if useful. Keep private context out of the group.

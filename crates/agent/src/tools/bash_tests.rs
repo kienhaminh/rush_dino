@@ -388,25 +388,15 @@ mod lifting_the_guard {
                 said_at: chrono::Utc::now(),
             });
         let command = "codex exec review the changes";
-        let declined = tool
-            .execute_with_context(&ctx, json!({"target":"client", "command":command}))
+        let err = tool
+            .execute_with_context(&ctx, json!({"command": command}))
             .await
             .unwrap_err();
-        assert!(declined.to_string().contains("declined"), "{declined}");
-
-        tool.execute_with_context(&ctx, json!({"target":"client", "command":command}))
-            .await
-            .unwrap_err();
-        // A mistaken retry without a target must also stop before launch.
-        tool.execute_with_context(&ctx, json!({"command":command}))
-            .await
-            .unwrap_err();
-        let asked = operator.asked.lock().unwrap();
-        assert_eq!(asked.len(), 1);
-        assert!(matches!(
-            asked[0].computer,
-            Some(crate::ClientTask::Codex { .. })
-        ));
+        assert!(
+            err.to_string().contains("connected desktop device"),
+            "{err}"
+        );
+        assert!(operator.asked.lock().unwrap().is_empty());
         assert!(shell.runs.lock().unwrap().is_empty());
     }
 
@@ -633,14 +623,20 @@ async fn server_rejects_coding_cli_before_launch() {
             let mut args = options;
             args["command"] = json!(command);
             let error = tool.execute_with_context(&ctx, args).await.unwrap_err();
-            assert!(error.to_string().contains("target=client"), "{error}");
+            assert!(
+                error.to_string().contains("connected desktop device"),
+                "{error}"
+            );
         }
         let legacy = super::super::background_process::BackgroundProcessTool::new(launcher.clone());
         let error = legacy
             .execute_with_context(&ctx, json!({"command":command, "action":"start"}))
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("target=client"), "{error}");
+        assert!(
+            error.to_string().contains("connected desktop device"),
+            "{error}"
+        );
     }
     assert!(broker.last_request.lock().unwrap().is_none());
     for command in [
@@ -794,7 +790,7 @@ mod sandbox_widen {
     #[tokio::test]
     async fn pinned_work_and_desktop_requests_cannot_expand_server_write_access() {
         let shell = Arc::new(FencedShell::default());
-        let (tool, operator) = tool(&shell, &["allow"]);
+        let (tool, _operator) = tool(&shell, &["allow"]);
         let mut ctx = turn("run-pinned").await;
         let widen = json!({"paths":["/srv/app/out"],"reason":"save results"});
         ctx.workspace_fenced = true;
@@ -803,19 +799,6 @@ mod sandbox_widen {
             .await
             .unwrap();
         assert!(result.contains("pinned Space"), "{result}");
-        ctx.workspace_fenced = false;
-        ctx.turn = Turn::Main;
-        ctx.desktop_turn = true;
-        let error = tool
-            .execute_with_context(
-                &ctx,
-                json!({"target":"client","command":"codex exec review", "widen":widen}),
-            )
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("foreground server"), "{error}");
-        assert!(operator.asked.lock().unwrap().is_empty());
-        assert!(shell.runs.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

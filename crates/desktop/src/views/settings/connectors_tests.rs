@@ -1,11 +1,11 @@
 use serde_json::json;
 
+use super::connectors::mcp_servers::{host, own_servers, server_detail};
 use super::connectors::{
     ConnectorState, SEARCH_FROM, client_body, client_form_text, connector_detail, display_name,
     is_ready_made, key_header, matches_search, offers, package_of, packages, parse_connectors,
     parse_presets, row_detail, shown_name, shows_search,
 };
-use super::mcp_servers::{host, own_servers, server_detail};
 
 #[test]
 fn parses_each_connector_state_from_the_server_tag() {
@@ -240,9 +240,6 @@ fn the_client_form_explains_each_authorization_server() {
     let (google, google_button) = client_form_text(Some("https://accounts.google.com"));
     assert!(google.contains("Google Cloud"));
     assert_eq!(google_button, "Open Google Cloud");
-    let (github, github_button) = client_form_text(Some("https://github.com/login/oauth"));
-    assert!(github.contains("http://127.0.0.1/callback"));
-    assert_eq!(github_button, "Open GitHub");
     let (other, _) = client_form_text(None);
     assert!(other.contains("does not register apps"));
 }

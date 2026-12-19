@@ -1,6 +1,12 @@
 //! Update-maintenance admission, auto-pause of failing Agents, and spend budgets.
+pub mod action_origin;
+pub(crate) mod action_review;
 mod auto_pause;
+pub mod boundary_review;
 mod budget;
+pub mod caller;
+pub mod grounding;
+pub mod input_validation;
 mod maintenance;
 
 pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_BOUNDARY, AUTO_PAUSED_FAILURES};

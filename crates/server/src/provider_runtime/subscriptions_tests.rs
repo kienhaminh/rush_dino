@@ -106,3 +106,63 @@ fn credential_errors_show_sign_in_advice_and_hide_internal_detail() {
         "Unable to resolve OAuth credentials"
     );
 }
+
+#[test]
+fn quota_falls_back_to_local_clis_and_respects_explicit_server_choices() {
+    use rushdino_common::{
+        config::{
+            AuthMethod, ChatModelChoice, ProfileSecrets, Provider, ProviderProfile, RemoteMode,
+        },
+        AppConfig, CredentialsConfig,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    for name in ["codex", "claude", "agy"] {
+        let bin = home.path().join(name);
+        std::fs::write(&bin, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let mut config = AppConfig::default();
+    config.local_clis.discover_system_paths = false;
+    config.local_clis.bin_dirs = vec![home.path().to_owned()];
+    config.profiles.push(ProviderProfile {
+        id: "work".into(),
+        name: "Work".into(),
+        provider_kind: Provider::OpenAI,
+        auth_method: AuthMethod::OAuth,
+        base_url: None,
+    });
+    let mut credentials = CredentialsConfig::default();
+    let ids = |config: &AppConfig, credentials: &CredentialsConfig| {
+        super::cli_quota_candidates(config, credentials)
+            .into_iter()
+            .map(|(entry, _, _)| entry.profile_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&config, &credentials),
+        ["cli:codex", "cli:claude", "cli:antigravity"]
+    );
+    credentials.profiles.insert(
+        "work".into(),
+        ProfileSecrets {
+            access_token: Some("fixture".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        ids(&config, &credentials),
+        ["cli:claude", "cli:antigravity"]
+    );
+    config.remote.mode = RemoteMode::Edge;
+    assert!(ids(&config, &credentials).is_empty());
+    config.chat_model_choice = Some(ChatModelChoice {
+        profile_id: "cli:codex".into(),
+        model: "fixture".into(),
+    });
+    assert_eq!(ids(&config, &credentials), ["cli:codex"]);
+}

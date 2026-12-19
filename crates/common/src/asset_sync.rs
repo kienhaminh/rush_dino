@@ -3,11 +3,49 @@
 //! updated and a file the user changed is kept.
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use crate::digest::sha256_hex;
-use crate::skills::EMBEDDED_SKILL_FILES;
+use crate::error::{AppError, Result};
+
+/// Default raw GitHub base URL for shipped skills.
+pub const DEFAULT_SKILLS_BASE_URL: &str =
+    "https://raw.githubusercontent.com/kienhaminh/rush_dino/main/crates/catalog/skills";
+
+/// Fallback raw GitHub base URL used when the default `main` manifest is not yet published (404).
+pub const FALLBACK_SKILLS_BASE_URL: &str =
+    "https://raw.githubusercontent.com/kienhaminh/rush_dino/dev/crates/catalog/skills";
+
+fn configured_skills_base_url() -> Option<String> {
+    std::env::var("RUSHDINO_SKILLS_BASE_URL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillSyncReport {
+    pub installed: usize,
+    pub updated: usize,
+    pub up_to_date: usize,
+    pub skipped_modified: usize,
+    pub retired: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RemoteSkillManifest {
+    files: Vec<RemoteSkillFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RemoteSkillFile {
+    path: String,
+    sha256: String,
+}
 
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
@@ -108,16 +146,304 @@ impl BundledManifest {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-/// Installs the embedded skills. Existing untracked
-/// files are treated as user-owned unless they match a version RushDino
-/// shipped; tracked pristine files are updated to the embedded version while
-/// tracked modifications are preserved.
-pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
+/// Performs offline maintenance on `<home>/skills/` (creates the directory, retires
+/// removed shipped skills if pristine, and migrates legacy frontmatter).
+/// Use [`sync_skills_online`] to fetch and update shipped skills from the remote catalog.
+pub fn ensure_bundled_core_skills(home: &Path) -> Result<()> {
     let skills_dir = home.join("skills");
     std::fs::create_dir_all(&skills_dir)?;
     let mut manifest = BundledManifest::load(&skills_dir);
-    let mut manifest_changed = false;
+    let mut manifest_changed = retire_removed_skills(&skills_dir, &mut manifest)?.0;
+    manifest_changed |= migrate_legacy_skills(&skills_dir, &mut manifest)?;
+    if manifest_changed {
+        manifest.save(&skills_dir)?;
+    }
+    Ok(())
+}
 
+enum SyncError {
+    ManifestNotFound(AppError),
+    Other(AppError),
+}
+
+impl SyncError {
+    fn into_app_error(self) -> AppError {
+        match self {
+            Self::ManifestNotFound(err) | Self::Other(err) => err,
+        }
+    }
+}
+
+/// Syncs shipped skills from the remote catalog (`RUSHDINO_SKILLS_BASE_URL` or
+/// [`DEFAULT_SKILLS_BASE_URL`], falling back to [`FALLBACK_SKILLS_BASE_URL`] if the default
+/// manifest returns HTTP 404) into `<home>/skills/`, verifying SHA-256 checksums and
+/// preserving any locally modified files.
+pub async fn sync_skills_online(home: &Path) -> Result<SkillSyncReport> {
+    if let Some(base_url) = configured_skills_base_url() {
+        return sync_skills_from(home, &base_url).await;
+    }
+    sync_skills_with_fallback(home, DEFAULT_SKILLS_BASE_URL, FALLBACK_SKILLS_BASE_URL).await
+}
+
+async fn sync_skills_with_fallback(
+    home: &Path,
+    primary_url: &str,
+    fallback_url: &str,
+) -> Result<SkillSyncReport> {
+    match sync_skills_from_inner(home, primary_url).await {
+        Ok(report) => Ok(report),
+        Err(SyncError::ManifestNotFound(_)) => {
+            tracing::debug!(
+                primary = primary_url,
+                fallback = fallback_url,
+                "skills manifest not found at primary URL; retrying fallback"
+            );
+            sync_skills_from(home, fallback_url).await
+        }
+        Err(SyncError::Other(err)) => Err(err),
+    }
+}
+
+/// Syncs shipped skills from `base_url` (which must host `manifest.json` and the skill files)
+/// into `<home>/skills/`.
+pub async fn sync_skills_from(home: &Path, base_url: &str) -> Result<SkillSyncReport> {
+    sync_skills_from_inner(home, base_url)
+        .await
+        .map_err(SyncError::into_app_error)
+}
+
+async fn sync_skills_from_inner(
+    home: &Path,
+    base_url: &str,
+) -> std::result::Result<SkillSyncReport, SyncError> {
+    let (base_url, is_local) = validate_base_url(base_url).map_err(SyncError::Other)?;
+
+    let mut client_builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent("rushdino");
+    if is_local {
+        client_builder = client_builder.no_proxy();
+    }
+    let client = client_builder
+        .build()
+        .map_err(|e| SyncError::Other(AppError::Agent(format!("skill sync client: {e}"))))?;
+
+    let manifest_url = format!("{base_url}/manifest.json");
+    let response =
+        client.get(&manifest_url).send().await.map_err(|e| {
+            SyncError::Other(AppError::Provider(format!("fetch skills manifest: {e}")))
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        let err = AppError::Provider(format!(
+            "skills manifest ({manifest_url}) returned HTTP {status}"
+        ));
+        return if status == reqwest::StatusCode::NOT_FOUND {
+            Err(SyncError::ManifestNotFound(err))
+        } else {
+            Err(SyncError::Other(err))
+        };
+    }
+    let remote_manifest: RemoteSkillManifest = response.json().await.map_err(|e| {
+        SyncError::Other(AppError::Validation(format!(
+            "invalid skills manifest: {e}"
+        )))
+    })?;
+
+    let skills_dir = home.join("skills");
+    std::fs::create_dir_all(&skills_dir).map_err(|e| SyncError::Other(e.into()))?;
+
+    let mut manifest = BundledManifest::load(&skills_dir);
+    let (mut manifest_changed, retired) =
+        retire_removed_skills(&skills_dir, &mut manifest).map_err(SyncError::Other)?;
+    let mut report = SkillSyncReport {
+        retired,
+        ..Default::default()
+    };
+
+    for entry in remote_manifest.files {
+        if !is_safe_relative_path(&entry.path) {
+            return Err(SyncError::Other(AppError::Validation(format!(
+                "unsafe skill path in manifest: {}",
+                entry.path
+            ))));
+        }
+        let destination = skills_dir.join(&entry.path);
+        match classify_destination(&destination, &entry.path, &entry.sha256, &manifest) {
+            DestinationAction::UpToDate => {
+                if manifest.files.get(&entry.path).map(String::as_str)
+                    != Some(entry.sha256.as_str())
+                {
+                    manifest.files.insert(entry.path, entry.sha256);
+                    manifest_changed = true;
+                }
+                report.up_to_date += 1;
+            }
+            DestinationAction::SkipModified => {
+                report.skipped_modified += 1;
+            }
+            DestinationAction::Write { existed } => {
+                let file_url = format!("{base_url}/{}", entry.path);
+                let resp = client.get(&file_url).send().await.map_err(|e| {
+                    SyncError::Other(AppError::Provider(format!(
+                        "fetch skill {}: {e}",
+                        entry.path
+                    )))
+                })?;
+                if !resp.status().is_success() {
+                    return Err(SyncError::Other(AppError::Provider(format!(
+                        "skill {} returned HTTP {}",
+                        entry.path,
+                        resp.status()
+                    ))));
+                }
+                let bytes = resp.bytes().await.map_err(|e| {
+                    SyncError::Other(AppError::Provider(format!(
+                        "read skill {}: {e}",
+                        entry.path
+                    )))
+                })?;
+                let actual_hash = sha256_hex(&bytes);
+                if actual_hash != entry.sha256 {
+                    return Err(SyncError::Other(AppError::Validation(format!(
+                        "checksum mismatch for {}: expected {}, got {}",
+                        entry.path, entry.sha256, actual_hash
+                    ))));
+                }
+                if let Some(parent) = destination.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| SyncError::Other(e.into()))?;
+                }
+                std::fs::write(&destination, &bytes).map_err(|e| SyncError::Other(e.into()))?;
+                manifest.files.insert(entry.path, entry.sha256);
+                manifest_changed = true;
+                if existed {
+                    report.updated += 1;
+                } else {
+                    report.installed += 1;
+                }
+            }
+        }
+    }
+
+    manifest_changed |=
+        migrate_legacy_skills(&skills_dir, &mut manifest).map_err(SyncError::Other)?;
+    if manifest_changed {
+        manifest.save(&skills_dir).map_err(SyncError::Other)?;
+    }
+    Ok(report)
+}
+
+/// Offline test helper: syncs shipped skills from a local `source_dir` containing `manifest.json`
+/// into `<home>/skills/` using the same manifest and edit-preservation logic as [`sync_skills_from`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn sync_skills_from_dir(home: &Path, source_dir: &Path) -> Result<SkillSyncReport> {
+    let skills_dir = home.join("skills");
+    std::fs::create_dir_all(&skills_dir)?;
+    let mut manifest = BundledManifest::load(&skills_dir);
+    let (mut manifest_changed, retired) = retire_removed_skills(&skills_dir, &mut manifest)?;
+    let mut report = SkillSyncReport {
+        retired,
+        ..Default::default()
+    };
+
+    let raw = std::fs::read_to_string(source_dir.join("manifest.json"))?;
+    let remote_manifest: RemoteSkillManifest = serde_json::from_str(&raw)
+        .map_err(|e| AppError::Validation(format!("invalid skills manifest: {e}")))?;
+
+    for entry in remote_manifest.files {
+        if !is_safe_relative_path(&entry.path) {
+            return Err(AppError::Validation(format!(
+                "unsafe skill path in manifest: {}",
+                entry.path
+            )));
+        }
+        let destination = skills_dir.join(&entry.path);
+        match classify_destination(&destination, &entry.path, &entry.sha256, &manifest) {
+            DestinationAction::UpToDate => {
+                if manifest.files.get(&entry.path).map(String::as_str)
+                    != Some(entry.sha256.as_str())
+                {
+                    manifest.files.insert(entry.path, entry.sha256);
+                    manifest_changed = true;
+                }
+                report.up_to_date += 1;
+            }
+            DestinationAction::SkipModified => {
+                report.skipped_modified += 1;
+            }
+            DestinationAction::Write { existed } => {
+                let bytes = std::fs::read(source_dir.join(&entry.path))?;
+                let actual_hash = sha256_hex(&bytes);
+                if actual_hash != entry.sha256 {
+                    return Err(AppError::Validation(format!(
+                        "checksum mismatch for {}: expected {}, got {}",
+                        entry.path, entry.sha256, actual_hash
+                    )));
+                }
+                if let Some(parent) = destination.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&destination, &bytes)?;
+                manifest.files.insert(entry.path, entry.sha256);
+                manifest_changed = true;
+                if existed {
+                    report.updated += 1;
+                } else {
+                    report.installed += 1;
+                }
+            }
+        }
+    }
+
+    manifest_changed |= migrate_legacy_skills(&skills_dir, &mut manifest)?;
+    if manifest_changed {
+        manifest.save(&skills_dir)?;
+    }
+    Ok(report)
+}
+
+enum DestinationAction {
+    UpToDate,
+    SkipModified,
+    Write { existed: bool },
+}
+
+fn classify_destination(
+    destination: &Path,
+    rel_path: &str,
+    expected_hash: &str,
+    manifest: &BundledManifest,
+) -> DestinationAction {
+    if !destination.exists() {
+        return DestinationAction::Write { existed: false };
+    }
+    let on_disk = sha256_file(destination);
+    if on_disk == expected_hash {
+        return DestinationAction::UpToDate;
+    }
+    let stored_hash = manifest
+        .files
+        .get(rel_path)
+        .map(String::as_str)
+        .unwrap_or("");
+    let is_pristine_shipped = if stored_hash.is_empty() {
+        was_shipped_untracked(rel_path, &on_disk)
+    } else {
+        on_disk == stored_hash
+    };
+    if is_pristine_shipped {
+        DestinationAction::Write { existed: true }
+    } else {
+        DestinationAction::SkipModified
+    }
+}
+
+fn retire_removed_skills(
+    skills_dir: &Path,
+    manifest: &mut BundledManifest,
+) -> Result<(bool, usize)> {
+    let mut changed = false;
+    let mut retired_count = 0;
     for path in RETIRED_SKILL_PATHS {
         if let Some(retired_hash) = manifest.files.remove(*path) {
             let retired = skills_dir.join(path);
@@ -126,38 +452,37 @@ pub fn ensure_bundled_core_skills(home: &Path) -> crate::error::Result<()> {
                 if let Some(parent) = retired.parent() {
                     let _ = std::fs::remove_dir(parent);
                 }
+                retired_count += 1;
             }
-            manifest_changed = true;
+            changed = true;
         }
     }
+    Ok((changed, retired_count))
+}
 
-    for (path, content) in EMBEDDED_SKILL_FILES {
-        let destination = skills_dir.join(path);
-        let bundled_hash = sha256_hex(content.as_bytes());
-        let stored_hash = manifest.files.get(*path).map(String::as_str).unwrap_or("");
-        let refresh = if !destination.exists() {
-            true
-        } else if stored_hash.is_empty() {
-            let on_disk = sha256_file(&destination);
-            on_disk == bundled_hash || was_shipped_untracked(path, &on_disk)
-        } else {
-            stored_hash != bundled_hash && sha256_file(&destination) == stored_hash
-        };
-        if refresh {
-            if let Some(parent) = destination.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&destination, content)?;
-            manifest.files.insert((*path).to_owned(), bundled_hash);
-            manifest_changed = true;
-        }
-    }
+fn is_safe_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains('\0')
+        && path != "manifest.json"
+        && path != MANIFEST_FILENAME
+        && !path
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+}
 
-    manifest_changed |= migrate_legacy_skills(&skills_dir, &mut manifest)?;
-    if manifest_changed {
-        manifest.save(&skills_dir)?;
+fn validate_base_url(raw: &str) -> Result<(String, bool)> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| AppError::Validation(format!("invalid skills base URL: {e}")))?;
+    let is_local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
+    if parsed.scheme() != "https" && !(is_local && parsed.scheme() == "http") {
+        return Err(AppError::Validation(
+            "skills base URL must use https".to_owned(),
+        ));
     }
-    Ok(())
+    Ok((trimmed.to_owned(), is_local))
 }
 
 /// Rewrites installed skills still in the pre-standard frontmatter. A tracked

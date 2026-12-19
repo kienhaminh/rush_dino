@@ -45,14 +45,16 @@ use rushdino_desktop::views::settings::snapshot::{
     SettingsFixture,
 };
 use rushdino_desktop::views::{
-    channels::snapshot as channels_snapshot, chat::dev::snapshot as dev_snapshot,
-    connect::snapshot as connect_snapshot, metrics::snapshot as metrics_snapshot,
-    routines::snapshot as routines_snapshot, telegram::snapshot as telegram_snapshot,
+    board::pull_request_snapshot, channels::snapshot as channels_snapshot,
+    chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
+    chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
+    github_sign_in::snapshot as github_sign_in_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
-#[path = "capture_ui/design.rs"]
-mod design;
+#[path = "capture_ui/canvas/mod.rs"]
+mod canvas;
+mod gallery;
 #[path = "capture_ui/song.rs"]
 mod song;
 
@@ -108,10 +110,14 @@ fn window_point(click: ClickAt, width: f32, height: f32) -> gpui::Point<gpui::Pi
 /// Scenes whose steps must end where they started (a blocked key, or search opened, cleared
 /// and hidden again), so no "no visible effect" warning for them.
 const EXPECTED_NO_EFFECT: &[&str] = &[
+    "server_connect_first_run_escape",
     "telegram_dialog_busy_escape",
     "telegram_dialog_overview_enter",
     "brain_search_hidden",
 ];
+
+/// The composer's text area, above the window's bottom edge.
+const COMPOSER: ClickAt = |w, h| (w / 2.0 - 40.0, h - 85.0);
 
 struct Scene {
     name: &'static str,
@@ -128,6 +134,8 @@ struct Scene {
     more_clicks: &'static [ClickAt],
     /// Keystrokes sent last (`simulate_keystrokes` syntax, e.g. `"escape"`).
     keys: Option<&'static str>,
+    /// Text typed into the focused field after the clicks, before `keys`.
+    text: Option<&'static str>,
 }
 
 const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Scene {
@@ -140,6 +148,7 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         click: None,
         more_clicks: &[],
         keys: None,
+        text: None,
     }
 }
 
@@ -153,6 +162,7 @@ const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickA
         click: Some(click),
         more_clicks: &[],
         keys: None,
+        text: None,
     }
 }
 
@@ -173,6 +183,7 @@ const fn steps_scene(
         click,
         more_clicks,
         keys,
+        text: None,
     }
 }
 
@@ -180,9 +191,29 @@ fn scenes() -> Vec<Scene> {
     vec![
         // Home (chat): bot list, transcript, inspector, composer.
         scene("home", setup_home, true),
+        // Widgets a bot got partly wrong: each mistake costs only its own part.
+        scene("home_widgets", setup_home_widgets, false),
+        scene("home_widgets_data", setup_home_widgets_data, false),
+        Scene {
+            final_hover: Some(CREATE_ROUTINE),
+            ..scene("home_routine_hover", setup_home, false)
+        },
+        Scene {
+            final_hover: Some(|w, _| (w - 195.0, 325.0)),
+            ..scene("home_routine_label", setup_home, false)
+        },
         // Keep all 16 peers visible even on displays that cap offscreen window height.
         scene("avatar_roster", setup_avatar_roster::<0>, false),
         scene("avatar_roster_more", setup_avatar_roster::<8>, false),
+        scene(
+            "avatar_hover",
+            |state| {
+                setup_avatar_roster::<0>(state);
+                state.agents[0].avatar =
+                    Some(json!({"shape": "triangle", "color": "green", "expression": "happy"}));
+            },
+            false,
+        ),
         click_scene("avatar_picker", setup_avatar_roster::<0>, |w, _| {
             (w - 200.0, 155.0)
         }),
@@ -225,35 +256,146 @@ fn scenes() -> Vec<Scene> {
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
+        // A lead bot's chat while its team works: one line per stretch of bot messages, in the
+        // header of the reply it led to.
+        scene("home_team_traffic", setup_home_team_traffic, false),
+        // The 21:50 reply's team line opened: each message, who to whom, and its first line.
+        click_scene("home_team_traffic_open", setup_home_team_traffic, |_, _| {
+            (560.0, 472.0)
+        }),
+        // The composer: focused with one line typed, and grown with several lines.
+        Scene {
+            text: Some("Kiểm tra lại PR #522 rồi báo anh nhé"),
+            ..click_scene("composer_typed", setup_home, COMPOSER)
+        },
+        Scene {
+            text: Some(
+                "Anh cần em làm 3 việc:\n1. Merge PR #522 vào dev\n2. Cập nhật bản Mac\n3. Báo lại khi xong",
+            ),
+            ..click_scene("composer_long", setup_home, COMPOSER)
+        },
         scene("home_table", setup_home_table, false),
+        // Web images are never fetched: a standalone one is a card, an inline one a link.
+        scene("home_web_image", setup_home_web_image, false),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
+        scene("home_approval", setup_home_approval, false),
+        // A routine run at its step limit asks whether to keep going.
+        scene("home_paused_run", setup_home_paused_run, false),
+        scene("home_paused_found", setup_home_paused_found, false),
+        // Needs you: everything waiting, from every chat, in one sheet.
+        scene("home_needs_you", setup_home_needs_you, false),
         scene("home_form", setup_home_form, false),
         // A single choice too long for a segmented control falls back to radio rows.
         scene("home_form_long_choice", setup_home_form_long_choice, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
-            (w - 40.0, 342.0)
+            (w - 30.0, 475.0)
         }),
         click_scene("home_bot_edit_name", setup_home_bot, |w, _| {
-            (w - 170.0, 232.0)
-        }),
-        click_scene("home_bot_edit_label", setup_home_bot, |w, _| {
-            (w - 170.0, 264.0)
+            (w - 170.0, 133.0)
         }),
         scene("home_starting", setup_home_starting, false),
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
+        // Chat can't start: the server's own error, as the card shows it.
+        scene("home_provider_error", setup_home_provider_error, false),
         scene("home_needs_provider", setup_home_needs_provider, false),
         scene("server_connect", setup_server_connect, true),
+        #[cfg(target_os = "macos")]
         scene(
-            "server_connect_from_settings",
+            "server_connect_local_stopped",
             |state| {
-                setup_settings_server(state);
+                setup_server_connect(state);
+                state.saved_servers.active_profile_id = Some("local".into());
+                state.local_data_folder = Some("/Users/demo/.rushdino".into());
+                state.last_error =
+                    Some("error sending request for url (http://127.0.0.1:28848/healthz)".into());
+            },
+            true,
+        ),
+        click_scene("server_connect_tailscale", setup_server_connect, |w, _| {
+            (w / 2.0 + 160.0, 290.0)
+        }),
+        steps_scene(
+            "server_connect_tailscale_manual",
+            setup_server_connect,
+            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            &[|w, _| (w / 2.0 - 190.0, 502.0)],
+            None,
+        ),
+        steps_scene(
+            "server_connect_tailscale_found",
+            |state| {
+                setup_server_connect(state);
+                connect_snapshot::set_mock_discovery(true);
+            },
+            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            &[|w, _| (w / 2.0 + 210.0, 546.0)],
+            None,
+        ),
+        steps_scene(
+            "server_connect_tailscale_selected",
+            |state| {
+                setup_server_connect(state);
+                connect_snapshot::set_mock_discovery(true);
+            },
+            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            &[
+                |w, _| (w / 2.0 + 210.0, 546.0),
+                |w, _| (w / 2.0 + 210.0, 493.0),
+            ],
+            None,
+        ),
+        click_scene(
+            "server_connect_local_ready",
+            |state| {
+                setup_server_connect(state);
+                #[cfg(target_os = "macos")]
+                {
+                    state.local_discovered = Some("http://127.0.0.1:4100".into());
+                }
+            },
+            |w, _| (w / 2.0 - 120.0, 290.0),
+        ),
+        scene("server_connect_first_run", setup_first_connect, true),
+        steps_scene(
+            "server_connect_first_run_escape",
+            setup_first_connect,
+            None,
+            &[],
+            Some("escape"),
+        ),
+        #[cfg(target_os = "macos")]
+        click_scene(
+            "server_connect_open_settings",
+            setup_first_connect,
+            |w, _| (w / 2.0 + 208.0, 564.0),
+        ),
+        scene(
+            "server_connect_recovery",
+            |state| {
+                setup_server_connect(state);
+                state.saved_servers.active_profile_id = Some("remote-1".into());
+                state.server_status = ServerStatus::Error("Connection timed out".into());
                 state.show_server_connect = true;
             },
-            false,
+            true,
+        ),
+        scene("server_connect_from_settings", setup_switch_server, false),
+        steps_scene(
+            "server_connect_switch_escape",
+            setup_switch_server,
+            None,
+            &[],
+            Some("escape"),
+        ),
+        #[cfg(target_os = "macos")]
+        click_scene(
+            "server_connect_switch_cancel",
+            setup_switch_server,
+            |w, _| (w / 2.0 + 228.0, 564.0),
         ),
         scene(
             "server_connect_waiting",
@@ -282,7 +424,43 @@ fn scenes() -> Vec<Scene> {
         scene("home_dev_trace_error", setup_home_dev_trace_error, false),
         // Sidebar search toggle (magnifier, left of "+").
         click_scene("home_search", setup_home, |_, _| (SIDEBAR_SEARCH, 23.0)),
-        // Sidebar "+" opens the new-bot editor overlay.
+        // A group draft opens over the current conversation. Return validates, Escape cancels.
+        Scene {
+            small: true,
+            ..click_scene("groups_new", setup_home, NEW_GROUP)
+        },
+        steps_scene(
+            "groups_new_invalid",
+            setup_home,
+            Some(NEW_GROUP),
+            &[],
+            Some("enter"),
+        ),
+        steps_scene(
+            "groups_new_escape",
+            setup_home,
+            Some(NEW_GROUP),
+            &[],
+            Some("escape"),
+        ),
+        // Choose the second bot and make it the lead without submitting a request.
+        steps_scene(
+            "groups_new_lead",
+            setup_home,
+            Some(NEW_GROUP),
+            &[
+                |w, h| (w / 2. - 192., h / 2. - 44.),
+                |w, h| (w / 2. + 162., h / 2. - 44.),
+            ],
+            None,
+        ),
+        steps_scene(
+            "groups_cancel_board",
+            setup_board,
+            Some(NEW_GROUP),
+            &[|w, h| (w / 2. + 36., h / 2. + 215.)],
+            None,
+        ),
         // The Bots section's "+" button.
         click_scene("home_bot_editor", setup_home, NEW_BOT),
         // Create bot with no name: the Name field's red edge and the error under the form.
@@ -295,14 +473,128 @@ fn scenes() -> Vec<Scene> {
         ),
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
-        // Inspector Work row opens that task's drawer on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 160.0, 425.0)),
+        // Inspector Work button opens that task's dialog on the Board.
+        click_scene("home_work_board", setup_home, |w, _| (w - 30.0, 221.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 670.0)),
-        // Board: view picker, columns, drawer, empty, loading and error; the small window
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 431.0)),
+        // Board: view picker, columns, dialog, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
+        Scene {
+            small: true,
+            ..click_scene("board_list", setup_board, |w, _| {
+                (board_start(w) + 132., 61.)
+            })
+        },
+        Scene {
+            small: true,
+            ..click_scene("board_archived", setup_board, |w, _| {
+                (board_start(w) + 217., 61.)
+            })
+        },
+        click_scene("board_filters", setup_board, |w, _| {
+            (board_start(w) + 252., 153.)
+        }),
+        click_scene("board_needs_you", setup_board, |w, _| {
+            (board_start(w) + 260., 113.)
+        }),
+        click_scene("board_merge_offline", setup_board, |w, _| (w - 158., 320.)),
+        click_scene("board_card_dialog", setup_board, |w, _| {
+            (board_start(w) + 90., 248.)
+        }),
+        steps_scene(
+            "board_list_dialog",
+            setup_board,
+            Some(|w, _| (board_start(w) + 132., 61.)),
+            &[|w, _| (board_start(w) + 166., 223.)],
+            None,
+        ),
+        steps_scene(
+            "board_archive_dialog",
+            setup_board,
+            Some(|w, _| (board_start(w) + 217., 61.)),
+            &[|w, _| (board_start(w) + 166., 175.)],
+            None,
+        ),
         scene("board_task", setup_board_task, true),
+        click_scene("board_details_collapsed", setup_board_task, |w, _| {
+            (w / 2. + 203., 214.)
+        }),
+        click_scene("board_request_reply", setup_board_task, |w, _| {
+            (w / 2. + 105., 220.)
+        }),
+        // Signed out of GitHub: the task offers to sign in, under its pull requests.
+        scene("board_pr_signed_out", setup_board_pr_signed_out, false),
+        click_scene("board_pr_sign_in", setup_board_pr_signed_out, |w, _| {
+            (w / 2. + 73., 478.)
+        }),
+        // A linked pull request: its review dialog from the task's Evidence.
+        click_scene("board_pr_dialog", setup_board_pr, |w, _| {
+            (w / 2. + 102., 430.)
+        }),
+        click_scene("board_pr_ready", setup_board_pr_ready, |w, _| {
+            (w / 2. + 102., 430.)
+        }),
+        // Its parts open on demand: Checks, then Changes (the dialog recentres).
+        steps_scene(
+            "board_pr_parts",
+            setup_board_pr,
+            Some(|w, _| (w / 2. + 102., 430.)),
+            &[|w, _| (w / 2. - 214., 483.), |w, _| (w / 2. - 214., 548.)],
+            None,
+        ),
+        // Review… opens the review form.
+        steps_scene(
+            "board_pr_review",
+            setup_board_pr_ready,
+            Some(|w, _| (w / 2. + 102., 430.)),
+            &[|w, _| (w / 2. + 105., 581.)],
+            None,
+        ),
+        // Merge… asks how to merge in its own confirmation.
+        steps_scene(
+            "board_pr_merge",
+            setup_board_pr_ready,
+            Some(|w, _| (w / 2. + 102., 430.)),
+            &[|w, _| (w / 2. + 215., 581.)],
+            None,
+        ),
+        scene("board_done", setup_board_done, true),
+        click_scene("board_delete_confirm", setup_board_done, |w, _| {
+            (w / 2. + 431., 196.)
+        }),
+        scene(
+            "board_peer_wait",
+            |state| {
+                setup_board_wait(state);
+                let task = state
+                    .bot_tasks
+                    .iter_mut()
+                    .find(|task| task.id == "k1")
+                    .unwrap();
+                task.status = "in_progress".into();
+                task.wait.as_mut().unwrap().waiting_for = "reviewer".into();
+                task.description.clear();
+            },
+            true,
+        ),
+        scene("board_wait_reason", setup_board_wait, true),
+        scene(
+            "board_deliverables",
+            |state| {
+                setup_board(state);
+                let task = state
+                    .bot_tasks
+                    .iter_mut()
+                    .find(|task| task.id == "k1")
+                    .unwrap();
+                task.title = "Compare rendered alternatives and hand off selected design".into();
+                task.description.clear();
+                task.expected_proof = Some("Two distinct rendered studies\nSelection rationale\nAccessible reference and final art assets with responsive intent".into());
+                state.board_task_id = Some(task.id.clone());
+            },
+            true,
+        ),
         scene("work_wait", setup_board_wait, true),
         scene("work_member", setup_member_queue, true),
         scene("board_empty", setup_board_empty, false),
@@ -312,9 +604,7 @@ fn scenes() -> Vec<Scene> {
         scene("board_collapsed", setup_board_collapsed, true),
         scene("board_collapsed_task", setup_board_collapsed_task, false),
         // The app sidebar's Hide button hides it; ⌘\ hides it from the keyboard.
-        click_scene("board_collapse_click", setup_board, |_, _| {
-            (HIDE_SIDEBAR, 23.0)
-        }),
+        click_scene("board_collapse_click", setup_board, |_, _| (214., 23.0)),
         steps_scene("board_collapse_key", setup_board, None, &[], Some("cmd-\\")),
         // Show sidebar in the notch brings it back.
         click_scene("board_expand_click", setup_board_collapsed, |_, _| {
@@ -322,34 +612,31 @@ fn scenes() -> Vec<Scene> {
         }),
         // The view picker's menu (All tasks, then each bot with its count).
         click_scene("board_view_menu", setup_board, |w, _| {
-            (side_width(w) + 80.0, 23.0)
+            (board_start(w) + 330., 153.)
         }),
         // A bot view: open the picker, choose the first bot (Dino).
         steps_scene(
             "board_view_bot",
             setup_board,
-            Some(|w, _| (side_width(w) + 80.0, 23.0)),
-            &[|w, _| (side_width(w) + 80.0, 117.0)],
+            Some(|w, _| (board_start(w) + 330., 153.)),
+            &[|w, _| (board_start(w) + 330., 244.)],
             None,
         ),
-        // Tab reaches the picker, Enter opens its menu, ↓ walks the views and Enter chooses
-        // the focused one.
+        // Walk the open picker with the arrow keys and confirm the focused view.
         steps_scene(
             "board_keyboard_view",
             setup_board,
-            None,
+            Some(|w, _| (board_start(w) + 330., 153.)),
             &[],
-            Some("tab enter down down enter"),
+            Some("down down enter"),
         ),
         // Many bots: the picker's menu lists them all.
         click_scene("board_many_bots", setup_board_many_bots, |w, _| {
-            (side_width(w) + 80.0, 23.0)
+            (board_start(w) + 330., 153.)
         }),
-        // A click on the scrim closes the drawer without opening the card under it.
-        click_scene("board_task_scrim", setup_board_task, |w, _| {
-            (560.0 + shift(w), 200.0)
-        }),
-        // Esc closes the drawer.
+        // A click on the scrim closes the modal without opening the card under it.
+        click_scene("board_task_scrim", setup_board_task, |_, _| (48.0, 160.0)),
+        // Esc closes the dialog.
         steps_scene(
             "board_task_escape",
             setup_board_task,
@@ -361,7 +648,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|w, _| (w - 136.0, 23.0)),
+            Some(|w, _| (board_start(w) + 90., 153.)),
             &[],
             Some("z z z"),
         ),
@@ -369,7 +656,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|w, _| (w - 136.0, 23.0)),
+            Some(|w, _| (board_start(w) + 90., 153.)),
             &[],
             Some("z z z escape"),
         ),
@@ -807,7 +1094,7 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("down"),
         ),
-        // A task started from the chat opens its drawer on the Board.
+        // A task started from the chat opens its dialog on the Board.
         click_scene(
             "channels_task_opens_board",
             setup_channels_active,
@@ -878,6 +1165,11 @@ fn scenes() -> Vec<Scene> {
             setup_settings_server_update_ready,
             true,
         ),
+        scene(
+            "settings_server_hosted_update",
+            setup_settings_server_hosted_update,
+            false,
+        ),
         click_scene(
             "settings_server_server_menu",
             setup_settings_server_update_ready,
@@ -894,6 +1186,16 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("settings_providers", setup_settings_providers, true),
+        scene(
+            "settings_providers_accounts",
+            setup_settings_providers_accounts,
+            true,
+        ),
+        scene(
+            "settings_providers_add_account",
+            setup_settings_add_account,
+            true,
+        ),
         // Services that take a key: web search saved, the rest offered under Add.
         scene(
             "settings_providers_services",
@@ -1045,10 +1347,17 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_add_github,
             false,
         ),
+        // GitHub added on a machine not signed in to GitHub: its row asks to sign in.
         scene(
-            "settings_connectors_github_client",
-            setup_settings_connectors_github_client,
+            "settings_connectors_github_signed_out",
+            setup_settings_connectors_github_signed_out,
             false,
+        ),
+        // Its Sign in: the one-time code to enter on GitHub, no app to register.
+        click_scene(
+            "settings_connectors_github_sign_in",
+            setup_settings_connectors_github_signed_out,
+            |w, _| (w - 220., 217.),
         ),
         scene(
             "settings_connectors_add_supabase",
@@ -1082,10 +1391,11 @@ fn scenes() -> Vec<Scene> {
             setup_settings_sandbox_empty,
             false,
         ),
-        scene(
+        // Switch from Apps using the same list. There are no custom servers yet.
+        click_scene(
             "settings_mcp_servers_empty",
-            setup_settings_mcp_servers_empty,
-            false,
+            setup_settings_connectors_empty,
+            |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 52.0, 68.0),
         ),
         scene(
             "settings_mcp_servers_many",
@@ -1137,12 +1447,13 @@ fn scenes() -> Vec<Scene> {
             setup_metrics_refresh_error,
             false,
         ),
+        click_scene("settings_usage_click_30d", setup_metrics, METRICS_RANGE_30D),
         steps_scene(
             "settings_usage_keyboard_24h",
             setup_metrics,
-            Some(METRICS_RANGE_7D),
+            Some(METRICS_RANGE_30D),
             &[],
-            Some("left"),
+            Some("left left"),
         ),
         scene("settings_usage_tools", setup_metrics_tools, true),
         scene(
@@ -1171,9 +1482,9 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|w, _| (349.0 + shift(w) / 2.0, 122.0)),
+            Some(|w, _| (446.0 + shift(w) / 2.0, 122.0)),
             &[],
-            Some("right enter"),
+            Some("left"),
         ),
         Scene {
             final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 251.0)),
@@ -1231,6 +1542,7 @@ fn main() {
     let app_state = cx.update(|app| {
         fonts::register_fonts(app).expect("register fonts");
         gpui_component::init(app);
+        markdown_editor::init(app);
         theme::init_theme(app);
         // Paint where the macOS traffic lights sit, so a header under them shows.
         app.set_global(rushdino_desktop::shell::TrafficLightsGuide(
@@ -1251,6 +1563,12 @@ fn main() {
         ("light", AppearancePreference::Light),
         ("dark", AppearancePreference::Dark),
     ] {
+        if std::env::args()
+            .nth(2)
+            .is_none_or(|filter| "gallery".starts_with(&filter))
+        {
+            saved.extend(capture_gallery(&mut cx, pref, mode, &out_dir));
+        }
         for scene in scenes() {
             // Optional second argument: capture only scenes whose name starts with it.
             if let Some(only) = std::env::args().nth(2)
@@ -1261,6 +1579,9 @@ fn main() {
             let mut sizes = vec![(LARGE, "")];
             if scene.small {
                 sizes.push((SMALL, "_small"));
+            }
+            if scene.name == "board_task" {
+                sizes.push(((780., 680.), "_narrow"));
             }
             for (dims, suffix) in sizes {
                 let file = format!("{}_{mode}{suffix}.png", scene.name);
@@ -1278,32 +1599,91 @@ fn main() {
                 saved.push(file);
             }
         }
-        // A canvas file window opens in its own window, not in the shell.
-        let only = std::env::args().nth(2);
-        if only
-            .as_deref()
-            .is_none_or(|only| CANVAS_SCENE.starts_with(only))
-        {
-            let file = format!("{CANVAS_SCENE}_{mode}.png");
-            capture_canvas_cursors(&mut cx, &app_state, pref, &out_dir.join(&file));
+        for (scene, path, kind) in [
+            ("file_document_markdown", "Launch.md", "doc"),
+            ("file_document_plain_text", "notes.txt", "text"),
+            ("file_document_revision", "Launch.md", "doc"),
+            ("file_video_empty", "Launch.video", "video"),
+            ("file_video_error", "Launch.video", "video"),
+        ] {
+            if std::env::args().nth(2).is_some_and(|prefix| {
+                let key = match prefix.as_str() {
+                    "file_text" => "file_document_plain_text",
+                    "file_revision" => "file_document_revision",
+                    key => key,
+                };
+                !scene.starts_with(key)
+            }) {
+                continue;
+            }
+            let body = "# Launch notes\n\nThe team will publish the new workspace on Friday.\n\n## Review checklist\n\n- Review the desktop layout\n- Confirm the publishing date";
+            cx.update(|app| {
+                app_state.update(app, |s, cx| {
+                    apply_base_fixture(s);
+                    s.api = None;
+                    s.set_appearance(pref, None, cx);
+                })
+            });
+            let detail = json!({
+                "file": {"id":"preview", "spaceId":"studio", "path":path, "kind":kind, "conversationId":"studio-chat"},
+                "teamMessages":[]
+            });
+            let handle: AnyWindowHandle = cx
+                .open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
+                    if scene == "file_document_revision" {
+                        return rushdino_desktop::views::file_window::document::revision::preview(
+                            body, window, app,
+                        );
+                    }
+                    let detail = serde_json::from_value(detail).expect("file detail");
+                    let view = rushdino_desktop::views::file_window::snapshot::gallery_window(
+                        app_state.clone(),
+                        detail,
+                        body,
+                        scene == "file_video_error",
+                        window,
+                        app,
+                    );
+                    app.new(|cx| Root::new(view, window, cx))
+                })
+                .expect("open file preview")
+                .into();
+            settle(&mut cx);
+            let file = format!("{scene}_{mode}.png");
+            cx.capture_screenshot(handle)
+                .unwrap()
+                .save(out_dir.join(&file))
+                .unwrap();
             saved.push(file);
+            cx.update_window(handle, |_, w, _| w.remove_window())
+                .unwrap();
+            cx.run_until_parked();
         }
+        let only = std::env::args().nth(2);
+        saved.extend(canvas::capture(
+            &mut cx,
+            &app_state,
+            pref,
+            mode,
+            &out_dir,
+            only.as_deref(),
+        ));
         if only
             .as_deref()
             .is_none_or(|only| song::SCENE.starts_with(only))
         {
             saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
-        // The Design scene captures the same native WebKit renderer used by the editor.
-        if cfg!(target_os = "macos")
-            && only
-                .as_deref()
-                .is_none_or(|prefix| design::SCENE.starts_with(prefix))
-        {
-            saved.extend(design::capture(&mut cx, &app_state, pref, mode, &out_dir));
-        }
     }
 
+    // Keep the comparison page portable: each link is relative to this capture directory.
+    if !saved.is_empty() {
+        let index = include_str!("gallery/index.html").replace(
+            "/* CAPTURES */ []",
+            &serde_json::to_string(&saved).expect("serialize gallery filenames"),
+        );
+        std::fs::write(out_dir.join("gallery.html"), index).expect("write gallery index");
+    }
     println!(
         "Saved {} GPUI visual snapshots to {} (font={UI_FONT_FAMILY})",
         saved.len(),
@@ -1328,10 +1708,20 @@ fn capture_scene(
     path: &Path,
 ) -> bool {
     cx.update(|app| {
-        app.set_reduce_motion(scene.final_hover.is_some());
+        // Capture the settled dialog, including its close and delete buttons.
+        app.set_reduce_motion(
+            scene.final_hover.is_some()
+                || scene.name.starts_with("board")
+                || scene.name == "work_wait",
+        );
         app_state.update(app, |s, cx| {
             apply_base_fixture(s);
             (scene.setup)(s);
+            // The Groups button is in the sidebar, which starts hidden on narrow windows.
+            if scene.name.starts_with("groups_") && side_width(width) == 0.0 {
+                s.sidebar.set_window_width(px(width));
+                s.sidebar.toggle(None);
+            }
             s.set_appearance(pref, None, cx);
             cx.notify();
         });
@@ -1349,17 +1739,17 @@ fn capture_scene(
     cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
         .expect("settle initial layout");
     settle(cx);
+    if let Some(id) = dev_snapshot::initial_trace() {
+        cx.update_window(window, |_, window, app| {
+            rushdino_desktop::views::chat::dev::open_trace(app_state.clone(), id, window, app);
+        })
+        .expect("open trace browser");
+        settle(cx);
+    }
     if scene.name.starts_with("settings_move_data_notice") {
         cx.advance_clock(std::time::Duration::from_millis(550));
         cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
             .expect("finish notification entrance");
-        if let Some(id) = dev_snapshot::initial_trace() {
-            cx.update_window(window, |_, window, app| {
-                rushdino_desktop::views::chat::dev::open_trace(app_state.clone(), id, window, app);
-            })
-            .expect("open trace browser");
-            settle(cx);
-        }
         settle(cx);
     }
     let mut effective = true;
@@ -1404,6 +1794,10 @@ fn capture_scene(
         );
         settle(cx);
     }
+    if let Some(text) = scene.text {
+        cx.simulate_input(window, text);
+        settle(cx);
+    }
     if let Some(keys) = scene.keys {
         let before = cx
             .capture_screenshot(window)
@@ -1416,6 +1810,22 @@ fn capture_scene(
         effective &= before.as_raw() != after.as_raw();
     }
 
+    if scene.name == "avatar_hover" {
+        cx.simulate_mouse_move(
+            window,
+            point(px(width - 200.), px(155.)),
+            None,
+            Modifiers::default(),
+        );
+        settle(cx);
+        // Capture the greeting after the pointer has rested on the portrait.
+        for _ in 0..32 {
+            cx.advance_clock(std::time::Duration::from_millis(75));
+            cx.update_window(window, |_, w, app| w.simulate_next_frame(app))
+                .expect("advance the avatar");
+            cx.run_until_parked();
+        }
+    }
     // Let the notice open, or the dialog the click closed finish fading out.
     if matches!(
         scene.name,
@@ -1448,300 +1858,11 @@ fn capture_scene(
     effective
 }
 
-const CANVAS_SCENE: &str = "file_canvas_cursors";
-
-/// A canvas window with bots at work on it: one moving a button (its box outlined), one typing
-/// in a price, Dino talking to a teammate (its tag kept clear of the mover's), one that just
-/// finished, and one running a command, waiting along the top on the bare board.
-fn capture_canvas_cursors(
-    cx: &mut VisualTestAppContext,
-    app_state: &Entity<AppState>,
-    pref: AppearancePreference,
-    path: &Path,
-) {
-    use rushdino_desktop::models::canvas::{
-        CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing, FrameImage,
-        FrameKind, Layer, frame_key, parse_frame,
-    };
-    use rushdino_desktop::models::canvas_cursors::{
-        ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
-    };
-    use rushdino_desktop::models::spaces::{FileDetail, FolderSpace};
-    use rushdino_desktop::views::file_window::snapshot as file_window_snapshot;
-
-    const SPACE: &str = "space-landing";
-    const CANVAS: &str = "Landing.canvas";
-    let hero = draw_frame(&[
-        Shape::Rect("Background", 0, 0, 1280, 800, [247, 245, 240]),
-        Shape::Rect("Nav", 0, 0, 1280, 72, [255, 255, 255]),
-        Shape::Rect("Logo", 48, 22, 120, 28, [31, 36, 48]),
-        Shape::Text("Ship in a day", 96, 300, 520, 64, [31, 36, 48]),
-        Shape::Text(
-            "Your bots design, build and test while you sleep.",
-            96,
-            360,
-            600,
-            24,
-            [107, 113, 128],
-        ),
-        Shape::Rect("Sign up button", 96, 420, 240, 64, [47, 107, 255]),
-        Shape::Rect("Preview", 720, 160, 464, 480, [220, 228, 247]),
-    ]);
-    let pricing = draw_frame(&[
-        Shape::Rect("Background", 0, 0, 1280, 800, [255, 255, 255]),
-        Shape::Text("Pricing", 96, 140, 260, 48, [31, 36, 48]),
-        Shape::Rect("Free plan", 96, 220, 336, 440, [241, 242, 245]),
-        Shape::Rect("Pro plan", 472, 220, 336, 440, [232, 238, 255]),
-        Shape::Text("$29 / month", 504, 320, 220, 40, [31, 36, 48]),
-        Shape::Rect("Team plan", 848, 220, 336, 440, [241, 242, 245]),
-    ]);
-    let frame = |file: &str, name: &str, content: &str| CanvasFrame {
-        path: format!("{CANVAS}/Home/{file}"),
-        page: "Home".to_owned(),
-        name: name.to_owned(),
-        kind: FrameKind::Svg,
-        bytes: content.len() as u64,
-        modified_at: Some("2026-12-07T09:00:00Z".to_owned()),
-    };
-    let frames = [
-        frame("Hero.svg", "Hero", &hero.0),
-        frame("Pricing.svg", "Pricing", &pricing.0),
-    ];
-    let mut canvas = CanvasState {
-        detail: Some(CanvasDetail {
-            path: CANVAS.to_owned(),
-            pages: vec![
-                CanvasPage {
-                    folder: "Home".to_owned(),
-                    name: "Home".to_owned(),
-                    frames: frames.to_vec(),
-                },
-                CanvasPage {
-                    folder: "Checkout".to_owned(),
-                    name: "Checkout".to_owned(),
-                    frames: Vec::new(),
-                },
-            ],
-        }),
-        ..CanvasState::default()
-    };
-    fn layer_id(layers: &[Layer], name: &str) -> Option<String> {
-        layers.iter().find_map(|l| {
-            if l.name == name {
-                Some(l.id.clone())
-            } else {
-                layer_id(&l.children, name)
-            }
-        })
-    }
-    let mut layer_ids = Vec::new();
-    for (frame, (content, png)) in frames.iter().zip([hero, pricing]) {
-        let parsed = parse_frame(&content, FrameKind::Svg);
-        let id = |name: &str| layer_id(&parsed.layers, name);
-        layer_ids.push((id("Sign up button"), id("$29 / month")));
-        let key = frame_key(frame);
-        canvas
-            .frames
-            .insert(key.clone(), FrameContent::Ready { content, parsed });
-        canvas.images.insert(
-            key,
-            FrameImage::Ready(FrameDrawing::Bitmap(Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                png,
-            )))),
-        );
-    }
-    let step = |seq: u64,
-                action: CursorAction,
-                tool: &str,
-                path: Option<&str>,
-                to: Option<&str>,
-                running: bool| CursorStep {
-        seq,
-        action,
-        tool: tool.to_owned(),
-        path: path.map(str::to_owned),
-        to: to.map(str::to_owned),
-        running,
-    };
-    let (hero_path, pricing_path) = (frames[0].path.as_str(), frames[1].path.as_str());
-    let edit_hero = step(14, CursorAction::Edit, "edit", Some(hero_path), None, true);
-    let edit_price = step(
-        13,
-        CursorAction::Edit,
-        "edit",
-        Some(pricing_path),
-        None,
-        true,
-    );
-    let viewed_hero = step(9, CursorAction::View, "read", Some(hero_path), None, false);
-    let viewed_pricing = step(
-        7,
-        CursorAction::View,
-        "read",
-        Some(pricing_path),
-        None,
-        false,
-    );
-    let cursor = |bot: &str, active: bool, doing: &CursorStep, at: &CursorStep| FileCursor {
-        bot_id: bot.to_owned(),
-        active,
-        doing: Some(doing.clone()),
-        at: Some(at.clone()),
-    };
-    let now = std::time::Instant::now();
-    let mut cursors = CursorBoard::default();
-    cursors.apply(
-        vec![
-            cursor("builder", true, &edit_hero, &edit_hero),
-            cursor("architect", true, &edit_price, &edit_price),
-            cursor(
-                "main",
-                true,
-                &step(
-                    15,
-                    CursorAction::Message,
-                    "message_agent",
-                    None,
-                    Some("builder"),
-                    true,
-                ),
-                &viewed_hero,
-            ),
-            cursor("reviewer", false, &viewed_pricing, &viewed_pricing),
-            // Works on nothing in this canvas: waits along the top, on the board itself.
-            FileCursor {
-                bot_id: "build-lead".to_owned(),
-                active: true,
-                doing: Some(step(
-                    16,
-                    CursorAction::Run,
-                    "enqueue_local_render",
-                    None,
-                    None,
-                    true,
-                )),
-                at: None,
-            },
-        ],
-        now,
-    );
-    cursors.note_change(
-        hero_path,
-        FrameChange {
-            layer: layer_ids[0].0.clone(),
-            verb: ChangeVerb::Moving,
-        },
-        now,
-    );
-    cursors.note_change(
-        pricing_path,
-        FrameChange {
-            layer: layer_ids[1].1.clone(),
-            verb: ChangeVerb::Typing,
-        },
-        now,
-    );
-
-    let detail: FileDetail = serde_json::from_value(json!({
-        "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1" },
-        "teamMessages": [
-            { "id": "t1", "from_agent": "main", "to_agent": "architect", "kind": "request", "state": "done",
-              "content": "Anh muốn trang chủ gọn hơn, nút đăng ký nổi bật hơn. Architect xem lại bố cục và giá nhé.", "created_at": "2026-12-07T09:01:00Z" },
-            { "id": "t2", "from_agent": "architect", "to_agent": "main", "kind": "reply", "state": "done",
-              "content": "Nút Sign up nên nằm ngay dưới tiêu đề. Em sửa giá gói Pro thành $29 / month.", "created_at": "2026-12-07T09:02:00Z" },
-            { "id": "t3", "from_agent": "main", "to_agent": "builder", "kind": "request", "state": "open",
-              "content": "Builder chuyển nút Sign up lên dưới tiêu đề Hero, giữ màu xanh.", "created_at": "2026-12-07T09:03:00Z" }
-        ]
-    }))
-    .expect("file detail fixture");
-
-    cx.update(|app| {
-        app_state.update(app, |s, cx| {
-            apply_base_fixture(s);
-            s.spaces.list = vec![FolderSpace {
-                id: SPACE.to_owned(),
-                name: "Landing".to_owned(),
-                path: "/Users/demo/RushDino/Landing".to_owned(),
-                managed: false,
-                created_at: String::new(),
-                updated_at: String::new(),
-            }];
-            s.set_appearance(pref, None, cx);
-            cx.notify();
-        });
-    });
-    let window: AnyWindowHandle = cx
-        .open_offscreen_window(size(px(LARGE.0), px(LARGE.1)), |window, app| {
-            let view = file_window_snapshot::canvas_window(
-                app_state.clone(),
-                (SPACE, CANVAS),
-                detail,
-                canvas,
-                cursors,
-                window,
-                app,
-            );
-            app.new(|cx| Root::new(view, window, cx))
-        })
-        .expect("open offscreen canvas window")
-        .into();
+fn click(cx: &mut VisualTestAppContext, window: AnyWindowHandle, x: f32, y: f32) {
+    let at = point(px(x), px(y));
+    cx.simulate_mouse_move(window, at, None, Modifiers::default());
+    cx.simulate_click(window, at, Modifiers::default());
     settle(cx);
-    let image = cx
-        .capture_screenshot(window)
-        .expect("Metal offscreen capture_screenshot");
-    image.save(path).expect("save screenshot png");
-    println!("captured {}", path.display());
-    cx.update_window(window, |_, window, _| window.remove_window())
-        .expect("close offscreen window");
-    cx.update(|app| app_state.update(app, |s, _| s.spaces.list.clear()));
-    cx.run_until_parked();
-}
-
-/// One shape of a fixture frame: a named box, or a text line (its box sits above its baseline).
-enum Shape {
-    Rect(&'static str, u32, u32, u32, u32, [u8; 3]),
-    Text(&'static str, u32, u32, u32, u32, [u8; 3]),
-}
-
-/// A 1280 × 800 frame's SVG and a PNG of it, text drawn as bars, so the fixture needs no
-/// WebKit drawing.
-fn draw_frame(shapes: &[Shape]) -> (String, Vec<u8>) {
-    let (width, height) = (1280u32, 800u32);
-    let mut svg =
-        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">"#);
-    let mut png = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
-    for shape in shapes {
-        let (x, y, w, h, [r, g, b]) = match *shape {
-            Shape::Rect(name, x, y, w, h, color) => {
-                svg.push_str(&format!(
-                    r#"<rect data-name="{name}" x="{x}" y="{y}" width="{w}" height="{h}" fill="rgb({},{},{})"/>"#,
-                    color[0], color[1], color[2]
-                ));
-                (x, y, w, h, color)
-            }
-            Shape::Text(text, x, baseline, w, h, color) => {
-                svg.push_str(&format!(
-                    r#"<text x="{x}" y="{baseline}" font-size="{h}">{text}</text>"#
-                ));
-                (x, baseline.saturating_sub(h), w, h, color)
-            }
-        };
-        for py in y..(y + h).min(height) {
-            for px in x..(x + w).min(width) {
-                png.put_pixel(px, py, image::Rgba([r, g, b, 255]));
-            }
-        }
-    }
-    svg.push_str("</svg>");
-    let mut bytes = Vec::new();
-    image::DynamicImage::ImageRgba8(png)
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .expect("encode fixture frame");
-    (svg, bytes)
 }
 
 /// Presses each key down then up, as a keyboard does: GPUI clicks a focused control on the
@@ -1774,6 +1895,97 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+/// A widget with a tone alias (`warning`), an unknown tone, a misspelt name in an
+/// expression and a node type the desktop does not have, then a ```ui fence with a tone alias.
+fn setup_home_widgets(state: &mut AppState) {
+    let text = "Here is the seat plan for Q4.";
+    let rich: rushdino_desktop::models::RichContent = serde_json::from_value(json!({
+        "fallbackText": text,
+        "blocks": [
+            { "type": "formatted_text", "text": text, "format": "markdown" },
+            { "type": "ui_widget", "id": "ui:seat-plan", "title": "Seat plan",
+              "summary": "12 seats at $20 a seat: $240 a month.",
+              "spec": {
+                "state": { "seats": 12, "price": 20 },
+                "blocks": [
+                    { "type": "row", "gap": 8, "children": [
+                        { "type": "badge", "label": "Over budget", "tone": "warning" },
+                        { "type": "badge", "label": "Q4 plan", "tone": "sparkly" }
+                    ]},
+                    { "type": "grid", "columns": 2, "children": [
+                        { "type": "kpi", "label": "Monthly cost", "expr": "seats * price", "prefix": "$" },
+                        { "type": "kpi", "label": "Yearly cost", "expr": "seats * prce * 12", "prefix": "$" }
+                    ]},
+                    { "type": "image", "url": "seat-plan.png" },
+                    { "type": "slider", "state_key": "seats", "label": "Seats", "min": 1, "max": 50 }
+                ]
+              } }
+        ]
+    }))
+    .expect("widget fixture");
+    let fenced = "The same note as a fenced view:\n\n```ui\ntitle: Budget note\nblocks:\n  - type: callout\n    title: Heads up\n    text: Budget is tight this quarter.\n    tone: warn\n```";
+    state.messages = Arc::new(vec![
+        message(
+            "w1",
+            ChatRole::User,
+            "Plan the seats for Q4",
+            "2026-12-19T09:00:00Z",
+        ),
+        ChatMessage {
+            rich_content: Some(rich),
+            ..message("w2", ChatRole::Assistant, text, "2026-12-19T09:00:20Z")
+        },
+        message("w3", ChatRole::Assistant, fenced, "2026-12-19T09:00:40Z"),
+    ]);
+}
+
+/// A widget that reads a Space file for its chart and table, with copy and open buttons, and
+/// a fenced view whose button sends.
+fn setup_home_widgets_data(state: &mut AppState) {
+    let sales = "rushdino://space/space-1/reports%2Fsales.csv";
+    rushdino_desktop::native_ui::sources::fixture_source(
+        sales,
+        "month,revenue,cost\nJul,1200,800\nAug,1450,820\nSep,1380,900\n",
+    );
+    let text = "Here is Q3 from reports/sales.csv.";
+    let rich: rushdino_desktop::models::RichContent = serde_json::from_value(json!({
+        "fallbackText": text,
+        "blocks": [
+            { "type": "formatted_text", "text": text, "format": "markdown" },
+            { "type": "ui_widget", "id": "ui:q3-sales", "title": "Q3 sales",
+              "summary": "Revenue rose from $1,200 in July to $1,380 in September.",
+              "spec": {
+                "blocks": [
+                    { "type": "chart", "kind": "line", "file": sales, "x": "month",
+                      "series": [{ "column": "revenue", "tone": "accent" }, { "column": "cost" }],
+                      "prefix": "$", "height": 150 },
+                    { "type": "table", "file": sales, "columns": ["month", "revenue"], "sortable": true },
+                    { "type": "row", "gap": 8, "children": [
+                        { "type": "button", "label": "Open sales.csv", "action": { "open": sales } },
+                        { "type": "button", "label": "Copy the query", "style": "ghost",
+                          "action": { "copy": "SELECT month, revenue FROM sales" } }
+                    ]}
+                ]
+              } }
+        ]
+    }))
+    .expect("widget fixture");
+    let fenced = "One more step:\n\n```ui\ntitle: Next step\nblocks:\n  - type: callout\n    text: Q4 needs a plan before October 15.\n    tone: accent\n  - type: button\n    label: Draft the Q4 plan\n    action: Draft the Q4 plan from reports/sales.csv\n    style: primary\n```";
+    state.messages = Arc::new(vec![
+        message(
+            "d1",
+            ChatRole::User,
+            "Show me Q3 sales",
+            "2026-12-19T09:00:00Z",
+        ),
+        ChatMessage {
+            rich_content: Some(rich),
+            ..message("d2", ChatRole::Assistant, text, "2026-12-19T09:00:20Z")
+        },
+        message("d3", ChatRole::Assistant, fenced, "2026-12-19T09:00:40Z"),
+    ]);
+}
 
 // Cover every persisted shape and palette color in the actual home roster. Dino retains
 // its default avatar; idle peers show their stored expressions rather than presence faces.
@@ -2127,6 +2339,25 @@ Các bot đang chạy:\n\n\
     ]);
 }
 
+fn setup_home_web_image(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "w1",
+            ChatRole::User,
+            "Show me the build chart",
+            "2026-12-18T07:40:00Z",
+        ),
+        message(
+            "w2",
+            ChatRole::Assistant,
+            "Here is the chart from the CI dashboard:\n\n\
+![Build times, last 30 days](https://ci.example.com/charts/build-times.png)\n\n\
+The badge ![status](https://img.shields.io/badge/ci-passing-green.svg) says the last run passed.",
+            "2026-12-18T07:40:20Z",
+        ),
+    ]);
+}
+
 /// Bots' replies that woke Dino read as "Message from …" notes, never as the operator's words.
 fn setup_home_team_replies(state: &mut AppState) {
     state.messages = Arc::new(vec![
@@ -2182,6 +2413,166 @@ fn setup_home_team_replies(state: &mut AppState) {
         .collect();
 }
 
+/// Dino leads Architect, Builder and Reviewer through a blocked fix: many bot messages between
+/// few replies, two of them bot-started turns.
+fn setup_home_team_traffic(state: &mut AppState) {
+    let at = |time: &str| format!("2026-12-18T{time}Z");
+    let wake = |id: &str, from: &str, time: &str| {
+        message(
+            id,
+            ChatRole::User,
+            &format!(
+                "[Started by agent {from}, not the user]\n\nIncoming team message from `{from}`."
+            ),
+            &at(time),
+        )
+    };
+    state.messages = Arc::new(vec![
+        message(
+            "q0",
+            ChatRole::Assistant,
+            "Em đã giao Architect và Builder sửa 4 lỗi P1, Reviewer sẽ kiểm tra sau.",
+            &at("21:10:00"),
+        ),
+        message(
+            "q1",
+            ChatRole::User,
+            "xong chưa sao không thấy báo cáo gì cả thế",
+            &at("21:23:00"),
+        ),
+        message(
+            "q2",
+            ChatRole::Assistant,
+            "Xin lỗi anh vì để anh chờ gần 40 phút. Chưa xong ạ: Builder bị chặn quyền ghi code, yêu cầu cấp quyền đã hết hạn sau 30 phút. **Cả 4 lỗi P1 vẫn chưa được sửa.**\n\nEm đã yêu cầu Architect cho Builder gửi lại yêu cầu cấp quyền giới hạn trong 6 file Rust.",
+            &at("21:23:30"),
+        ),
+        wake("q3", "architect", "21:23:45"),
+        message(
+            "q4",
+            ChatRole::Assistant,
+            "Architect đã yêu cầu Builder gửi lại yêu cầu cấp quyền. Em sẽ báo anh ngay nếu team gặp vướng mắc tiếp.",
+            &at("21:23:50"),
+        ),
+        wake("q5", "architect", "21:47:10"),
+        message(
+            "q6",
+            ChatRole::Assistant,
+            "Server vừa khởi động lại làm gián đoạn công việc của Builder. Phần sửa RPC và đồng bộ skill vẫn còn trong 4 file, nhưng chưa kiểm thử xong.",
+            &at("21:50:00"),
+        ),
+        wake("q7", "builder", "21:50:40"),
+        message(
+            "q8",
+            ChatRole::Assistant,
+            "Sau khi server khởi động lại, Builder không xác nhận được quyền ghi còn hiệu lực. Em đã giao Reviewer review trước 4 file đã sửa.",
+            &at("21:51:00"),
+        ),
+        wake("q9", "reviewer", "21:51:25"),
+        message(
+            "q10",
+            ChatRole::Assistant,
+            "Reviewer phát hiện bản sửa đồng bộ skill vẫn có thể ghi đè chỉnh sửa của người dùng. Team vẫn đang chờ quyền ghi code anh nhé.",
+            &at("21:51:40"),
+        ),
+    ]);
+    let note = |id: &str, from: &str, to: &str, text: &str, time: &str| {
+        team_message(id, from, to, text, &at(time), "processed")
+    };
+    state.team_activity = vec![
+        note(
+            "n1",
+            "main",
+            "architect",
+            "Sửa lỗi P1 trong RPC và đồng bộ skill.",
+            "21:10:20",
+        ),
+        note(
+            "n2",
+            "main",
+            "builder",
+            "Sửa phần desktop của 4 lỗi P1.",
+            "21:10:21",
+        ),
+        note(
+            "n3",
+            "main",
+            "architect",
+            "Builder bị chặn quyền ghi. Kiểm tra giúp vì sao yêu cầu cấp quyền hết hạn.",
+            "21:23:10",
+        ),
+        note(
+            "n4",
+            "main",
+            "builder",
+            "Gửi lại yêu cầu cấp quyền, chỉ trong 6 file Rust.",
+            "21:23:35",
+        ),
+        note(
+            "n5",
+            "architect",
+            "main",
+            "Đã nhắc Builder gửi lại yêu cầu cấp quyền giới hạn trong 6 file Rust.",
+            "21:23:40",
+        ),
+        note(
+            "n6",
+            "main",
+            "architect",
+            "Server vừa khởi động lại. Quyền ghi của Builder còn hiệu lực không?",
+            "21:45:00",
+        ),
+        note(
+            "n7",
+            "architect",
+            "main",
+            "Quyền ghi đã mất sau khi server khởi động lại.",
+            "21:47:00",
+        ),
+        note(
+            "n8",
+            "main",
+            "builder",
+            "Tiếp tục phần desktop ngay khi có quyền lại.",
+            "21:48:00",
+        ),
+        note(
+            "n9",
+            "builder",
+            "main",
+            "Không xác nhận được quyền ghi còn hiệu lực.",
+            "21:50:30",
+        ),
+        note(
+            "n10",
+            "main",
+            "reviewer",
+            "Review trước 4 file đã sửa.",
+            "21:50:50",
+        ),
+        note(
+            "n11",
+            "main",
+            "architect",
+            "Chờ review của Reviewer.",
+            "21:50:51",
+        ),
+        note(
+            "n12",
+            "main",
+            "builder",
+            "Dừng sửa tới khi có quyền.",
+            "21:50:52",
+        ),
+        note(
+            "n13",
+            "reviewer",
+            "main",
+            "Bản sửa đồng bộ skill vẫn có thể ghi đè chỉnh sửa của người dùng.",
+            "21:51:20",
+        ),
+    ];
+}
+
 fn short_transcript(state: &mut AppState) {
     Arc::make_mut(&mut state.messages).truncate(2);
 }
@@ -2226,6 +2617,189 @@ fn setup_home_question(state: &mut AppState) {
                             { "label": "RushDino-bots (3e8379)", "value": "3e8379" },
                             { "label": "RushDino-selfdev (de84b4)", "value": "de84b4" },
                             { "label": "Both", "value": "both" }
+                        ]
+                    }]
+                }
+            },
+            "createdAt": "2026-11-29T18:02:00Z"
+        }),
+    );
+}
+
+fn paused_request(
+    id: &str,
+    verdict: &str,
+    summary: &str,
+    detail: Option<&str>,
+) -> serde_json::Value {
+    let mut paused = json!({
+        "botName": "Scout",
+        "routine": "Morning inbox sweep",
+        "verdict": verdict,
+        "summary": summary,
+        "steps": 100,
+        "fieldName": "choice",
+        "keepGoingValue": "keep_going",
+        "stopValue": "stop"
+    });
+    match (verdict, detail) {
+        ("found", Some(detail)) => paused["found"] = json!(detail),
+        ("looping", Some(detail)) => paused["repeated"] = json!(detail),
+        _ => {}
+    }
+    let title = match verdict {
+        "found" => "Here's what I found",
+        "looping" => "Something's wrong",
+        _ => "Keep going?",
+    };
+    json!({
+        "requestId": id,
+        "agentId": "scout",
+        "conversationId": "desktop",
+        "runId": "run-routine",
+        "paused": paused,
+        "payload": {
+            "spec": {
+                "kind": "question",
+                "version": 1,
+                "title": title,
+                "fields": [{
+                    "name": "choice",
+                    "label": "Answer",
+                    "type": "radio",
+                    "required": true,
+                    "options": [
+                        { "label": "Keep going", "value": "keep_going" },
+                        { "label": "Stop here", "value": "stop" }
+                    ]
+                }]
+            }
+        },
+        "createdAt": "2026-11-29T18:02:00Z"
+    })
+}
+
+fn setup_home_paused_run(state: &mut AppState) {
+    short_transcript(state);
+    set_requests(
+        state,
+        paused_request(
+            "req-paused",
+            "progressing",
+            "Sorted 38 of 52 unread threads; the rest are newsletters and two client threads.",
+            None,
+        ),
+    );
+}
+
+fn setup_home_paused_found(state: &mut AppState) {
+    short_transcript(state);
+    set_requests(
+        state,
+        paused_request(
+            "req-paused-found",
+            "found",
+            "Checked every invoice thread from this week.",
+            Some(
+                "Three invoices are overdue: Acme (12 days), Northwind (5 days) and Globex (2 days). Drafts for all three reminders are ready.",
+            ),
+        ),
+    );
+}
+
+fn setup_home_needs_you(state: &mut AppState) {
+    short_transcript(state);
+    let now = chrono::Utc::now();
+    let at = |mins: i64| (now - chrono::Duration::minutes(mins)).to_rfc3339();
+    let mut paused = paused_request(
+        "req-paused",
+        "looping",
+        "Opened the billing dashboard six times without finding the export.",
+        Some("Clicking Export in the billing dashboard, which returns to the same page."),
+    );
+    paused["createdAt"] = json!(at(2));
+    let approval = json!({
+        "requestId": "req-approval",
+        "agentId": "ethan",
+        "conversationId": "desktop",
+        "runId": "run-1",
+        "approval": {
+            "kind": "connector",
+            "botName": "Ethan",
+            "summary": "Send an email to maria@acme.example from your Gmail",
+            "reason": "Reply to Maria with the signed contract she asked for.",
+            "fieldName": "answer",
+            "allowValue": "allow",
+            "allowLabel": "Allow",
+            "denyValue": "deny",
+            "denyLabel": "Deny"
+        },
+        "payload": { "spec": { "kind": "question", "version": 1, "title": "Let Ethan send this email?",
+            "fields": [{ "name": "answer", "label": "Answer", "type": "select", "required": true,
+                "options": [{ "label": "Allow", "value": "allow" }, { "label": "Deny", "value": "deny" }] }] } },
+        "createdAt": at(14)
+    });
+    let question = json!({
+        "requestId": "req-question",
+        "conversationId": "desktop",
+        "runId": "run-2",
+        "payload": { "spec": { "kind": "question", "version": 1,
+            "title": "Which session should I clean up first?",
+            "fields": [{ "name": "session", "label": "Session", "type": "select", "required": true,
+                "options": [{ "label": "RushDino-bots", "value": "a" }, { "label": "Both", "value": "both" }] }] } },
+        "createdAt": at(70)
+    });
+    state.needs_you = [paused, approval, question]
+        .into_iter()
+        .map(|request| serde_json::from_value(request).expect("valid needs-you fixture"))
+        .collect();
+    state.needs_you_open = true;
+}
+
+fn setup_home_approval(state: &mut AppState) {
+    short_transcript(state);
+    set_run(state, run("awaiting_input", None, None));
+    set_requests(
+        state,
+        json!({
+            "requestId": "req-approval",
+            "agentId": "ethan",
+            "conversationId": "desktop",
+            "runId": "run-1",
+            "approval": {
+                "kind": "sandbox_widen",
+                "botName": "Ethan",
+                "summary": "Write 6 paths outside the sandbox",
+                "reason": "Allow editing the six assigned Rust files after sandbox write denial.",
+                "paths": [
+                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/task_manager.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/executor.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/connection.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync_tests.rs",
+                    "/Users/kien.ha/Code/RushDino/crates/desktop/src/state.rs"
+                ],
+                "command": "cd /Users/kien.ha/Code/RushDino; python3 -c 'open(\"crates/local-client/src/task_manager.rs\",\"r+\").close()'",
+                "scopeNote": "Saved for Ethan until revoked in Settings → Security.",
+                "fieldName": "answer",
+                "allowValue": "allow",
+                "allowLabel": "Allow",
+                "denyValue": "deny",
+                "denyLabel": "Deny"
+            },
+            "payload": {
+                "spec": {
+                    "kind": "question",
+                    "version": 1,
+                    "title": "Let Ethan widen its sandbox?",
+                    "fields": [{
+                        "name": "answer",
+                        "label": "Answer",
+                        "type": "select",
+                        "required": true,
+                        "options": [
+                            { "label": "Allow", "value": "allow" },
+                            { "label": "Deny", "value": "deny" }
                         ]
                     }]
                 }
@@ -2410,6 +2984,14 @@ fn setup_home_api_error(state: &mut AppState) {
     state.last_error = Some("Couldn't load conversations. The server timed out.".to_owned());
 }
 
+fn setup_home_provider_error(state: &mut AppState) {
+    state.last_error = Some(
+        "provider error: Connect your ChatGPT or Claude subscription in Settings → Providers to \
+         enable chat on this server."
+            .to_owned(),
+    );
+}
+
 /// A fresh install: Main alone, and a server with no subscription or signed-in coding CLI.
 fn setup_home_needs_provider(state: &mut AppState) {
     setup_home_empty(state);
@@ -2425,6 +3007,12 @@ fn setup_home_needs_provider(state: &mut AppState) {
 }
 
 fn setup_server_connect(state: &mut AppState) {
+    #[cfg(target_os = "macos")]
+    {
+        state.local_discovered = None;
+        state.local_data_folder = None;
+    }
+    state.active_server = None;
     state.server_status = ServerStatus::Unconfigured;
     state.local_binary_available = true;
     state.saved_servers = SavedServers {
@@ -2451,6 +3039,17 @@ fn setup_server_connect(state: &mut AppState) {
     };
 }
 
+fn setup_first_connect(state: &mut AppState) {
+    setup_server_connect(state);
+    state.saved_servers.profiles.clear();
+    state.local_binary_available = false;
+}
+
+fn setup_switch_server(state: &mut AppState) {
+    setup_settings_server(state);
+    state.show_server_connect = true;
+}
+
 fn setup_server_connect_waiting(state: &mut AppState) {
     setup_server_connect(state);
     connect_snapshot::set_waiting(Some((
@@ -2471,6 +3070,10 @@ fn setup_board_many_bots(state: &mut AppState) {
     ] {
         state.agents.push(fixture_agent(id, name, "", None, None));
     }
+}
+
+fn board_start(w: f32) -> f32 {
+    if w < 1000. { 0. } else { 296. }
 }
 
 fn setup_board(state: &mut AppState) {
@@ -2501,17 +3104,17 @@ fn setup_board(state: &mut AppState) {
         .to_rfc3339();
     state.bot_tasks = vec![
         BotTask {
-            description: "Dark mode for the Board columns and drawer, matching the mock.".to_owned(),
+            description: "Dark mode for the Board columns and dialog, matching the mock.".to_owned(),
             expected_proof: Some("https://github.com/rushdino/rushdino/pull/493".to_owned()),
             labels: vec!["desktop".to_owned(), "build:3e8379".to_owned()],
-            ..task("b1", "Dark mode for Board", "backlog", "medium", Some("main"), 0)
+            ..task("b1", "Dark mode for Board", "todo", "medium", Some("main"), 0)
         },
         BotTask {
             description: "Show how to import local files into My Space and organize them in folders.".to_owned(),
             labels: vec!["docs".to_owned(), "office:p-install".to_owned()],
-            ..task("b2", "Write docs for importing files into My Space", "backlog", "low", Some("linh-nguyen"), 1)
+            ..task("7df50b2d-0c07-4715-9b68-b11b63edd59c", "Write docs for importing files into My Space", "todo", "low", Some("linh-nguyen"), 1)
         },
-        task("b3", "Plan Q1 roadmap", "backlog", "high", None, 2),
+        task("b3", "Plan Q1 roadmap", "todo", "high", None, 2),
         BotTask {
             description: "Retry with backoff after a 503, then switch to the fallback model and record which one answered.".to_owned(),
             labels: vec!["build:3e8379".to_owned()],
@@ -2519,31 +3122,120 @@ fn setup_board(state: &mut AppState) {
         },
         BotTask {
             labels: vec!["release".to_owned()],
-            ..task("p2", "Draft release notes 0.9.2", "in_progress", "medium", Some("linh-nguyen"), 1)
+            ..task("db67c7c2-08a1-480e-b0da-f24abcba2e12", "Draft release notes 0.9.2", "in_progress", "medium", Some("linh-nguyen"), 1)
         },
         BotTask {
             description: "The send button stays enabled during upload, and ⌘↵ sends twice while the IME is composing.".to_owned(),
-            expected_proof: Some("https://github.com/rushdino/rushdino/pull/482".to_owned()),
+            evidence: vec!["https://github.com/rushdino/rushdino/pull/482".to_owned()],
             labels: vec!["web".to_owned(), "build:de84b4".to_owned(), "build-thread:ime".to_owned()],
-            ..task("r1", "Fix 2 bugs from the PR #482 review", "review", "high", Some("reviewer"), 0)
+            comment_count: 1,
+            needs_operator_reply: true,
+            origin_group_id:Some("desktop".into()),group_name:Some("Desktop".into()),space_id:Some("app".into()),space_name:Some("App".into()),
+            ..task("r1", "Fix 2 bugs from the PR #482 review", "needs_you", "high", Some("reviewer"), 0)
         },
         BotTask {
             description: "Needs the operator to confirm the lock order before it runs.".to_owned(),
             expected_proof: Some("Migration dry run passes".to_owned()),
-            ..task("k1", "Migrate bots to SQLite", "blocked", "high", Some("architect"), 0)
+            ..task("k1", "Migrate bots to SQLite", "in_progress", "high", Some("architect"), 0)
         },
         BotTask {
             completed_at: Some(done_today),
-            expected_proof: Some("https://github.com/rushdino/rushdino/pull/474".to_owned()),
+            evidence: vec!["https://github.com/rushdino/rushdino/pull/474".into()],
+            summary: Some("Reconnected the event stream using the last acknowledged cursor.".into()),
             labels: vec!["build:3e8379".to_owned()],
-            ..task("d1", "Fix SSE reconnect cursor", "done", "medium", Some("builder"), 0)
+            ..task("d1", "Fix SSE reconnect cursor", "completed", "medium", Some("builder"), 0)
         },
         BotTask {
+            archived_at: Some("2026-12-06T17:20:00Z".into()),
             completed_at: Some("2026-11-29T17:20:00Z".to_owned()),
             created_by: "operator".to_owned(),
-            ..task("d2", "Review PR #482", "done", "low", Some("reviewer"), 1)
+            ..task("d2", "Review PR #482", "completed", "low", Some("reviewer"), 1)
         },
     ];
+    state.board_pulls = serde_json::from_value(board_pulls()).expect("valid pull request fixture");
+}
+
+/// GitHub status for the pull requests linked to the board's tasks.
+fn board_pulls() -> serde_json::Value {
+    json!({
+        "account": {"login": "rushdino-dev", "source": "github_cli"},
+        "pulls": {
+            "https://github.com/rushdino/rushdino/pull/482": {
+                "url": "https://github.com/rushdino/rushdino/pull/482", "number": 482,
+                "title": "Guard uploads and IME Enter in the composer", "stage": "open",
+                "checks": "failing", "review": "review_required", "merge": "blocked",
+                "author": "rushdino-dev", "yours": true, "base": "dev", "head": "fix/ime-enter"
+            },
+            "https://github.com/rushdino/rushdino/pull/474": {
+                "url": "https://github.com/rushdino/rushdino/pull/474", "number": 474,
+                "title": "Reconnect SSE from the last cursor", "stage": "merged",
+                "author": "rushdino-dev", "yours": true, "base": "dev", "head": "fix/sse-cursor"
+            }
+        }
+    })
+}
+
+/// The task's pull requests on a server not signed in to GitHub.
+fn setup_board_pr_signed_out(state: &mut AppState) {
+    setup_board_task(state);
+    state.board_pulls = serde_json::from_value(json!({
+        "signedOut": true,
+        "error": "Not signed in to GitHub on the server's machine. Sign in to GitHub from the task, or run `gh auth login` there.",
+    }))
+    .expect("valid signed-out fixture");
+    github_sign_in_snapshot::set(Some("AB12-CD34".to_owned()));
+}
+
+/// The task with PR #482 open, its review dialog seeded with what GitHub answered.
+fn setup_board_pr(state: &mut AppState) {
+    setup_board_task(state);
+    pull_request_snapshot::set(Some(pull_482()));
+}
+
+/// The same pull request opened by someone else, approved and ready to merge.
+fn setup_board_pr_ready(state: &mut AppState) {
+    setup_board_task(state);
+    let mut pr = pull_482();
+    pr["mergeableState"] = json!("clean");
+    pr["canReview"] = json!(true);
+    pr["status"]["yours"] = json!(false);
+    pr["status"]["author"] = json!("linh-nguyen");
+    pr["status"]["checks"] = json!("passing");
+    pr["status"]["review"] = json!("approved");
+    pr["status"]["merge"] = json!("ready");
+    pr["checkRuns"][0]["state"] = json!("passing");
+    pr["reviews"] = json!([
+        {"author": "reviewer", "state": "approved", "body": "", "at": "2026-11-30T10:02:00Z"}
+    ]);
+    pull_request_snapshot::set(Some(pr));
+}
+
+/// What GitHub answers for PR #482 in the board fixture.
+fn pull_482() -> serde_json::Value {
+    let status = board_pulls()["pulls"]["https://github.com/rushdino/rushdino/pull/482"].clone();
+    json!({
+        "url": "https://github.com/rushdino/rushdino/pull/482", "number": 482,
+        "title": "Guard uploads and IME Enter in the composer",
+        "state": "open", "base": "dev", "head": "fix/ime-enter", "sha": "9f3c2a17b84e5d06c1a2f3e4d5c6b7a8091a2b3c",
+        "merged": false, "draft": false, "mergeable": true, "mergeableState": "blocked",
+        "status": status, "viewer": "rushdino-dev", "canReview": false,
+        "body": "<!-- template -->\nThe send button stays disabled while files upload, and **⌘↵** no longer sends twice while the IME is composing.\n\n- Disable Send during upload\n- Ignore Enter while composing",
+        "additions": 86, "deletions": 14, "changedFiles": 3,
+        "files": [
+            {"path": "crates/desktop/src/views/composer/mod.rs", "additions": 54, "deletions": 9, "change": "modified"},
+            {"path": "crates/desktop/src/views/composer/upload.rs", "additions": 21, "deletions": 5, "change": "modified"},
+            {"path": "crates/desktop/tests/composer_ime.rs", "additions": 11, "deletions": 0, "change": "added"}
+        ],
+        "checkRuns": [
+            {"name": "check / desktop", "state": "failing", "url": "https://github.com/rushdino/rushdino/actions/runs/1"},
+            {"name": "check / server", "state": "passing", "url": null},
+            {"name": "check / scripts", "state": "passing", "url": null}
+        ],
+        "reviews": [],
+        "comments": [
+            {"author": "reviewer", "body": "Patched upload guard and IME Enter handling. Please take a final look before merge.", "at": "2026-11-30T09:10:00Z"}
+        ]
+    })
 }
 
 fn setup_board_collapsed(state: &mut AppState) {
@@ -2558,12 +3250,42 @@ fn setup_board_collapsed_task(state: &mut AppState) {
 
 fn setup_board_task(state: &mut AppState) {
     setup_board(state);
+    state.board_task_notes.insert(
+        "r1".to_owned(),
+        vec![
+            rushdino_desktop::models::BotTaskNote {
+                id: "n-sys".to_owned(),
+                task_id: "r1".to_owned(),
+                author: "system".to_owned(),
+                body: "Dispatched to Reviewer.".to_owned(),
+                created_at: "2026-11-30T08:15:00Z".to_owned(),
+                kind: "system_event".to_owned(),
+                ..Default::default()
+            },
+            rushdino_desktop::models::BotTaskNote {
+                id: "n-rev".to_owned(),
+                task_id: "r1".to_owned(),
+                author: "reviewer".to_owned(),
+                body: "Patched upload guard and IME Enter handling on PR #482. @you please take a final look before merge.".to_owned(),
+                created_at: "2026-11-30T09:10:00Z".to_owned(),
+                kind: "comment".to_owned(),
+                mentions: vec!["operator".to_owned()],
+                ..Default::default()
+            },
+        ],
+    );
     state.board_task_id = Some("r1".to_owned());
+}
+
+fn setup_board_done(state: &mut AppState) {
+    setup_board(state);
+    state.board_task_id = Some("d1".to_owned());
 }
 
 fn setup_board_wait(state: &mut AppState) {
     setup_board(state);
     let task = state.bot_tasks.iter_mut().find(|t| t.id == "k1").unwrap();
+    task.status = "needs_you".into();
     task.wait = Some(rushdino_desktop::models::BotTaskWait {
         state: "overdue".into(),
         reason: "Confirm the lock order before the migration dry run.".into(),
@@ -3049,11 +3771,34 @@ fn setup_settings_providers(state: &mut AppState) {
     }));
 }
 
-/// The Bot Info panel's Telegram "Connect" button and "Create a routine" row (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 63.0, 691.0);
+/// Two independent subscriptions and a server CLI. The second subscription is active.
+fn setup_settings_providers_accounts(state: &mut AppState) {
+    setup_settings_providers(state);
+    state.subscriptions[0].profile_name = "Work".into();
+    let mut personal = state.subscriptions[0].clone();
+    personal.profile_id = "personal".into();
+    personal.profile_name = "Personal".into();
+    personal.plan_type = Some("plus".into());
+    personal.credits = None;
+    personal.windows[0].used_percent = 27.0;
+    state.subscriptions.insert(0, personal);
+}
+
+fn setup_settings_add_account(state: &mut AppState) {
+    setup_settings_providers_accounts(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(cli_providers_fixture())),
+        add_subscription: Some(("openai", "Research")),
+        ..Default::default()
+    }));
+}
+
+/// The Bot Info panel's Telegram and "Create a routine" buttons (right-anchored).
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 30.0, 555.0);
+const NEW_GROUP: ClickAt = |_, _| (236., 244.);
 /// The + beside "Bots" in the app sidebar.
-const NEW_BOT: ClickAt = |_, _| (236.0, 228.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 195.0, 610.0);
+const NEW_BOT: ClickAt = |_, _| (236.0, 280.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 30.0, 325.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -3085,9 +3830,9 @@ fn setup_telegram_pairing(_: &mut AppState) {
     })));
 }
 
-// Direct actions in the 420 px centered dialog.
-const TELEGRAM_REPLACE: ClickAt = |w, h| (w / 2.0 + 177.0, h / 2.0 - 21.0);
-const TELEGRAM_DISCONNECT: ClickAt = |w, h| (w / 2.0 + 87.0, h / 2.0 + 49.0);
+// Direct actions in the 440 px centered dialog.
+const TELEGRAM_REPLACE: ClickAt = |w, h| (w / 2.0 + 188.0, h / 2.0 - 26.0);
+const TELEGRAM_DISCONNECT: ClickAt = |w, h| (w / 2.0 + 75.0, h / 2.0 + 62.0);
 const TELEGRAM_DISCONNECT_CANCEL: ClickAt = |w, h| (w / 2.0 + 62.0, h / 2.0 + 40.0);
 const TELEGRAM_CANCEL: ClickAt = |w, h| (w / 2.0 + 80.0, h / 2.0 + 59.0);
 
@@ -3449,11 +4194,6 @@ fn connector_presets_fixture() -> serde_json::Value {
         "url": "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
         "client_saved": true,
     });
-    let github = json!({
-        "issuer": "https://github.com/login/oauth",
-        "url": "https://github.com/settings/applications/new",
-        "client_saved": false,
-    });
     json!([
         { "id": "gmail", "label": "Gmail", "description": "Read, search, draft and label mail.", "name": "gmail",
           "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": GMAIL_SCOPES, "client_setup": setup },
@@ -3463,11 +4203,10 @@ fn connector_presets_fixture() -> serde_json::Value {
         { "id": "drive", "label": "Google Drive", "description": "Read files; edit the ones it made.", "name": "drive",
           "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
         { "id": "github", "label": "GitHub", "description": "Work with repos, issues and PRs.",
-          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [], "client_setup": github },
+          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [], "github_account": true },
         { "id": "github_readonly", "label": "GitHub (read only)",
           "description": "Read repos, issues and PRs; nothing can be changed.", "name": "github",
-          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": ["repo", "read:org", "read:user"],
-          "client_setup": github },
+          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": [], "github_account": true },
         { "id": "railway", "label": "Railway", "description": "Deploy services; read their logs.",
           "name": "railway", "url": "https://mcp.railway.com", "scopes": RAILWAY_SCOPES },
         { "id": "vercel", "label": "Vercel", "description": "Manage deployments; read logs.",
@@ -3622,16 +4361,40 @@ fn setup_settings_server_update_ready(state: &mut AppState) {
     }));
 }
 
+fn setup_settings_server_hosted_update(state: &mut AppState) {
+    setup_settings_server_update_ready(state);
+    if let Some(server) = state.active_server.as_mut() {
+        server.name = "Hosted server".to_owned();
+        server.kind = ServerKind::Remote;
+    }
+    state.api = Some(Arc::new(
+        rushdino_desktop::client::ApiClient::new("http://127.0.0.1:9", &"00".repeat(32))
+            .expect("fixture credential"),
+    ));
+    let mut status = update_status_fixture();
+    status.managed_service = false;
+    status.install_supported = false;
+    status.staged = None;
+    status.hosted_update = Some(rushdino_desktop::models::chat::HostedUpdateInfo {
+        deployment_id: "example-deployment".to_owned(),
+        pending: false,
+    });
+    settings_snapshot::set(Some(SettingsFixture {
+        update_status: Some(status),
+        ..Default::default()
+    }));
+}
+
 fn setup_settings_server_cant_connect(state: &mut AppState) {
     setup_settings_server(state);
     state.server_status = ServerStatus::Error("connection refused".to_owned());
 }
 
-// The server row's ⋯ and the Version row's: 24 px buttons 16 px inside the right edge of the
+// The server row's ⋯ and the Version row's: 24 px buttons aligned to the right edge of the
 // 640 px page column.
-const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 136.0);
+const SERVER_ROW_MORE: ClickAt = |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 12.0, 141.0);
 const SERVER_VERSION_MORE: ClickAt =
-    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 193.0);
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 12.0, 206.0);
 /// Settings › Providers with Claude's row opened to its session and weekly windows.
 fn setup_settings_providers_expanded(state: &mut AppState) {
     setup_settings_providers(state);
@@ -4118,21 +4881,21 @@ fn setup_settings_connectors_add_github(state: &mut AppState) {
     }));
 }
 
-/// GitHub just added: its OAuth app is asked for, with GitHub's own help and setup link.
-fn setup_settings_connectors_github_client(state: &mut AppState) {
+/// GitHub added on a machine not signed in to GitHub: Sign in opens GitHub's one-time code.
+fn setup_settings_connectors_github_signed_out(state: &mut AppState) {
     setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
         connectors: Some(Ok(json!([
-            { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "oauth": true, "signed_in": false,
-              "status": { "kind": "sign_in_required", "message": "Sign in to github in Settings › Connectors." },
+            { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "github_account": true,
+              "status": { "kind": "sign_in_required", "message": "sign in to GitHub on the server's machine to use it" },
               "tool_count": 0 },
         ]))),
         connector_presets: Some(connector_presets_fixture()),
-        connector_client_form: Some("github".to_owned()),
         ..Default::default()
     }));
+    github_sign_in_snapshot::set(Some("AB12-CD34".to_owned()));
 }
 
 /// The + on Supabase: full access or read only.
@@ -4158,7 +4921,7 @@ fn mcp_servers_fixture() -> serde_json::Value {
           "status": { "kind": "connected" }, "tool_count": 6 },
         { "name": "figma", "url": "http://127.0.0.1:3845/mcp", "status": { "kind": "connecting" }, "tool_count": 0 },
         { "name": "notes", "url": "https://notes.example.com/mcp", "oauth": true, "signed_in": false,
-          "status": { "kind": "sign_in_required", "message": "Sign in to notes in Settings › MCP servers." }, "tool_count": 0 },
+          "status": { "kind": "sign_in_required", "message": "Sign in to notes in Settings › Connectors › MCP servers." }, "tool_count": 0 },
         { "name": "tracker", "url": "https://mcp.tracker.example.com/v1", "oauth": true, "signed_in": true,
           "status": { "kind": "connected" }, "tool_count": 23, "tools_changed": ["create_issue"] },
     ]);
@@ -4187,13 +4950,7 @@ fn setup_settings_mcp_servers(state: &mut AppState) {
     mcp_servers_scene(state, mcp_servers_fixture(), SettingsFixture::default());
 }
 
-/// Only ready-made connectors so far: the page says how to add a server.
-fn setup_settings_mcp_servers_empty(state: &mut AppState) {
-    let gmail = connectors_fixture()[0].clone();
-    mcp_servers_scene(state, json!([gmail]), SettingsFixture::default());
-}
-
-/// A dozen servers: a search field joins the title.
+/// A long server list exposes the search field below the tabs.
 fn setup_settings_mcp_servers_many(state: &mut AppState) {
     let mut list = mcp_servers_fixture();
     if let Some(items) = list.as_array_mut() {
@@ -4290,20 +5047,14 @@ fn setup_settings_connectors_error(state: &mut AppState) {
     }));
 }
 
-// Gmail's ⋯, the first row's: the lists start 12 px left of the 640 px content column and
-// each of the two 328 px columns ends in a 24 px button 13 px from its right edge. Rows start
-// at about y 123 (header 50, subtitle, 24 px gap, section label, 8 px gap).
-const CONNECTORS_GMAIL_MORE: ClickAt = |w, _| {
-    (
-        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 640.0 + 291.0,
-        181.0,
-    )
-};
+// Gmail's overflow button sits at the right edge of the full-width content row.
+const CONNECTORS_GMAIL_MORE: ClickAt =
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 13.0, 181.0);
 
-// 7d segment: 169 px left of the 688 px page column's right padding edge.
-const METRICS_RANGE_7D: ClickAt = |w, _| {
+// 30d segment: 57 px left of the 688 px page column's right padding edge.
+const METRICS_RANGE_30D: ClickAt = |w, _| {
     (
-        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 169.0,
+        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 57.0,
         67.0,
     )
 };
@@ -4363,7 +5114,7 @@ fn metrics_fixture() -> serde_json::Value {
 fn setup_metrics_with(state: &mut AppState, fixture: serde_json::Value) {
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::Usage;
-    metrics_snapshot::set(Some(fixture));
+    settings_snapshot::usage::set(Some(fixture));
 }
 
 fn setup_metrics(state: &mut AppState) {
@@ -5123,6 +5874,7 @@ fn team_message(
         kind: None,
         mission_id: None,
         loop_id: None,
+        rich_content: None,
     }
 }
 
@@ -5159,14 +5911,18 @@ fn set_requests(state: &mut AppState, request: serde_json::Value) {
 fn apply_base_fixture(state: &mut AppState) {
     // Reset everything a scene may have changed.
     settings_snapshot::set(None);
+    connect_snapshot::set_mock_discovery(false);
     connect_snapshot::set_waiting(None);
     connect_snapshot::set_error(None);
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
     channels_snapshot::set(None);
-    metrics_snapshot::set(None);
+    settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
+    pull_request_snapshot::set(None);
+    github_sign_in_snapshot::set(None);
     state.show_server_connect = false;
+    state.api = None;
     state.updates = Default::default();
     state.saved_servers = SavedServers::default();
     state.active_server = Some(ActiveServerInfo {
@@ -5179,6 +5935,8 @@ fn apply_base_fixture(state: &mut AppState) {
     state.developer_mode = false;
     state.team_activity.clear();
     state.direct_bot_messages.clear();
+    state.needs_you.clear();
+    state.needs_you_open = false;
     state.feed_error = None;
     state.last_error = None;
     state.active_settings_section = SettingsSectionKind::Providers;
@@ -5543,5 +6301,87 @@ fn fixture_agent(
         pending_approval_count: 0,
         last_completed_at: None,
         last_outcome_at: None,
+        last_direct_message: None,
     }
+}
+
+fn capture_gallery(
+    cx: &mut VisualTestAppContext,
+    pref: AppearancePreference,
+    mode: &str,
+    dir: &Path,
+) -> Vec<String> {
+    let mut files = Vec::new();
+    cx.update(|app| theme::apply_appearance(pref, None, app));
+    for (index, title) in gallery::PAGES.iter().enumerate() {
+        let window: AnyWindowHandle = cx
+            .open_offscreen_window(size(px(900.), px(720.)), |window, app| {
+                let page = app.new(|cx| gallery::Gallery::new(index, window, cx));
+                app.new(|cx| Root::new(page, window, cx))
+            })
+            .expect("open gallery")
+            .into();
+        let mut save = |cx: &mut VisualTestAppContext, suffix: &str| {
+            settle(cx);
+            let file = format!("gallery_{}{suffix}_{mode}.png", title.to_lowercase());
+            cx.capture_screenshot(window)
+                .expect("capture gallery")
+                .save(dir.join(&file))
+                .expect("save gallery");
+            files.push(file);
+        };
+        save(cx, "");
+        let click = |cx: &mut VisualTestAppContext, x, y| {
+            cx.simulate_click(window, point(px(x), px(y)), Modifiers::default());
+            settle(cx);
+        };
+        match index {
+            0 => {
+                for (i, variant) in ["primary", "secondary", "ghost", "destructive", "removal"]
+                    .iter()
+                    .enumerate()
+                {
+                    let pos = point(px(202.), px(244. + 56. * i as f32));
+                    cx.simulate_mouse_move(window, pos, None, Modifiers::default());
+                    save(cx, &format!("_{variant}_hover"));
+                    cx.simulate_mouse_down(
+                        window,
+                        pos,
+                        gpui::MouseButton::Left,
+                        Modifiers::default(),
+                    );
+                    save(cx, &format!("_{variant}_pressed"));
+                    // Release outside to leave the preview unchanged.
+                    cx.simulate_mouse_up(
+                        window,
+                        point(px(2.), px(2.)),
+                        gpui::MouseButton::Left,
+                        Modifiers::default(),
+                    );
+                }
+            }
+            1 => {
+                click(cx, 245., 246.);
+                save(cx, "_focus");
+                cx.simulate_input(window, "Studio");
+                save(cx, "_filled");
+            }
+            2 => {
+                click(cx, 201., 413.);
+                click(cx, 201., 468.);
+                save(cx, "_toggled");
+                click(cx, 225., 356.);
+                save(cx, "_menu");
+            }
+            3 => {
+                click(cx, 221., 468.);
+                save(cx, "_confirm");
+            }
+            _ => {}
+        }
+        cx.update_window(window, |_, w, _| w.remove_window())
+            .expect("close gallery");
+        cx.run_until_parked();
+    }
+    files
 }

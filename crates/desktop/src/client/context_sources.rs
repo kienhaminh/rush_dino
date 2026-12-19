@@ -300,6 +300,7 @@ impl ApiClient {
             return Err(error("Source is not ready"));
         }
         let dir = std::env::temp_dir().join(format!("RushDino-source-{}", uuid::Uuid::new_v4()));
+        #[allow(unused_mut)]
         let mut builder = tokio::fs::DirBuilder::new();
         #[cfg(unix)]
         builder.mode(0o700);

@@ -1,18 +1,90 @@
 //! Settings › App: this desktop app alone, whichever server it talks to: how it looks, which
 //! version it runs, and Developer mode.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
-use gpui_component::{Disableable, Sizable as _, switch::Switch, v_flex};
+use gpui::{
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    PathPromptOptions, StatefulInteractiveElement as _, Styled, div,
+};
+use gpui_component::{Disableable, Sizable as _, switch::Switch, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::theme::{AppearancePreference, RushTheme, secondary_button};
+use crate::state::AppState;
+use crate::theme::{AppearancePreference, RushTheme, detail_list, ghost_button, secondary_button};
 use crate::updates::AppPhase;
+use crate::views::chat::message_row::operator_avatar_sized;
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, page_header, segmented_control, settings_group,
-    settings_row, status_line,
+    DotTone, GROUP_GAP, inline_feedback, page_header, segmented_control, settings_row,
+    settings_row_with_leading, status_line,
 };
+
+fn open_avatar_picker(app_state: Entity<AppState>, cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Choose avatar".into()),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = paths.await
+            && let Some(path) = paths.into_iter().next()
+        {
+            app_state.update(cx, |state, cx| {
+                state.upload_operator_avatar(path, cx);
+            });
+        }
+    })
+    .detach();
+}
+
+fn render_avatar_row(view: &SettingsView, rush: &RushTheme, cx: &App) -> AnyElement {
+    let state = view.app_state.read(cx);
+    let has_avatar = state.operator_avatar_path.is_some();
+
+    let app_for_preview = view.app_state.clone();
+    let preview = div()
+        .id("settings-operator-avatar-preview")
+        .flex_shrink_0()
+        .cursor_pointer()
+        .tooltip(|window, cx| Tooltip::new("Choose avatar photo").build(window, cx))
+        .on_click(move |_, _, cx| open_avatar_picker(app_for_preview.clone(), cx))
+        .child(operator_avatar_sized(36.0, *rush, cx))
+        .into_any_element();
+
+    let app_for_upload = view.app_state.clone();
+    let mut actions = vec![
+        secondary_button("settings-operator-avatar-upload")
+            .label(if has_avatar {
+                "Change photo"
+            } else {
+                "Upload photo"
+            })
+            .on_click(move |_, _, cx| open_avatar_picker(app_for_upload.clone(), cx))
+            .into_any_element(),
+    ];
+    if has_avatar {
+        let app_for_remove = view.app_state.clone();
+        actions.push(
+            ghost_button("settings-operator-avatar-remove")
+                .label("Remove")
+                .on_click(move |_, _, cx| {
+                    app_for_remove.update(cx, |s, cx| s.remove_operator_avatar(cx));
+                })
+                .into_any_element(),
+        );
+    }
+
+    settings_row_with_leading(
+        Some(preview),
+        "Your avatar",
+        None,
+        Some("Shown next to your messages in Direct chat, Groups, and Team feed.".to_owned()),
+        actions,
+        rush,
+    )
+    .into_any_element()
+}
 
 pub fn render_app_section(
     view: &SettingsView,
@@ -22,6 +94,7 @@ pub fn render_app_section(
     let state = view.app_state.read(cx);
     let appearance = state.appearance;
     let developer_mode = state.developer_mode;
+    let avatar_error = state.operator_avatar_error.clone();
     let feedback = state.updates.desktop_feedback();
 
     let app_for_appearance = view.app_state.clone();
@@ -65,10 +138,19 @@ pub fn render_app_section(
     .into_any_element();
 
     let mut rows = vec![
+        render_avatar_row(view, rush, cx),
         appearance_row,
         render_version_row(view, rush, cx),
         developer_row,
     ];
+    if let Some(err) = avatar_error {
+        rows.push(
+            div()
+                .py_3()
+                .child(inline_feedback(&err, true, rush))
+                .into_any_element(),
+        );
+    }
     if let Some((message, is_error)) = feedback.as_ref() {
         rows.push(
             div()
@@ -82,7 +164,7 @@ pub fn render_app_section(
         .w_full()
         .gap(GROUP_GAP)
         .child(page_header("App", rush))
-        .child(settings_group(None, None, None, rows, rush))
+        .child(detail_list(rows, rush))
         .into_any_element()
 }
 

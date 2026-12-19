@@ -22,7 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 12] = [
+const BUNDLED_SKILLS: [&str; 13] = [
     "art-direction",
     "cli-delegation",
     "design-handoff",
@@ -30,6 +30,7 @@ const BUNDLED_SKILLS: [&str; 12] = [
     "emil-design-eng",
     "frontend-design",
     "git-worktrees",
+    "interactive-ui",
     "modern-web-guidance",
     "product-marketing",
     "visual-critique",
@@ -177,10 +178,12 @@ async fn bundled_skills_install_and_survive_restarts() {
     for skill in BUNDLED_SKILLS {
         assert!(installed.contains(skill), "{skill} not installed");
     }
-    for (path, content) in skills::EMBEDDED_SKILL_FILES {
+    let catalog_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../catalog/skills");
+    for path in skills::BUNDLED_SKILL_PATHS {
+        let expected = std::fs::read_to_string(catalog_dir.join(path)).unwrap();
         assert_eq!(
             std::fs::read_to_string(skills_dir.join(path)).unwrap(),
-            *content,
+            expected,
             "{path}"
         );
     }

@@ -1,10 +1,12 @@
-//! The chat box every bot chat and file window uses (RushDino Mock, Composer-States).
+//! The chat box every bot chat, group and file window uses.
 //!
-//! One line by default; from two lines, or with attachments, it becomes a rectangle with its
-//! actions on a row below. No bot picker and no @ button: the placeholder hints @, which opens
-//! a picker of files, folders and Spaces anchored right above the box. + attaches files. An
-//! empty box shows a mic for dictation; typing swaps it for a round up-arrow send that pops
-//! in; while the team works and the box is empty, a round stop ends the turn.
+//! One shape in every state: a rounded box with the text on top (it grows to `MAX_LINES`, then
+//! scrolls) and a toolbar below, so nothing moves when a message wraps or a file is attached.
+//! Attachments sit above the text. The toolbar's left holds Attach and @, which types `@` like
+//! the keyboard does and opens the picker of files, folders, Spaces (and, in a group, members)
+//! right above the box. Its right holds the mic and Send, which stays in place: tonal while
+//! there is nothing to send, indigo once there is. While the team works and the box is empty,
+//! Stop takes Send's place. Dictation keeps the same box: its wave and timer take the toolbar.
 
 mod dictation;
 pub mod mention;
@@ -13,18 +15,17 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, SpringAnimation,
-    SpringConfig, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, h_flex,
+    Icon, IconName, Sizable as _, h_flex,
     input::{
         Enter, Escape, InlineToken, InputContent, InputEvent, InputToken, MoveDown, MoveUp,
         Textarea, TextareaState,
@@ -41,14 +42,14 @@ use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM,
+    RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
 };
 
-/// Round action buttons (mic, send, stop).
+/// Every button in the toolbar (attach, @, mic, send, stop): one round size.
 const ROUND: f32 = 28.0;
 /// Rows of text before the box scrolls.
 const MAX_LINES: usize = 8;
@@ -59,23 +60,250 @@ pub(crate) struct ActiveDictation {
     ws: DictationWsSession,
 }
 
+/// Semantic file category used for composer previews, drop overlays, and sent cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttachmentCategory {
+    Image,
+    Pdf,
+    Document,
+    Spreadsheet,
+    Data,
+    Code,
+    Audio,
+    Video,
+    Archive,
+    Folder,
+    File,
+}
+
+fn normalized_extension(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    let trimmed = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    let file_part = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    let (_, ext) = file_part.rsplit_once('.')?;
+    let lower = ext.to_ascii_lowercase();
+    (!lower.is_empty()).then_some(lower)
+}
+
+pub(crate) fn attachment_category(name: &str, is_dir: bool) -> AttachmentCategory {
+    if is_dir {
+        return AttachmentCategory::Folder;
+    }
+    let Some(ext) = normalized_extension(name) else {
+        return AttachmentCategory::File;
+    };
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "heif"
+        | "tiff" | "tif" | "avif" => AttachmentCategory::Image,
+        "pdf" => AttachmentCategory::Pdf,
+        "doc" | "docx" | "rtf" | "odt" | "pages" | "md" | "markdown" | "mdx" | "txt" | "tex"
+        | "rst" | "adoc" | "log" => AttachmentCategory::Document,
+        "csv" | "tsv" | "xls" | "xlsx" | "xlsm" | "ods" | "numbers" => {
+            AttachmentCategory::Spreadsheet
+        }
+        "json" | "jsonl" | "json5" | "yaml" | "yml" | "toml" | "xml" | "sql" | "graphql"
+        | "gql" | "proto" | "env" | "ini" | "cfg" | "conf" | "bib" => AttachmentCategory::Data,
+        "rs" | "py" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "swift" | "go" | "c" | "h"
+        | "cpp" | "hpp" | "cc" | "java" | "kt" | "kts" | "rb" | "php" | "sh" | "bash" | "zsh"
+        | "fish" | "ps1" | "css" | "scss" | "sass" | "less" | "html" | "htm" | "vue" | "svelte"
+        | "astro" | "dart" | "lua" | "zig" | "r" | "ex" | "exs" | "erl" | "hs" | "scala" | "pl"
+        | "cs" | "fs" => AttachmentCategory::Code,
+        "mp3" | "wav" | "m4a" | "flac" | "ogg" | "opus" | "aac" | "aiff" | "wma" | "mid"
+        | "midi" => AttachmentCategory::Audio,
+        "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" | "wmv" | "flv" | "mpg" | "mpeg" => {
+            AttachmentCategory::Video
+        }
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" => {
+            AttachmentCategory::Archive
+        }
+        _ => AttachmentCategory::File,
+    }
+}
+
+impl AttachmentCategory {
+    pub(crate) fn icon(self) -> KitIcon {
+        match self {
+            Self::Image => KitIcon::Image,
+            Self::Pdf | Self::Document => KitIcon::FileText,
+            Self::Spreadsheet => KitIcon::FileSpreadsheet,
+            Self::Data => KitIcon::FileBraces,
+            Self::Code => KitIcon::FileCode,
+            Self::Audio => KitIcon::FileMusic,
+            Self::Video => KitIcon::FileVideoCamera,
+            Self::Archive => KitIcon::FileArchive,
+            Self::Folder => KitIcon::Folder,
+            Self::File => KitIcon::File,
+        }
+    }
+
+    pub(crate) fn colors(self, rush: RushTheme) -> (gpui::Hsla, gpui::Hsla) {
+        match self {
+            Self::Pdf => (rush.danger, rush.danger_surface),
+            Self::Document | Self::Image | Self::Audio | Self::Video => {
+                (rush.accent_text, rush.accent_surface)
+            }
+            Self::Spreadsheet => (rush.success, rush.success_surface),
+            Self::Data | Self::Code => (rush.attention, rush.attention_surface),
+            Self::Archive | Self::Folder | Self::File => (rush.icon, rush.sunken),
+        }
+    }
+
+    fn short_fallback(self) -> &'static str {
+        match self {
+            Self::Image => "IMAGE",
+            Self::Pdf => "PDF",
+            Self::Document => "DOC",
+            Self::Spreadsheet => "SHEET",
+            Self::Data => "DATA",
+            Self::Code => "CODE",
+            Self::Audio => "AUDIO",
+            Self::Video => "VIDEO",
+            Self::Archive => "ARCHIVE",
+            Self::Folder => "Folder",
+            Self::File => "FILE",
+        }
+    }
+
+    pub(crate) fn badge_label(self, name: &str) -> String {
+        if self == Self::Folder {
+            return "Folder".to_owned();
+        }
+        if let Some(ext) = normalized_extension(name)
+            && ext.len() <= 5
+        {
+            return ext.to_ascii_uppercase();
+        }
+        self.short_fallback().to_owned()
+    }
+
+    pub(crate) fn kind_description(self, name: &str) -> String {
+        match self {
+            Self::Folder => "Folder".to_owned(),
+            Self::Image => "Image".to_owned(),
+            Self::Pdf => "PDF Document".to_owned(),
+            Self::Document => match normalized_extension(name).as_deref() {
+                Some("md" | "markdown" | "mdx") => "Markdown".to_owned(),
+                Some("txt" | "log") => "Text Document".to_owned(),
+                _ => "Document".to_owned(),
+            },
+            Self::Spreadsheet => "Spreadsheet".to_owned(),
+            Self::Data => "Data File".to_owned(),
+            Self::Code => "Source Code".to_owned(),
+            Self::Audio => "Audio".to_owned(),
+            Self::Video => "Video".to_owned(),
+            Self::Archive => "Archive".to_owned(),
+            Self::File => match normalized_extension(name) {
+                Some(ext) if ext.len() <= 5 => format!("{} File", ext.to_ascii_uppercase()),
+                _ => "File".to_owned(),
+            },
+        }
+    }
+}
+
+pub(crate) fn format_file_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{} KB", (bytes as f64 / 1024.0).round() as u64)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+/// Supported raster/vector extensions rendered with inline image previews.
+pub(crate) fn is_image_attachment_path(path: &str) -> bool {
+    attachment_category(path, false) == AttachmentCategory::Image
+}
+
+/// Overlay icon and copy for an external file drag.
+pub(crate) fn drop_overlay_copy(paths: &[std::path::PathBuf]) -> (KitIcon, String) {
+    let count = paths.len();
+    if count == 0 {
+        return (KitIcon::Upload, "Drop to attach".to_owned());
+    }
+    let first = attachment_category(&paths[0].to_string_lossy(), paths[0].is_dir());
+    let uniform = paths
+        .iter()
+        .all(|p| attachment_category(&p.to_string_lossy(), p.is_dir()) == first);
+    if uniform {
+        let icon = if count > 1 && first == AttachmentCategory::Image {
+            KitIcon::Images
+        } else {
+            first.icon()
+        };
+        let label = match (first, count) {
+            (AttachmentCategory::Image, 1) => "Drop to attach image".to_owned(),
+            (AttachmentCategory::Image, n) => format!("Drop to attach {n} images"),
+            (AttachmentCategory::Folder, 1) => "Drop to attach folder".to_owned(),
+            (AttachmentCategory::Folder, n) => format!("Drop to attach {n} folders"),
+            (AttachmentCategory::Pdf, 1) => "Drop to attach PDF".to_owned(),
+            (AttachmentCategory::Pdf, n) => format!("Drop to attach {n} PDFs"),
+            (AttachmentCategory::Document, 1) => "Drop to attach document".to_owned(),
+            (AttachmentCategory::Document, n) => format!("Drop to attach {n} documents"),
+            (AttachmentCategory::Spreadsheet, 1) => "Drop to attach spreadsheet".to_owned(),
+            (AttachmentCategory::Spreadsheet, n) => format!("Drop to attach {n} spreadsheets"),
+            (AttachmentCategory::Data, 1) => "Drop to attach data file".to_owned(),
+            (AttachmentCategory::Data, n) => format!("Drop to attach {n} data files"),
+            (AttachmentCategory::Code, 1) => "Drop to attach code file".to_owned(),
+            (AttachmentCategory::Code, n) => format!("Drop to attach {n} code files"),
+            (AttachmentCategory::Audio, 1) => "Drop to attach audio".to_owned(),
+            (AttachmentCategory::Audio, n) => format!("Drop to attach {n} audio files"),
+            (AttachmentCategory::Video, 1) => "Drop to attach video".to_owned(),
+            (AttachmentCategory::Video, n) => format!("Drop to attach {n} videos"),
+            (AttachmentCategory::Archive, 1) => "Drop to attach archive".to_owned(),
+            (AttachmentCategory::Archive, n) => format!("Drop to attach {n} archives"),
+            (AttachmentCategory::File, 1) => "Drop to attach 1 file".to_owned(),
+            (AttachmentCategory::File, n) => format!("Drop to attach {n} files"),
+        };
+        return (icon, label);
+    }
+    let label = match count {
+        1 => "Drop to attach 1 file".to_owned(),
+        n => format!("Drop to attach {n} files"),
+    };
+    (KitIcon::Files, label)
+}
+
 /// A local file or folder attached with + or by dropping it on the box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub path: String,
     pub name: String,
     pub is_dir: bool,
+    pub size_bytes: Option<u64>,
 }
 
 impl Attachment {
     pub fn from_path(path: &std::path::Path) -> Self {
+        let meta = std::fs::metadata(path).ok();
+        let is_dir = meta.as_ref().map_or_else(|| path.is_dir(), |m| m.is_dir());
+        let size_bytes = if is_dir { None } else { meta.map(|m| m.len()) };
         Self {
             path: path.to_string_lossy().into_owned(),
             name: path.file_name().map_or_else(
                 || path.to_string_lossy().into_owned(),
                 |n| n.to_string_lossy().into_owned(),
             ),
-            is_dir: path.is_dir(),
+            is_dir,
+            size_bytes,
+        }
+    }
+
+    pub(crate) fn category(&self) -> AttachmentCategory {
+        attachment_category(&self.name, self.is_dir)
+    }
+
+    pub fn is_image(&self) -> bool {
+        self.category() == AttachmentCategory::Image
+    }
+
+    pub(crate) fn subtitle(&self) -> String {
+        let badge = self.category().badge_label(&self.name);
+        match self.size_bytes {
+            Some(bytes) => format!("{badge} · {}", format_file_size(bytes)),
+            None => badge,
         }
     }
 }
@@ -236,10 +464,8 @@ pub struct Composer {
     legacy_note_draft: bool,
     draft_load_failed: bool,
     drag_over: bool,
-    /// How many files the drag over the box carries.
-    drag_count: usize,
-    /// The text column's width last frame, to tell when one line wraps.
-    text_width: Pixels,
+    drag_icon: KitIcon,
+    drag_label: String,
     id: SharedString,
 
     pub(crate) dictation_phase: DictationPhase,
@@ -309,8 +535,8 @@ impl Composer {
             legacy_note_draft: false,
             draft_load_failed: false,
             drag_over: false,
-            drag_count: 0,
-            text_width: px(0.0),
+            drag_icon: KitIcon::Upload,
+            drag_label: "Drop to attach".to_owned(),
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
             dictation_error: None,
@@ -322,7 +548,7 @@ impl Composer {
         }
     }
 
-    pub(crate) const GROUP_PLACEHOLDER: &'static str = "Message the group, @ to mention…";
+    pub(crate) const GROUP_PLACEHOLDER: &'static str = "Message the group…";
 
     pub(crate) fn set_group_members(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.group_members != ids {
@@ -907,33 +1133,92 @@ impl Composer {
         .detach();
     }
 
-    /// From two lines on, or with attachments, the box is a rectangle.
-    fn is_tall(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.attachments.is_empty() {
-            return true;
+    /// The @ button: types `@` at the caret (after a space when it follows a word), so the picker
+    /// opens just as typing `@` opens it.
+    fn start_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mention.is_some() {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+            return;
         }
-        let text = self.input.read(cx).value().to_string();
-        if text.contains('\n') {
-            return true;
-        }
-        if self.text_width <= px(0.0) || text.is_empty() {
-            return false;
-        }
-        let run = gpui::TextRun {
-            len: text.len(),
-            font: window.text_style().font(),
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
+        let typed = {
+            let input = self.input.read(cx);
+            let text = input.value().to_string();
+            mention_typing(text.get(..input.cursor()).unwrap_or_default())
         };
-        let line = window
-            .text_system()
-            .shape_line(text.into(), TYPE_BODY, &[run], None);
-        line.width > self.text_width
+        self.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.insert(typed, window, cx);
+        });
+        self.on_change(cx);
     }
 
-    fn render_round_button(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    /// A quiet round toolbar button: the icon in `icon`, `fill` on hover, `selection` pressed.
+    fn tool_button(
+        &self,
+        suffix: &str,
+        icon: Icon,
+        tooltip: &'static str,
+        rush: RushTheme,
+    ) -> SmoothDiv {
+        div()
+            .id(SharedString::from(format!("{}-{suffix}", self.id)))
+            .flex_shrink_0()
+            .size(px(ROUND))
+            .rounded(RADIUS_PILL)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(rush.icon)
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx)
+            })
+            .child(icon.size(crate::theme::ICON_MD))
+            .smooth()
+            .hover_bg(rush.fill)
+            .hover_text(rush.text)
+            .active_bg(rush.selection)
+    }
+
+    /// The toolbar's left: attach files, then @ to tag a file (or mention a group member).
+    fn render_tools(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mention_tip = if self.group_members.is_empty() {
+            "Tag a file or folder"
+        } else {
+            "Mention a member or tag a file"
+        };
+        h_flex()
+            .gap_0p5()
+            .child(
+                self.tool_button(
+                    "attach",
+                    Icon::new(KitIcon::Paperclip),
+                    "Attach files",
+                    rush,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.attach_with_picker(window, cx))),
+            )
+            .child(
+                self.tool_button("mention", Icon::new(KitIcon::AtSign), mention_tip, rush)
+                    .on_click(cx.listener(|this, _, window, cx| this.start_mention(window, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_mic(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let busy = matches!(
+            self.dictation_phase,
+            DictationPhase::Checking | DictationPhase::Connecting
+        );
+        self.tool_button("mic", Icon::new(KitIcon::Mic), "Dictate", rush)
+            .when(busy, |button| button.opacity(DISABLED_OPACITY))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx)))
+            .into_any_element()
+    }
+
+    /// The toolbar's last button. Send stays put: tonal while the box is empty, indigo once there
+    /// is something to send. While the team works and the box is empty, Stop takes its place.
+    fn render_send(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let id = self.id.clone();
         let base = |suffix: &str| {
             div()
@@ -944,17 +1229,13 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
         };
-        let server_ready =
-            self.app_state.read(cx).server_status.is_ready() || !self.attachments.is_empty();
         let has_content = self.has_text || !self.attachments.is_empty();
-        let copying = self.copying_attachments();
         if self.working && !has_content {
             return base("stop")
+                .cursor_pointer()
                 .bg(rush.primary)
                 .text_color(rush.on_primary)
-                .hover(|s| s.bg(rush.primary_hover))
                 .tooltip(|window, cx| {
                     gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
                 })
@@ -965,125 +1246,67 @@ impl Composer {
                         .rounded(crate::theme::RADIUS_MARK)
                         .bg(rush.on_primary),
                 )
+                .smooth()
+                .hover_bg(rush.primary_hover)
+                .active_bg(rush.primary_press)
                 .into_any_element();
         }
-        let busy = matches!(
-            self.dictation_phase,
-            DictationPhase::Checking | DictationPhase::Connecting
-        );
-        let button = if has_content {
-            base("send")
-                .group("composer-send")
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(if copying {
-                        "Saving attachments…"
-                    } else {
-                        "Send"
-                    })
-                    .build(window, cx)
-                })
-                .when(!copying, |button| {
-                    button.on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                })
-        } else {
-            base("mic")
-        };
-        let dictate = cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx));
-        // One spring keeps its position and velocity if typing interrupts a deletion.
-        // The arrow pops in, but returns without bouncing before revealing the mic.
-        const MIC_PHASE: f32 = 0.25;
-        let damping = if has_content { 42.0 } else { 70.0 };
-        let motion = SpringAnimation::new(SpringConfig::new(1200.0, damping, 1.0))
-            .to(if has_content { 1.0 } else { 0.0 })
-            .from(if has_content { MIC_PHASE } else { 0.0 });
-        button
-            .when(!server_ready || (!has_content && busy) || copying, |s| {
-                s.opacity(0.45)
+        let server_ready =
+            self.app_state.read(cx).server_status.is_ready() || !self.attachments.is_empty();
+        let copying = self.copying_attachments();
+        let sendable = has_content && !copying;
+        base("send")
+            .bg(if has_content {
+                rush.primary
+            } else {
+                rush.tonal
             })
-            .with_spring(
-                SharedString::from(format!("{}-send-motion", self.id)),
-                motion,
-                move |button, phase| {
-                    if phase <= MIC_PHASE {
-                        let opacity = (1.0 - phase / MIC_PHASE).clamp(0.0, 1.0);
-                        return button
-                            .text_color(rush.icon)
-                            .when(!has_content, |s| {
-                                s.hover(|s| s.bg(rush.fill).text_color(rush.text))
-                                    .tooltip(|window, cx| {
-                                        gpui_component::tooltip::Tooltip::new("Dictate")
-                                            .build(window, cx)
-                                    })
-                                    .on_click(dictate)
-                            })
-                            .child(
-                                Icon::new(KitIcon::Mic)
-                                    .size(crate::theme::ICON_MD)
-                                    .opacity(opacity),
-                            );
-                    }
-                    let progress = (phase - MIC_PHASE) / (1.0 - MIC_PHASE);
-                    let scale = 0.4 + 0.6 * progress;
-                    button.child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(ROUND * scale))
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.primary)
-                            .text_color(rush.on_primary)
-                            .group_hover("composer-send", |s| s.bg(rush.primary_hover))
-                            .opacity(progress.min(1.0))
-                            .child(
-                                Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD * scale),
-                            ),
-                    )
-                },
-            )
+            .text_color(if has_content {
+                rush.on_primary
+            } else {
+                rush.text_subtle
+            })
+            .when(has_content && (!server_ready || copying), |button| {
+                button.opacity(DISABLED_OPACITY)
+            })
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(if copying {
+                    "Saving attachments…"
+                } else {
+                    "Send"
+                })
+                .build(window, cx)
+            })
+            .when(sendable, |button| {
+                button
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+            })
+            .child(Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD))
+            .smooth()
+            .transition_bg()
+            .transition_text()
+            .when(sendable, |button| {
+                button
+                    .hover_bg(rush.primary_hover)
+                    .active_bg(rush.primary_press)
+            })
             .into_any_element()
     }
 
-    fn render_plus(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+    /// The text, inset so its first letter lines up with the toolbar icons below.
+    fn render_textarea(&self, rush: RushTheme) -> gpui::Div {
         div()
-            .id(SharedString::from(format!("{}-attach", self.id)))
-            .flex_shrink_0()
-            .size(px(ROUND))
-            .rounded(RADIUS_PILL)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .text_color(rush.icon)
-            .hover(|s| s.bg(rush.fill).text_color(rush.text))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx)
-            })
-            .on_click(cx.listener(|this, _, window, cx| this.attach_with_picker(window, cx)))
-            .child(Icon::new(IconName::Plus).size(crate::theme::ICON_MD))
-            .into_any_element()
-    }
-
-    fn render_textarea(&self, rush: RushTheme, cx: &mut Context<Self>) -> gpui::Div {
-        let entity = cx.entity().downgrade();
-        let width_probe = canvas(
-            move |bounds, _, cx| {
-                let _ = entity.update(cx, |this, _| this.text_width = bounds.size.width);
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
-        div()
-            .relative()
-            .flex_1()
+            .w_full()
             .min_w_0()
+            .px_0p5()
+            .pt_1()
             .type_size(TYPE_BODY)
             .text_color(rush.text)
-            .child(width_probe)
             .child(
                 Textarea::new(&self.input)
+                    .xsmall()
+                    .type_size(TYPE_BODY)
                     .appearance(false)
                     .bordered(false)
                     .token(move |context, _, _| {
@@ -1099,67 +1322,155 @@ impl Composer {
 
     fn render_chips(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let chips = self.attachments.iter().enumerate().map(|(ix, a)| {
-            let icon = if a.is_dir {
-                KitIcon::Folder
-            } else {
-                KitIcon::File
-            };
-            h_flex()
-                .h(px(28.0))
-                .pl_2()
-                .pr(px(6.0))
-                .gap_1p5()
+            let remove_id = SharedString::from(format!("{}-chip-{ix}", self.id));
+            let remove_btn = div()
+                .id(remove_id)
+                .size(px(18.0))
+                .flex()
                 .items_center()
+                .justify_center()
                 .rounded(RADIUS_SM)
-                .bg(rush.item)
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text)
-                .child(
-                    Icon::new(icon)
-                        .size(crate::theme::ICON_MD)
-                        .text_color(rush.icon),
-                )
-                .child(div().max_w(px(180.0)).truncate().child(if a.is_dir {
-                    format!("{}/", a.name)
-                } else {
-                    a.name.clone()
+                .cursor_pointer()
+                .text_color(rush.icon)
+                .smooth()
+                .hover_bg(rush.fill)
+                .hover_text(rush.text)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if ix < this.attachments.len() {
+                        let removed = this.attachments.remove(ix);
+                        if let Some(scope) = &this.draft_scope
+                            && let Some(items) = this
+                                .draft_state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .pending
+                                .get_mut(scope)
+                        {
+                            items.retain(|(_, path, _)| path.to_string_lossy() != removed.path);
+                        }
+                        this.persist_draft(cx);
+                        cx.notify();
+                    }
                 }))
+                .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM));
+
+            if a.is_image() {
+                let preview_name = a.name.clone();
+                let thumb = gpui::img(std::path::PathBuf::from(&a.path))
+                    .size_full()
+                    .rounded(crate::theme::RADIUS_LG)
+                    .object_fit(gpui::ObjectFit::Cover)
+                    .with_fallback(move || {
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(KitIcon::Image)
+                                    .size(crate::theme::ICON_LG)
+                                    .text_color(rush.icon),
+                            )
+                            .into_any_element()
+                    });
+                return div()
+                    .id(SharedString::from(format!("{}-thumb-{ix}", self.id)))
+                    .relative()
+                    .size(px(64.0))
+                    .flex_shrink_0()
+                    .rounded(crate::theme::RADIUS_LG)
+                    .bg(rush.item)
+                    .border_1()
+                    .border_color(rush.hair)
+                    .overflow_hidden()
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(preview_name.clone())
+                            .build(window, cx)
+                    })
+                    .child(thumb)
+                    .child(
+                        div()
+                            .absolute()
+                            .top_1()
+                            .right_1()
+                            .rounded(RADIUS_PILL)
+                            .bg(rush.raised)
+                            .border_1()
+                            .border_color(rush.hair)
+                            .child(remove_btn.rounded(RADIUS_PILL)),
+                    )
+                    .into_any_element();
+            }
+
+            let category = a.category();
+            let (badge_fg, badge_bg) = category.colors(rush);
+            let display_name = if a.is_dir {
+                format!("{}/", a.name)
+            } else {
+                a.name.clone()
+            };
+            let tooltip_name = display_name.clone();
+            let subtitle = a.subtitle();
+            h_flex()
+                .id(SharedString::from(format!("{}-file-{ix}", self.id)))
+                .h(px(64.0))
+                .min_w(px(164.0))
+                .max_w(px(228.0))
+                .px_2p5()
+                .gap_2p5()
+                .items_center()
+                .rounded(crate::theme::RADIUS_LG)
+                .bg(rush.item)
+                .border_1()
+                .border_color(rush.hair)
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tooltip_name.clone()).build(window, cx)
+                })
                 .child(
                     div()
-                        .id(SharedString::from(format!("{}-chip-{ix}", self.id)))
-                        .size(px(18.0))
+                        .size(px(40.0))
+                        .flex_shrink_0()
+                        .rounded(crate::theme::RADIUS_MD)
+                        .bg(badge_bg)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(RADIUS_SM)
-                        .cursor_pointer()
-                        .text_color(rush.icon)
-                        .hover(|s| s.bg(rush.fill).text_color(rush.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if ix < this.attachments.len() {
-                                let removed = this.attachments.remove(ix);
-                                if let Some(scope) = &this.draft_scope
-                                    && let Some(items) = this
-                                        .draft_state
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .pending
-                                        .get_mut(scope)
-                                {
-                                    items.retain(|(_, path, _)| {
-                                        path.to_string_lossy() != removed.path
-                                    });
-                                }
-                                this.persist_draft(cx);
-                                cx.notify();
-                            }
-                        }))
-                        .child(Icon::new(IconName::Close).size(crate::theme::ICON_SM)),
+                        .child(
+                            Icon::new(category.icon())
+                                .size(crate::theme::ICON_LG)
+                                .text_color(badge_fg),
+                        ),
                 )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text)
+                                .child(display_name),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_muted)
+                                .child(subtitle),
+                        ),
+                )
+                .child(remove_btn)
+                .into_any_element()
         });
         h_flex()
             .flex_wrap()
             .gap_1p5()
+            .items_end()
             .children(chips)
             .into_any_element()
     }
@@ -1242,16 +1553,23 @@ impl Composer {
             let item_for_click = item.clone();
             rows.push(
                 h_flex()
+                    .rounded(crate::theme::RADIUS_SM)
                     .id(SharedString::from(format!("{}-mention-{ix}", self.id)))
                     .mx_1()
                     .h(px(30.0))
                     .px_2()
                     .gap_2()
                     .items_center()
-                    .rounded(crate::theme::RADIUS_SM)
                     .cursor_pointer()
-                    .when(selected, |s| s.bg(rush.fill))
-                    .hover(|s| s.bg(rush.fill))
+                    .bg(if selected {
+                        rush.fill
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .smooth()
+                    .transition_bg()
+                    .hover_bg(rush.fill)
+                    .active_bg(rush.selection)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick(item_for_click.clone(), window, cx)
                     }))
@@ -1305,45 +1623,52 @@ impl Composer {
         )
     }
 
-    fn render_dictation(&self, rush: RushTheme, tall: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_dictation(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let elapsed = self.dictation_started.map_or(0, |t| t.elapsed().as_secs());
         let timer = format!("{}:{:02}", elapsed / 60, elapsed % 60);
         let finishing = self.dictation_phase == DictationPhase::Finalizing;
-        let bars = h_flex()
-            .gap(px(2.0))
-            .items_center()
-            .h(px(16.0))
-            .children((0..7).map(|i| {
-                let base = [6.0, 12.0, 16.0, 10.0, 14.0, 8.0, 5.0][i];
-                div()
-                    .w(px(2.0))
-                    .h(px(base))
-                    .rounded(crate::theme::RADIUS_MARK)
-                    .bg(rush.accent)
-                    .with_animation(
-                        SharedString::from(format!("{}-wave-{i}", self.id)),
-                        Animation::new(Duration::from_millis(900 + i as u64 * 70)).repeat(),
-                        move |el, t| {
-                            let wave = (t * std::f32::consts::TAU).sin().abs();
-                            el.h(px(4.0 + (base - 4.0) * wave))
-                        },
-                    )
-            }));
-        let cancel = div()
-            .id(SharedString::from(format!("{}-dictation-cancel", self.id)))
-            .size(px(ROUND))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(RADIUS_PILL)
-            .cursor_pointer()
-            .text_color(rush.icon)
-            .hover(|s| s.bg(rush.fill))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Cancel dictation").build(window, cx)
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)))
-            .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD));
+        // The wave runs the toolbar's whole width, from the text's inset to the timer. It is drawn
+        // bar by bar so it fills any width; under Reduce Motion it holds still.
+        let started = self.dictation_started;
+        let moving = crate::theme::motion_allowed(cx);
+        let color = rush.accent;
+        let wave = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let t = if moving {
+                    started.map_or(0.0, |s| s.elapsed().as_secs_f32())
+                } else {
+                    0.0
+                };
+                let count = (bounds.size.width / px(WAVE_STEP)).floor().max(0.0) as usize;
+                let middle = bounds.center().y;
+                for i in 0..count {
+                    let height = px(wave_bar_height(i, count, t));
+                    let x = bounds.left() + px(i as f32 * WAVE_STEP);
+                    window.paint_quad(
+                        gpui::fill(
+                            gpui::Bounds::new(
+                                gpui::point(x, middle - height / 2.0),
+                                gpui::size(px(WAVE_BAR), height),
+                            ),
+                            color,
+                        )
+                        .corner_radii(px(WAVE_BAR / 2.0)),
+                    );
+                }
+            },
+        )
+        .flex_1()
+        .min_w_0()
+        .h(px(WAVE_HEIGHT));
+        let cancel = self
+            .tool_button(
+                "dictation-cancel",
+                Icon::new(IconName::Close),
+                "Cancel dictation",
+                rush,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)));
         let done = div()
             .id(SharedString::from(format!("{}-dictation-done", self.id)))
             .size(px(ROUND))
@@ -1360,42 +1685,61 @@ impl Composer {
             })
             .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
             .child(Icon::new(IconName::Check).size(crate::theme::ICON_MD));
-        let meta = h_flex()
-            .gap_2()
-            .items_center()
+        let timer = div()
             .flex_shrink_0()
-            .child(bars)
+            .px_1p5()
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text_subtle)
+            .child(timer);
+        v_flex()
+            .w_full()
+            .gap_0p5()
+            .child(self.render_textarea(rush))
             .child(
-                div()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text_subtle)
-                    .child(timer),
-            );
-        if tall {
-            v_flex()
-                .w_full()
-                .gap_2()
-                .child(self.render_textarea(rush, cx))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .child(meta)
-                        .child(div().flex_1())
-                        .child(cancel)
-                        .child(done),
-                )
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .gap_2()
-                .items_center()
-                .child(meta)
-                .child(self.render_textarea(rush, cx))
-                .child(cancel)
-                .child(done)
-                .into_any_element()
-        }
+                h_flex()
+                    .h(px(ROUND))
+                    .gap_0p5()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().pl_1p5().flex().child(wave))
+                    .child(timer)
+                    .child(cancel)
+                    .child(done),
+            )
+            .into_any_element()
+    }
+}
+
+/// Dictation wave: 2px bars on a 4px pitch, up to 16px tall.
+const WAVE_BAR: f32 = 2.0;
+const WAVE_STEP: f32 = 4.0;
+const WAVE_HEIGHT: f32 = 16.0;
+const WAVE_REST: f32 = 3.0;
+
+/// Bar `i` of `count` at `t` seconds: each bar swings at its own pace, like speech, and the
+/// first and last few taper so the wave fades in and out at its ends.
+fn wave_bar_height(i: usize, count: usize, t: f32) -> f32 {
+    let x = i as f32;
+    // Each bar has its own pace (0.6-1.2 s) and start, so neighbours never move in step, and a
+    // slow swell travels along the wave.
+    let pace = 0.6 + ((i * 37) % 11) as f32 * 0.06;
+    let start = ((i * 7919) % 101) as f32 * 0.0622;
+    let swing = (t * std::f32::consts::TAU / pace + start).sin().abs();
+    let swell = 0.45 + 0.55 * (x * 0.09 - t * 1.4).sin().abs();
+    let taper = ((i + 1).min(count.saturating_sub(i)) as f32 / 6.0).min(1.0);
+    WAVE_REST + (WAVE_HEIGHT - WAVE_REST) * swing * swell * taper
+}
+
+/// What the @ button types at the caret: `@`, after a space when the caret ends a word, since
+/// a picker opens only for an `@` that starts a word.
+fn mention_typing(before_caret: &str) -> &'static str {
+    if before_caret
+        .chars()
+        .next_back()
+        .is_some_and(|c| !c.is_whitespace())
+    {
+        " @"
+    } else {
+        "@"
     }
 }
 
@@ -1435,39 +1779,37 @@ impl Render for Composer {
             // The timer ticks while listening.
             window.request_animation_frame();
         }
-        let tall = self.is_tall(window, cx);
-        let dictating = self.dictation_phase.is_active();
-
-        let body = if dictating {
-            self.render_dictation(rush, tall, cx)
-        } else if tall {
+        let body = if self.dictation_phase.is_active() {
+            self.render_dictation(rush, cx)
+        } else {
             v_flex()
                 .w_full()
-                .gap_2()
+                .gap_0p5()
                 .when(!self.attachments.is_empty(), |this| {
                     this.child(self.render_chips(rush, cx))
                 })
-                .child(self.render_textarea(rush, cx))
+                .child(self.render_textarea(rush))
                 .child(
                     h_flex()
+                        .h(px(ROUND))
+                        .gap_0p5()
                         .items_center()
-                        .child(self.render_plus(rush, cx))
+                        .child(self.render_tools(rush, cx))
                         .child(div().flex_1())
-                        .child(self.render_round_button(rush, cx)),
+                        .child(self.render_mic(rush, cx))
+                        .child(self.render_send(rush, cx)),
                 )
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .items_center()
-                .child(self.render_plus(rush, cx))
-                .child(self.render_textarea(rush, cx))
-                .child(self.render_round_button(rush, cx))
                 .into_any_element()
         };
 
-        let drag_over = self.drag_over;
-        let drag_count = self.drag_count;
+        if self.drag_over && !cx.has_active_drag() {
+            self.drag_over = false;
+            self.drag_icon = KitIcon::Upload;
+            self.drag_label = "Drop to attach".to_owned();
+        }
+        let drag_over = self.drag_over && cx.has_active_drag();
+        let drag_icon = self.drag_icon;
+        let drag_label = self.drag_label.clone();
         let field = div()
             .id(SharedString::from(format!("{}-field", self.id)))
             .relative()
@@ -1476,26 +1818,43 @@ impl Render for Composer {
             .border_color(rush.hair2)
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rush.accent))
             .when(drag_over, |s| s.bg(rush.accent_surface))
-            .map(|this| {
-                if tall {
-                    this.rounded(RADIUS_LG).px_2p5().py_2()
-                } else {
-                    this.rounded(RADIUS_PILL).px_1p5().py_0p5()
-                }
-            })
+            .rounded(RADIUS_LG)
+            .p_1p5()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    // The whole box is the field: a click beside the text or between the
+                    // toolbar buttons puts the caret in the text, as in the theme's text areas.
+                    this.input.update(cx, |input, cx| input.focus(window, cx));
+                }),
+            )
             .on_drag_move::<ExternalPaths>(cx.listener(
                 |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
                     let over = event.bounds.contains(&event.event.position);
-                    let count = event.drag(cx).paths().len();
-                    if over != this.drag_over || count != this.drag_count {
+                    let paths = event.drag(cx).paths();
+                    let (icon, label) = drop_overlay_copy(paths);
+                    if over != this.drag_over || icon != this.drag_icon || label != this.drag_label
+                    {
                         this.drag_over = over;
-                        this.drag_count = count;
+                        this.drag_icon = icon;
+                        this.drag_label = label;
                         cx.notify();
                     }
                 },
             ))
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                if this.drag_over {
+                    this.drag_over = false;
+                    this.drag_icon = KitIcon::Upload;
+                    this.drag_label = "Drop to attach".to_owned();
+                    cx.notify();
+                }
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
                 this.drag_over = false;
+                this.drag_icon = KitIcon::Upload;
+                this.drag_label = "Drop to attach".to_owned();
                 this.add_attachments(paths.paths().iter().cloned(), cx);
             }))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
@@ -1539,6 +1898,7 @@ impl Render for Composer {
             .child(body)
             .when(drag_over, |this| {
                 // Over the box while files are dragged in: what letting go does.
+                let label = drag_label.clone();
                 this.child(
                     h_flex()
                         .absolute()
@@ -1546,16 +1906,12 @@ impl Render for Composer {
                         .gap_2()
                         .items_center()
                         .justify_center()
-                        .rounded(if tall { RADIUS_LG } else { RADIUS_PILL })
+                        .rounded(RADIUS_LG)
                         .bg(rush.accent_surface)
                         .type_size(TYPE_SECONDARY)
                         .text_color(rush.accent_text)
-                        .child(Icon::new(KitIcon::Upload).size(crate::theme::ICON_LG))
-                        .child(match drag_count {
-                            1 => "Drop to attach 1 file".to_owned(),
-                            n if n > 1 => format!("Drop to attach {n} files"),
-                            _ => "Drop to attach".to_owned(),
-                        }),
+                        .child(Icon::new(drag_icon).size(crate::theme::ICON_LG))
+                        .child(label),
                 )
             })
             .children(self.render_mention(rush, cx));

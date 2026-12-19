@@ -9,7 +9,6 @@ use gpui::{
     SharedString, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
     hover_card::HoverCard,
     plot::shape::{Arc, ArcData},
@@ -24,7 +23,7 @@ use crate::models::{AgentSummary, QuotaWindow, SubscriptionMetrics};
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
 };
 use crate::views::settings::usage::{
     QuotaTone, format_remaining_whole, format_reset_relative, format_reset_timestamp,
@@ -276,15 +275,11 @@ fn render_subscription_ring(
     let using_credits = sub.is_using_credits();
     let look = ring_look(sub, &rush);
 
-    let variant = ButtonCustomVariant::new(cx)
-        .color(if using_credits {
-            rush.attention_surface
-        } else {
-            gpui::transparent_black()
-        })
-        .foreground(look.inner_fg)
-        .hover(rush.fill)
-        .active(rush.selection);
+    let rest_bg = if using_credits {
+        rush.attention_surface.opacity(0.8)
+    } else {
+        gpui::transparent_black()
+    };
 
     let state = app_state.clone();
     let btn_id = SharedString::from(format!("footer-quota-{}", sub.profile_id));
@@ -313,37 +308,37 @@ fn render_subscription_ring(
     // card's pointer still meets the ring after the card is shifted to fit the window.
     let ring_center_x: Rc<Cell<Option<Pixels>>> = Rc::new(Cell::new(None));
     let record_center = ring_center_x.clone();
-    let button = Button::new(btn_id)
-        .custom(variant)
-        .w(px(QUOTA_BUTTON_SIZE))
-        .h(px(QUOTA_BUTTON_SIZE))
-        .p_0()
-        .rounded(RADIUS_PILL)
-        .on_click(move |_, _, cx| {
-            state.update(cx, |s, cx| {
-                s.navigate_settings(SettingsSectionKind::Usage, cx);
-            });
-        })
-        .child(
-            div()
-                .relative()
-                .size(px(QUOTA_RING_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                // Track in `hair2`, not the mock's opaque `selection`: over macOS vibrancy an
-                // opaque light grey vanishes into the tinted `chrome`.
-                .child(
-                    canvas(
-                        move |bounds, _, _| record_center.set(Some(bounds.center().x)),
-                        |_, _, _, _| {},
+    let button =
+        ThemeButton::custom_smooth(btn_id, rest_bg, rush.fill, rush.selection, look.inner_fg)
+            .w(px(QUOTA_BUTTON_SIZE))
+            .h(px(QUOTA_BUTTON_SIZE))
+            .p_0()
+            .rounded(RADIUS_PILL)
+            .on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| {
+                    s.navigate_settings(SettingsSectionKind::Providers, cx);
+                });
+            })
+            .child(
+                div()
+                    .relative()
+                    .size(px(QUOTA_RING_SIZE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // Track in `hair2`, not the mock's opaque `selection`: over macOS vibrancy an
+                    // opaque light grey vanishes into the tinted `chrome`.
+                    .child(
+                        canvas(
+                            move |bounds, _, _| record_center.set(Some(bounds.center().x)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
                     )
-                    .absolute()
-                    .size_full(),
-                )
-                .child(quota_ring(ring_value, ring_color, rush.hair2))
-                .child(center_mark),
-        );
+                    .child(quota_ring(ring_value, ring_color, rush.hair2))
+                    .child(center_mark),
+            );
 
     HoverCard::new(SharedString::from(format!(
         "footer-quota-card-{}",
@@ -408,7 +403,7 @@ fn quota_card(
         .p_3()
         .rounded(RADIUS_MD)
         .bg(rush.raised)
-        .shadow(quota_card_shadow(&rush))
+        .shadow(rush.shadow_float())
         .child(header)
         .when(using_credits || balance.is_some(), |this| {
             this.child(
@@ -433,6 +428,7 @@ fn quota_card(
                         div()
                             .flex_shrink_0()
                             .font_weight(gpui::FontWeight::MEDIUM)
+                            .tabular_nums()
                             .when(balance.is_none(), |value| value.text_color(rush.text_muted))
                             .child(balance.unwrap_or_else(|| "Balance unavailable".to_owned())),
                     ),
@@ -531,6 +527,7 @@ fn quota_window_row(
                     div()
                         .flex_shrink_0()
                         .font_weight(gpui::FontWeight::MEDIUM)
+                        .tabular_nums()
                         .text_color(match tone {
                             QuotaTone::Attention => rush.attention,
                             QuotaTone::Danger => rush.danger,
@@ -558,6 +555,7 @@ fn quota_window_row(
             this.child(
                 div()
                     .type_size(TYPE_MICRO)
+                    .tabular_nums()
                     .text_color(rush.attention)
                     .child(format!(
                         "At this pace, runs out around {}",
@@ -571,30 +569,13 @@ fn quota_window_row(
                 this.child(
                     div()
                         .type_size(TYPE_MICRO)
+                        .tabular_nums()
                         .text_color(rush.text_subtle)
                         .child(reset),
                 )
             },
         )
         .into_any_element()
-}
-
-/// Compact float shadow for the quota card (the mock rail's `--float`): a hair ring, a close
-/// soft shadow and a short drop pulled in at the sides, so the haze stays near the card.
-#[allow(clippy::disallowed_methods)] // Floating quota card elevation exception (`float_ring` + short drop).
-fn quota_card_shadow(rush: &RushTheme) -> Vec<gpui::BoxShadow> {
-    let (near, drop) = if rush.is_dark {
-        (0.3, 0.45)
-    } else {
-        (0.04, 0.12)
-    };
-    vec![
-        gpui::BoxShadow::new(px(0.0), px(0.0), rush.float_ring()).spread_radius(px(1.0)),
-        gpui::BoxShadow::new(px(0.0), px(2.0), gpui::black().opacity(near)).blur_radius(px(6.0)),
-        gpui::BoxShadow::new(px(0.0), px(12.0), gpui::black().opacity(drop))
-            .blur_radius(px(32.0))
-            .spread_radius(px(-8.0)),
-    ]
 }
 
 /// Pointer from the card's bottom edge to the ring, in the card's fill with the card's 1px float

@@ -1,7 +1,38 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use axum::{extract::Path as AxumPath, http::StatusCode, routing::get, Router};
+
 use super::*;
 
+fn catalog_skills_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../catalog/skills")
+}
+
 #[test]
-fn core_skill_is_seeded_offline_and_user_edits_are_preserved() {
+fn manifest_matches_catalog_skills_and_bundled_paths() {
+    let dir = catalog_skills_dir();
+    let raw = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+    let parsed: RemoteSkillManifest = serde_json::from_str(&raw).unwrap();
+
+    let manifest_map: BTreeMap<String, String> = parsed
+        .files
+        .into_iter()
+        .map(|entry| (entry.path, entry.sha256))
+        .collect();
+    let expected_paths: BTreeMap<String, String> = crate::skills::BUNDLED_SKILL_PATHS
+        .iter()
+        .map(|rel| {
+            let bytes = std::fs::read(dir.join(rel)).unwrap();
+            ((*rel).to_owned(), sha256_hex(&bytes))
+        })
+        .collect();
+
+    assert_eq!(manifest_map, expected_paths);
+}
+
+#[test]
+fn retired_skills_are_cleaned_during_offline_maintenance() {
     let home = tempfile::tempdir().unwrap();
     let skills_dir = home.path().join("skills");
     std::fs::create_dir_all(&skills_dir).unwrap();
@@ -43,22 +74,118 @@ fn core_skill_is_seeded_offline_and_user_edits_are_preserved() {
         "custom animation guidance"
     );
     assert!(untracked_avatar.exists());
+}
 
-    let skill_path = home.path().join("skills").join("cli-delegation/SKILL.md");
+async fn serve(app: Router) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{addr}"), server)
+}
+
+fn catalog_app() -> Router {
+    Router::new().route(
+        "/*path",
+        get(|AxumPath(rel): AxumPath<String>| async move {
+            if rel != "manifest.json" && !is_safe_relative_path(&rel) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            std::fs::read(catalog_skills_dir().join(rel)).map_err(|_| StatusCode::NOT_FOUND)
+        }),
+    )
+}
+
+async fn failing_manifest(status: StatusCode) -> (String, tokio::task::JoinHandle<()>) {
+    serve(Router::new().route("/manifest.json", get(move || async move { status }))).await
+}
+
+#[tokio::test]
+async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
+    let (base_url, server) = serve(catalog_app()).await;
+    let home = tempfile::tempdir().unwrap();
+    let first = sync_skills_from(home.path(), &base_url).await.unwrap();
+    assert_eq!(first.installed, crate::skills::BUNDLED_SKILL_PATHS.len());
+    assert_eq!(first.updated, 0);
+
+    let skill_path = home.path().join("skills/cli-delegation/SKILL.md");
     assert_eq!(
         std::fs::read_to_string(&skill_path).unwrap(),
-        include_str!("skills/cli-delegation/SKILL.md")
+        std::fs::read_to_string(catalog_skills_dir().join("cli-delegation/SKILL.md")).unwrap()
     );
 
-    let visual_path = skills_dir.join("visual-design/SKILL.md");
+    let visual_path = home.path().join("skills/visual-design/SKILL.md");
     let visual = std::fs::read_to_string(&visual_path).unwrap();
-    assert_eq!(visual, include_str!("skills/visual-design/SKILL.md"));
     let document = crate::skill_format::parse_installed("visual-design", &visual).unwrap();
     assert!(document.frontmatter.description.contains("review"));
     assert!(crate::skills::is_bundled("visual-design"));
 
+    // Modify one skill locally; subsequent sync must preserve the user edit.
     let customized = "---\nname: cli-delegation\ndescription: local\n---\ncustom";
     std::fs::write(&skill_path, customized).unwrap();
-    ensure_bundled_core_skills(home.path()).unwrap();
-    assert_eq!(std::fs::read_to_string(skill_path).unwrap(), customized);
+    let second = sync_skills_from(home.path(), &base_url).await.unwrap();
+    assert_eq!(second.installed, 0);
+    assert_eq!(second.skipped_modified, 1);
+    assert_eq!(
+        second.up_to_date,
+        crate::skills::BUNDLED_SKILL_PATHS.len() - 1
+    );
+    assert_eq!(std::fs::read_to_string(&skill_path).unwrap(), customized);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn online_sync_rejects_checksum_mismatch() {
+    let app = Router::new()
+        .route(
+            "/manifest.json",
+            get(|| async {
+                r#"{"version":1,"files":[{"path":"demo/SKILL.md","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}"#
+            }),
+        )
+        .route("/demo/SKILL.md", get(|| async { "tampered" }));
+    let (base_url, server) = serve(app).await;
+    let home = tempfile::tempdir().unwrap();
+    let err = sync_skills_from(home.path(), &base_url).await.unwrap_err();
+    assert!(err.to_string().contains("checksum mismatch"));
+    assert!(!home.path().join("skills/demo/SKILL.md").exists());
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn online_sync_falls_back_when_primary_manifest_returns_404() {
+    let (primary_url, primary_server) = failing_manifest(StatusCode::NOT_FOUND).await;
+    let (fallback_url, fallback_server) = serve(catalog_app()).await;
+    let home = tempfile::tempdir().unwrap();
+    let report = sync_skills_with_fallback(home.path(), &primary_url, &fallback_url)
+        .await
+        .unwrap();
+    assert_eq!(report.installed, crate::skills::BUNDLED_SKILL_PATHS.len());
+    assert!(home.path().join("skills/cli-delegation/SKILL.md").exists());
+
+    primary_server.abort();
+    fallback_server.abort();
+}
+
+#[tokio::test]
+async fn online_sync_does_not_fall_back_on_non_404_manifest_error() {
+    let (primary_url, primary_server) = failing_manifest(StatusCode::INTERNAL_SERVER_ERROR).await;
+    let (fallback_url, fallback_server) = serve(catalog_app()).await;
+    let home = tempfile::tempdir().unwrap();
+    let err = sync_skills_with_fallback(home.path(), &primary_url, &fallback_url)
+        .await
+        .unwrap_err();
+    let message = err.to_string();
+    assert!(message.contains("500"), "unexpected error: {message}");
+    assert!(
+        message.contains(&format!("{primary_url}/manifest.json")),
+        "expected manifest URL in error: {message}"
+    );
+    assert!(!home.path().join("skills/cli-delegation/SKILL.md").exists());
+
+    primary_server.abort();
+    fallback_server.abort();
 }

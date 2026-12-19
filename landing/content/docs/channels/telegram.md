@@ -8,7 +8,7 @@ RushDino lets you message your bots over Telegram so you can ask questions, chec
 ## Pair your Telegram account
 
 1. Create a bot token via [@BotFather](https://t.me/BotFather) on Telegram.
-2. Open **Settings → Channels → Telegram** in RushDino Desktop and paste the bot token.
+2. In RushDino Desktop, select the bot on **Home** and open its details panel. Under **Configuration**, choose **Connect** beside **Telegram** and paste the bot token.
 3. RushDino validates the token and generates a **one-time 6-character pairing code** (valid for 10 minutes).
 4. Open a private DM with your bot on Telegram and send:
 
@@ -18,8 +18,14 @@ RushDino lets you message your bots over Telegram so you can ask questions, chec
 
 Once paired, only your authorized Telegram chat is bound to that bot.
 
+## Review chats on the Channels page
+
+Open **Channels** in the sidebar to see the outside Telegram chats your bots meet, without reading their transcripts. A new chat waits as pending: review it, then use the **Pending** menu to choose **Active**, **Paused** or **Blocked**. The chosen chat shows its context, the work it started, the latest lesson the bots learned there and who is in it. Write rules for the bots in that chat and choose **Save notes**.
+
 ## Tips for using Telegram
 
 - Pair a **Remote Server** (Linux VPS, Docker, or Railway) if you want your Telegram bots to respond 24/7 even when your Mac is asleep.
 - Bots keep the same memory, Space access, and safety rules whether you talk to them in Desktop or on Telegram.
+- Telegram replies are plain text. Interactive views such as charts, calculators and dashboards appear only in Desktop chats.
 - You can assign separate Telegram accounts to specific peer teammates if you want dedicated channels for different roles.
+- When **TypeSafe (Jev)** is connected in **Settings → Providers**, bots in Telegram group chats automatically use Jev to decide whether to answer ambient messages based on the conversation context, their agreements/policies, knowledge, role, and open group tasks (while direct `@mentions` and replies always answer right away).

@@ -3,9 +3,11 @@
 //! ready-made one's) show their state, a Sign in button when one is needed and a ⋯ menu (Sign
 //! out, Remove connector). Available ones (`GET /api/mcp/presets`, grouped into packages such as
 //! Gmail) carry a + to add them. A search field shows once the lists grow. Servers added by
-//! address are on Settings › MCP servers (`mcp_servers`), which shares this state and actions.
+//! address are on the MCP servers tab (`mcp_servers`), which shares this state and actions.
 //! Connected tools are available to every bot. A sign-in comes back to a loopback address on
 //! this computer, and the desktop passes it on to the server, which may run elsewhere.
+
+pub(super) mod mcp_servers;
 
 use std::time::Duration;
 
@@ -29,11 +31,11 @@ use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
-    self, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    field_control, secondary_button, section_label,
+    self, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, field_control, secondary_button,
 };
 
-use super::components::{DotTone, inline_feedback, page_header};
+use super::components::{DotTone, inline_feedback, page_title_row};
 use super::{SettingsView, count_noun};
 use crate::theme::TypeScale as _;
 
@@ -84,6 +86,8 @@ pub struct Connector {
     pub signed_in: bool,
     /// Reached with a fixed header, such as an API key (the server keeps its value).
     pub header: bool,
+    /// Reached as the GitHub account signed in on the server's machine.
+    pub github_account: bool,
     pub scopes: Vec<String>,
     /// Tools that appeared or changed since the connector's first listing, until marked
     /// reviewed: a changed description can steer bots somewhere new.
@@ -116,6 +120,8 @@ pub struct Preset {
     /// The authorization server that client is for.
     pub client_setup_issuer: Option<String>,
     pub client_saved: bool,
+    /// Uses the GitHub account signed in on the server's machine: nothing to register.
+    pub github_account: bool,
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -176,6 +182,10 @@ pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 header: item.get("header").and_then(Value::as_bool).unwrap_or(false),
+                github_account: item
+                    .get("github_account")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 scopes: strings(item.get("scopes")),
                 tools_changed: strings(item.get("tools_changed")),
             }
@@ -211,6 +221,10 @@ pub fn parse_presets(value: &Value) -> Vec<Preset> {
                             .and_then(|s| s.get("client_saved"))
                             .and_then(Value::as_bool)
                             .unwrap_or(true),
+                        github_account: item
+                            .get("github_account")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     }
                 })
                 .collect()
@@ -255,7 +269,7 @@ pub fn packages(presets: &[Preset]) -> Vec<Package> {
 }
 
 /// What Available offers: the packages without a connector of their name, in the server's
-/// order. A server added by its address lives on Settings › MCP servers instead.
+/// order. A server added by its address lives on the MCP servers tab instead.
 pub fn offers(list: &[Connector], packages: &[Package]) -> Vec<String> {
     packages
         .iter()
@@ -376,7 +390,6 @@ pub struct ClientForm {
 }
 
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
-const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
 
 /// The client form's line of help and the label of the button that opens the setup page.
 pub fn client_form_text(issuer: Option<&str>) -> (&'static str, &'static str) {
@@ -384,10 +397,6 @@ pub fn client_form_text(issuer: Option<&str>) -> (&'static str, &'static str) {
         Some(GOOGLE_ISSUER) => (
             "Google asks for an OAuth client of your own. Make one in Google Cloud (it opens set up for a desktop app), download its JSON file, and paste it here.",
             "Open Google Cloud",
-        ),
-        Some(GITHUB_ISSUER) => (
-            "GitHub asks for an OAuth app of your own. Register one with the callback URL http://127.0.0.1/callback, generate a client secret, and paste the client ID and the secret here, one per line.",
-            "Open GitHub",
         ),
         _ => (
             "This server does not register apps by itself. Paste the OAuth client ID (or client file) you made for RushDino there, with its secret on the next line if it has one.",
@@ -436,7 +445,7 @@ pub struct ConnectorsState {
     /// A server's API key, sent as a header.
     pub(super) key_input: Entity<InputState>,
     search_input: Entity<InputState>,
-    pub(super) server_search_input: Entity<InputState>,
+    server_search_input: Entity<InputState>,
     _search_change: Subscription,
     _server_search_change: Subscription,
 }
@@ -637,6 +646,21 @@ impl SettingsView {
     }
 
     pub(super) fn add_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
+        if preset.github_account {
+            // GitHub's connector uses the machine's GitHub account: no client, no OAuth.
+            self.connector_action(
+                cx,
+                Method::POST,
+                "/api/mcp/servers".to_owned(),
+                json!({ "name": preset.name, "url": preset.url, "github_account": true }),
+                Some(format!("Added {}.", preset.label)),
+                |view, cx| {
+                    view.connectors.panel = None;
+                    cx.notify();
+                },
+            );
+            return;
+        }
         let name = preset.name.clone();
         let needs_client = preset.client_setup_url.is_some() && !preset.client_saved;
         let setup_url = preset.client_setup_url.clone();
@@ -801,6 +825,19 @@ impl SettingsView {
         );
     }
 
+    /// Signs the server's machine in to GitHub, for connectors that use its GitHub account.
+    pub(super) fn sign_in_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.weak_entity();
+        crate::views::github_sign_in::open(
+            self.app_state.clone(),
+            move |cx| {
+                let _ = settings.update(cx, |view, cx| view.refresh_connectors(cx));
+            },
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn save_client_and_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.connectors.client_form.as_ref() else {
             return;
@@ -950,11 +987,8 @@ impl SettingsView {
 pub(super) const ROW_LOGO: f32 = 32.0;
 /// Fits the name and one line under it, so every row is the same height.
 const ROW_HEIGHT: f32 = 56.0;
-/// A row's side padding. The lists sit this far outside the page column, so logos line up
-/// with the page title and a hovered row's fill has room around them.
-pub(super) const ROW_INSET: f32 = 12.0;
 const SEARCH_WIDTH: f32 = 220.0;
-/// From this many rows on, a search field sits on the page title's line.
+/// From this many rows on, a search field sits below the tabs.
 pub const SEARCH_FROM: usize = 9;
 
 /// Whether the page shows its search field: once the list is long, or while a search is typed.
@@ -967,52 +1001,78 @@ pub fn render_connectors_section(
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let query = view
-        .connectors
-        .search_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_owned();
-    let presets = &view.connectors.presets;
-    let rows = match view.connectors.list.as_ref() {
+    let active = view.app_state.read(cx).active_settings_section;
+    let servers = active == SettingsSectionKind::McpServers;
+    let state = &view.connectors;
+    let input = if servers {
+        &state.server_search_input
+    } else {
+        &state.search_input
+    };
+    let query = input.read(cx).value().trim().to_owned();
+    let presets = &state.presets;
+    let rows = match state.list.as_ref() {
+        Some(Ok(list)) if servers => mcp_servers::own_servers(list, presets).len(),
         Some(Ok(list)) => {
             list.iter().filter(|c| is_ready_made(c, presets)).count()
                 + offers(list, &packages(presets)).len()
         }
         _ => 0,
     };
-    let mut title_line = h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .child(page_header("Connectors", rush));
+    let settings = cx.entity();
+    let tabs = theme::segmented_control(
+        "connector-source",
+        &[
+            (SettingsSectionKind::Connectors, "Apps"),
+            (SettingsSectionKind::McpServers, "MCP servers"),
+        ],
+        active,
+        rush,
+        move |kind, _, cx| {
+            if kind != active {
+                settings.update(cx, |this, cx| {
+                    this.connectors.confirm_remove = None;
+                    this.connectors.feedback = None;
+                    this.select_section(kind, cx);
+                });
+            }
+        },
+    );
+    let mut header = v_flex()
+        .gap_1()
+        .child(page_title_row("Connectors", [tabs], rush))
+        .child(
+            div()
+                .type_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child(if servers {
+                    "Add servers by address. Their tools are available to every bot."
+                } else {
+                    "Connect your apps. Their tools are available to every bot."
+                }),
+        );
     if shows_search(rows, &query) {
-        title_line = title_line.child(
-            div().w(px(SEARCH_WIDTH)).flex_shrink_0().child(
-                field_control(Input::new(&view.connectors.search_input))
-                    .cleanable(true)
-                    .prefix(
-                        Icon::new(KitIcon::Search)
-                            .size(crate::theme::ICON_MD)
-                            .text_color(rush.icon),
-                    ),
+        header = header.child(
+            div().pt_2().w(px(SEARCH_WIDTH)).child(
+                field_control(Input::new(input)).cleanable(true).prefix(
+                    Icon::new(KitIcon::Search)
+                        .size(crate::theme::ICON_MD)
+                        .text_color(rush.icon),
+                ),
             ),
         );
     }
-    let header = v_flex().gap_1().child(title_line).child(
-        div()
-            .type_size(TYPE_SECONDARY)
-            .text_color(rush.text_muted)
-            .child("Connect your apps. Their tools are available to every bot."),
-    );
     let mut root = v_flex().w_full().gap_6().child(header);
     if let Some((message, is_error)) = view.connectors.feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
-    root.children(render_lists(view, &query, rush, cx))
-        .into_any_element()
+    if servers {
+        root.child(mcp_servers::render_servers(view, &query, rush, cx))
+            .into_any_element()
+    } else {
+        root.children(render_lists(view, &query, rush, cx))
+            .into_any_element()
+    }
 }
 
 pub(super) fn note(text: &str, rush: &RushTheme) -> AnyElement {
@@ -1098,7 +1158,7 @@ fn render_lists(
     sections
 }
 
-/// A titled two-column list, and the panel of its chosen row under it.
+/// A titled flat list, and the panel of its chosen row under it.
 pub(super) fn section(
     title: &str,
     rows: Vec<AnyElement>,
@@ -1108,16 +1168,8 @@ pub(super) fn section(
     v_flex()
         .w_full()
         .gap_2()
-        .child(section_label(title.to_owned(), rush))
-        .child(
-            div()
-                .mx(px(-ROW_INSET))
-                .grid()
-                .grid_cols(2)
-                .gap_x_2()
-                .gap_y_1()
-                .children(rows),
-        )
+        .child(theme::detail_heading(title.to_owned(), rush))
+        .child(v_flex().w_full().children(rows))
         .children(panel.map(|panel| div().w_full().pt_2().child(panel)))
         .into_any_element()
 }
@@ -1153,6 +1205,16 @@ fn connector_row(
                 cx.notify();
             }))
             .into_any_element(),
+        );
+    } else if connector.github_account
+        && matches!(connector.state, ConnectorState::SignInRequired(_))
+    {
+        actions.push(
+            secondary_button(("connector-sign-in", idx))
+                .label("Sign in")
+                .disabled(state.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.sign_in_github(window, cx)))
+                .into_any_element(),
         );
     } else if connector.oauth && !connector.signed_in {
         let target = connector.name.clone();
@@ -1333,13 +1395,16 @@ impl RowView {
             .id(self.id)
             .min_w_0()
             .h(px(ROW_HEIGHT))
-            .px(px(ROW_INSET))
+            .w_full()
+            .px_2()
+            .rounded(RADIUS_MD)
             .gap_3()
             .items_center()
-            .rounded(RADIUS_MD)
             .border_1()
             .border_color(gpui::transparent_black())
-            .bg(rest);
+            .bg(rest)
+            .smooth()
+            .transition_bg();
         if let Some(panel) = panel {
             let hover = if self.selected {
                 rush.selection
@@ -1349,7 +1414,8 @@ impl RowView {
             row = row
                 .tab_index(0)
                 .focus_visible(move |s| s.border_color(accent))
-                .hover(move |s| s.bg(hover))
+                .hover_bg(hover)
+                .active_bg(rush.selection)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.connectors.toggle(panel.clone());

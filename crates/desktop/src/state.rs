@@ -14,19 +14,27 @@ use crate::client::{
 };
 use crate::dev_state;
 use crate::models::{
-    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTelegramStatus,
-    ChatMessage, ChatSteering, ConversationRun, ConversationSelection, ConversationState,
-    ConversationSummary, HealthResponse, ProviderProfileSummary, SubscriptionMetrics,
-    SystemCapabilitiesResponse, TeamMessage, board_open_task,
+    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTaskNote,
+    BotTelegramStatus, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
+    ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary,
+    SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, UpdateBotTaskPatch,
+    board_open_task,
 };
 use crate::theme::{AppearancePreference, apply_appearance};
+use crate::views::chat::{is_human, is_visible_peer_chat_item, legacy_operator_board_wake_ids};
 use crate::views::composer::ComposerMessage;
 
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
+#[cfg(test)]
+#[path = "state_guide_tests.rs"]
+mod guide_tests;
+#[path = "state_needs_you.rs"]
+mod needs_you;
 #[path = "state_updates.rs"]
 mod update_actions;
+pub(crate) use needs_you::{NeedsYouKind, needs_you_kind};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,7 +45,7 @@ pub enum SettingsSectionKind {
     Providers,
     /// Ready-made connectors (Gmail, GitHub…) the bots can use, and signing in to them.
     Connectors,
-    /// The MCP servers the operator adds by address, each managed on its own.
+    /// Connectors → MCP servers. Keep the saved section key so restoring opens the right tab.
     McpServers,
     /// What the bots used: cost, tokens, runs (once "Metrics").
     #[serde(alias = "metrics")]
@@ -50,6 +58,8 @@ pub enum SettingsSectionKind {
     App,
     /// Runs and grants within the sandbox.
     Sandbox,
+    /// Hill-climb evaluation & bot prompt/rules/skill optimization.
+    Evals,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -217,6 +227,16 @@ mod source_identity_tests {
     }
 }
 
+#[derive(Debug, Clone)]
+struct OptimisticMessage {
+    conversation_id: String,
+    base_len: usize,
+    message: ChatMessage,
+}
+
+pub(crate) struct OpenGroupChat(pub String);
+impl gpui::EventEmitter<OpenGroupChat> for AppState {}
+
 /// Shared GPUI application state entity bridging a Tokio runtime to GPUI views.
 pub struct AppState {
     runtime: Arc<tokio::runtime::Runtime>,
@@ -232,6 +252,8 @@ pub struct AppState {
     /// The page Settings' "Back to app" returns to: the one shown before Settings opened.
     pub settings_return: NavSection,
     pub appearance: AppearancePreference,
+    pub operator_avatar_path: Option<std::path::PathBuf>,
+    pub operator_avatar_error: Option<String>,
     /// Developer mode: shows debugging and tuning tools; off by default, kept like the theme.
     pub developer_mode: bool,
     pub saved_servers: SavedServers,
@@ -265,6 +287,12 @@ pub struct AppState {
     /// Update status, latest releases and the footer popover (`state_updates.rs`).
     pub updates: crate::updates::UpdatesState,
 
+    /// Questions, approvals and paused runs waiting for the user across every chat
+    /// (`state_needs_you.rs`), and whether their sheet is open.
+    pub needs_you: Vec<crate::models::InputRequest>,
+    pub needs_you_open: bool,
+    needs_you_request: u64,
+
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
     pub active_bot_id: Option<String>,
@@ -277,10 +305,12 @@ pub struct AppState {
     pub capabilities: Option<SystemCapabilitiesResponse>,
 
     pub messages: Arc<Vec<ChatMessage>>,
+    pending_optimistic_messages: Vec<OptimisticMessage>,
     pub has_older_messages: bool,
     pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
     pub direct_bot_messages: Vec<TeamMessage>,
+    pub peer_direct_previews: HashMap<String, TeamMessage>,
     pub conversation_state: Option<ConversationState>,
     pub live_draft: Option<LiveStreamDraft>,
     pub messages_version: u64,
@@ -294,14 +324,24 @@ pub struct AppState {
     pub last_error: Option<String>,
     /// Board tasks and attention items behind the inspector's Work list.
     pub bot_tasks: Vec<BotTask>,
+    pub purged_tasks: crate::models::PurgedStats,
     pub attention_items: Vec<AttentionItem>,
     /// Whether the first Work load finished (success or error).
     pub work_loaded: bool,
     // A slower refresh must not put a reassigned card back in the previous queue.
     work_generation: u64,
     pub work_error: Option<String>,
-    /// Task whose Board drawer is open; the drawer reads it from `bot_tasks` each render.
+    /// GitHub status of the pull requests linked to tasks. A failed load keeps the last one.
+    pub board_pulls: crate::models::TrackedPulls,
+    /// Task whose Board dialog is open; the dialog reads it from `bot_tasks` each render.
     pub board_task_id: Option<String>,
+    pub board_task_notes: HashMap<String, Vec<BotTaskNote>>,
+    pub board_task_notes_loading: Option<String>,
+    pub board_task_notes_error: Option<(String, String)>,
+    pub(crate) board_task_busy: Option<String>,
+    pub(crate) board_task_action_error: Option<(String, String)>,
+    pub(crate) deleting_task: Option<String>,
+    pub(crate) task_delete_error: Option<(String, String)>,
     /// Pages whose sidebar is hidden (⌘\), for this session only.
     /// Whether the app sidebar shows (window-wide, every page).
     pub sidebar: crate::shell::SidebarState,
@@ -333,7 +373,7 @@ pub struct AppState {
     feed_generation: u64,
     inspector_refresh_started: bool,
     board_refresh_started: bool,
-    client_fs_bridge: Option<tokio::task::JoinHandle<()>>,
+    client_gateway: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// How often the inspector's Work and Telegram data refresh while the server is ready.
@@ -610,6 +650,11 @@ impl AppState {
                 state.active_conversation_id = conv_id;
             }
         }
+        state.operator_avatar_path = crate::operator_avatar::load_operator_avatar_path();
+        cx.set_global(crate::operator_avatar::OperatorAvatarGlobal(
+            state.operator_avatar_path.clone(),
+        ));
+        state.sync_roster_agents_global(cx);
         state.saved_servers = load_saved_servers();
         state.saved_servers.remember_pins();
         #[cfg(not(target_os = "macos"))]
@@ -665,6 +710,8 @@ impl AppState {
             active_settings_section: SettingsSectionKind::Providers,
             settings_return: NavSection::Chat,
             appearance: AppearancePreference::System,
+            operator_avatar_path: None,
+            operator_avatar_error: None,
             developer_mode: false,
             saved_servers: SavedServers::default(),
             active_server: None,
@@ -691,6 +738,9 @@ impl AppState {
             server_status: ServerStatus::Starting,
             health: None,
             updates: Default::default(),
+            needs_you: Vec::new(),
+            needs_you_open: false,
+            needs_you_request: 0,
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -701,10 +751,12 @@ impl AppState {
             usage_request: 0,
             capabilities: None,
             messages: Arc::new(Vec::new()),
+            pending_optimistic_messages: Vec::new(),
             has_older_messages: false,
             loading_older_messages: false,
             team_activity: Vec::new(),
             direct_bot_messages: Vec::new(),
+            peer_direct_previews: HashMap::new(),
             conversation_state: None,
             live_draft: None,
             messages_version: 0,
@@ -717,11 +769,20 @@ impl AppState {
             feed_error: None,
             last_error: None,
             bot_tasks: Vec::new(),
+            purged_tasks: Default::default(),
             attention_items: Vec::new(),
             work_loaded: false,
             work_generation: 0,
             work_error: None,
+            board_pulls: Default::default(),
             board_task_id: None,
+            board_task_notes: HashMap::new(),
+            board_task_notes_loading: None,
+            board_task_notes_error: None,
+            board_task_busy: None,
+            board_task_action_error: None,
+            deleting_task: None,
+            task_delete_error: None,
             sidebar: Default::default(),
             brain: Default::default(),
             file_windows: HashMap::new(),
@@ -743,7 +804,7 @@ impl AppState {
             feed_generation: 0,
             inspector_refresh_started: false,
             board_refresh_started: false,
-            client_fs_bridge: None,
+            client_gateway: None,
         }
     }
 
@@ -958,7 +1019,7 @@ impl AppState {
                     #[cfg(target_os = "macos")]
                     if restoring_local {
                         // The CLI may have stopped or moved ports since this profile was approved.
-                        state.reset_server_session_state();
+                        state.reset_server_session_state(cx);
                         state.active_server = None;
                         state.server_status = ServerStatus::Unconfigured;
                         state.last_error = Some(msg);
@@ -987,6 +1048,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.server_identity() != previous_server {
+            self.updates.server_busy = false;
+            self.updates.server_scope_revision = self.updates.server_scope_revision.wrapping_add(1);
+            self.updates.feedback = None;
             self.attachments_queued = false;
             self.attachments_revision = self.attachments_revision.wrapping_add(1);
         }
@@ -1030,13 +1094,15 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
-        if let Some(handle) = self.client_fs_bridge.take() {
+        if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
-        self.client_fs_bridge = Some(crate::client::local_fs::spawn_bridge(
-            self.runtime.handle(),
-            api.clone(),
-        ));
+        if self.server_is_remote() {
+            self.client_gateway = Some(crate::client::local_gateway::spawn_gateway(
+                self.runtime.handle(),
+                api.clone(),
+            ));
+        }
         self.api = Some(api);
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
@@ -1053,8 +1119,7 @@ impl AppState {
         self.start_board_refresh(cx);
     }
 
-    #[cfg(target_os = "macos")]
-    fn connection_chooser_visible(&self) -> bool {
+    pub(crate) fn connection_chooser_visible(&self) -> bool {
         self.show_server_connect
             || (matches!(self.server_status, ServerStatus::Unconfigured)
                 && self.active_section != NavSection::Settings)
@@ -1183,7 +1248,7 @@ impl AppState {
                     match result {
                         Ok((process, api, health)) => {
                             let previous = state.server_identity();
-                            state.reset_server_session_state();
+                            state.reset_server_session_state(cx);
                             state.env_server_released = true;
                             let profile =
                                 state.saved_servers.ensure_local_at(Some(local_url.clone()));
@@ -1211,7 +1276,7 @@ impl AppState {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            self.reset_server_session_state();
+            self.reset_server_session_state(cx);
             self.env_server_released = false;
             self.saved_servers.ensure_local_at(None);
             if let Err(err) = save_saved_servers(&self.saved_servers) {
@@ -1254,7 +1319,7 @@ impl AppState {
             }
             return;
         }
-        self.reset_server_session_state();
+        self.reset_server_session_state(cx);
         // Picking a remote server leaves a dev `RUSHDINO_URL` behind; picking Local goes back to
         // it rather than starting a second server on the same home.
         self.env_server_released = cfg!(target_os = "macos") || kind == ServerKind::Remote;
@@ -1307,7 +1372,7 @@ impl AppState {
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
         let paired = (profile.id.clone(), credential.clone());
-        self.reset_server_session_state();
+        self.reset_server_session_state(cx);
         self.env_server_released = true;
         self.saved_servers = next;
         self.show_server_connect = false;
@@ -1326,15 +1391,21 @@ impl AppState {
             self.last_error = Some(format!("Failed to update saved servers: {err}"));
         }
         if was_active {
-            self.reset_server_session_state();
+            self.reset_server_session_state(cx);
             self.boot(cx);
         }
         cx.notify();
     }
 
-    fn reset_server_session_state(&mut self) {
+    fn sync_roster_agents_global(&self, cx: &mut gpui::App) {
+        cx.set_global(crate::content_render::tree::RosterAgentsGlobal(Arc::new(
+            self.agents.clone(),
+        )));
+    }
+
+    fn reset_server_session_state(&mut self, cx: &mut Context<Self>) {
         self.stop_feed();
-        if let Some(handle) = self.client_fs_bridge.take() {
+        if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
         if let Some(old) = self.backend.take() {
@@ -1347,14 +1418,17 @@ impl AppState {
         self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
         self.active_bot_id = Some("main".to_owned());
         self.agents.clear();
+        self.sync_roster_agents_global(cx);
         self.spaces = Default::default();
         self.subscriptions.clear();
         self.capabilities = None;
         self.messages = Arc::new(Vec::new());
+        self.pending_optimistic_messages.clear();
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.team_activity.clear();
         self.direct_bot_messages.clear();
+        self.peer_direct_previews.clear();
         self.conversation_state = None;
         self.live_draft = None;
         self.messages_version = self.messages_version.wrapping_add(1);
@@ -1368,10 +1442,19 @@ impl AppState {
         self.last_error = None;
         self.work_generation = self.work_generation.wrapping_add(1);
         self.bot_tasks.clear();
+        self.purged_tasks = Default::default();
         self.attention_items.clear();
         self.work_loaded = false;
         self.work_error = None;
+        self.board_pulls = Default::default();
         self.board_task_id = None;
+        self.board_task_notes.clear();
+        self.board_task_notes_loading = None;
+        self.board_task_notes_error = None;
+        self.board_task_busy = None;
+        self.board_task_action_error = None;
+        self.deleting_task = None;
+        self.task_delete_error = None;
         self.brain = Default::default();
         self.telegram_status.clear();
         self.hand_over = None;
@@ -1434,7 +1517,7 @@ impl AppState {
         if self.active_section != section {
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
-            // The drawer belongs to the visit: leaving the Board closes it.
+            // The dialog belongs to the visit: leaving the Board closes it.
             if self.active_section == NavSection::Board {
                 self.board_task_id = None;
             }
@@ -1501,11 +1584,276 @@ impl AppState {
         }
     }
 
-    /// Shows the Board with `task_id`'s drawer open (`None` closes it).
+    /// Shows the Board with `task_id`'s dialog open (`None` closes it).
     pub fn open_board_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
         self.navigate(NavSection::Board, cx);
-        self.board_task_id = task_id;
+        self.board_task_id = task_id.clone();
+        self.board_task_action_error = None;
+        if let Some(id) = task_id {
+            self.refresh_board_task_notes(id, cx);
+        } else {
+            self.board_task_notes_loading = None;
+            self.board_task_notes_error = None;
+        }
         cx.notify();
+    }
+
+    pub(crate) fn refresh_board_task_notes(&mut self, task_id: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let server = self.server_identity();
+        self.board_task_notes_loading = Some(task_id.clone());
+        self.board_task_notes_error = None;
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move {
+                let result = api.list_task_notes(&task_id).await;
+                (task_id, result)
+            },
+            move |state, (task_id, result), cx| {
+                if state.server_identity() != server {
+                    return;
+                }
+                if state.board_task_notes_loading.as_deref() == Some(task_id.as_str()) {
+                    state.board_task_notes_loading = None;
+                }
+                match result {
+                    Ok(resp) => {
+                        state.board_task_notes.insert(task_id, resp.items);
+                    }
+                    Err(err) => {
+                        state.board_task_notes_error = Some((task_id, err.message));
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub(crate) fn update_board_task(
+        &mut self,
+        id: String,
+        patch: UpdateBotTaskPatch,
+        cx: &mut Context<Self>,
+    ) {
+        if self.board_task_busy.is_some() {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.board_task_action_error = Some((id, "Reconnect to update this task.".into()));
+            cx.notify();
+            return;
+        };
+        let closing_done = patch.status.as_deref() == Some("completed");
+        let server = self.server_identity();
+        self.board_task_busy = Some(id.clone());
+        self.board_task_action_error = None;
+        cx.notify();
+        let task_id = id.clone();
+        self.spawn_tokio(
+            cx,
+            async move {
+                let result = api.update_task(&task_id, &patch).await;
+                (task_id, result)
+            },
+            move |state, (id, result), cx| {
+                if state.server_identity() != server {
+                    return;
+                }
+                if state.board_task_busy.as_deref() == Some(id.as_str()) {
+                    state.board_task_busy = None;
+                }
+                match result {
+                    Ok(updated) => {
+                        if let Some(slot) = state.bot_tasks.iter_mut().find(|t| t.id == id) {
+                            *slot = updated;
+                        }
+                        if closing_done && state.board_task_id.as_ref() == Some(&id) {
+                            state.board_task_id = None;
+                        }
+                        state.refresh_work(cx);
+                    }
+                    Err(err) => {
+                        state.board_task_action_error = Some((id, err.message));
+                        cx.notify();
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn post_board_comment(
+        &mut self,
+        id: String,
+        body: String,
+        reply_to_note_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.board_task_busy.is_some() {
+            return;
+        }
+        let trimmed = body.trim().to_owned();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.board_task_action_error = Some((id, "Reconnect to comment on this task.".into()));
+            cx.notify();
+            return;
+        };
+        let server = self.server_identity();
+        self.board_task_busy = Some(id.clone());
+        self.board_task_action_error = None;
+        cx.notify();
+        let task_id = id.clone();
+        self.spawn_tokio(
+            cx,
+            async move {
+                api.add_task_note(&task_id, &trimmed, reply_to_note_id.as_deref())
+                    .await
+            },
+            move |state, result, cx| {
+                if state.server_identity() != server {
+                    return;
+                }
+                state.board_task_busy = None;
+                match result {
+                    Ok(note) => {
+                        state
+                            .board_task_notes
+                            .entry(id.clone())
+                            .or_default()
+                            .push(note);
+                        state.refresh_work(cx);
+                        state.refresh_board_task_notes(id, cx);
+                    }
+                    Err(err) => {
+                        state.board_task_action_error = Some((id, err.message));
+                        cx.notify();
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn dispatch_board_task_action(
+        &mut self,
+        id: String,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.board_task_busy.is_some() {
+            return;
+        }
+        let has_assignee = self
+            .bot_tasks
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.assigned_agent.as_deref())
+            .is_some_and(|a| !a.trim().is_empty());
+        let trimmed_note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        if trimmed_note.is_none() && !has_assignee {
+            self.board_task_action_error =
+                Some((id, "Assign a bot or enter guidance first.".into()));
+            cx.notify();
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.board_task_action_error = Some((id, "Reconnect to update this task.".into()));
+            cx.notify();
+            return;
+        };
+        let server = self.server_identity();
+        self.board_task_busy = Some(id.clone());
+        self.board_task_action_error = None;
+        cx.notify();
+        let task_id = id.clone();
+        self.spawn_tokio(
+            cx,
+            async move {
+                if let Some(ref body) = trimmed_note {
+                    api.add_task_note(&task_id, body, None).await?;
+                }
+                if has_assignee {
+                    api.dispatch_task(&task_id).await?;
+                }
+                Ok::<_, crate::client::ApiError>(())
+            },
+            move |state, result, cx| {
+                if state.server_identity() != server {
+                    return;
+                }
+                state.board_task_busy = None;
+                match result {
+                    Ok(()) => {
+                        state.refresh_work(cx);
+                        state.refresh_board_task_notes(id, cx);
+                    }
+                    Err(err) => {
+                        state.board_task_action_error = Some((id, err.message));
+                        cx.notify();
+                    }
+                }
+            },
+        );
+    }
+
+    pub(crate) fn open_group_chat(&mut self, id: String, cx: &mut Context<Self>) {
+        self.navigate(NavSection::Groups, cx);
+        cx.emit(OpenGroupChat(id));
+    }
+
+    pub(crate) fn open_bot_chat(&mut self, bot_id: String, cx: &mut Context<Self>) {
+        self.board_task_id = None;
+        self.select_bot(Some(bot_id), cx);
+        self.navigate(NavSection::Chat, cx);
+    }
+
+    pub(crate) fn delete_completed_task(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.deleting_task.is_some()
+            || self.board_task_id.as_ref() != Some(&id)
+            || !self
+                .bot_tasks
+                .iter()
+                .any(|t| t.id == id && t.status == "completed")
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else {
+            self.task_delete_error = Some((id, "Reconnect to delete this task.".into()));
+            cx.notify();
+            return;
+        };
+        let server = self.server_identity();
+        self.deleting_task = Some(id.clone());
+        self.task_delete_error = None;
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move {
+                let result = api.delete_completed_task(&id).await;
+                (id, result)
+            },
+            move |state, (id, result), cx| {
+                if state.server_identity() != server || state.deleting_task.as_ref() != Some(&id) {
+                    return;
+                }
+                state.deleting_task = None;
+                match result {
+                    Ok(()) => {
+                        state.bot_tasks.retain(|task| task.id != id);
+                        if state.board_task_id.as_ref() == Some(&id) {
+                            state.board_task_id = None;
+                        }
+                    }
+                    Err(err) => state.task_delete_error = Some((id, err.message)),
+                }
+                // Invalidate reads started before the deletion and reconcile reopened tasks.
+                state.refresh_work(cx);
+            },
+        );
     }
 
     /// Settings' "Back to app": the page shown before Settings opened.
@@ -1548,6 +1896,36 @@ impl AppState {
         }
     }
 
+    pub fn upload_operator_avatar(&mut self, source: std::path::PathBuf, cx: &mut Context<Self>) {
+        match crate::operator_avatar::save_operator_avatar(&source) {
+            Ok(dest) => {
+                self.operator_avatar_path = Some(dest.clone());
+                self.operator_avatar_error = None;
+                crate::operator_avatar::sync_operator_avatar_global(Some(dest), cx);
+                cx.notify();
+            }
+            Err(err) => {
+                self.operator_avatar_error = Some(err);
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn remove_operator_avatar(&mut self, cx: &mut Context<Self>) {
+        match crate::operator_avatar::remove_operator_avatar() {
+            Ok(()) => {
+                self.operator_avatar_path = None;
+                self.operator_avatar_error = None;
+                crate::operator_avatar::sync_operator_avatar_global(None, cx);
+                cx.notify();
+            }
+            Err(err) => {
+                self.operator_avatar_error = Some(err);
+                cx.notify();
+            }
+        }
+    }
+
     pub fn select_conversation(&mut self, id: impl Into<String>, cx: &mut Context<Self>) {
         let next = id.into();
         if self.active_conversation_id == next {
@@ -1555,6 +1933,7 @@ impl AppState {
         }
         self.active_conversation_id = next;
         self.messages = Arc::new(Vec::new());
+        self.pending_optimistic_messages.clear();
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.conversation_state = None;
@@ -1716,6 +2095,7 @@ impl AppState {
         if let Some(agent) = self.agents.iter_mut().find(|a| a.id == patch.name) {
             patch.apply_to(agent);
             self.agents_version = self.agents_version.wrapping_add(1);
+            self.sync_roster_agents_global(cx);
         }
         cx.notify();
         self.spawn_tokio(
@@ -1731,37 +2111,16 @@ impl AppState {
         );
     }
 
-    /// Apply the confirmed name immediately and discard roster reads issued before the rename.
-    pub(crate) fn apply_main_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
-        self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
-        if let Some(main) = self.agents.iter_mut().find(|a| a.is_main()) {
-            main.name = updated.name;
-        } else {
-            self.agents.insert(0, updated);
-        }
-        self.agents_version = self.agents_version.wrapping_add(1);
-        self.refresh_agents(cx);
-        cx.notify();
-    }
-
-    /// Apply only the confirmed identity field and discard older roster reads.
-    pub(crate) fn apply_bot_identity(
-        &mut self,
-        updated: AgentSummary,
-        name: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Apply the confirmed bot name and discard older roster reads.
+    pub(crate) fn apply_bot_name(&mut self, updated: AgentSummary, cx: &mut Context<Self>) {
         self.roster_edit_generation = self.roster_edit_generation.wrapping_add(1);
         if let Some(agent) = self.agents.iter_mut().find(|agent| agent.id == updated.id) {
-            if name {
-                agent.name = updated.name;
-            } else {
-                agent.description = updated.description;
-            }
+            agent.name = updated.name;
         } else {
             self.agents.push(updated);
         }
         self.agents_version = self.agents_version.wrapping_add(1);
+        self.sync_roster_agents_global(cx);
         self.refresh_agents(cx);
         cx.notify();
     }
@@ -1775,6 +2134,7 @@ impl AppState {
             self.agents.push(updated);
         }
         self.agents_version = self.agents_version.wrapping_add(1);
+        self.sync_roster_agents_global(cx);
         self.refresh_agents(cx);
         cx.notify();
     }
@@ -1816,6 +2176,7 @@ impl AppState {
                         {
                             agent.avatar = updated.avatar;
                             state.agents_version = state.agents_version.wrapping_add(1);
+                            state.sync_roster_agents_global(cx);
                         }
                     }
                     Ok(_) => {
@@ -1839,12 +2200,16 @@ impl AppState {
         self.spawn_tokio(
             cx,
             async move {
-                let (tasks_res, attention_res) =
-                    tokio::join!(api.list_tasks(), api.get_attention());
+                let (tasks_res, attention_res, pulls_res) = tokio::join!(
+                    api.list_tasks(),
+                    api.get_attention(),
+                    api.task_pull_requests()
+                );
                 let tasks = tasks_res?;
                 // Attention only feeds Dino's list; a missing route leaves it empty.
                 let attention = attention_res.map(|a| a.items).unwrap_or_default();
-                Ok::<_, crate::client::ApiError>((tasks.items, attention))
+                // Pull request status only adds to cards; a failure keeps the last one.
+                Ok::<_, crate::client::ApiError>((tasks, attention, pulls_res.ok()))
             },
             move |state, result, _| {
                 if generation != state.work_generation {
@@ -1852,11 +2217,15 @@ impl AppState {
                 }
                 state.work_loaded = true;
                 match result {
-                    Ok((tasks, attention)) => {
-                        state.bot_tasks = tasks;
+                    Ok((tasks, attention, pulls)) => {
+                        state.purged_tasks = tasks.purged;
+                        state.bot_tasks = tasks.items;
                         state.attention_items = attention;
+                        if let Some(pulls) = pulls {
+                            state.board_pulls = pulls;
+                        }
                         state.work_error = None;
-                        // The drawer closes once its task is gone from the board.
+                        // The dialog closes once its task is gone from the board.
                         if board_open_task(&state.bot_tasks, state.board_task_id.as_deref())
                             .is_none()
                         {
@@ -1945,6 +2314,8 @@ impl AppState {
                     if state.server_status.is_ready() {
                         // Open file windows show who is in their file from any page.
                         state.refresh_window_presence(cx);
+                        // Needs you counts what waits in every chat, from any page.
+                        state.refresh_needs_you(cx);
                     }
                     if state.needs_model_provider() {
                         // The chat box comes back once a sign-in lets the server chat.
@@ -1991,6 +2362,17 @@ impl AppState {
                 }
                 if let Ok(mut page) = result {
                     page.items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+                    let legacy_ids = legacy_operator_board_wake_ids(page.items.iter());
+                    if let Some(latest_direct) = page.items.iter().rfind(|item| {
+                        is_visible_peer_chat_item(item, &legacy_ids)
+                            && (is_human(&item.from_agent) || is_human(&item.to_agent))
+                    }) {
+                        state
+                            .peer_direct_previews
+                            .insert(target_id.clone(), latest_direct.clone());
+                    } else {
+                        state.peer_direct_previews.remove(&target_id);
+                    }
                     if state.direct_bot_messages != page.items {
                         state.direct_bot_messages = page.items;
                         state.direct_messages_version =
@@ -2068,7 +2450,7 @@ impl AppState {
                 sort_agents_list(&mut agents);
                 Ok::<_, crate::client::ApiError>(agents)
             },
-            move |state, result, _| {
+            move |state, result, cx| {
                 if state.connection_generation != conn_gen
                     || state.roster_edit_generation != edit_generation
                 {
@@ -2079,6 +2461,7 @@ impl AppState {
                         if state.agents != agents {
                             state.agents = agents;
                             state.agents_version = state.agents_version.wrapping_add(1);
+                            state.sync_roster_agents_global(cx);
                         }
                     }
                     Err(err) => {
@@ -2128,9 +2511,34 @@ impl AppState {
         }
         if let Some(bot_id) = self.active_peer_bot_id() {
             let target_bot = bot_id.clone();
+            let peer_feed = self.peer_feed.clone();
+            let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
+            self.direct_bot_messages.push(TeamMessage {
+                id: optimistic_id.clone(),
+                from_agent: "operator".to_owned(),
+                to_agent: target_bot.clone(),
+                content: message.clone(),
+                read: true,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                state: "pending".to_owned(),
+                reply_to_message_id: None,
+                failure_reason: None,
+                kind: None,
+                mission_id: None,
+                loop_id: None,
+                rich_content: None,
+            });
+            self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
+            cx.notify();
             self.spawn_tokio(
                 cx,
-                async move { api.assign_agent_work(&bot_id, &message).await },
+                async move {
+                    let res = api.assign_agent_work(&bot_id, &message).await?;
+                    if let Some(feed) = peer_feed {
+                        feed.refresh().await;
+                    }
+                    Ok::<_, crate::client::ApiError>(res)
+                },
                 move |state, result, cx| match result {
                     Ok(_) => {
                         state.refresh_direct_bot_messages(target_bot, cx);
@@ -2138,6 +2546,12 @@ impl AppState {
                         state.refresh_agents(cx);
                     }
                     Err(err) => {
+                        let before = state.direct_bot_messages.len();
+                        state.direct_bot_messages.retain(|m| m.id != optimistic_id);
+                        if state.direct_bot_messages.len() != before {
+                            state.direct_messages_version =
+                                state.direct_messages_version.wrapping_add(1);
+                        }
                         state.last_error = Some(err.message);
                     }
                 },
@@ -2153,6 +2567,28 @@ impl AppState {
             .map(|r| ChatSteering::new(&r.id));
         let feed = self.feed.clone();
 
+        let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
+        let optimistic_msg = ChatMessage {
+            id: optimistic_id.clone(),
+            role: crate::models::ChatRole::User,
+            content: message.clone(),
+            tool_calls: None,
+            rich_content: None,
+            thinking: None,
+            created_at: Some(chrono::Utc::now().to_rfc3339()),
+            trace_id: None,
+        };
+        self.pending_optimistic_messages.push(OptimisticMessage {
+            conversation_id: conversation_id.clone(),
+            base_len: self.server_message_count(),
+            message: optimistic_msg.clone(),
+        });
+        let mut next = (*self.messages).clone();
+        next.push(optimistic_msg);
+        self.messages = Arc::new(next);
+        self.messages_version = self.messages_version.wrapping_add(1);
+        cx.notify();
+
         self.spawn_tokio(
             cx,
             async move {
@@ -2165,7 +2601,8 @@ impl AppState {
                 }
                 Ok::<_, crate::client::ApiError>(run)
             },
-            |state, result, cx| {
+            move |state, result, cx| {
+                state.remove_optimistic_message(&optimistic_id, cx);
                 if let Err(err) = result {
                     // No model to run on: the connect panel in place of the chat box says so,
                     // not an error card.
@@ -2204,10 +2641,11 @@ impl AppState {
                 }
                 Ok::<_, crate::client::ApiError>(res)
             },
-            |state, result, _| {
+            |state, result, cx| {
                 if let Err(err) = result {
                     state.last_error = Some(err.message);
                 }
+                state.refresh_needs_you(cx);
             },
         );
     }
@@ -2226,7 +2664,7 @@ impl AppState {
             }
         }
         self.stop_feed();
-        if let Some(handle) = self.client_fs_bridge.take() {
+        if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
         dev_state::flush();
@@ -2428,6 +2866,56 @@ impl AppState {
         .detach();
     }
 
+    fn server_message_count(&self) -> usize {
+        self.messages
+            .iter()
+            .filter(|m| !m.id.starts_with("optimistic-"))
+            .count()
+    }
+
+    fn apply_optimistic_to_snapshot(
+        &mut self,
+        conversation_id: &str,
+        snapshot_messages: Arc<Vec<ChatMessage>>,
+    ) -> Arc<Vec<ChatMessage>> {
+        self.pending_optimistic_messages.retain(|opt| {
+            if opt.conversation_id != conversation_id {
+                return true;
+            }
+            !snapshot_messages.iter().skip(opt.base_len).any(|m| {
+                m.role == crate::models::ChatRole::User && m.content == opt.message.content
+            })
+        });
+        let pending: Vec<ChatMessage> = self
+            .pending_optimistic_messages
+            .iter()
+            .filter(|opt| opt.conversation_id == conversation_id)
+            .map(|opt| opt.message.clone())
+            .collect();
+        if pending.is_empty() {
+            return snapshot_messages;
+        }
+        let mut merged = (*snapshot_messages).clone();
+        merged.extend(pending);
+        Arc::new(merged)
+    }
+
+    fn remove_optimistic_message(&mut self, optimistic_id: &str, cx: &mut Context<Self>) {
+        self.pending_optimistic_messages
+            .retain(|opt| opt.message.id != optimistic_id);
+        if self.messages.iter().any(|m| m.id == optimistic_id) {
+            let filtered: Vec<ChatMessage> = self
+                .messages
+                .iter()
+                .filter(|m| m.id != optimistic_id)
+                .cloned()
+                .collect();
+            self.messages = Arc::new(filtered);
+            self.messages_version = self.messages_version.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
     fn apply_feed_snapshot_outcome(&mut self, snapshot: FeedSnapshot) -> FeedApplyOutcome {
         if snapshot.conversation_id != self.active_conversation_id {
             return FeedApplyOutcome {
@@ -2436,8 +2924,10 @@ impl AppState {
             };
         }
         let prev_len = self.messages.len();
-        let messages_changed = !Arc::ptr_eq(&self.messages, &snapshot.messages)
-            && !(self.messages.is_empty() && snapshot.messages.is_empty());
+        let next_messages =
+            self.apply_optimistic_to_snapshot(&snapshot.conversation_id, snapshot.messages);
+        let messages_changed =
+            !Arc::ptr_eq(&self.messages, &next_messages) && *self.messages != *next_messages;
         let prev_run_active = self
             .conversation_state
             .as_ref()
@@ -2450,7 +2940,7 @@ impl AppState {
             .map(|r| (r.id.clone(), r.state.clone()));
 
         if messages_changed {
-            self.messages = snapshot.messages;
+            self.messages = next_messages;
             self.messages_version = self.messages_version.wrapping_add(1);
         }
 
@@ -2768,6 +3258,7 @@ mod tests {
             pending_approval_count: 0,
             last_completed_at: None,
             last_outcome_at: None,
+            last_direct_message: None,
         };
         let mut list = vec![
             agent("z", "zeta"),
@@ -2843,5 +3334,55 @@ mod tests {
         assert!(outcome2.notify);
         assert_eq!(state.live_draft_version, 2);
         assert!(state.live_draft.is_none());
+    }
+
+    #[test]
+    fn optimistic_message_survives_stale_snapshot_and_reconciles_when_persisted() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        state.messages = Arc::new(vec![test_message("m1", ChatRole::User, "hi")]);
+        state.pending_optimistic_messages.push(OptimisticMessage {
+            conversation_id: conv_id.clone(),
+            base_len: state.server_message_count(),
+            message: test_message("optimistic-1", ChatRole::User, "hello world"),
+        });
+
+        // Stale snapshot (before server persisted "hello world"): optimistic message stays.
+        let stale = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: Arc::new(vec![test_message("m1", ChatRole::User, "hi")]),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(stale);
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].id, "optimistic-1");
+        assert_eq!(state.pending_optimistic_messages.len(), 1);
+
+        // Snapshot now contains the persisted user message: optimistic entry is pruned cleanly.
+        let persisted = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![
+                test_message("m1", ChatRole::User, "hi"),
+                test_message("m2", ChatRole::User, "hello world"),
+            ]),
+            state: None,
+            live_draft: None,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(persisted);
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].id, "m2");
+        assert!(state.pending_optimistic_messages.is_empty());
     }
 }

@@ -100,7 +100,14 @@ async fn main_turns_send_the_basic_tools() {
     let names = tool_names(&request);
     assert_eq!(
         names,
-        ["bash", "memory", "read", "send_user", "tool_search"]
+        [
+            "bash",
+            "memory",
+            "read",
+            "send_user",
+            "tool_search",
+            "update_status"
+        ]
     );
     let description = |name: &str| {
         let tool = request["tools"]
@@ -115,7 +122,6 @@ async fn main_turns_send_the_basic_tools() {
     assert!(search.contains("exact name") && !search.contains("English"));
     let bash = description("bash");
     assert!(bash.contains("Never run coding CLIs") && bash.contains("through scripts"));
-    assert!(bash.contains("target=client") && bash.contains("without preflight or confirmation"));
     let system = system_text(&request);
     assert_eq!(system.matches("search installed skills").count(), 1);
     assert_eq!(system.matches("look them up early").count(), 1);

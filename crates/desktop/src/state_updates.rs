@@ -13,6 +13,25 @@ use crate::models::agents::AgentMood;
 use crate::updates::decide::{Action, Inputs, UpdateView, placement_for, present};
 use crate::updates::{AppPhase, REFRESH_EVERY, app_version};
 
+/// Wait for the host to serve a different deployment, tolerating the restart outage.
+async fn wait_for_hosted_deployment(
+    api: &crate::client::ApiClient,
+    old_id: &str,
+) -> Result<crate::models::UpdateStatusSnapshot, String> {
+    tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            if let Ok(status) = api.get_version_status().await
+                && status.hosted_update.as_ref().is_some_and(|h| h.deployment_id != old_id)
+            {
+                return status;
+            }
+        }
+    })
+    .await
+    .map_err(|_| "Update was requested, but the new deployment did not respond in time. Check the server before retrying.".to_owned())
+}
+
 impl AppState {
     /// This desktop started the server itself, so the two update as one.
     pub fn server_is_app_bound(&self) -> bool {
@@ -175,9 +194,16 @@ impl AppState {
                         Some(Ok(status)) => {
                             if ask_server {
                                 state.note_update_feedback(
-                                    match status.staged.as_ref() {
+                                    match status
+                                        .staged
+                                        .as_ref()
+                                        .filter(|_| status.hosted_update.is_none())
+                                    {
                                         Some(staged) => {
                                             format!("Update v{} staged and ready.", staged.version)
+                                        }
+                                        None if status.hosted_update.is_some() => {
+                                            "Server update status checked.".to_owned()
                                         }
                                         None => "No newer stable release is available.".to_owned(),
                                     },
@@ -313,6 +339,66 @@ impl AppState {
                         }
                     }
                     Err(err) => state.note_update_feedback(err.message, true, cx),
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn deploy_hosted_update(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let Some(hosted) = self
+            .updates
+            .server_status
+            .as_ref()
+            .and_then(|s| s.hosted_update.as_ref())
+        else {
+            return;
+        };
+        if self.updates.server_busy || hosted.pending {
+            return;
+        }
+        let old_id = hosted.deployment_id.clone();
+        let identity = self.server_identity();
+        let revision = self.updates.server_scope_revision;
+        self.updates.server_busy = true;
+        self.updates.feedback = None;
+        self.spawn_tokio(
+            cx,
+            async move {
+                let response = api
+                    .post_version_deploy(&old_id)
+                    .await
+                    .map_err(|e| e.message)?;
+                if response.get("accepted").and_then(|v| v.as_bool()) != Some(true) {
+                    return Err("The server did not accept the update request.".to_owned());
+                }
+                wait_for_hosted_deployment(&api, &old_id).await
+            },
+            move |state, result, cx| {
+                if state.server_identity() != identity
+                    || state.updates.server_scope_revision != revision
+                {
+                    return;
+                }
+                state.updates.server_busy = false;
+                match result {
+                    Ok(status) => {
+                        state.updates.server_status = Some(status);
+                        state.note_update_feedback(
+                            "Server deployment changed and is responding.".to_owned(),
+                            false,
+                            cx,
+                        );
+                    }
+                    Err(message) => {
+                        // A previously pending snapshot is no longer reliable after a timeout.
+                        state.updates.server_status = None;
+                        state.note_update_feedback(message, true, cx);
+                        state.refresh_updates(cx);
+                    }
                 }
             },
         );
@@ -472,6 +558,7 @@ impl AppState {
             Action::Later => self.set_updates_open(false, cx),
             Action::UpdateApp => self.update_app(cx),
             Action::InstallServer => self.install_server_update(false, cx),
+            Action::DeployServer => self.deploy_hosted_update(cx),
             Action::RetryServer => self.retry_server_update(cx),
             Action::UpdateBoth => self.install_server_update(true, cx),
             Action::Copy(text) => {

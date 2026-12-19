@@ -150,3 +150,100 @@ async fn outcomes_commit_with_their_message_and_do_not_backfill_history() {
         .unwrap();
     assert_eq!(count, 0, "deleting the source message retracts its intent");
 }
+
+#[tokio::test]
+async fn completion_replaces_matching_progress_notification_when_final_has_ui_widget() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = crate::db::open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+
+    // Desktop conversation: distinct earlier update stays, matching UI text update is deleted.
+    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('final-ui','desktop','assistant','Adjust the slider.','2026-11-13T05:00:01+00:00')")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for (id, at, text) in [
+        (
+            "p-early",
+            "2026-11-13T05:00:00.100+00:00",
+            "Working on it...",
+        ),
+        (
+            "p-match",
+            "2026-11-13T05:00:00.200+00:00",
+            "Adjust the slider.",
+        ),
+    ] {
+        sqlx::query("INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES(?,'desktop','run-ui','progress',?,?)")
+            .bind(id)
+            .bind(text)
+            .bind(at)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let mut rich = RichContent::from_markdown("Adjust the slider.");
+    rich.blocks.push(RichContentBlock::UiWidget {
+        id: "ui:1".into(),
+        title: "Estimator".into(),
+        spec: serde_json::json!({"blocks": [{"type": "divider"}]}),
+        summary: "Interactive estimator".into(),
+    });
+    let final_desktop = Message {
+        rich_content: Some(rich.clone()),
+        ..Message::new(
+            "final-ui",
+            crate::models::Role::Assistant,
+            "Adjust the slider.",
+        )
+    };
+    link_progress_final(&mut tx, "desktop", "run-ui", &final_desktop)
+        .await
+        .unwrap();
+
+    let remaining: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM user_notifications WHERE conversation_id='desktop' ORDER BY created_at",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(remaining, ["p-early"]);
+
+    // Channel conversation: matching progress row is linked via final_message_id rather than deleted.
+    sqlx::query("INSERT INTO conversations(id,title,kind,source,created_at,updated_at) VALUES('tg-1','Telegram','user','channel','2026-11-13T05:00:00Z','2026-11-13T05:00:00Z')")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO channels(id,platform,external_chat_id,kind,conversation_id) VALUES('chan-1','telegram','123','dm','tg-1')")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('final-tg','tg-1','assistant','Adjust the slider.','2026-11-13T05:00:01+00:00')")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES('p-tg','tg-1','run-tg','progress','Adjust the slider.','2026-11-13T05:00:00.200+00:00')")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let final_tg = Message {
+        rich_content: Some(rich),
+        ..Message::new(
+            "final-tg",
+            crate::models::Role::Assistant,
+            "Adjust the slider.",
+        )
+    };
+    link_progress_final(&mut tx, "tg-1", "run-tg", &final_tg)
+        .await
+        .unwrap();
+
+    let linked: Option<String> =
+        sqlx::query_scalar("SELECT final_message_id FROM user_notifications WHERE id='p-tg'")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(linked.as_deref(), Some("final-tg"));
+}

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 
 #[test]
@@ -47,6 +49,37 @@ fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
 }
 
 #[test]
+fn default_main_and_peer_runtime_prompts_stay_under_200_tokens() {
+    let main = crate::agent_manager::default_main_template();
+    let main_prompt = runtime_prompt(&main);
+    assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_PERSONALITY.trim()));
+    assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_RULES.trim()));
+    assert!(main_prompt.contains(chat_prompt!(core.rules).trim()));
+    assert!(
+        rushdino_providers::estimate_tokens(&main_prompt) < 200,
+        "default main runtime prompt exceeded 200 tokens: {main_prompt}"
+    );
+
+    let peer = AgentTemplate {
+        id: "peer-reviewer".into(),
+        slug: "reviewer".into(),
+        is_main: false,
+        display_name: Some("Reviewer".into()),
+        description: "Independent code reviewer".into(),
+        system_prompt: "Review deliverables critically against requirements and proof.".into(),
+        rules: Some("Lead with Must-fix vs Optional findings.".into()),
+        ..crate::agent_manager::default_main_template()
+    };
+    let peer_prompt = runtime_prompt(&peer);
+    assert!(peer_prompt.starts_with("You are Reviewer."));
+    assert!(peer_prompt.contains(chat_prompt!(core.rules).trim()));
+    assert!(
+        rushdino_providers::estimate_tokens(&peer_prompt) < 200,
+        "peer runtime prompt exceeded 200 tokens: {peer_prompt}"
+    );
+}
+
+#[test]
 fn empty_personality_keeps_the_live_name_and_assigned_skills_stay_out_of_the_prefix() {
     let mut bot = crate::agent_manager::default_main_template();
     bot.system_prompt.clear();
@@ -57,7 +90,6 @@ fn empty_personality_keeps_the_live_name_and_assigned_skills_stay_out_of_the_pre
     bot.skills = Some("long-skill,".repeat(500));
     bot.description = "Internal directory description".into();
     assert_eq!(expected, runtime_prompt(&bot));
-    assert!(rushdino_providers::estimate_tokens(&expected) < 200);
 }
 
 #[tokio::test]
@@ -75,30 +107,639 @@ async fn freshly_initialized_home_discovers_embedded_skills() {
 }
 
 #[tokio::test]
-async fn current_work_is_ephemeral_and_tracks_only_the_bots_open_assignments() {
+async fn context_map_is_ephemeral_and_tracks_bots_open_assignments() {
     let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::test_db::file_pool(&home.path().join("db"))
-        .await
-        .unwrap();
-    for (id, owner, status) in [
-        ("first", "a", "in_progress"),
-        ("waiting", "a", "blocked"),
-        ("reviewing", "a", "review"),
-        ("finished", "a", "done"),
-        ("another", "b", "in_progress"),
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&home.path().join("db"))
+            .await
+            .unwrap(),
+    );
+    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
+    for (title, owner, status) in [
+        ("first", "bot-a", "in_progress"),
+        ("waiting", "bot-a", "needs_you"),
+        ("reviewing", "bot-a", "in_progress"),
+        ("other-bot-work", "bot-b", "in_progress"),
     ] {
-        sqlx::query("INSERT INTO bot_tasks(id,title,assigned_agent,status,created_at,updated_at) VALUES (?1,?1,?2,?3,'now','now')")
-            .bind(id).bind(owner).bind(status).execute(&pool).await.unwrap();
+        tasks
+            .create(crate::bot_tasks::CreateBotTaskInput {
+                title: title.into(),
+                description: format!("Details for {title}"),
+                status: Some(status.into()),
+                assigned_agent: Some(owner.into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
     }
-    let msg = current_work(&pool, "a").await.unwrap().unwrap();
-    assert_eq!(msg.is_ephemeral, Some(true));
-    for title in ["first", "waiting", "reviewing"] {
-        assert!(msg.content.contains(title));
-    }
-    assert!(!msg.content.contains("another") && !msg.content.contains("finished"));
-    sqlx::query("UPDATE bot_tasks SET status='done' WHERE assigned_agent='a'")
-        .execute(&pool)
+    let dropped = tasks
+        .create(crate::bot_tasks::CreateBotTaskInput {
+            title: "dropped".into(),
+            description: "Deleted before wake".into(),
+            status: Some("todo".into()),
+            assigned_agent: Some("bot-a".into()),
+            ..Default::default()
+        })
         .await
         .unwrap();
-    assert!(current_work(&pool, "a").await.unwrap().is_none());
+    tasks.delete(&dropped.id).await.unwrap();
+
+    let bot = AgentTemplate {
+        id: "bot-a".into(),
+        slug: "bot-a".into(),
+        is_main: false,
+        display_name: Some("Bot A".into()),
+        description: "Worker A".into(),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = workspace_tools(&["team_tasks"]);
+    let mut history = vec![Message::new("u1", Role::User, "Check my active tasks")];
+    TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: "wake:bot-a-1",
+            policy_key: "wake:bot-a-1",
+            chat: "inbox:bot-a",
+            mission: None,
+            receipt: None,
+            audience: Audience::Team,
+        },
+        source: Some("inbox"),
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut history,
+    )
+    .await
+    .unwrap();
+
+    let map_msg = history
+        .iter()
+        .find(|m| m.id == "context-map:wake:bot-a-1")
+        .expect("context-map injected at tail");
+    assert_eq!(map_msg.is_ephemeral, Some(true));
+    for title in ["first", "waiting", "reviewing"] {
+        assert!(map_msg.content.contains(title), "missing {title} in map");
+    }
+    assert!(!map_msg.content.contains("dropped"));
+    assert!(!map_msg.content.contains("other-bot-work"));
+}
+
+struct StubBuiltinTool(&'static str);
+
+#[async_trait::async_trait]
+impl crate::tool_contract::Tool for StubBuiltinTool {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn description(&self) -> &str {
+        "stub builtin tool"
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({})
+    }
+
+    async fn execute_with_context(
+        &self,
+        _: &crate::tool_contract::ToolContext,
+        _: serde_json::Value,
+    ) -> Result<String> {
+        Ok(String::new())
+    }
+}
+
+async fn seed_peer_bot(pool: &SqlitePool, id: &str, slug: &str, description: &str) {
+    sqlx::query(
+        "INSERT INTO bots (id, slug, display_name, description, inbox_enabled, is_main) \
+         VALUES (?1, ?2, ?2, ?3, 1, 0)",
+    )
+    .bind(id)
+    .bind(slug)
+    .bind(description)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn workspace_tools(names: &[&'static str]) -> SessionToolContext {
+    let tools: Vec<Arc<dyn crate::tool_contract::Tool>> = names
+        .iter()
+        .map(|&name| Arc::new(StubBuiltinTool(name)) as Arc<dyn crate::tool_contract::Tool>)
+        .collect();
+    SessionToolContext::new(tools).workspace()
+}
+
+#[tokio::test]
+async fn prepare_places_roster_and_self_rules_before_history_and_context_map_at_tail() {
+    const DEV_ID: &str = "00000000-0000-0000-0000-000000000001";
+    const QA_ID: &str = "00000000-0000-0000-0000-000000000002";
+
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    seed_peer_bot(&pool, DEV_ID, "dev", "Backend developer").await;
+    seed_peer_bot(&pool, QA_ID, "qa", "QA reviewer").await;
+    sqlx::query(
+        "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
+         VALUES (?1, 'Verify line numbers before replying.', '2026-01-01T00:00:00Z')",
+    )
+    .bind(DEV_ID)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    crate::bot_tasks::BotTaskStore::new(pool.clone())
+        .create(crate::bot_tasks::CreateBotTaskInput {
+            title: "Fix auth race".into(),
+            description: "Inspect login lock".into(),
+            status: Some("in_progress".into()),
+            assigned_agent: Some(DEV_ID.into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let bot = AgentTemplate {
+        id: DEV_ID.into(),
+        slug: "dev".into(),
+        is_main: false,
+        display_name: Some("Dev".into()),
+        description: "Backend developer".into(),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = workspace_tools(&["team_tasks"]);
+    let scope = |event: &'static str| TurnScope {
+        event,
+        policy_key: event,
+        chat: "inbox:dev",
+        mission: None,
+        receipt: None,
+        audience: Audience::Team,
+    };
+
+    let mut turn1_history = vec![Message::new("u1", Role::User, "Turn 1 prompt")];
+    let sys1 = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: scope("event-1"),
+        source: None,
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut turn1_history,
+    )
+    .await
+    .unwrap();
+
+    let roster_id = format!("roster:{DEV_ID}");
+    let rules_id = format!("self-rules:{DEV_ID}");
+    let ids1: Vec<&str> = turn1_history.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids1,
+        [
+            roster_id.as_str(),
+            rules_id.as_str(),
+            "u1",
+            "context-map:event-1"
+        ]
+    );
+    assert_eq!(turn1_history[0].is_ephemeral, Some(true));
+    assert_eq!(turn1_history[1].is_ephemeral, Some(true));
+    assert_eq!(turn1_history[3].is_ephemeral, Some(true));
+    assert!(turn1_history[0].content.contains(QA_ID));
+    assert!(turn1_history[1]
+        .content
+        .contains("Verify line numbers before replying."));
+    assert!(turn1_history[3].content.contains("Fix auth race"));
+
+    let mut turn2_history = vec![
+        Message::new("u1", Role::User, "Turn 1 prompt"),
+        Message::new("a1", Role::Assistant, "Turn 1 answer"),
+    ];
+    let sys2 = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: scope("event-2"),
+        source: None,
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut turn2_history,
+    )
+    .await
+    .unwrap();
+
+    let ids2: Vec<&str> = turn2_history.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids2,
+        [
+            roster_id.as_str(),
+            rules_id.as_str(),
+            "u1",
+            "a1",
+            "context-map:event-2"
+        ]
+    );
+    // KV-cache prefix stability: system prompt + prefix ephemeral + turn 1 user message match across turns.
+    assert_eq!(sys1.content, sys2.content);
+    for idx in 0..3 {
+        assert_eq!(turn1_history[idx].content, turn2_history[idx].content);
+    }
+}
+
+#[tokio::test]
+async fn prepare_gates_internal_work_sections_by_audience_and_source() {
+    const DEV_ID: &str = "00000000-0000-0000-0000-000000000001";
+    const QA_ID: &str = "00000000-0000-0000-0000-000000000002";
+
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    seed_peer_bot(&pool, DEV_ID, "dev", "Backend developer").await;
+    seed_peer_bot(&pool, QA_ID, "qa", "QA reviewer").await;
+    sqlx::query(
+        "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
+         VALUES (?1, 'Prefer minimal diffs.', '2026-01-01T00:00:00Z')",
+    )
+    .bind(DEV_ID)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let bot = AgentTemplate {
+        id: DEV_ID.into(),
+        slug: "dev".into(),
+        is_main: false,
+        display_name: Some("Dev".into()),
+        description: "Backend developer".into(),
+        skills: Some("rust-review, sql-tuning".into()),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = workspace_tools(&["skill_search", "skill_load", "team_tasks", "group_chat"]);
+
+    // 1. Internal peer turn (Audience::Team, source: None) receives all internal work sections and omits desktop.work.
+    let mut internal_history = Vec::new();
+    let internal_sys = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: "internal-1",
+            policy_key: "internal-1",
+            chat: "inbox:dev",
+            mission: None,
+            receipt: None,
+            audience: Audience::Team,
+        },
+        source: None,
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut internal_history,
+    )
+    .await
+    .unwrap();
+
+    assert!(internal_sys
+        .content
+        .contains(chat_prompt!(teamwork.coordination).trim()));
+    assert!(internal_sys
+        .content
+        .contains(&format!(chat_prompt!(teamwork.role), "Backend developer")));
+    assert!(internal_sys.content.contains("rust-review, sql-tuning"));
+    assert!(internal_sys
+        .content
+        .contains(chat_prompt!(desktop.skill_search).trim()));
+    assert!(internal_sys
+        .content
+        .contains(chat_prompt!(group.guidance).trim()));
+    assert!(!internal_sys
+        .content
+        .contains(chat_prompt!(desktop.work).trim()));
+    let roster_id = format!("roster:{DEV_ID}");
+    let rules_id = format!("self-rules:{DEV_ID}");
+    let internal_ids: Vec<&str> = internal_history.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(internal_ids, [roster_id.as_str(), rules_id.as_str()]);
+
+    // 2. Audience::Outside and source: Some("group") omit all internal work sections, roster, and self-rules.
+    for (event, audience, source) in [
+        ("outside-1", Audience::Outside, None),
+        ("group-1", Audience::Team, Some("group")),
+    ] {
+        let mut history = Vec::new();
+        let sys = TurnContext {
+            bot: &bot,
+            tools: &tools,
+            scope: TurnScope {
+                event,
+                policy_key: event,
+                chat: "channel:1",
+                mission: None,
+                receipt: None,
+                audience,
+            },
+            source,
+            selected: &[],
+            project: None,
+        }
+        .prepare(
+            &pool,
+            PinnedInstructions::new(pool.clone(), 1000),
+            &mut history,
+        )
+        .await
+        .unwrap();
+
+        for forbidden in [
+            chat_prompt!(teamwork.coordination).trim(),
+            chat_prompt!(desktop.skill_search).trim(),
+            chat_prompt!(group.guidance).trim(),
+            chat_prompt!(desktop.work).trim(),
+            "Backend developer",
+            "rust-review",
+        ] {
+            assert!(
+                !sys.content.contains(forbidden),
+                "unexpected section for {event}: {forbidden}"
+            );
+        }
+        assert!(
+            history.is_empty(),
+            "unexpected ephemeral context for {event}: {history:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban() {
+    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let tools = workspace_tools(&["skill_search", "skill_load", "team_tasks", "group_chat"]);
+    let main_bot = crate::agent_manager::default_main_template();
+    let peer_bot = AgentTemplate {
+        id: "writer-id".into(),
+        slug: "writer".into(),
+        is_main: false,
+        ..crate::agent_manager::default_main_template()
+    };
+
+    for (label, bot, audience, source) in [
+        ("main", &main_bot, Audience::DesktopMain, Some("desktop")),
+        ("peer", &peer_bot, Audience::Team, Some("desktop_peer")),
+    ] {
+        let mut history = Vec::new();
+        let sys = TurnContext {
+            bot,
+            tools: &tools,
+            scope: TurnScope {
+                event: label,
+                policy_key: label,
+                chat: "desktop",
+                mission: None,
+                receipt: None,
+                audience,
+            },
+            source,
+            selected: &[],
+            project: None,
+        }
+        .prepare(
+            &pool,
+            PinnedInstructions::new(pool.clone(), 1000),
+            &mut history,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            sys.content
+                .matches(chat_prompt!(teamwork.coordination).trim())
+                .count(),
+            1,
+            "{label} must receive the team coordination policy once"
+        );
+        assert!(
+            sys.content.contains(chat_prompt!(desktop.work).trim()),
+            "{label} missing desktop.work guidance"
+        );
+        assert_eq!(
+            sys.content.matches("Keep the operator in the loop").count(),
+            1,
+            "{label} should include live progress guidance once"
+        );
+        assert!(
+            !sys.content.contains("narrate process steps unprompted"),
+            "{label} must not forbid progress narration"
+        );
+    }
+
+    for section in [
+        chat_prompt!(core.chat_style),
+        chat_prompt!(desktop.work),
+        chat_prompt!(desktop.delivery),
+        chat_prompt!(teamwork.coordination),
+        chat_prompt!(teamwork.mission_siblings),
+        chat_prompt!(group.guidance),
+    ] {
+        for forbidden_tool in [
+            "send_user",
+            "request_user_input",
+            "render_ui",
+            "message_agent",
+            "team_tasks",
+            "group_chat",
+            "context_handoff",
+        ] {
+            assert!(
+                !section.contains(forbidden_tool),
+                "behavior prompt section should stay tool-agnostic; found `{forbidden_tool}` in: {section}"
+            );
+        }
+    }
+    assert!(chat_prompt!(core.chat_style).contains("diagrams"));
+    assert!(chat_prompt!(core.chat_style).contains("middle dots (`·`)"));
+    assert!(chat_prompt!(desktop.work).contains("diagram bubble"));
+
+    let mut group_history = Vec::new();
+    let group_sys = TurnContext {
+        bot: &peer_bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: "group",
+            policy_key: "group",
+            chat: "group:1",
+            mission: None,
+            receipt: None,
+            audience: Audience::Team,
+        },
+        source: Some("group"),
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut group_history,
+    )
+    .await
+    .unwrap();
+    assert!(!group_sys
+        .content
+        .contains(chat_prompt!(desktop.work).trim()));
+}
+
+#[tokio::test]
+async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
+    let created = tasks
+        .create(crate::bot_tasks::CreateBotTaskInput {
+            title: "Stabilize TurnContext cache prefix".into(),
+            description: "Inspect crates/agent/src/engine/bootstrap.rs".into(),
+            status: Some("in_progress".into()),
+            assigned_agent: Some("peer-coder".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let bot = AgentTemplate {
+        id: "peer-coder".into(),
+        slug: "coder".into(),
+        is_main: false,
+        display_name: Some("Coder".into()),
+        description: "Rust engineer".into(),
+        system_prompt: "Write clean Rust.".into(),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = SessionToolContext::new(Vec::new());
+    let scope = TurnScope {
+        event: "wake:ev-map-1",
+        policy_key: "wake:ev-map-1",
+        chat: "inbox:coder",
+        mission: None,
+        receipt: None,
+        audience: Audience::Team,
+    };
+
+    let mut first_history = vec![Message::new(
+        "u1",
+        Role::User,
+        "Continue work on bootstrap.rs",
+    )];
+    let first_sys = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: scope.event,
+            policy_key: scope.policy_key,
+            chat: scope.chat,
+            mission: scope.mission,
+            receipt: scope.receipt,
+            audience: Audience::Team,
+        },
+        source: Some("inbox"),
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut first_history,
+    )
+    .await
+    .unwrap();
+
+    // Snapshot must be frozen in kg_map_snapshots and injected as ephemeral tail message.
+    let snap = rushdino_context::get_snapshot(&pool, "wake:ev-map-1", "peer-coder")
+        .await
+        .unwrap()
+        .expect("context map snapshot persisted");
+    assert!(snap
+        .manifest
+        .node_ids
+        .contains(&rushdino_context::task_node_id(&created.id)));
+    let first_map = first_history
+        .last()
+        .filter(|m| m.id == "context-map:wake:ev-map-1")
+        .expect("ephemeral context map injected at tail");
+    assert_eq!(first_map.is_ephemeral, Some(true));
+    assert_eq!(first_map.content, snap.rendered_text);
+
+    // Repeating with the same event reuses the exact frozen snapshot and keeps sys.content identical.
+    let mut second_history = vec![
+        Message::new("u1", Role::User, "Continue work on bootstrap.rs"),
+        Message::new("a1", Role::Assistant, "Checking bootstrap.rs."),
+    ];
+    let second_sys = TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: scope.event,
+            policy_key: scope.policy_key,
+            chat: scope.chat,
+            mission: scope.mission,
+            receipt: scope.receipt,
+            audience: Audience::Team,
+        },
+        source: Some("inbox"),
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut second_history,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(first_sys.content, second_sys.content);
+    let second_map = second_history
+        .last()
+        .filter(|m| m.id == "context-map:wake:ev-map-1")
+        .expect("reused ephemeral context map at tail");
+    assert_eq!(second_map.is_ephemeral, Some(true));
+    assert_eq!(second_map.content, snap.rendered_text);
+
+    // Outside audience isolates internal team task nodes.
+    let mut outside_history = vec![Message::new("u2", Role::User, "Hello")];
+    TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnScope {
+            event: "wake:ev-outside-1",
+            policy_key: "wake:ev-outside-1",
+            chat: "telegram:123",
+            mission: None,
+            receipt: None,
+            audience: Audience::Outside,
+        },
+        source: Some("telegram"),
+        selected: &[],
+        project: None,
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut outside_history,
+    )
+    .await
+    .unwrap();
+    let outside_snap = rushdino_context::get_snapshot(&pool, "wake:ev-outside-1", "peer-coder")
+        .await
+        .unwrap()
+        .expect("outside snapshot persisted");
+    assert!(!outside_snap
+        .manifest
+        .node_ids
+        .contains(&rushdino_context::task_node_id(&created.id)));
 }

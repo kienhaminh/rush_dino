@@ -194,3 +194,51 @@ async fn two_desktops_share_one_server_subscription_profile() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn extra_subscription_stays_pending_until_exchange_and_is_bound_to_its_own_id() {
+    let (_home, app, state) = app().await;
+    let path = "/api/providers/subscriptions/anthropic/accounts/start";
+    for invalid in ["  ".to_owned(), "CLAUDE".to_owned(), "x".repeat(65)] {
+        let (status, _) = send(&app, Method::POST, path, Some(json!({"name":invalid}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let mut ids = Vec::new();
+    for name in ["Work", "Personal"] {
+        let (status, started) = send(&app, Method::POST, path, Some(json!({"name":name}))).await;
+        assert_eq!(status, StatusCode::OK);
+        let id = started["profile_id"].as_str().unwrap();
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        assert!(!ids.contains(&id.to_owned()));
+        ids.push(id.to_owned());
+        let session = started["session_id"].as_str().unwrap();
+        let status_url = format!("/api/providers/{id}/connect-oauth/status?session_id={session}");
+        let (_, pending) = send(&app, Method::GET, &status_url, None).await;
+        assert_eq!(pending["status"], "waiting");
+        let body = json!({"session_id":session, "redirect_url":""});
+        let (wrong, _) = send(
+            &app,
+            Method::POST,
+            "/api/providers/claude/connect-oauth/complete",
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(wrong, StatusCode::BAD_REQUEST);
+        let (failed, _) = send(
+            &app,
+            Method::POST,
+            &format!("/api/providers/{id}/connect-oauth/complete"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(failed, StatusCode::BAD_GATEWAY);
+        let (_, outcome) = send(&app, Method::GET, &status_url, None).await;
+        assert_eq!(outcome["status"], "failed");
+    }
+    assert_eq!(
+        state.config_store().load_config().unwrap().profiles.len(),
+        2
+    );
+    let credentials = state.config_store().load_credentials().unwrap();
+    assert!(ids.iter().all(|id| !credentials.profiles.contains_key(id)));
+}

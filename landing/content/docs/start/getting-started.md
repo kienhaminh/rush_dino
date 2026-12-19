@@ -27,27 +27,36 @@ rushdino start
 rushdino status
 ```
 
-Open **RushDino Desktop** and select the local server when it appears. Closing the Desktop window leaves the background service running so scheduled tasks and Telegram messages keep working.
+Open **RushDino Desktop** and choose **This computer**. Desktop checks for the local server every few seconds. When it appears, click **Use local server**. Closing the Desktop window leaves the background service running so scheduled tasks and Telegram messages keep working.
 
 <Tip>
 Want your team running 24/7 while your laptop is asleep? Skip the local server and follow the [Remote Server guide](/install/remote) for Linux VPS, Docker, or Railway.
 </Tip>
 
+### Reconnect to a server
+
+If Desktop loses the connection, check your network and make sure the server is running. On a Mac, run `rushdino status` and use `rushdino start` if the service has stopped. Click **Try again** or **Reconnect** in the status message.
+
+In **Settings → Server**, click **Reconnect** to retry the current server or **Switch server** to open connection options. In the reconnect dialog, choose **Other connections** to see saved servers or set up another connection. If only live updates are paused, Desktop keeps trying to restore them automatically.
+
 ## 3. Connect a model
 
-Open **Settings → Providers** in RushDino Desktop:
+In an empty chat, click **Connect provider** or open **Settings → Providers** in RushDino Desktop.
 
-- **Local server:** Pick a signed-in coding CLI such as **Codex**, **Claude Code**, **OpenCode**, or **Antigravity**.
-- **Remote server:** Sign in directly to ChatGPT or Claude on the server, or add an API key for **OpenRouter** or **Vercel AI Gateway**.
+Sign in to ChatGPT or Claude, select a coding CLI installed on the connected server, or add an API key for **OpenRouter** or **Vercel AI Gateway**. Auto prefers direct sign-in over the matching CLI. On a remote server, choose a server CLI explicitly if you want to use it.
 
 See [Models & Providers](../models/providers.md) for full details on model selection and per-bot tiers.
 
 ## 4. Try your first task in a Space
 
 1. Open **My Space** in RushDino Desktop.
-2. Click **+ New → Upload files** and pick a short text or Markdown file (for example, meeting notes).
+2. Click **New → Copy files here…** and pick a short text or Markdown file (for example, meeting notes).
 3. Open the file and ask in its chat:
 
 > Turn these notes into a checklist. Save it as `checklist.md` in this Space and leave the original untouched.
 
 4. Open `checklist.md` in **My Space** to review it alongside your original notes.
+
+## Desktop app settings
+
+**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces and diagnostic tabs.
