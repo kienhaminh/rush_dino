@@ -237,7 +237,7 @@ fn has_non_ghost_cancel(text: &str) -> bool {
 /// `destructive_button`, and the frameless inline icon belongs in text, not beside buttons.
 const NOT_IN_FOOTER: [&str; 2] = ["removal_button(", "icon_button_xs("];
 
-/// A `dialog_footer()` that holds a [`NOT_IN_FOOTER`] button (DESIGN_RULES "Sizes").
+/// A `dialog_footer()` that holds a [`NOT_IN_FOOTER`] button (DESIGN_RULES "Controls").
 fn has_row_button_in_footer(text: &str) -> bool {
     // Paths don't change which helper is called: `theme::dialog_footer()` is the same footer.
     let text = text.replace("crate::theme::", "").replace("theme::", "");
@@ -525,4 +525,129 @@ fn desktop_never_gives_gpui_an_http_client() {
         offenders.is_empty(),
         "an HTTP client for gpui would make web images in chat load by themselves: {offenders:?}"
     );
+}
+
+/// Theme functions that wire the theme up rather than build a view, so DESIGN.md's map leaves
+/// them out.
+const THEME_PLUMBING: &[&str] = &[
+    "apply_appearance",
+    "dialog_entrance",
+    "hex",
+    "init_theme",
+    "interaction_policy",
+    "is_dark_appearance",
+    "line_height",
+    "motion_tokens",
+    "prose_line_height",
+    "segment_key_target",
+    "sync_reduce_motion",
+    "sync_system_appearance",
+    "transition_f32",
+];
+
+/// The names a design doc cites in backticks: helpers written `name()` and tokens written
+/// `NAME` or `PREFIX_*`.
+fn cited_names(doc: &str) -> (Vec<String>, Vec<String>) {
+    let mut helpers = Vec::new();
+    let mut tokens = Vec::new();
+    for (i, span) in doc.split('`').enumerate() {
+        if i % 2 == 0 {
+            continue;
+        }
+        if let Some(name) = span.strip_suffix("()") {
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            {
+                helpers.push(name.to_owned());
+            }
+        } else if span.len() > 2
+            && span
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '*')
+            && span.contains('_')
+        {
+            tokens.push(span.to_owned());
+        }
+    }
+    (helpers, tokens)
+}
+
+fn desktop_sources(desktop_root: &Path) -> String {
+    let mut files = Vec::new();
+    collect_rs_files(&desktop_root.join("src"), &mut files);
+    files
+        .iter()
+        .map(|path| fs::read_to_string(path).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn design_docs_cite_only_helpers_and_tokens_that_exist() {
+    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = desktop_root.join("../..");
+    let sources = desktop_sources(desktop_root);
+    let mut missing = Vec::new();
+    for doc in ["DESIGN.md", "DESIGN_RULES.md"] {
+        let text = fs::read_to_string(repo_root.join(doc)).expect("design doc");
+        let (helpers, tokens) = cited_names(&text);
+        for name in helpers {
+            if !sources.contains(&format!("fn {name}("))
+                && !sources.contains(&format!("fn {name}<"))
+            {
+                missing.push(format!("{doc}: `{name}()`"));
+            }
+        }
+        for token in tokens {
+            let found = match token.strip_suffix('*') {
+                Some(prefix) => sources.contains(&format!("const {prefix}")),
+                None => sources.contains(&format!("const {token}:")),
+            };
+            if !found {
+                missing.push(format!("{doc}: `{token}`"));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "design docs cite names the code no longer has: {missing:?}"
+    );
+}
+
+#[test]
+fn design_docs_map_every_theme_helper() {
+    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let map = fs::read_to_string(desktop_root.join("../../DESIGN.md")).expect("DESIGN.md");
+    let mut unmapped = Vec::new();
+    for file in ["mod.rs", "states.rs", "dialogs.rs", "motion.rs"] {
+        let text =
+            fs::read_to_string(desktop_root.join("src/theme").join(file)).unwrap_or_default();
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix("pub fn ") else {
+                continue;
+            };
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !THEME_PLUMBING.contains(&name.as_str()) && !map.contains(&format!("`{name}()`")) {
+                unmapped.push(format!("theme/{file}: {name}"));
+            }
+        }
+    }
+    assert!(
+        unmapped.is_empty(),
+        "add these to DESIGN.md's map (or THEME_PLUMBING if no view calls them): {unmapped:?}"
+    );
+}
+
+#[test]
+fn cited_names_reads_helpers_and_tokens_from_backticks() {
+    let (helpers, tokens) = cited_names(
+        "Use `primary_button()` at `CONTROL_HEIGHT`, `ICON_*` icons, `on_ok` and `Input`.",
+    );
+    assert_eq!(helpers, ["primary_button"]);
+    assert_eq!(tokens, ["CONTROL_HEIGHT", "ICON_*"]);
 }

@@ -71,7 +71,7 @@ pub const ICON_LG: Pixels = px(16.0);
 /// without a frame). Sized with the pictures it replaces, like avatars, not with icons.
 pub const ICON_TILE: Pixels = px(20.0);
 
-/// The one control height (`DESIGN_RULES.md` "Sizes"): every button, icon button, field,
+/// The one control height (`DESIGN_RULES.md` "Controls"): every button, icon button, field,
 /// select and segmented control is 28px tall, with `RADIUS_SM` corners, in a dialog footer, a
 /// toolbar or a list row alike. Only frameless inline icons ([`icon_button_xs`]) are smaller.
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
@@ -1253,7 +1253,7 @@ fn sized(button: ThemeButton) -> ThemeButton {
         .type_size(BUTTON_TEXT)
 }
 
-// Buttons come in one size (`DESIGN_RULES.md` "Sizes") and five kinds; the place never picks a
+// Buttons come in one size (`DESIGN_RULES.md` "Controls") and five kinds; the place never picks a
 // size. Cancel is a ghost.
 
 /// Indigo Primary. At most one primary per view.

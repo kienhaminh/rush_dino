@@ -434,7 +434,7 @@ impl Gallery {
     }
 
     /// Every control at the one size, then the same size in a dialog, a row and a toolbar
-    /// (`DESIGN_RULES.md` "Sizes").
+    /// (`DESIGN_RULES.md` "Controls").
     fn sizes(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
         let choices = [(0, "Day"), (1, "Week"), (2, "Month")];
         let pick = |_: usize, _: &mut Window, _: &mut gpui::App| {};
