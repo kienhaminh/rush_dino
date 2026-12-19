@@ -217,7 +217,7 @@ impl FileWindow {
             .min_h_0()
             .p_2()
             .gap_2()
-            .child(field_control_sm(Input::new(input)))
+            .child(field_control(Input::new(input)))
             .child(
                 h_flex()
                     .gap_1()

@@ -565,7 +565,7 @@ pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> 
 }
 
 pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElement {
-    // Inline borderless alert (DESIGN.md §4): status colour paired with an icon and label.
+    // Inline borderless alert: status colour paired with an icon and label.
     h_flex()
         .w_full()
         .min_w_0()

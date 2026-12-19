@@ -1,10 +1,10 @@
 //! Smooth pointer and hover transitions for RushDino desktop controls.
 //!
 //! GPUI's built-in `.hover(...)` and `.active(...)` swap styles in a single frame. The primitives
-//! here track pointer state with `window.use_keyed_state` and sample `gpui_base::motion` over
-//! [`crate::theme::MOTION_FAST`] (150ms, ease-out) while [`crate::theme::motion_allowed`] is
-//! true. Under Reduce Motion and in `visual-snapshot` screenshot builds, targets resolve
-//! immediately with zero animation frames.
+//! here track pointer state with `window.use_keyed_state` and sample `gpui_base::motion` with
+//! [`crate::theme::interaction_policy`] (timing in `animation.rs`) while
+//! [`crate::theme::motion_allowed`] is true. Under Reduce Motion and in `visual-snapshot`
+//! screenshot builds, targets resolve immediately with zero animation frames.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,15 +14,14 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window,
 };
-use gpui_base::Easing;
-use gpui_base::motion::{Interpolate, Transition, TransitionId, transition};
+use gpui_base::motion::{Interpolate, TransitionId, transition};
 use gpui_component::{
     Colorize as _, Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
     menu::DropdownMenu,
 };
 
-use super::{MOTION_FAST, motion_allowed};
+use super::{interaction_policy, motion_allowed};
 
 /// Color wrapper interpolating in sRGBA rather than HSLA so transitions between neutral grays and
 /// saturated accents never sweep through unrelated hues, and transparent endpoints never fade
@@ -57,13 +56,8 @@ impl Interpolate for SmoothColor {
     }
 }
 
-/// Shared timing policy for pointer feedback (`MOTION_FAST` ease-out).
-pub fn interaction_policy() -> Transition {
-    Transition::new(MOTION_FAST).easing(Easing::EaseOut)
-}
-
-/// Smoothly interpolates `target` color over [`MOTION_FAST`], or snaps immediately when motion is
-/// disabled (Reduce Motion or `visual-snapshot` builds).
+/// Smoothly interpolates `target` color with [`interaction_policy`], or snaps immediately when
+/// motion is disabled (Reduce Motion or `visual-snapshot` builds).
 pub fn transition_color(
     id: impl Into<TransitionId>,
     target: Hsla,
@@ -76,7 +70,7 @@ pub fn transition_color(
     transition(id, SmoothColor(target), interaction_policy(), window, cx).0
 }
 
-/// Smoothly interpolates `target` scalar (`0.0..=1.0`, opacity, etc.) over [`MOTION_FAST`].
+/// Smoothly interpolates `target` scalar (`0.0..=1.0`, opacity, etc.) with [`interaction_policy`].
 pub fn transition_f32(
     id: impl Into<TransitionId>,
     target: f32,
@@ -401,6 +395,7 @@ enum ThemeButtonKind {
     Secondary,
     Ghost,
     Danger,
+    DangerSolid,
     Select,
     CustomSmooth {
         rest_bg: Hsla,
@@ -420,8 +415,8 @@ struct ButtonTriple {
 }
 
 /// Wraps `gpui_component::button::Button` so hover, active/press, and selected transitions
-/// animate smoothly over [`MOTION_FAST`] while keeping all sizing, tooltips, focus rings,
-/// `DropdownMenu`, and `Popover` trigger support intact.
+/// animate smoothly with [`interaction_policy`] while keeping all sizing, tooltips, focus
+/// rings, `DropdownMenu`, and `Popover` trigger support intact.
 #[derive(IntoElement)]
 pub struct ThemeButton {
     id: ElementId,
@@ -506,6 +501,22 @@ impl ThemeButton {
             button: Button::new(id.clone()).danger(),
             id,
             kind: ThemeButtonKind::Danger,
+            disabled: false,
+            selected: false,
+            open: false,
+            loading: false,
+            user_on_hover: None,
+            tooltip: None,
+        }
+    }
+
+    /// Solid red face with a white label: the destructive action at primary weight.
+    pub(crate) fn danger_solid(id: impl Into<ElementId>) -> Self {
+        let id = id.into();
+        Self {
+            button: Button::new(id.clone()).danger(),
+            id,
+            kind: ThemeButtonKind::DangerSolid,
             disabled: false,
             selected: false,
             open: false,
@@ -744,21 +755,23 @@ fn resolve_triples(
                 border: theme.primary,
             },
         )),
+        // Every button keeps a 1px edge so all kinds are the same size; a Secondary's is clear,
+        // since its `tonal` face is translucent and an edge of the same tint would darken twice.
         ThemeButtonKind::Secondary => Some((
             ButtonTriple {
                 bg: *tokens.button_secondary,
                 fg: theme.button_secondary_foreground,
-                border: theme.border,
+                border: gpui::transparent_black(),
             },
             ButtonTriple {
                 bg: *tokens.button_secondary_hover,
                 fg: theme.button_secondary_foreground,
-                border: theme.border,
+                border: gpui::transparent_black(),
             },
             ButtonTriple {
                 bg: *tokens.button_secondary_active,
                 fg: theme.button_secondary_foreground,
-                border: theme.border,
+                border: gpui::transparent_black(),
             },
         )),
         ThemeButtonKind::Ghost => {
@@ -802,6 +815,27 @@ fn resolve_triples(
                 border: *tokens.button_danger,
             },
         )),
+        ThemeButtonKind::DangerSolid => {
+            let rush = crate::theme::RushTheme::global(cx);
+            let fg = gpui::white();
+            Some((
+                ButtonTriple {
+                    bg: rush.danger_fill,
+                    fg,
+                    border: rush.danger_fill,
+                },
+                ButtonTriple {
+                    bg: rush.danger_fill_hover,
+                    fg,
+                    border: rush.danger_fill_hover,
+                },
+                ButtonTriple {
+                    bg: rush.danger_fill_press,
+                    fg,
+                    border: rush.danger_fill_press,
+                },
+            ))
+        }
         ThemeButtonKind::Select => Some((
             ButtonTriple {
                 bg: theme.input_background(),
@@ -857,6 +891,29 @@ impl RenderOnce for ThemeButton {
         }
 
         if self.disabled {
+            // A disabled control keeps its resting face and fades whole,
+            // rather than the crate's own pale colours, so it still reads as the same button.
+            if matches!(
+                self.kind,
+                ThemeButtonKind::Primary
+                    | ThemeButtonKind::Secondary
+                    | ThemeButtonKind::Danger
+                    | ThemeButtonKind::DangerSolid
+            ) && let Some((rest, _, _)) = resolve_triples(self.kind, cx)
+            {
+                // Each part fades on its own, so an edge the colour of the face would ring it.
+                let edge = if rest.border == rest.bg {
+                    gpui::transparent_black()
+                } else {
+                    rest.border
+                };
+                self.button = self
+                    .button
+                    .bg(rest.bg)
+                    .border_color(edge)
+                    .text_color(rest.fg)
+                    .opacity(crate::theme::DISABLED_OPACITY);
+            }
             if let Some(user_on_hover) = self.user_on_hover {
                 self.button = self
                     .button

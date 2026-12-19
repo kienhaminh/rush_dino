@@ -15,6 +15,7 @@
 #   then tests for what changed since the merge base with --base (default origin/dev):
 #   each changed workspace crate, the desktop crate (clippy and tests) and scripts/tests.
 #   A change to Cargo.toml, Cargo.lock or rust-toolchain.toml tests the whole workspace.
+#   A change to DESIGN_RULES.md runs the desktop checks (their lints read it).
 # full (nightly or on demand): everything in fast, plus every workspace test, desktop clippy
 #   and tests, script tests and syntax, whatever changed, and a dead code report (never fails).
 #
@@ -259,7 +260,7 @@ else
   while IFS= read -r path; do
     case "$path" in
       Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml) all_workspace=1 ;;
-      crates/desktop/*) desktop=1 ;;
+      crates/desktop/* | DESIGN_RULES.md) desktop=1 ;;
       crates/catalog/*)
         for dir in agent dreaming server providers common; do
           if [[ "$crate_dirs" != *" $dir "* ]]; then

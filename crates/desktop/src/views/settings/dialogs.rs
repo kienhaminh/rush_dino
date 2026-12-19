@@ -22,9 +22,9 @@ use gpui_component::{
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
     ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, dialog_footer, dialog_frame,
+    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button, dialog_footer, dialog_frame,
     error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_button,
-    primary_action, section_heading, segmented, toolbar_title,
+    primary_button, section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -804,7 +804,7 @@ impl SettingsView {
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-remove-cancel", busy, cx))
             .child(
-                destructive_action("dialog-remove-confirm")
+                destructive_button("dialog-remove-confirm")
                     .label(action)
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -846,7 +846,7 @@ impl SettingsView {
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-undo-cancel", busy, cx))
             .child(
-                destructive_action("dialog-undo-confirm")
+                destructive_button("dialog-undo-confirm")
                     .label("Undo run")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -909,7 +909,7 @@ impl SettingsView {
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-eval-rollback-cancel", busy, cx))
             .child(
-                destructive_action("dialog-eval-rollback-confirm")
+                destructive_button("dialog-eval-rollback-confirm")
                     .label("Rollback")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1396,7 +1396,7 @@ fn main_button(
     label: impl Into<gpui::SharedString>,
     disabled: bool,
 ) -> ThemeButton {
-    primary_action(id).label(label).disabled(disabled)
+    primary_button(id).label(label).disabled(disabled)
 }
 
 fn dialog_title(logo: AnyElement, title: String) -> AnyElement {

@@ -190,11 +190,10 @@ fn has_hand_sized_icon(text: &str) -> bool {
 fn has_resized_button(text: &str) -> bool {
     [
         "primary_button(",
-        "primary_action(",
-        "destructive_action(",
         "secondary_button(",
         "ghost_button(",
         "destructive_button(",
+        "removal_button(",
         "icon_button(",
         "icon_button_xs(",
         "action_icon(",
@@ -205,17 +204,17 @@ fn has_resized_button(text: &str) -> bool {
     .any(|call| ["small()", "xsmall()", "large()"].contains(&call.as_str()))
 }
 
-/// A `.label("Cancel")` whose nearest button constructor before it is not `ghost_button`: Cancel
-/// is always the ghost button (DESIGN_RULES).
+/// A `.label("Cancel")` whose nearest button constructor before it is not a ghost: Cancel is
+/// always the ghost button (DESIGN_RULES).
 fn has_non_ghost_cancel(text: &str) -> bool {
     const KINDS: [&str; 7] = [
         "ghost_button(",
         "secondary_button(",
         "primary_button(",
-        "primary_action(",
-        "destructive_action(",
         "destructive_button(",
+        "removal_button(",
         "Button::new(",
+        "ThemeButton::",
     ];
     let needle = ".label(\"Cancel\")";
     let mut from = 0;
@@ -232,6 +231,115 @@ fn has_non_ghost_cancel(text: &str) -> bool {
         from = at + needle.len();
     }
     false
+}
+
+/// Buttons a dialog footer never holds: a footer confirms a removal with the solid
+/// `destructive_button`, and the frameless inline icon belongs in text, not beside buttons.
+const NOT_IN_FOOTER: [&str; 2] = ["removal_button(", "icon_button_xs("];
+
+/// A `dialog_footer()` that holds a [`NOT_IN_FOOTER`] button (DESIGN_RULES "Controls").
+fn has_row_button_in_footer(text: &str) -> bool {
+    // Paths don't change which helper is called: `theme::dialog_footer()` is the same footer.
+    let text = text.replace("crate::theme::", "").replace("theme::", "");
+    chained_calls(&text, "dialog_footer(")
+        .iter()
+        .flatten()
+        .any(|call| NOT_IN_FOOTER.iter().any(|button| call.contains(button)))
+}
+
+/// A hand-built container: a `div`/`h_flex`/`v_flex` chain with a container corner and a fill
+/// or edge. A fixed-size tile (`.size(..)`, an icon badge) is not a container.
+fn is_container(calls: &[String]) -> bool {
+    let corner = calls
+        .iter()
+        .any(|c| c.starts_with("rounded(") && (c.contains("RADIUS_LG") || c.contains("RADIUS_MD")));
+    let face = calls
+        .iter()
+        .any(|c| c.starts_with("bg(") || c.starts_with("border_1("));
+    let tile = calls.iter().any(|c| c.starts_with("size("));
+    corner && face && !tile
+}
+
+const CONTAINER_HELPERS: [&str; 3] = ["detail_list(", "floating_surface(", "dialog_surface("];
+
+fn holds_container(text: &str) -> bool {
+    CONTAINER_HELPERS.iter().any(|helper| text.contains(helper))
+        || ["div(", "h_flex(", "v_flex("].iter().any(|start| {
+            chained_calls(text, start)
+                .iter()
+                .any(|calls| is_container(calls))
+        })
+}
+
+/// A container whose own children include another container: a card in a card.
+fn has_nested_container(text: &str) -> bool {
+    ["div(", "h_flex(", "v_flex("].iter().any(|start| {
+        chained_calls(text, start).iter().any(|calls| {
+            is_container(calls)
+                && calls.iter().any(|c| {
+                    (c.starts_with("child(") || c.starts_with("children(")) && holds_container(c)
+                })
+        })
+    })
+}
+
+/// Emoji and pictographs in the app's own chrome; icons come from the icon set.
+fn has_emoji(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(str::chars)
+        .any(|c| matches!(c as u32, 0x1F300..=0x1FAFF | 0x2600..=0x27BF))
+}
+
+const FILLER_WORDS: [&str; 10] = [
+    "seamless",
+    "seamlessly",
+    "effortless",
+    "effortlessly",
+    "powerful",
+    "supercharge",
+    "unlock",
+    "leverage",
+    "empower",
+    "magical",
+];
+
+/// Marketing filler inside a string literal.
+fn has_filler_copy(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| line.split('"').skip(1).step_by(2))
+        .flat_map(|literal| literal.split(|c: char| !c.is_ascii_alphabetic()))
+        .any(|word| FILLER_WORDS.contains(&word.to_ascii_lowercase().as_str()))
+}
+
+/// What builds an animation's timing in place: a duration, easing or spring of its own.
+const ANIMATION_TIMING: [&str; 7] = [
+    "Animation::new(",
+    "Transition::new(",
+    "Spring::new(",
+    "SpringConfig::new(",
+    "Easing::",
+    ".with_easing(",
+    "fn ease_",
+];
+
+/// The one file that holds every animation timing; everything else takes names from it.
+const ANIMATION_FILE: &str = "crates/desktop/src/theme/animation.rs";
+
+/// Animation timing written in code rather than taken from [`ANIMATION_FILE`]. A token counts
+/// only as a whole name (`SpringAnimation::new(` wraps a theme spring and is not one).
+fn has_animation_timing(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .any(|line| {
+            ANIMATION_TIMING.iter().any(|token| {
+                line.match_indices(token).any(|(at, _)| {
+                    !token.starts_with(|c: char| c.is_ascii_alphabetic())
+                        || !line[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                })
+            })
+        })
 }
 
 fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
@@ -273,7 +381,13 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
 
         if !rel.ends_with("_tests.rs") && has_non_ghost_cancel(&text) {
             errors.push(format!(
-                "{rel}: Cancel must be a ghost_button(); secondary is for actions that do something"
+                "{rel}: Cancel must be a ghost (ghost_button); secondary is for actions that do something"
+            ));
+        }
+
+        if !rel.ends_with("_tests.rs") && has_row_button_in_footer(&text) {
+            errors.push(format!(
+                "{rel}: a dialog footer confirms a removal with destructive_button, never removal_button or icon_button_xs"
             ));
         }
 
@@ -342,10 +456,39 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             ));
         }
 
+        if rel != ANIMATION_FILE
+            && !test_file
+            && !rel.ends_with("/tests.rs")
+            && has_animation_timing(&text)
+        {
+            errors.push(format!(
+                "{rel}: animation timing (duration, easing, spring) lives in theme/animation.rs; take a name from there"
+            ));
+        }
+
+        let chrome = (rel.starts_with("crates/desktop/src/views/")
+            || rel.starts_with("crates/desktop/src/shell/"))
+            && !test_file;
+        if chrome && has_nested_container(&text) {
+            errors.push(format!(
+                "{rel}: a container holds another container; separate inside it with spacing, a heading or one hairline"
+            ));
+        }
+        if chrome && has_emoji(&text) {
+            errors.push(format!(
+                "{rel}: emoji in the app's own UI; use an icon from the icon set (emoji belong to user content)"
+            ));
+        }
+        if chrome && has_filler_copy(&text) {
+            errors.push(format!(
+                "{rel}: marketing filler in UI copy; say what it does with a specific verb"
+            ));
+        }
+
         if rel.starts_with("crates/desktop/src/views/")
             && !rel.ends_with("_tests.rs")
             && !PRIMARY_BUTTON_MULTI_ALLOWLIST.contains(&rel.as_str())
-            && count_calls(&text, "primary_button") + count_calls(&text, "primary_action") > 1
+            && count_calls(&text, "primary_button") > 1
         {
             errors.push(format!(
                 "{rel}: at most one primary_button() call per view file"
@@ -392,9 +535,7 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
         "{errors:?}"
     );
     assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("Cancel must be a ghost_button()")),
+        errors.iter().any(|e| e.contains("Cancel must be a ghost")),
         "{errors:?}"
     );
 }
@@ -406,6 +547,19 @@ fn ghost_cancel_passes() {
     ));
     assert!(has_non_ghost_cancel(
         "secondary_button(\"x\").label(\"Cancel\");"
+    ));
+}
+
+#[test]
+fn a_dialog_footer_confirms_a_removal_with_the_solid_destructive() {
+    assert!(!has_row_button_in_footer(
+        "dialog_footer().child(ghost_button(\"c\").label(\"Cancel\")).child(destructive_button(\"d\").label(\"Delete\"))"
+    ));
+    assert!(has_row_button_in_footer(
+        "dialog_footer().child(ghost_button(\"c\").label(\"Cancel\")).child(removal_button(\"d\").label(\"Delete\"))"
+    ));
+    assert!(has_row_button_in_footer(
+        "theme::dialog_footer().child(theme::icon_button_xs(\"c\"))"
     ));
 }
 
@@ -495,4 +649,184 @@ fn desktop_never_gives_gpui_an_http_client() {
         offenders.is_empty(),
         "an HTTP client for gpui would make web images in chat load by themselves: {offenders:?}"
     );
+}
+
+/// The names a design doc cites in backticks: helpers written `name()` and tokens written
+/// `NAME` or `PREFIX_*`.
+fn cited_names(doc: &str) -> (Vec<String>, Vec<String>) {
+    let mut helpers = Vec::new();
+    let mut tokens = Vec::new();
+    for (i, span) in doc.split('`').enumerate() {
+        if i % 2 == 0 {
+            continue;
+        }
+        if let Some(name) = span.strip_suffix("()") {
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            {
+                helpers.push(name.to_owned());
+            }
+        } else if span.len() > 2
+            && span
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '*')
+            && span.contains('_')
+        {
+            tokens.push(span.to_owned());
+        }
+    }
+    (helpers, tokens)
+}
+
+fn desktop_sources(desktop_root: &Path) -> String {
+    let mut files = Vec::new();
+    collect_rs_files(&desktop_root.join("src"), &mut files);
+    files
+        .iter()
+        .map(|path| fs::read_to_string(path).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn design_docs_cite_only_helpers_and_tokens_that_exist() {
+    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = desktop_sources(desktop_root);
+    let text =
+        fs::read_to_string(desktop_root.join("../../DESIGN_RULES.md")).expect("DESIGN_RULES.md");
+    let (helpers, tokens) = cited_names(&text);
+    let mut missing: Vec<String> = helpers
+        .into_iter()
+        .filter(|name| {
+            !sources.contains(&format!("fn {name}(")) && !sources.contains(&format!("fn {name}<"))
+        })
+        .map(|name| format!("`{name}()`"))
+        .collect();
+    missing.extend(
+        tokens
+            .into_iter()
+            .filter(|token| !match token.strip_suffix('*') {
+                Some(prefix) => sources.contains(&format!("const {prefix}")),
+                None => sources.contains(&format!("const {token}:")),
+            }),
+    );
+    assert!(
+        missing.is_empty(),
+        "DESIGN_RULES.md cites names the code no longer has: {missing:?}"
+    );
+}
+
+#[test]
+fn design_docs_point_at_files_that_exist() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(repo_root.join("DESIGN_RULES.md")).expect("DESIGN_RULES.md");
+    let broken: Vec<&str> = text
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|span| span.starts_with("crates/") && !span.contains(' '))
+        .filter(|span| !repo_root.join(span).exists())
+        .collect();
+    assert!(
+        broken.is_empty(),
+        "DESIGN_RULES.md points at missing paths: {broken:?}"
+    );
+}
+
+/// Values a design doc spells out instead of naming the token that holds them: hex colours,
+/// pixel and millisecond amounts, contrast ratios and size/line-height pairs.
+fn spelled_values(doc: &str) -> Vec<String> {
+    let is_number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let words: Vec<&str> = doc
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| "()[],;`'\"".contains(c)))
+        .map(|w| w.trim_end_matches('.'))
+        .collect();
+    let mut found = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        let hex = word.strip_prefix('#').is_some_and(|rest| {
+            (3..=8).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_hexdigit())
+        });
+        let unit = ["px", "ms"].iter().any(|unit| {
+            word.strip_suffix(unit).is_some_and(is_number)
+                || (is_number(word) && words.get(i + 1).is_some_and(|next| next == unit))
+        });
+        let ratio = word.strip_suffix(":1").is_some_and(is_number);
+        let pair = word
+            .split_once('/')
+            .is_some_and(|(a, b)| is_number(a) && is_number(b));
+        if hex || unit || ratio || pair {
+            found.push((*word).to_owned());
+        }
+    }
+    found
+}
+
+#[test]
+fn design_docs_name_tokens_rather_than_values() {
+    let text =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../DESIGN_RULES.md"))
+            .expect("DESIGN_RULES.md");
+    let spelled = spelled_values(&text);
+    assert!(
+        spelled.is_empty(),
+        "DESIGN_RULES.md: name the token instead; its value lives in the theme's doc comment: \
+         {spelled:?}"
+    );
+}
+
+#[test]
+fn spelled_values_finds_colours_sizes_times_and_ratios() {
+    let found = spelled_values(
+        "A 28px button, 28 px high, `#4F46E5` fill, 200 ms fade, 4.5:1 labels, 13/18 text, \
+         one `CONTROL_HEIGHT`, 3 kinds and step 2.",
+    );
+    assert_eq!(found, ["28px", "28", "#4F46E5", "200", "4.5:1", "13/18"]);
+}
+
+#[test]
+fn rejects_a_container_inside_a_container() {
+    let card = "div().p_3().rounded(RADIUS_LG).bg(rush.item)";
+    assert!(has_nested_container(&format!(
+        "{card}.child(div().rounded(RADIUS_MD).border_1().child(\"x\"))"
+    )));
+    assert!(has_nested_container(&format!(
+        "{card}.child(theme::detail_list(rows, &rush))"
+    )));
+    // Spacing, a hairline and an icon tile inside a container are fine.
+    assert!(!has_nested_container(&format!(
+        "{card}.child(div().size(px(40.0)).rounded(RADIUS_MD).bg(tile)).child(v_flex().gap_2().border_t_1())"
+    )));
+    // Siblings are not nested.
+    assert!(!has_nested_container(&format!(
+        "v_flex().gap_4().child({card}).child({card})"
+    )));
+}
+
+#[test]
+fn rejects_emoji_and_filler_in_app_copy() {
+    assert!(has_emoji("label(\"\u{1F680} Launch\")"));
+    assert!(!has_emoji("// \u{1F680} in a comment\nlabel(\"Launch\")"));
+    assert!(has_filler_copy("note(\"Seamlessly sync your files\")"));
+    assert!(!has_filler_copy(
+        "note(\"Sync your files\"); let powerful = 1;"
+    ));
+}
+
+#[test]
+fn rejects_animation_timing_outside_the_animation_file() {
+    assert!(has_animation_timing(
+        ".with_animation(\"wave\", Animation::new(Duration::from_millis(900)).repeat(), f)"
+    ));
+    assert!(has_animation_timing(
+        ".transition(Transition::new(d).easing(Easing::EaseOut))"
+    ));
+    assert!(has_animation_timing("fn ease_in(t: f32) -> f32 { t * t }"));
+    assert!(!has_animation_timing("SpringAnimation::new(theme_spring)"));
+    assert!(!has_animation_timing(
+        "// Animation::new( in a comment\n.with_animation(id, theme::popover_entrance(), f)"
+    ));
+    assert!(!has_animation_timing("crate::theme::ease_out_quart(t)"));
 }

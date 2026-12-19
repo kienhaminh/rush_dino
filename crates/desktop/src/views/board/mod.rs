@@ -1314,7 +1314,7 @@ impl BoardView {
                 status_fg,
             )
             .compact()
-            .h(theme::ACTION_HEIGHT)
+            .h(theme::CONTROL_HEIGHT)
             .px_3()
             .rounded(RADIUS_SM)
             .border_1()

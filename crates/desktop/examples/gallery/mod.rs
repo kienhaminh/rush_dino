@@ -18,13 +18,14 @@ use rushdino_desktop::theme::{
     TypeScale as _,
 };
 
-pub const PAGES: [&str; 6] = [
+pub const PAGES: [&str; 7] = [
     "Buttons",
     "Fields",
     "Selection",
     "Feedback",
     "Foundations",
     "Details",
+    "Sizes",
 ];
 
 pub struct Gallery {
@@ -80,16 +81,9 @@ impl Gallery {
 
     fn buttons(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
         let mut content = v_flex().gap_3();
-        for (i, name) in [
-            "Primary",
-            "Secondary",
-            "Ghost",
-            "Destructive",
-            "Form action",
-            "Removal",
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, name) in ["Primary", "Secondary", "Ghost", "Destructive", "Removal"]
+            .into_iter()
+            .enumerate()
         {
             let make = |state| {
                 let id = ("sample", i * 3 + state);
@@ -98,20 +92,10 @@ impl Gallery {
                     1 => t::secondary_button(id),
                     2 => t::ghost_button(id),
                     3 => t::destructive_button(id),
-                    4 => t::primary_action(id),
-                    _ => t::destructive_action(id),
+                    _ => t::removal_button(id),
                 };
                 button
-                    .label(
-                        [
-                            "Connect",
-                            "Edit",
-                            "Cancel",
-                            "Remove",
-                            "Save changes",
-                            "Disconnect",
-                        ][i],
-                    )
+                    .label(["Connect", "Edit", "Cancel", "Delete", "Remove"][i])
                     .disabled(state == 1)
                     .loading(state == 2)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -168,7 +152,7 @@ impl Gallery {
                 row("Compact", r).child(
                     div()
                         .flex_1()
-                        .child(t::field_control_sm(Input::new(&self.fields[1]))),
+                        .child(t::field_control(Input::new(&self.fields[1]))),
                 ),
             )
             .child(
@@ -339,7 +323,7 @@ impl Gallery {
             )
             .child(
                 row("Confirmation", r).child(
-                    t::destructive_button("confirm")
+                    t::removal_button("confirm")
                         .label("Remove server…")
                         .on_click(|_, window, cx| {
                             t::confirm_dialog(
@@ -449,6 +433,91 @@ impl Gallery {
         settings_group(Some("Workspace"), None, None, rows, r)
     }
 
+    /// Every control at the one size, then the same size in a dialog, a row and a toolbar
+    /// (`DESIGN_RULES.md` "Controls").
+    fn sizes(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
+        let choices = [(0, "Day"), (1, "Week"), (2, "Month")];
+        let pick = |_: usize, _: &mut Window, _: &mut gpui::App| {};
+        let buttons = h_flex()
+            .gap_2()
+            .child(t::primary_button("size-primary").label("Save"))
+            .child(t::secondary_button("size-secondary").label("Duplicate"))
+            .child(t::ghost_button("size-ghost").label("Cancel"))
+            .child(t::destructive_button("size-destructive").label("Delete"))
+            .child(t::removal_button("size-removal").label("Remove"))
+            .child(t::action_icon("size-icon", IconName::Copy, "Copy"));
+        let inputs = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(200.))
+                    .child(t::field_control(Input::new(&self.fields[0]))),
+            )
+            .child(
+                div()
+                    .w(px(150.))
+                    .child(t::select_button("size-select", self.region, r)),
+            )
+            .child(t::segmented("size-seg", &choices, self.period, r, pick));
+        let dialog = t::floating_surface(v_flex().w(px(420.)).p_5().gap_3(), r)
+            .child(t::toolbar_title(div()).child("Rename workspace"))
+            .child(t::form_field(
+                "Name",
+                t::field_control(Input::new(&self.fields[0])),
+                r,
+            ))
+            .child(
+                t::dialog_footer()
+                    .child(t::ghost_button("size-dialog-cancel").label("Cancel"))
+                    .child(t::primary_button("size-dialog-save").label("Save")),
+            );
+        let list_row = h_flex()
+            .w(px(520.))
+            .rounded(t::RADIUS_LG)
+            .bg(r.item)
+            .h(t::LIST_ROW_HEIGHT)
+            .px_4()
+            .gap_3()
+            .items_center()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child("Telegram")
+                    .child(t::note("Chat with this bot", r)),
+            )
+            .child(t::secondary_button("size-row-edit").label("Connect"))
+            .child(t::action_icon("size-row-more", IconName::Ellipsis, "More"));
+        let toolbar = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(180.))
+                    .child(t::field_control(Input::new(&self.fields[1]))),
+            )
+            .child(
+                t::secondary_button("size-toolbar-filters")
+                    .icon(IconName::ListFilter)
+                    .label("Filters"),
+            )
+            .child(t::segmented(
+                "size-toolbar-seg",
+                &choices,
+                self.period,
+                r,
+                pick,
+            ));
+        let _ = cx;
+        v_flex()
+            .gap_3()
+            .child(row("Buttons · 28", r).child(buttons))
+            .child(row("Inputs · 28", r).child(inputs))
+            .child(t::detail_heading("The same size everywhere", r))
+            .child(row("Dialog", r).child(dialog))
+            .child(row("Row", r).child(list_row))
+            .child(row("Toolbar", r).child(toolbar))
+    }
+
     fn foundations(&self, r: &RushTheme) -> Div {
         let scale = [
             ("Heading", t::TYPE_HEADING),
@@ -498,7 +567,8 @@ impl Render for Gallery {
             2 => self.selection(&r, cx),
             3 => self.feedback(&r, cx),
             4 => self.foundations(&r),
-            _ => self.details(&r, cx),
+            5 => self.details(&r, cx),
+            _ => self.sizes(&r, cx),
         };
         v_flex()
             .size_full()
@@ -578,6 +648,7 @@ impl Render for Gallery {
                                     "Status, recovery and confirmation patterns.",
                                     "Inter / Inter Display · Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
+                                    "One size, 28px, for every button, field, select and segmented control, wherever it sits.",
                                 ][self.page],
                                 &r,
                             )),

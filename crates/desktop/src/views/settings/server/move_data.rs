@@ -26,8 +26,8 @@ use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_action, detail_heading,
-    detail_list, ghost_button, primary_action, secondary_button, segmented_control,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button, detail_heading,
+    detail_list, ghost_button, primary_button, secondary_button, segmented_control,
 };
 
 use crate::theme::TypeScale as _;
@@ -1053,7 +1053,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
             let start = if data.merge {
                 main_button("move-data-start").label(format!("Merge into {target}"))
             } else {
-                destructive_action("move-data-start").label(format!("Replace data on {target}"))
+                destructive_button("move-data-start").label(format!("Replace data on {target}"))
             };
             start
                 .disabled(data.linked.is_none() || data.from == data.to)
@@ -1064,7 +1064,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
 
 /// The dialog's main action. Only one shows at a time: start a merge, or close the report.
 fn main_button(id: &'static str) -> ThemeButton {
-    primary_action(id)
+    primary_button(id)
 }
 
 fn render_progress(data: &MoveData, progress: &Progress, rush: &RushTheme) -> AnyElement {

@@ -28,7 +28,7 @@ use super::{
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control_sm, ghost_button,
+    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
     primary_button, secondary_button, section_heading,
 };
 use crate::theme::{page_content_padding, segmented, toolbar_title};

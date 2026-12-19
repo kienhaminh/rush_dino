@@ -429,7 +429,7 @@ fn setup_rows(
     ]
 }
 
-/// Borderless select trigger (web `SelectTrigger` ghost, `sm`): value, then a chevron.
+/// Borderless select trigger (web `SelectTrigger` ghost): value, then a chevron.
 fn setup_select(
     id: &'static str,
     value: String,

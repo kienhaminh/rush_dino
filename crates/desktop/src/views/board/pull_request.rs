@@ -1083,7 +1083,7 @@ impl Render for Review {
         }
         if pr.merge_blocked().is_none() {
             footer = footer.child(
-                theme::primary_action("pr-merge")
+                theme::primary_button("pr-merge")
                     .label("Merge…")
                     .disabled(busy)
                     .on_click(cx.listener(|view, _, window, cx| view.confirm_merge(window, cx))),

@@ -6,11 +6,8 @@ use gpui::{
     IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
-use gpui_base::{Easing, Spring};
 use gpui_component::{
-    Colorize as _, Icon, IconName, MotionTokens, Sizable, Size, Theme as ComponentTheme,
-    ThemeColor, ThemeMode,
-    dialog::DialogEntrance,
+    Colorize as _, Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
     h_flex,
     input::{AnyInputState, Input, InputState, Textarea, TextareaState},
     select::{Select, SelectDelegate, SelectItem},
@@ -20,9 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
+mod animation;
 mod dialogs;
 mod motion;
 mod states;
+pub use animation::*;
 pub use dialogs::*;
 pub use motion::*;
 pub use states::*;
@@ -47,11 +46,11 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii: four for components (`DESIGN_RULES.md`), then two that are not component
+/// Corner radii: four for components, then two that are not component
 /// corners. A container that wraps a rounded child with a gap uses the child's corner plus the
 /// gap (the segmented track), so nested corners stay concentric.
-/// Small controls: `sm` buttons and fields, tags, chips, swatches, check marks.
-pub const RADIUS_SM: Pixels = px(5.0);
+/// Controls (buttons, fields, selects, segmented), tags, chips, swatches, check marks.
+pub const RADIUS_SM: Pixels = px(6.0);
 /// Fields, rows, menus items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
 /// Lists, panels, popovers and dialogs.
@@ -71,28 +70,28 @@ pub const ICON_LG: Pixels = px(16.0);
 /// without a frame). Sized with the pictures it replaces, like avatars, not with icons.
 pub const ICON_TILE: Pixels = px(20.0);
 
-/// Control heights `sm / default` (`CONTROL_HEIGHT_SM` / `CONTROL_HEIGHT`).
-pub const CONTROL_HEIGHT_SM: Pixels = px(24.0);
+/// The one control height (`DESIGN_RULES.md` "Controls"): every button, icon button, field,
+/// select and segmented control is 28px tall, with `RADIUS_SM` corners, in a dialog footer, a
+/// toolbar or a list row alike. Only frameless inline icons ([`icon_button_xs`]) are smaller.
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
-pub const ACTION_HEIGHT: Pixels = px(32.0);
+/// Side inset of a labelled button.
+const BUTTON_INSET: Pixels = px(10.0);
+/// Label size of buttons and segments: 12px keeps a 28px button light beside 12-14px text.
+const BUTTON_TEXT: Pixels = TYPE_MICRO;
+/// Text size inside fields and selects: what people type and read back stays 13px.
+const FIELD_TEXT: Pixels = TYPE_SECONDARY;
+
 /// The gap between a segmented track and the chips inside it.
 const SEGMENT_INSET: Pixels = px(2.0);
 const FIELD_INSET: Pixels = px(8.0);
 
-/// Ease-out transition ladder: hover, press, switch, tick · panels · sheets.
-pub const MOTION_FAST: Duration = Duration::from_millis(150);
-pub const MOTION_PANEL: Duration = Duration::from_millis(200);
-pub const MOTION_SHEET: Duration = Duration::from_millis(300);
-/// How far a dialog settles while it fades in (and rises back while it fades out): enough to
-/// read as the layer arriving, short enough to stay calm.
-pub const DIALOG_TRAVEL: Pixels = px(12.0);
 /// The window's rem: `gpui_component::Root` sets it from `theme.font_size`.
 const ROOT_REM: Pixels = px(16.0);
 /// How long a success note ("Signed in", "Copied") stays before it hides itself. Errors stay
 /// until the next action, because they ask the user to do something.
 pub const NOTE_HIDE_AFTER: Duration = Duration::from_secs(4);
 
-/// Type scale in points/pixels (`DESIGN.md` §4).
+/// Type scale in points/pixels; `type_size()` pairs each with its line height.
 pub const TYPE_HEADING: Pixels = px(24.0);
 pub const TYPE_TITLE: Pixels = px(20.0);
 pub const TYPE_HEADLINE: Pixels = px(15.0);
@@ -261,7 +260,7 @@ pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 16] = [
     BotAvatarColorSpec::new("coral", 0xB25341, 0xFF967D, 0xFF896E),
 ];
 
-/// RushDino semantic palette (`DESIGN.md`); this file is the only source of design tokens.
+/// RushDino semantic palette; this file is the only source of design tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RushTheme {
     pub preference: AppearancePreference,
@@ -323,6 +322,10 @@ pub struct RushTheme {
 
     pub danger: Hsla,
     pub danger_surface: Hsla,
+    /// Solid face of the destructive button (white label), with its hover and press.
+    pub danger_fill: Hsla,
+    pub danger_fill_hover: Hsla,
+    pub danger_fill_press: Hsla,
 
     pub syntax_keyword: Hsla,
     pub syntax_string: Hsla,
@@ -431,6 +434,9 @@ impl RushTheme {
 
             danger: hex(0xFF8080),
             danger_surface: hex(0x3D2121),
+            danger_fill: hex(0xD12F3A),
+            danger_fill_hover: hex(0xD43A45),
+            danger_fill_press: hex(0xB4232D),
 
             syntax_keyword: hex(0xA582FF),
             syntax_string: success,
@@ -501,6 +507,9 @@ impl RushTheme {
 
             danger: hex(0xAF1B2C),
             danger_surface: hex(0xF6E3E4),
+            danger_fill: hex(0xC9253A),
+            danger_fill_hover: hex(0xB01F32),
+            danger_fill_press: hex(0x951A2A),
 
             syntax_keyword: hex(0x7547D0),
             syntax_string: success,
@@ -847,59 +856,6 @@ pub fn apply_appearance(
     });
 }
 
-/// `gpui_component` motion on the design ease-out ladder and critically damped (bounce-free)
-/// springs. Durations the crate hard-codes are listed in `docs/tech-debt.md`.
-pub fn motion_tokens() -> MotionTokens {
-    let mut motion = MotionTokens::default();
-    motion.duration_fast = MOTION_FAST;
-    motion.duration_normal = MOTION_PANEL;
-    motion.duration_slow = MOTION_SHEET;
-    motion.easing_exit = Easing::EaseOut;
-    // Checkbox ticks, accordions and sliders.
-    motion.spring_control = Spring::new(MOTION_FAST);
-    // Switch thumbs and tab indicators travel in pixels; the default spring here overshoots.
-    motion.spring_move = Spring::new(MOTION_FAST).with_epsilon(0.1);
-    // `distance_short` is the dialog's settle; the crate's 4px read as no motion at all.
-    let travel = f32::from(DIALOG_TRAVEL) / f32::from(ROOT_REM);
-    motion.distance_short = gpui::rems(travel);
-    motion.distance_medium = gpui::rems(travel * 2.0);
-    motion
-}
-
-/// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
-/// layer mid-way) and never while the system asks to reduce motion.
-pub fn motion_allowed(cx: &App) -> bool {
-    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
-}
-
-/// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
-/// `cx.reduce_motion()`. macOS sends no change event GPUI forwards, so the app window re-reads
-/// it with Reduce transparency (`vibrancy::refresh`) on every activation.
-pub fn sync_reduce_motion(cx: &mut App) {
-    cx.set_reduce_motion(system_reduces_motion());
-}
-
-#[cfg(target_os = "macos")]
-fn system_reduces_motion() -> bool {
-    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_reduces_motion() -> bool {
-    false
-}
-
-/// How dialogs enter and leave: a 200ms ease-out fade with a [`DIALOG_TRAVEL`] settle
-/// (`MOTION_PANEL`), skipped under Reduce Motion; none in screenshot builds, so captures never
-/// catch a dialog mid-entrance.
-pub fn dialog_entrance() -> DialogEntrance {
-    if cfg!(feature = "visual-snapshot") {
-        DialogEntrance::None
-    } else {
-        DialogEntrance::FadeSlide
-    }
-}
-
 fn build_highlight_theme(
     rush: &RushTheme,
     dark: bool,
@@ -996,7 +952,7 @@ pub fn sync_system_appearance(window: Option<&mut Window>, cx: &mut App) {
 }
 
 // ---------------------------------------------------------------------------
-// Shared UI primitives (DESIGN.md §3–4). They live here because `theme` is the
+// Shared UI primitives. They live here because `theme` is the
 // only crate-visible module shared by chat, settings and spaces; they belong in
 // a `crate::ui` module once one exists.
 // ---------------------------------------------------------------------------
@@ -1060,23 +1016,23 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     }
 }
 
-/// Standard single-line field, including space for leading and trailing controls.
+/// Standard single-line field, the one control size: forms, dialogs and toolbars alike.
 pub fn field_control<T: Styled + Sizable>(control: T) -> T {
     control
-        .small()
+        .with_size(Size::Small)
         .h(CONTROL_HEIGHT)
         .px(FIELD_INSET)
         .gap_1p5()
-        .rounded(RADIUS_MD)
-        .text_size(TYPE_SECONDARY)
+        .rounded(RADIUS_SM)
+        .text_size(FIELD_TEXT)
 }
 
-/// The input owns the spacing on both sides of its search icon and clear button.
+/// The input owns the spacing on both sides of its search icon and clear button: a search that
+/// heads a list or popover.
 pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
     field_control(Input::new(editor))
         .appearance(false)
         .cleanable(true)
-        .rounded(RADIUS_SM)
         .prefix(
             Icon::new(IconName::Search)
                 .size(crate::theme::ICON_MD)
@@ -1084,21 +1040,8 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         )
 }
 
-/// Single-line field or select in the `sm` tier (24px, 5px corners, 12px text), for rows of
-/// `sm` buttons.
-pub fn field_control_sm<T: Styled + Sizable>(control: T) -> T {
-    control
-        .xsmall()
-        .h(CONTROL_HEIGHT_SM)
-        .px(FIELD_INSET)
-        .rounded(RADIUS_SM)
-        .text_size(TYPE_MICRO)
-}
-
-/// A dropdown inside a form, sized and faced like the fields beside it (28px, `field_face`,
-/// `hair2` edge, md corners, 13px text): its current choice, then a chevron at the end. Add
-/// `.dropdown_menu(..)`. A menu in a toolbar or among `sm` buttons stays a secondary or ghost
-/// button instead.
+/// A dropdown, sized and faced like a field (`field_face`, `hair2` edge): its current choice,
+/// then a chevron at the end. Add `.dropdown_menu(..)`.
 pub fn select_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -1170,7 +1113,7 @@ where
     }
 }
 
-/// Disables a field or select the `DESIGN_RULES.md` way: it keeps its resting face and fades
+/// Disables a field or select: it keeps its resting face and fades
 /// whole to `DISABLED_OPACITY` (the crate would otherwise swap in its own faded colours).
 pub fn field_disabled<T: FieldControl>(control: T, disabled: bool, rush: &RushTheme) -> T {
     let control = control.set_disabled(disabled);
@@ -1237,65 +1180,61 @@ pub fn floating_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
         .shadow(rush.shadow_float())
 }
 
-/// Sizes a labelled button to `sm`: 24px tall, 12px text, 5px corners.
-/// (`gpui_component`'s `Small` draws 14px text, so this starts from `XSmall` and sets the height.)
-fn sm_button(button: ThemeButton) -> ThemeButton {
+/// Gives a labelled theme button the one control size: height, corner, text and side inset.
+fn sized(button: ThemeButton) -> ThemeButton {
+    // `XSmall` sets the label's own size (12px); `type_size` alone does not reach it.
     button
-        .xsmall()
-        .h(CONTROL_HEIGHT_SM)
-        .px_2p5()
+        .with_size(Size::XSmall)
+        .border_1()
+        .h(CONTROL_HEIGHT)
+        .px(BUTTON_INSET)
         .rounded(RADIUS_SM)
+        .type_size(BUTTON_TEXT)
 }
 
-/// Standalone or form action. Dense toolbars and inline rows keep the compact size.
-fn form_action(button: ThemeButton) -> ThemeButton {
-    button
-        .small()
-        .h(ACTION_HEIGHT)
-        .px_4()
-        .rounded(RADIUS_MD)
-        .type_size(TYPE_SECONDARY)
-}
+// Buttons come in one size (`DESIGN_RULES.md` "Controls") and five kinds; the place never picks a
+// size. Cancel is a ghost.
 
-pub fn primary_action(id: impl Into<ElementId>) -> ThemeButton {
-    form_action(ThemeButton::primary(id))
-}
-
-pub fn destructive_action(id: impl Into<ElementId>) -> ThemeButton {
-    form_action(ThemeButton::danger(id))
-}
-
-/// Indigo Primary button (`sm`). At most one per view.
+/// Indigo Primary. At most one primary per view.
 pub fn primary_button(id: impl Into<ElementId>) -> ThemeButton {
-    sm_button(ThemeButton::primary(id))
+    sized(ThemeButton::primary(id))
 }
 
-/// Secondary button (`sm`): `tonal` face, no ring, `tonal_hover` hover, `tonal_press` press.
-/// Like every button kind it is a solid shape; only its colour sets it below Primary.
+/// Secondary: the neutral `tonal` face, no edge.
 pub fn secondary_button(id: impl Into<ElementId>) -> ThemeButton {
-    sm_button(ThemeButton::secondary(id))
+    sized(ThemeButton::secondary(id))
 }
 
-/// Ghost button (`sm`, labelled): `textMuted`, `fill` hover, `selection` press.
+/// Ghost (labelled): `textMuted`, `fill` hover, `selection` press. Cancel is always a ghost.
+pub fn ghost_button(id: impl Into<ElementId>) -> ThemeButton {
+    sized(ThemeButton::ghost(id))
+}
+
+/// Destructive: solid `dangerFill` with white text, at the weight of a primary, for the action
+/// that confirms a removal or anything that loses work.
+pub fn destructive_button(id: impl Into<ElementId>) -> ThemeButton {
+    sized(ThemeButton::danger_solid(id))
+}
+
+/// Removal: `danger` text on `dangerSurface`, for a removal offered inside a row.
+pub fn removal_button(id: impl Into<ElementId>) -> ThemeButton {
+    sized(ThemeButton::danger(id))
+}
+
 /// The only opacity the UI uses for state: a disabled control's content.
 pub const DISABLED_OPACITY: f32 = 0.45;
 
-pub fn ghost_button(id: impl Into<ElementId>) -> ThemeButton {
-    sm_button(ThemeButton::ghost(id))
-}
-
-/// Destructive button (`sm`): `danger` on `dangerSurface`.
-pub fn destructive_button(id: impl Into<ElementId>) -> ThemeButton {
-    sm_button(ThemeButton::danger(id))
-}
-
-/// Square ghost icon button, 24px with 5px corners and a 14px icon. Add `.icon(..)` and,
-/// since it has no label, `.tooltip(..)`.
+/// Square ghost icon button (28px, `RADIUS_SM` corners, 14px icon), as tall as the buttons
+/// and fields beside it. Add `.icon(..)` and, since it has no label, `.tooltip(..)`.
 pub fn icon_button(id: impl Into<ElementId>) -> ThemeButton {
-    ThemeButton::ghost(id).small().rounded(RADIUS_SM)
+    ThemeButton::ghost(id)
+        .small()
+        .size(CONTROL_HEIGHT)
+        .rounded(RADIUS_SM)
 }
 
-/// The 20px icon button of a dense row: a tree's disclosure chevron, a message's trace link.
+/// The 20px frameless icon inside a line of text or a dense row: a tree's disclosure chevron, a
+/// message's trace link, a chip's dismiss. Never beside labelled buttons.
 pub fn icon_button_xs(id: impl Into<ElementId>) -> ThemeButton {
     ThemeButton::ghost(id).xsmall().rounded(RADIUS_SM)
 }
@@ -1479,8 +1418,9 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
         )
 }
 
-/// Segmented control: `7px` `tonal` track with 2px padding, `5px` 24px segments; the chosen one
-/// sits on `segment_selected` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
+/// Segmented control: a `tonal` track as tall as the controls beside it (`CONTROL_HEIGHT`) with
+/// 2px padding; the chosen segment sits on
+/// `segment_selected` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
 /// choose a segment.
 pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
     id_prefix: impl Into<SharedString>,
@@ -1597,9 +1537,10 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let mut track = h_flex()
             .id((self.id_prefix.clone(), usize::MAX))
             .items_center()
+            .h(CONTROL_HEIGHT)
             .p(SEGMENT_INSET)
             .gap(SEGMENT_INSET)
-            .rounded(RADIUS_SM + SEGMENT_INSET)
+            .rounded(RADIUS_SM)
             .bg(rush.tonal)
             .when(fill, |this| this.w_full())
             .when(disabled, |this| this.opacity(DISABLED_OPACITY))
@@ -1627,12 +1568,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                 .id(seg_id.clone())
                 .items_center()
                 .justify_center()
-                .h(CONTROL_HEIGHT_SM)
-                .px_2p5()
+                .h(CONTROL_HEIGHT - SEGMENT_INSET * 2.0)
+                .px(BUTTON_INSET - SEGMENT_INSET)
                 .when(fill, |this| this.flex_1())
-                .rounded(RADIUS_SM)
+                .rounded(RADIUS_SM - SEGMENT_INSET)
                 .border_1()
-                .type_size(TYPE_MICRO)
+                .type_size(BUTTON_TEXT)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .bg(if is_selected {
                     rush.segment_selected

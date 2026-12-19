@@ -14,10 +14,8 @@ use super::{CanvasPage, FrameSize, Layer, LayerKind, LayerProps, ParsedFrame, pa
 
 /// How often an open canvas asks where the bots are.
 pub const CURSOR_POLL: Duration = Duration::from_millis(700);
-/// A cursor glides to a new spot in this long.
-pub const GLIDE: Duration = Duration::from_millis(280);
-/// A finished cursor fades out in this long.
-pub const FADE: Duration = Duration::from_millis(280);
+/// How long a cursor glides and a finished one fades: the theme's animation timing.
+pub use crate::theme::{CURSOR_FADE as FADE, CURSOR_GLIDE as GLIDE};
 /// A finished call keeps naming what the bot did for this long; after it, a bot still at work
 /// is thinking.
 pub const STEP_HOLD: Duration = Duration::from_secs(6);
@@ -388,7 +386,7 @@ impl Glide {
     pub fn position(&self, now: Instant) -> (f32, f32) {
         let t = (now.saturating_duration_since(self.started).as_secs_f32() / GLIDE.as_secs_f32())
             .clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - t).powi(3);
+        let eased = crate::theme::ease_out_cubic(t);
         (
             self.from.0 + (self.to.0 - self.from.0) * eased,
             self.from.1 + (self.to.1 - self.from.1) * eased,
