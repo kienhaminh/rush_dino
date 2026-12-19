@@ -48,6 +48,7 @@ use rushdino_desktop::views::{
     board::pull_request_snapshot, channels::snapshot as channels_snapshot,
     chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
     chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
+    github_sign_in::snapshot as github_sign_in_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
@@ -492,6 +493,11 @@ fn scenes() -> Vec<Scene> {
         }),
         click_scene("board_request_reply", setup_board_task, |w, _| {
             (w / 2. + 105., 220.)
+        }),
+        // Signed out of GitHub: the task offers to sign in, under its pull requests.
+        scene("board_pr_signed_out", setup_board_pr_signed_out, false),
+        click_scene("board_pr_sign_in", setup_board_pr_signed_out, |w, _| {
+            (w / 2. + 73., 461.)
         }),
         // A linked pull request: its review dialog from the task's Evidence.
         click_scene("board_pr_dialog", setup_board_pr, |w, _| {
@@ -1312,10 +1318,17 @@ fn scenes() -> Vec<Scene> {
             setup_settings_connectors_add_github,
             false,
         ),
+        // GitHub added on a machine not signed in to GitHub: its row asks to sign in.
         scene(
-            "settings_connectors_github_client",
-            setup_settings_connectors_github_client,
+            "settings_connectors_github_signed_out",
+            setup_settings_connectors_github_signed_out,
             false,
+        ),
+        // Its Sign in: the one-time code to enter on GitHub, no app to register.
+        click_scene(
+            "settings_connectors_github_sign_in",
+            setup_settings_connectors_github_signed_out,
+            |w, _| (w - 220., 217.),
         ),
         scene(
             "settings_connectors_add_supabase",
@@ -2878,6 +2891,17 @@ fn board_pulls() -> serde_json::Value {
     })
 }
 
+/// The task's pull requests on a server not signed in to GitHub.
+fn setup_board_pr_signed_out(state: &mut AppState) {
+    setup_board_task(state);
+    state.board_pulls = serde_json::from_value(json!({
+        "signedOut": true,
+        "error": "Not signed in to GitHub on the server's machine. Sign in to GitHub from the task, or run `gh auth login` there.",
+    }))
+    .expect("valid signed-out fixture");
+    github_sign_in_snapshot::set(Some("AB12-CD34".to_owned()));
+}
+
 /// The task with PR #482 open, its review dialog seeded with what GitHub answered.
 fn setup_board_pr(state: &mut AppState) {
     setup_board_task(state);
@@ -3886,11 +3910,6 @@ fn connector_presets_fixture() -> serde_json::Value {
         "url": "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
         "client_saved": true,
     });
-    let github = json!({
-        "issuer": "https://github.com/login/oauth",
-        "url": "https://github.com/settings/applications/new",
-        "client_saved": false,
-    });
     json!([
         { "id": "gmail", "label": "Gmail", "description": "Read, search, draft and label mail.", "name": "gmail",
           "url": "https://gmailmcp.googleapis.com/mcp/v1", "scopes": GMAIL_SCOPES, "client_setup": setup },
@@ -3900,11 +3919,10 @@ fn connector_presets_fixture() -> serde_json::Value {
         { "id": "drive", "label": "Google Drive", "description": "Read files; edit the ones it made.", "name": "drive",
           "url": "https://drivemcp.googleapis.com/mcp/v1", "scopes": DRIVE_SCOPES, "client_setup": setup },
         { "id": "github", "label": "GitHub", "description": "Work with repos, issues and PRs.",
-          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [], "client_setup": github },
+          "name": "github", "url": "https://api.githubcopilot.com/mcp/", "scopes": [], "github_account": true },
         { "id": "github_readonly", "label": "GitHub (read only)",
           "description": "Read repos, issues and PRs; nothing can be changed.", "name": "github",
-          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": ["repo", "read:org", "read:user"],
-          "client_setup": github },
+          "url": "https://api.githubcopilot.com/mcp/readonly", "scopes": [], "github_account": true },
         { "id": "railway", "label": "Railway", "description": "Deploy services; read their logs.",
           "name": "railway", "url": "https://mcp.railway.com", "scopes": RAILWAY_SCOPES },
         { "id": "vercel", "label": "Vercel", "description": "Manage deployments; read logs.",
@@ -4579,21 +4597,21 @@ fn setup_settings_connectors_add_github(state: &mut AppState) {
     }));
 }
 
-/// GitHub just added: its OAuth app is asked for, with GitHub's own help and setup link.
-fn setup_settings_connectors_github_client(state: &mut AppState) {
+/// GitHub added on a machine not signed in to GitHub: Sign in opens GitHub's one-time code.
+fn setup_settings_connectors_github_signed_out(state: &mut AppState) {
     setup_settings_server(state);
     state.active_settings_section = SettingsSectionKind::Connectors;
     settings_snapshot::set(Some(SettingsFixture {
         config: Some(settings_config_fixture()),
         connectors: Some(Ok(json!([
-            { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "oauth": true, "signed_in": false,
-              "status": { "kind": "sign_in_required", "message": "Sign in to github in Settings › Connectors." },
+            { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "github_account": true,
+              "status": { "kind": "sign_in_required", "message": "sign in to GitHub on the server's machine to use it" },
               "tool_count": 0 },
         ]))),
         connector_presets: Some(connector_presets_fixture()),
-        connector_client_form: Some("github".to_owned()),
         ..Default::default()
     }));
+    github_sign_in_snapshot::set(Some("AB12-CD34".to_owned()));
 }
 
 /// The + on Supabase: full access or read only.
@@ -5618,6 +5636,7 @@ fn apply_base_fixture(state: &mut AppState) {
     settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
     pull_request_snapshot::set(None);
+    github_sign_in_snapshot::set(None);
     state.show_server_connect = false;
     state.api = None;
     state.updates = Default::default();

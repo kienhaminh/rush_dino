@@ -99,6 +99,7 @@ impl AppState {
         let github = Arc::new(crate::github::GithubService::new(Arc::clone(
             cfg.runtime.config_store(),
         )));
+        cfg.mcp_manager.use_github_accounts(github.accounts());
         Self {
             workers: crate::workers::WorkerSupervisor::new(),
             workers_started: Arc::new(tokio::sync::OnceCell::new()),

@@ -147,6 +147,10 @@ pub struct McpServerConfig {
     /// Scopes asked for at sign-in; empty asks for what the server advertises.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scopes: Vec<String>,
+    /// Reached as the GitHub account already signed in on the server's machine (the GitHub
+    /// CLI's), so no sign-in or OAuth client is kept here.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub github_account: bool,
 }
 
 impl McpServerConfig {
@@ -157,6 +161,7 @@ impl McpServerConfig {
             && self.auth_header == other.auth_header
             && self.oauth == other.oauth
             && self.scopes == other.scopes
+            && self.github_account == other.github_account
     }
 }
 

@@ -240,9 +240,6 @@ fn the_client_form_explains_each_authorization_server() {
     let (google, google_button) = client_form_text(Some("https://accounts.google.com"));
     assert!(google.contains("Google Cloud"));
     assert_eq!(google_button, "Open Google Cloud");
-    let (github, github_button) = client_form_text(Some("https://github.com/login/oauth"));
-    assert!(github.contains("http://127.0.0.1/callback"));
-    assert_eq!(github_button, "Open GitHub");
     let (other, _) = client_form_text(None);
     assert!(other.contains("does not register apps"));
 }

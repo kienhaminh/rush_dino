@@ -536,6 +536,13 @@ api_routes! {
     "/api/mcp/servers/:name/sign-out" {
         POST routes::connectors::sign_out [body crate::routes::common::EmptyBody] => "Sign out of a connector and revoke its sign-in",
     }
+    "/api/github/account" {
+        GET routes::github_account::account => "The GitHub account this server acts as",
+    }
+    "/api/github/sign-in" {
+        POST routes::github_account::sign_in [body crate::routes::common::EmptyBody] => "Sign this server's machine in to GitHub with a one-time code",
+        DELETE routes::github_account::cancel_sign_in => "Stop a GitHub sign-in that waits for its code",
+    }
     "/api/mcp/servers/:name/tools-reviewed" {
         POST routes::connectors::tools_reviewed [body crate::routes::common::EmptyBody] => "Mark a connector's changed tools reviewed",
     }

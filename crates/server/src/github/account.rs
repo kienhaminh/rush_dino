@@ -1,6 +1,7 @@
 //! Which GitHub account RushDino acts as: the one already on this machine. In order:
-//! `RUSHDINO_GITHUB_TOKEN` when the operator set it, the GitHub connector's sign-in, then the
-//! GitHub CLI's (`gh auth token`). Nothing here signs in or stores a token of its own.
+//! `RUSHDINO_GITHUB_TOKEN` when the operator set it, an older GitHub connector's OAuth
+//! sign-in, then the GitHub CLI's (`gh auth token`). Nothing here stores a token of its own;
+//! signing in goes through the CLI too (see `super::login`).
 
 use std::{
     path::{Path, PathBuf},
@@ -120,6 +121,16 @@ impl Accounts {
         token
     }
 
+    /// The GitHub CLI to ask, unless this server never asks it.
+    pub(crate) fn gh_program(&self) -> Option<PathBuf> {
+        self.gh.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Forgets the CLI's last answer, such as after it signed in.
+    pub(crate) async fn forget_cli_answer(&self) {
+        *self.cached.lock().await = None;
+    }
+
     /// Which sources to read; tests point `gh` at a script or turn it off.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_sources_for_tests(&self, gh: Option<PathBuf>, env: bool) {
@@ -129,6 +140,17 @@ impl Accounts {
             *cached = None;
         }
     }
+}
+
+/// Whether `url` is GitHub's own MCP server, the only one the machine's GitHub token goes to.
+pub(crate) fn is_github_mcp(url: &str) -> bool {
+    url::Url::parse(url.trim()).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str() == Some("api.githubcopilot.com")
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
 }
 
 /// What `gh auth token` prints for github.com: its stored token, or `GH_TOKEN` / `GITHUB_TOKEN`.
