@@ -112,6 +112,8 @@ pub struct ChatView {
     request_drafts: HashMap<String, RequestDraft>,
     client_request_state: super::client_request::ClientRequestState,
     pub(crate) widget_code_views: HashSet<String>,
+    /// Team lines the operator opened, by [`TeamActivity::key`](super::team_line::TeamActivity::key).
+    pub(crate) team_lines_open: HashSet<String>,
 
     drag_over: bool,
     drag_icon: gpui_kit_assets::IconName,
@@ -218,6 +220,7 @@ impl ChatView {
             request_drafts: HashMap::new(),
             client_request_state: Default::default(),
             widget_code_views: HashSet::new(),
+            team_lines_open: HashSet::new(),
             drag_over: false,
             drag_icon: gpui_kit_assets::IconName::Upload,
             drag_label: String::new(),
@@ -627,6 +630,16 @@ impl ChatView {
     pub(crate) fn toggle_widget_code(&mut self, widget_id: String, cx: &mut Context<Self>) {
         if !self.widget_code_views.remove(&widget_id) {
             self.widget_code_views.insert(widget_id);
+        }
+        self.transcript_list
+            .remeasure_items(0..self.transcript_rows.len());
+        cx.notify();
+    }
+
+    /// Opens or closes a team line's messages.
+    pub(crate) fn toggle_team_line(&mut self, key: String, cx: &mut Context<Self>) {
+        if !self.team_lines_open.remove(&key) {
+            self.team_lines_open.insert(key);
         }
         self.transcript_list
             .remeasure_items(0..self.transcript_rows.len());

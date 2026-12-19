@@ -36,8 +36,7 @@ impl EnterMotion {
                 Some(Self::Sent)
             }
             TranscriptRow::MainAgentTurn { .. }
-            | TranscriptRow::AgentNote { .. }
-            | TranscriptRow::PeerHandoffNote { .. }
+            | TranscriptRow::TeamNote { .. }
             | TranscriptRow::PeerBotReply { .. }
             | TranscriptRow::FailedRun { .. }
             | TranscriptRow::PendingInputRequest { .. } => Some(Self::Received),

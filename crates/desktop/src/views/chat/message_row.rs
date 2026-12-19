@@ -145,6 +145,7 @@ pub(crate) struct SlackMessageRow {
     rush: RushTheme,
     compact: bool,
     timestamp: Option<SharedString>,
+    header_aside: Option<AnyElement>,
     meta_line: Option<AnyElement>,
     footer: Option<AnyElement>,
     actions: Vec<AnyElement>,
@@ -164,6 +165,7 @@ impl SlackMessageRow {
             rush,
             compact: false,
             timestamp: None,
+            header_aside: None,
             meta_line: None,
             footer: None,
             actions: Vec::new(),
@@ -177,6 +179,13 @@ impl SlackMessageRow {
 
     pub(crate) fn timestamp(mut self, timestamp: Option<SharedString>) -> Self {
         self.timestamp = timestamp;
+        self
+    }
+
+    /// A quiet note on the header line after the time (what led to the message). Set it only on
+    /// a row that shows its header.
+    pub(crate) fn header_aside(mut self, aside: Option<AnyElement>) -> Self {
+        self.header_aside = aside;
         self
     }
 
@@ -204,6 +213,7 @@ impl RenderOnce for SlackMessageRow {
         let rush = self.rush;
         let compact = self.compact;
         let timestamp = self.timestamp;
+        let header_aside = self.header_aside;
         let meta_line = self.meta_line;
         let footer = self.footer;
         let actions = self.actions;
@@ -282,6 +292,9 @@ impl RenderOnce for SlackMessageRow {
                                         .text_color(rush.text_subtle)
                                         .child(ts),
                                 )
+                            })
+                            .when_some(header_aside, |hdr, aside| {
+                                hdr.child(div().min_w_0().self_center().child(aside))
                             }),
                     )
                 })
