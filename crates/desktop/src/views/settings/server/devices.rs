@@ -23,7 +23,7 @@ use crate::client::{ApiClient, ServerKind, connect_code::ConnectCode};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, NavSection};
 use crate::theme::{
-    RushTheme, TYPE_MICRO, action_icon, field_control_sm, ghost_button, secondary_button,
+    RushTheme, TYPE_MICRO, action_icon, field_control, ghost_button, secondary_button,
 };
 
 use crate::theme::TypeScale as _;
@@ -535,7 +535,7 @@ fn render_device_row(
                 div()
                     .flex_1()
                     .mr_1()
-                    .child(field_control_sm(Input::new(input))),
+                    .child(field_control(Input::new(input))),
             )
             .child(
                 action_icon(("device-rename-cancel", idx), KitIcon::X, "Cancel").on_click(

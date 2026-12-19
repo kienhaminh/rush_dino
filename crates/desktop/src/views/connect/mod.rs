@@ -28,7 +28,7 @@ use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, DialogWidth, DotTone, NOTE_HIDE_AFTER, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     TYPE_TITLE, ThemeButton, detail_heading, detail_list, dialog_footer, dialog_frame,
-    dialog_title, field_control, ghost_button, primary_action, secondary_button,
+    dialog_title, field_control, ghost_button, primary_button, secondary_button,
 };
 
 const PAIR_POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -981,7 +981,7 @@ fn render_remote_group(
 }
 
 fn connect_button(id: &'static str, label: &'static str, busy: bool) -> ThemeButton {
-    primary_action(id)
+    primary_button(id)
         .label(if busy { "Connecting…" } else { label })
         .disabled(busy)
 }

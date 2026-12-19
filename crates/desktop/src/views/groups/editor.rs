@@ -3,7 +3,7 @@ use super::{Group, GroupsView};
 use crate::state::{AppState, NavSection};
 use crate::theme::{
     self, ActiveRushTheme as _, DialogWidth, TYPE_SECONDARY, TypeScale as _, ghost_button,
-    primary_action,
+    primary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use gpui::StatefulInteractiveElement as _;
@@ -111,7 +111,7 @@ impl GroupsView {
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        primary_action("group-save")
+                        primary_button("group-save")
                             .label(if editing {
                                 "Save changes"
                             } else {

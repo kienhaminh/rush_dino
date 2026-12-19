@@ -63,7 +63,7 @@ pub enum TagTone {
     Success,
 }
 
-/// A short label beside a name: 18px tall, `sm` corners, 12px text on a tinted face.
+/// A short label beside a name: 18px tall, `RADIUS_SM` corners, 12px text on a tinted face.
 pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
     let (face, ink) = match tone {
         TagTone::Neutral => (rush.fill, rush.text_muted),
@@ -179,7 +179,8 @@ pub fn error_line(message: &str, rush: &RushTheme) -> Div {
         )
 }
 
-/// The one way to ask again after a failure: a Secondary "Try again".
+/// The one way to ask again after a failure: a Secondary "Try again", beside an error in a row
+/// ([`section_error`]), under a page's [`notice`] or in a dialog footer.
 pub fn retry_button(id: impl Into<ElementId>) -> ThemeButton {
     secondary_button(id).label(TRY_AGAIN)
 }

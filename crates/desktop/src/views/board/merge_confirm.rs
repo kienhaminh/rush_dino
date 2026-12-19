@@ -79,7 +79,7 @@ impl Render for MergeConfirm {
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        theme::primary_action("pr-merge-confirm")
+                        theme::primary_button("pr-merge-confirm")
                             .label("Merge on GitHub")
                             .on_click(cx.listener(|view, _, window, cx| {
                                 window.close_dialog(cx);

@@ -2,7 +2,7 @@
 //! session, wherever it runs. The browser's result comes back by paste, or, on a server on this
 //! computer that catches the redirect itself, on its own.
 use crate::brand_logos::render_provider_logo;
-use crate::theme::{RushTheme, action_icon, field_control_sm, row_body, secondary_button};
+use crate::theme::{RushTheme, action_icon, field_control, row_body, secondary_button};
 use crate::views::settings::{
     SettingsView,
     components::{DotTone, settings_row_with_leading, status_line},
@@ -634,7 +634,7 @@ pub(super) fn render_sign_in_row(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(field_control_sm(Input::new(input))),
+                                .child(field_control(Input::new(input))),
                         )
                         .child(
                             secondary_button("subscription-complete")

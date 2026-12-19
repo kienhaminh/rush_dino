@@ -263,7 +263,7 @@ impl Render for GithubSignIn {
                 .child(theme::note(EXPLAINER, &rush))
                 .child(
                     theme::dialog_footer().child(close).child(
-                        theme::primary_action("github-open")
+                        theme::primary_button("github-open")
                             .label("Open GitHub")
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(

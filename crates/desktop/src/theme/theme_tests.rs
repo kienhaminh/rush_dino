@@ -6,10 +6,11 @@ use super::{
     ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
     ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
     TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance,
-    dialog_surface, field_control, field_control_sm, field_disabled, field_invalid,
-    floating_surface, ghost_button, line_height, motion_tokens, primary_action, primary_button,
-    prose_line_height, secondary_button, select_button, style_field_area,
+    dialog_surface, field_control, field_disabled, field_invalid, floating_surface, ghost_button,
+    line_height, motion_tokens, primary_button, prose_line_height, secondary_button, select_button,
+    style_field_area,
 };
+use super::{CONTROL_HEIGHT, icon_button};
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
     plain_reason,
@@ -153,9 +154,9 @@ fn light_theme_meets_wcag_contrast_floors() {
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    // Four component corners, nothing between them (`DESIGN_RULES.md`).
+    // One control corner and two container corners, nothing between them.
     let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
-    assert_eq!(radii[..3], [px(5.0), px(10.0), px(14.0)]);
+    assert_eq!(radii[..3], [px(6.0), px(10.0), px(14.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -296,7 +297,7 @@ fn height_of(style: &gpui::StyleRefinement) -> Option<Pixels> {
 }
 
 #[test]
-fn field_is_default_height_with_md_corners_and_control_text() {
+fn a_field_is_as_tall_as_the_buttons_beside_it() {
     let mut field = field_control(ProbeField::default());
     assert_eq!(field.size, Some(gpui_component::Size::Small));
     let style = field.style();
@@ -304,19 +305,13 @@ fn field_is_default_height_with_md_corners_and_control_text() {
     assert_eq!(style.padding.left, Some(px(8.0).into()));
     assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.gap.width, Some(gpui::rems(0.375).into()));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
-    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_MD));
-    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
-}
-
-#[test]
-fn sm_field_matches_sm_buttons_beside_it() {
-    let mut field = field_control_sm(ProbeField::default());
-    assert_eq!(field.size, Some(gpui_component::Size::XSmall));
-    let style = field.style();
-    assert_eq!(height_of(style), Some(px(24.0)));
     assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
-    assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
+    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_SM));
+    assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+
+    // The button beside it, in a dialog footer or a toolbar alike, is as tall.
+    let mut action = primary_button("probe-save");
+    assert_eq!(height_of(action.style()), height_of(field.style()));
 }
 
 #[test]
@@ -426,6 +421,36 @@ fn motion_follows_the_design_ladder() {
         dialog_entrance(),
         gpui_component::dialog::DialogEntrance::FadeSlide
     );
+}
+
+#[test]
+fn view_motions_stay_short_and_end_where_they_aim() {
+    use super::{
+        CURSOR_FADE, CURSOR_GLIDE, DAY_DIVIDER_ENTER, RECEIVED_MESSAGE_ENTER, ROW_ENTER_WINDOW,
+        SENT_MESSAGE_ENTER, SIDEBAR_SLIDE, ease_out_cubic, ease_out_quart,
+    };
+    let short = std::time::Duration::from_millis(300);
+    for enter in [
+        SENT_MESSAGE_ENTER,
+        RECEIVED_MESSAGE_ENTER,
+        DAY_DIVIDER_ENTER,
+    ] {
+        assert!(enter.duration <= short, "{enter:?}");
+        // The window that marks a row as entering outlasts its entrance.
+        assert!(ROW_ENTER_WINDOW > enter.duration, "{enter:?}");
+        assert!(
+            enter.fade_share > 0.0 && enter.fade_share <= 1.0,
+            "{enter:?}"
+        );
+    }
+    for duration in [CURSOR_GLIDE, CURSOR_FADE, SIDEBAR_SLIDE] {
+        assert!(duration <= short, "{duration:?}");
+    }
+    for curve in [ease_out_cubic, ease_out_quart] {
+        assert_eq!(curve(0.0), 0.0);
+        assert_eq!(curve(1.0), 1.0);
+        assert!(curve(0.5) > 0.5);
+    }
 }
 
 /// `top` painted over `base` (an opaque colour), as the screen shows it.
@@ -558,8 +583,8 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     let rush = RushTheme::light();
     let mut select = select_button("probe-select", "Every day", &rush);
     let style = select.style();
-    assert_eq!(height_of(style), Some(px(28.0)));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
@@ -661,19 +686,46 @@ fn smooth_color_fades_transparent_without_dark_fringe_and_avoids_hue_sweep() {
 }
 
 #[test]
-fn theme_button_preserves_size_and_palette_tokens() {
-    let mut action = primary_action("probe-action");
-    assert_eq!(height_of(action.style()), Some(px(32.0)));
-    assert_eq!(px_of(action.style().text.font_size), Some(TYPE_SECONDARY));
-    assert_eq!(action.style().padding.left, Some(gpui::rems(1.0).into()));
-
+fn every_control_comes_in_one_size() {
+    // Every labelled button kind: dialog footers, toolbars and rows share it.
     for mut btn in [
         primary_button("probe-primary"),
         secondary_button("probe-secondary"),
         ghost_button("probe-ghost"),
+        super::destructive_button("probe-destructive"),
+        super::removal_button("probe-removal"),
     ] {
-        assert_eq!(height_of(btn.style()), Some(px(24.0)));
-        assert_eq!(btn.style().padding.left, Some(gpui::rems(0.625).into()));
+        let style = btn.style();
+        assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
+        assert_eq!(style.padding.left, Some(px(10.0).into()));
+        assert_eq!(style.padding.right, style.padding.left);
+    }
+    assert_eq!(CONTROL_HEIGHT, px(28.0));
+    // An icon-only button is a square of the same height.
+    assert_eq!(
+        height_of(icon_button("probe-icon").style()),
+        Some(CONTROL_HEIGHT)
+    );
+}
+
+#[test]
+fn the_solid_destructive_keeps_a_legible_white_label() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        for face in [
+            rush.danger_fill,
+            rush.danger_fill_hover,
+            rush.danger_fill_press,
+        ] {
+            let ratio = contrast_ratio(gpui::white(), face);
+            assert!(
+                ratio >= 4.5,
+                "white on destructive {ratio:.2} (dark={})",
+                rush.is_dark
+            );
+        }
+        assert_ne!(rush.danger_fill, rush.danger_fill_hover);
+        assert_ne!(rush.danger_fill_hover, rush.danger_fill_press);
     }
 }
 

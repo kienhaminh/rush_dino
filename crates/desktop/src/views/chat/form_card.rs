@@ -18,7 +18,7 @@ use crate::models::{InputFieldSpec, InputFieldType, InputRequest};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     RADIUS_LG, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, field_area, field_control,
-    ghost_button, segmented_control,
+    ghost_button, segmented,
 };
 use crate::views::chat::helpers::{validate_form_values, visible_form_fields};
 use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, RequestDraft, request_action_button};
@@ -232,7 +232,7 @@ fn render_form_field(
                     .collect();
                 // Wrapped so the column does not stretch the track to the card's width.
                 h_flex()
-                    .child(segmented_control(
+                    .child(segmented(
                         id,
                         &options,
                         selected.unwrap_or(usize::MAX),
