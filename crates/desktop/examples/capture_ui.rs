@@ -116,6 +116,9 @@ const EXPECTED_NO_EFFECT: &[&str] = &[
     "brain_search_hidden",
 ];
 
+/// The composer's text area, above the window's bottom edge.
+const COMPOSER: ClickAt = |w, h| (w / 2.0 - 40.0, h - 85.0);
+
 struct Scene {
     name: &'static str,
     setup: fn(&mut AppState),
@@ -131,6 +134,8 @@ struct Scene {
     more_clicks: &'static [ClickAt],
     /// Keystrokes sent last (`simulate_keystrokes` syntax, e.g. `"escape"`).
     keys: Option<&'static str>,
+    /// Text typed into the focused field after the clicks, before `keys`.
+    text: Option<&'static str>,
 }
 
 const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Scene {
@@ -143,6 +148,7 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         click: None,
         more_clicks: &[],
         keys: None,
+        text: None,
     }
 }
 
@@ -156,6 +162,7 @@ const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickA
         click: Some(click),
         more_clicks: &[],
         keys: None,
+        text: None,
     }
 }
 
@@ -176,6 +183,7 @@ const fn steps_scene(
         click,
         more_clicks,
         keys,
+        text: None,
     }
 }
 
@@ -250,8 +258,19 @@ fn scenes() -> Vec<Scene> {
         scene("home_team_traffic", setup_home_team_traffic, false),
         // The 21:50 reply's team line opened: each message, who to whom, and its first line.
         click_scene("home_team_traffic_open", setup_home_team_traffic, |_, _| {
-            (560.0, 498.0)
+            (560.0, 472.0)
         }),
+        // The composer: focused with one line typed, and grown with several lines.
+        Scene {
+            text: Some("Kiểm tra lại PR #522 rồi báo anh nhé"),
+            ..click_scene("composer_typed", setup_home, COMPOSER)
+        },
+        Scene {
+            text: Some(
+                "Anh cần em làm 3 việc:\n1. Merge PR #522 vào dev\n2. Cập nhật bản Mac\n3. Báo lại khi xong",
+            ),
+            ..click_scene("composer_long", setup_home, COMPOSER)
+        },
         scene("home_table", setup_home_table, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
         scene("home_web_image", setup_home_web_image, false),
@@ -1770,6 +1789,10 @@ fn capture_scene(
             None,
             Modifiers::default(),
         );
+        settle(cx);
+    }
+    if let Some(text) = scene.text {
+        cx.simulate_input(window, text);
         settle(cx);
     }
     if let Some(keys) = scene.keys {

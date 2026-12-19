@@ -259,3 +259,18 @@ fn attachment_category_size_and_badges_cover_rich_file_types() {
     assert_eq!(attachment.subtitle(), "PDF · 10 B");
     std::fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn the_mention_button_opens_the_picker_wherever_the_caret_is() {
+    for before in ["", "Check ", "Check", "line one\n", "Ask @Designer"] {
+        let typed = mention_typing(before);
+        let text = format!("{before}{typed}");
+        assert_eq!(
+            mention_query(&text, text.len()),
+            Some((text.len() - 1, "")),
+            "{before:?} + {typed:?}"
+        );
+    }
+    assert_eq!(mention_typing("Check"), " @");
+    assert_eq!(mention_typing("Check "), "@");
+}
