@@ -13,7 +13,10 @@ use gpui::{
     Style, Styled as _, Window, div, px, relative, size,
 };
 
-use crate::theme::motion_allowed;
+use crate::theme::{
+    DAY_DIVIDER_ENTER, RECEIVED_MESSAGE_ENTER, ROW_ENTER_WINDOW, RowEnter, SENT_MESSAGE_ENTER,
+    ease_out_quart, motion_allowed,
+};
 use crate::views::chat::transcript::TranscriptRow;
 
 /// How a new row enters the transcript.
@@ -44,38 +47,25 @@ impl EnterMotion {
         }
     }
 
+    /// The entrance's timing, from the theme.
+    fn timing(self) -> RowEnter {
+        match self {
+            Self::Sent => SENT_MESSAGE_ENTER,
+            Self::Received => RECEIVED_MESSAGE_ENTER,
+            Self::Divider => DAY_DIVIDER_ENTER,
+        }
+    }
+
     pub(crate) fn duration(self) -> Duration {
-        Duration::from_millis(match self {
-            Self::Sent => 240,
-            Self::Received => 260,
-            Self::Divider => 220,
-        })
-    }
-
-    /// Subtle inner lift inside the expanding clip slot, in px.
-    fn rise(self) -> f32 {
-        match self {
-            Self::Sent => 6.0,
-            Self::Received => 4.0,
-            Self::Divider => 0.0,
-        }
-    }
-
-    /// Share of the transition over which opacity reaches 1, so the bubble is solid before it
-    /// finishes expanding.
-    fn fade_share(self) -> f32 {
-        match self {
-            Self::Sent => 0.45,
-            Self::Received => 0.6,
-            Self::Divider => 1.0,
-        }
+        self.timing().duration
     }
 
     /// `(opacity, y offset in px)` at eased progress `t` (`0.0..=1.0`).
     pub(crate) fn frame(self, t: f32) -> (f32, f32) {
         let t = t.clamp(0.0, 1.0);
-        let opacity = (t / self.fade_share()).min(1.0);
-        (opacity, (1.0 - t) * self.rise())
+        let timing = self.timing();
+        let opacity = (t / timing.fade_share).min(1.0);
+        (opacity, (1.0 - t) * timing.rise)
     }
 
     /// `(height_progress, opacity, y_offset, finished)` for `elapsed` time since the row entered.
@@ -92,11 +82,6 @@ impl EnterMotion {
     }
 }
 
-fn ease_out_quart(t: f32) -> f32 {
-    let inv = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - inv * inv * inv * inv
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EnterEntry {
     pub(crate) started_at: Instant,
@@ -111,10 +96,6 @@ pub(crate) struct EnteringRows {
     next_reveal_id: u64,
 }
 
-/// How long a key stays marked after it appears: the longest transition plus slack for the
-/// first frame to land.
-const ENTER_WINDOW: Duration = Duration::from_millis(600);
-
 impl EnteringRows {
     /// Marks keys in `new_keys` that were not in `old_keys`, and forgets marks past their window.
     /// Older history loaded above the rows already shown stays still: only keys after the first
@@ -122,7 +103,7 @@ impl EnteringRows {
     /// active enter entry seamlessly.
     pub(crate) fn note_sync(&mut self, old_keys: &[String], new_keys: &[String], now: Instant) {
         self.started
-            .retain(|_, entry| now.saturating_duration_since(entry.started_at) < ENTER_WINDOW);
+            .retain(|_, entry| now.saturating_duration_since(entry.started_at) < ROW_ENTER_WINDOW);
         let old: HashSet<&str> = old_keys.iter().map(String::as_str).collect();
         let new_set: HashSet<&str> = new_keys.iter().map(String::as_str).collect();
         let mut replaced_optimistic: HashMap<&str, Vec<Option<EnterEntry>>> = HashMap::new();
@@ -168,7 +149,7 @@ impl EnteringRows {
         self.started
             .get(key)
             .copied()
-            .filter(|entry| now.saturating_duration_since(entry.started_at) < ENTER_WINDOW)
+            .filter(|entry| now.saturating_duration_since(entry.started_at) < ROW_ENTER_WINDOW)
     }
 
     #[cfg(test)]
@@ -353,7 +334,7 @@ mod tests {
         );
         assert!(entering.is_entering("agent:1", t0));
         assert!(!entering.is_entering("user:1", t0));
-        assert!(!entering.is_entering("agent:1", t0 + ENTER_WINDOW));
+        assert!(!entering.is_entering("agent:1", t0 + ROW_ENTER_WINDOW));
     }
 
     #[test]
@@ -381,7 +362,7 @@ mod tests {
             t0 + Duration::from_millis(100),
         );
         assert_eq!(entering.entry("b", t0), Some(first));
-        assert!(!entering.is_entering("b", t0 + ENTER_WINDOW));
+        assert!(!entering.is_entering("b", t0 + ROW_ENTER_WINDOW));
     }
 
     #[test]
@@ -419,14 +400,14 @@ mod tests {
         assert_eq!(entering.entry("user:2", t1), Some(opt_entry));
         assert!(entering.is_entering("working", t1));
 
-        // Replacement after ENTER_WINDOW does not re-enter.
+        // Replacement after ROW_ENTER_WINDOW does not re-enter.
         let mut late_entering = EnteringRows::default();
         late_entering.note_sync(
             &keys(&["user:1"]),
             &keys(&["user:1", "user:optimistic-2"]),
             t0,
         );
-        let t_late = t0 + ENTER_WINDOW;
+        let t_late = t0 + ROW_ENTER_WINDOW;
         late_entering.note_sync(
             &keys(&["user:1", "user:optimistic-2"]),
             &keys(&["user:1", "user:3"]),

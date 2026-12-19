@@ -6,11 +6,8 @@ use gpui::{
     IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
-use gpui_base::{Easing, Spring};
 use gpui_component::{
-    Colorize as _, Icon, IconName, MotionTokens, Sizable, Size, Theme as ComponentTheme,
-    ThemeColor, ThemeMode,
-    dialog::DialogEntrance,
+    Colorize as _, Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
     h_flex,
     input::{AnyInputState, Input, InputState, Textarea, TextareaState},
     select::{Select, SelectDelegate, SelectItem},
@@ -20,9 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
+mod animation;
 mod dialogs;
 mod motion;
 mod states;
+pub use animation::*;
 pub use dialogs::*;
 pub use motion::*;
 pub use states::*;
@@ -86,13 +85,6 @@ const FIELD_TEXT: Pixels = TYPE_SECONDARY;
 const SEGMENT_INSET: Pixels = px(2.0);
 const FIELD_INSET: Pixels = px(8.0);
 
-/// Ease-out transition ladder: hover, press, switch, tick · panels · sheets.
-pub const MOTION_FAST: Duration = Duration::from_millis(150);
-pub const MOTION_PANEL: Duration = Duration::from_millis(200);
-pub const MOTION_SHEET: Duration = Duration::from_millis(300);
-/// How far a dialog settles while it fades in (and rises back while it fades out): enough to
-/// read as the layer arriving, short enough to stay calm.
-pub const DIALOG_TRAVEL: Pixels = px(12.0);
 /// The window's rem: `gpui_component::Root` sets it from `theme.font_size`.
 const ROOT_REM: Pixels = px(16.0);
 /// How long a success note ("Signed in", "Copied") stays before it hides itself. Errors stay
@@ -862,59 +854,6 @@ pub fn apply_appearance(
         theme.focus_ring = false;
         theme.motion = motion_tokens();
     });
-}
-
-/// `gpui_component` motion on the design ease-out ladder and critically damped (bounce-free)
-/// springs. Durations the crate hard-codes are listed in `docs/tech-debt.md`.
-pub fn motion_tokens() -> MotionTokens {
-    let mut motion = MotionTokens::default();
-    motion.duration_fast = MOTION_FAST;
-    motion.duration_normal = MOTION_PANEL;
-    motion.duration_slow = MOTION_SHEET;
-    motion.easing_exit = Easing::EaseOut;
-    // Checkbox ticks, accordions and sliders.
-    motion.spring_control = Spring::new(MOTION_FAST);
-    // Switch thumbs and tab indicators travel in pixels; the default spring here overshoots.
-    motion.spring_move = Spring::new(MOTION_FAST).with_epsilon(0.1);
-    // `distance_short` is the dialog's settle; the crate's 4px read as no motion at all.
-    let travel = f32::from(DIALOG_TRAVEL) / f32::from(ROOT_REM);
-    motion.distance_short = gpui::rems(travel);
-    motion.distance_medium = gpui::rems(travel * 2.0);
-    motion
-}
-
-/// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
-/// layer mid-way) and never while the system asks to reduce motion.
-pub fn motion_allowed(cx: &App) -> bool {
-    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
-}
-
-/// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
-/// `cx.reduce_motion()`. macOS sends no change event GPUI forwards, so the app window re-reads
-/// it with Reduce transparency (`vibrancy::refresh`) on every activation.
-pub fn sync_reduce_motion(cx: &mut App) {
-    cx.set_reduce_motion(system_reduces_motion());
-}
-
-#[cfg(target_os = "macos")]
-fn system_reduces_motion() -> bool {
-    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_reduces_motion() -> bool {
-    false
-}
-
-/// How dialogs enter and leave: a 200ms ease-out fade with a [`DIALOG_TRAVEL`] settle
-/// (`MOTION_PANEL`), skipped under Reduce Motion; none in screenshot builds, so captures never
-/// catch a dialog mid-entrance.
-pub fn dialog_entrance() -> DialogEntrance {
-    if cfg!(feature = "visual-snapshot") {
-        DialogEntrance::None
-    } else {
-        DialogEntrance::FadeSlide
-    }
 }
 
 fn build_highlight_theme(

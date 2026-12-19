@@ -13,15 +13,15 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, SpringAnimation,
-    SpringConfig, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    Window, canvas, div, prelude::FluentBuilder as _, px,
+    AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Pixels, Render, SharedString, SpringAnimation,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, canvas,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, h_flex,
@@ -1271,8 +1271,7 @@ impl Composer {
         // One spring keeps its position and velocity if typing interrupts a deletion.
         // The arrow pops in, but returns without bouncing before revealing the mic.
         const MIC_PHASE: f32 = 0.25;
-        let damping = if has_content { 42.0 } else { 70.0 };
-        let motion = SpringAnimation::new(SpringConfig::new(1200.0, damping, 1.0))
+        let motion = SpringAnimation::new(crate::theme::send_button_spring(has_content))
             .to(if has_content { 1.0 } else { 0.0 })
             .from(if has_content { MIC_PHASE } else { 0.0 });
         button
@@ -1700,7 +1699,7 @@ impl Composer {
                     .bg(rush.accent)
                     .with_animation(
                         SharedString::from(format!("{}-wave-{i}", self.id)),
-                        Animation::new(Duration::from_millis(900 + i as u64 * 70)).repeat(),
+                        crate::theme::dictation_wave(i),
                         move |el, t| {
                             let wave = (t * std::f32::consts::TAU).sin().abs();
                             el.h(px(4.0 + (base - 4.0) * wave))

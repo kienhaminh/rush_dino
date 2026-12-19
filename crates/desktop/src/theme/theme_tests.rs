@@ -423,6 +423,36 @@ fn motion_follows_the_design_ladder() {
     );
 }
 
+#[test]
+fn view_motions_stay_short_and_end_where_they_aim() {
+    use super::{
+        CURSOR_FADE, CURSOR_GLIDE, DAY_DIVIDER_ENTER, RECEIVED_MESSAGE_ENTER, ROW_ENTER_WINDOW,
+        SENT_MESSAGE_ENTER, SIDEBAR_SLIDE, ease_out_cubic, ease_out_quart,
+    };
+    let short = std::time::Duration::from_millis(300);
+    for enter in [
+        SENT_MESSAGE_ENTER,
+        RECEIVED_MESSAGE_ENTER,
+        DAY_DIVIDER_ENTER,
+    ] {
+        assert!(enter.duration <= short, "{enter:?}");
+        // The window that marks a row as entering outlasts its entrance.
+        assert!(ROW_ENTER_WINDOW > enter.duration, "{enter:?}");
+        assert!(
+            enter.fade_share > 0.0 && enter.fade_share <= 1.0,
+            "{enter:?}"
+        );
+    }
+    for duration in [CURSOR_GLIDE, CURSOR_FADE, SIDEBAR_SLIDE] {
+        assert!(duration <= short, "{duration:?}");
+    }
+    for curve in [ease_out_cubic, ease_out_quart] {
+        assert_eq!(curve(0.0), 0.0);
+        assert_eq!(curve(1.0), 1.0);
+        assert!(curve(0.5) > 0.5);
+    }
+}
+
 /// `top` painted over `base` (an opaque colour), as the screen shows it.
 fn over(top: Hsla, base: Hsla) -> Hsla {
     let (tr, tg, tb) = hsla_to_srgb(top);

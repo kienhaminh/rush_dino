@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    Animation, AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
-    div, prelude::FluentBuilder as _, px, uniform_list,
+    AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
+    px, uniform_list,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
@@ -461,8 +461,13 @@ impl Render for ModelPicker {
         panel
             .with_animation(
                 ("model-picker-enter", self.open_generation),
-                Animation::new(crate::theme::MOTION_FAST).with_easing(gpui::ease_out_quint()),
-                |panel, t| panel.relative().top(px(6.0 * (1.0 - t))).opacity(t),
+                crate::theme::popover_entrance(),
+                |panel, t| {
+                    panel
+                        .relative()
+                        .top(crate::theme::POPOVER_TRAVEL * (1.0 - t))
+                        .opacity(t)
+                },
             )
             .into_any_element()
     }

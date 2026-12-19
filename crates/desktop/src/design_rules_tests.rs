@@ -313,6 +313,35 @@ fn has_filler_copy(text: &str) -> bool {
         .any(|word| FILLER_WORDS.contains(&word.to_ascii_lowercase().as_str()))
 }
 
+/// What builds an animation's timing in place: a duration, easing or spring of its own.
+const ANIMATION_TIMING: [&str; 7] = [
+    "Animation::new(",
+    "Transition::new(",
+    "Spring::new(",
+    "SpringConfig::new(",
+    "Easing::",
+    ".with_easing(",
+    "fn ease_",
+];
+
+/// The one file that holds every animation timing; everything else takes names from it.
+const ANIMATION_FILE: &str = "crates/desktop/src/theme/animation.rs";
+
+/// Animation timing written in code rather than taken from [`ANIMATION_FILE`]. A token counts
+/// only as a whole name (`SpringAnimation::new(` wraps a theme spring and is not one).
+fn has_animation_timing(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .any(|line| {
+            ANIMATION_TIMING.iter().any(|token| {
+                line.match_indices(token).any(|(at, _)| {
+                    !token.starts_with(|c: char| c.is_ascii_alphabetic())
+                        || !line[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                })
+            })
+        })
+}
+
 fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     let mut files = Vec::new();
@@ -424,6 +453,16 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         {
             errors.push(format!(
                 "{rel}: confirm with theme::confirm_dialog, not a native prompt"
+            ));
+        }
+
+        if rel != ANIMATION_FILE
+            && !test_file
+            && !rel.ends_with("/tests.rs")
+            && has_animation_timing(&text)
+        {
+            errors.push(format!(
+                "{rel}: animation timing (duration, easing, spring) lives in theme/animation.rs; take a name from there"
             ));
         }
 
@@ -774,4 +813,22 @@ fn rejects_emoji_and_filler_in_app_copy() {
     assert!(!has_filler_copy(
         "note(\"Sync your files\"); let powerful = 1;"
     ));
+}
+
+#[test]
+fn rejects_animation_timing_outside_the_animation_file() {
+    assert!(has_animation_timing(
+        ".with_animation(\"wave\", Animation::new(Duration::from_millis(900)).repeat(), f)"
+    ));
+    assert!(has_animation_timing(
+        ".transition(Transition::new(d).easing(Easing::EaseOut))"
+    ));
+    assert!(has_animation_timing("fn ease_in(t: f32) -> f32 { t * t }"));
+    assert!(!has_animation_timing(
+        "SpringAnimation::new(crate::theme::send_button_spring(true))"
+    ));
+    assert!(!has_animation_timing(
+        "// Animation::new( in a comment\n.with_animation(id, theme::popover_entrance(), f)"
+    ));
+    assert!(!has_animation_timing("crate::theme::ease_out_quart(t)"));
 }

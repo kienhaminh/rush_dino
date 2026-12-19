@@ -8,10 +8,7 @@ use gpui::{
     ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_base::{
-    Easing,
-    motion::{Presence, Transition},
-};
+use gpui_base::motion::Presence;
 use gpui_component::{
     Icon, h_flex,
     input::{InputEvent, InputState},
@@ -999,7 +996,7 @@ impl Render for ChatView {
         };
         let status_presence =
             Presence::new("chat-pinned-status-presence", current_pinned.is_some())
-                .transition(Transition::new(status_duration).easing(Easing::EaseOut))
+                .transition(crate::theme::ease_out(status_duration))
                 .sample(window, cx);
         if !status_presence.should_render() {
             self.last_pinned_status = None;
