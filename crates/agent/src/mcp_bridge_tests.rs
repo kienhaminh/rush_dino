@@ -340,12 +340,12 @@ printf '{"type":"result","is_error":false,"result":"CLI got: %s","usage":{"input
     assert_eq!(messages.last().unwrap().content, "CLI got: echoed:from-cli");
 }
 
-/// The CLI's own tools get the turn's workspace and nothing more (docs/features/safety.md):
-/// a Space file's turn writes only in its Space folder, while Main outside a Space (whose
-/// workspace is the runtime home) and a background session only read.
+/// A CLI's own tools are off on every turn and its sandbox is read-only: it changes files only
+/// through RushDino's tools. A Space file's turn starts in its Space folder, while Main outside a
+/// Space (whose workspace is the runtime home) and a background session start in a scratch folder.
 #[cfg(unix)]
 #[tokio::test]
-async fn headless_cli_own_tools_write_only_in_the_turn_workspace() {
+async fn headless_cli_starts_in_the_turn_workspace_with_its_own_tools_off() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().unwrap();
@@ -377,24 +377,12 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
         ..test_exec_ctx()
     };
     let space_arg = space.display().to_string();
-    let cases: [(&str, ToolExecutionContext, &[&str]); 3] = [
-        (
-            "space file turn",
-            space_turn,
-            &["--sandbox", "workspace-write", "--cd", &space_arg],
-        ),
-        (
-            "main outside a space",
-            test_exec_ctx(),
-            &["--sandbox", "read-only"],
-        ),
-        (
-            "background session",
-            background_turn,
-            &["--sandbox", "read-only"],
-        ),
+    let cases: [(&str, ToolExecutionContext, bool); 3] = [
+        ("space file turn", space_turn, true),
+        ("main outside a space", test_exec_ctx(), false),
+        ("background session", background_turn, false),
     ];
-    for (name, exec_ctx, expected) in cases {
+    for (name, exec_ctx, starts_in_space) in cases {
         let registry = Arc::new(ToolRegistry::new());
         registry.register(EchoTool);
         let provider = Arc::new(
@@ -422,14 +410,17 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
 
         let args = std::fs::read_to_string(&args_log).unwrap();
         let args: Vec<&str> = args.lines().collect();
-        assert!(
-            args.windows(expected.len())
-                .any(|window| window == expected),
-            "{name}: expected {expected:?} in {args:?}"
+        let has = |expected: &[&str]| args.windows(expected.len()).any(|w| w == expected);
+        assert!(has(&["--sandbox", "read-only", "--cd"]), "{name}: {args:?}");
+        assert_eq!(
+            has(&["--cd", &space_arg]),
+            starts_in_space,
+            "{name}: {args:?}"
         );
+        assert!(!args.contains(&"workspace-write"), "{name}: {args:?}");
+        assert!(has(&["--disable", "shell_tool"]), "{name}: {args:?}");
         assert!(
-            args.windows(2)
-                .any(|w| w == ["-c", "approval_policy=\"never\""]),
+            has(&["-c", "approval_policy=\"never\""]),
             "{name}: {args:?}"
         );
     }

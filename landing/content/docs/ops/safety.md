@@ -16,7 +16,7 @@ Before a bot first changes a git repository in a run, the server takes a snapsho
 
 ## Checking what goes to other people
 
-Before a bot posts into a shared Telegram chat or runs a connector action that changes something (sending an email, creating an invite or a document), the runtime looks up the links, email addresses, UUIDs and long numbers in it. Each one must appear somewhere the conversation has read or been given: your messages, the bot's instructions, or tool results. The bot's own earlier words do not count. If any are found nowhere, the step is held once and the bot is told which items to check. Sending the same items again goes through, so the check never blocks something you really asked for. Messages to you, including your paired Telegram DM, are not checked. Bots that run on a coding agent CLI read with their own tools, which the runtime cannot see, so their sends are not checked.
+Before a bot posts into a shared Telegram chat or runs a connector action that changes something (sending an email, creating an invite or a document), the runtime looks up the links, email addresses, UUIDs and long numbers in it. Each one must appear somewhere the conversation has read or been given: your messages, the bot's instructions, or tool results. The bot's own earlier words do not count. If any are found nowhere, the step is held once and the bot is told which items to check. Sending the same items again goes through, so the check never blocks something you really asked for. Messages to you, including your paired Telegram DM, are not checked. Bots that run on a coding agent CLI are not checked yet, because what they read through RushDino's tools stays inside the CLI's own conversation.
 
 ## Connector actions
 
@@ -30,5 +30,6 @@ Connector actions run without asking you first, whether they read (searching mai
 
 ## Platform sandboxing
 
-- On macOS, supported coding CLI backends use macOS Seatbelt sandboxing where available.
+- Bots that run on a coding agent CLI (Claude Code, Codex, OpenCode, Antigravity) work through RushDino's tools. The CLI's own shell, file and web tools are turned off on every call, so their commands and edits get the same sandbox, snapshots and **Undo run** as any other bot. MCP servers you added to OpenCode or Antigravity yourself stay available to bots on those CLIs.
+- On macOS, the shells bots start run inside a macOS Seatbelt sandbox.
 - On Linux and Windows, review which folders and credentials you mount or expose to the server before connecting sensitive accounts.

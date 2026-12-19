@@ -16,8 +16,8 @@ pub(super) async fn stream(
     provider: &CliHeadlessProvider,
     request: ChatRequest,
 ) -> Result<mpsc::Receiver<ChatChunk>> {
-    // A read-only turn starts in an empty folder, so codex picks up no AGENTS.md or project
-    // config from wherever the server happens to run.
+    // A turn without a workspace starts in an empty folder, so codex picks up no AGENTS.md or
+    // project config from wherever the server happens to run.
     let scratch = TempWorkDir::new("rushdino-codex")?;
     let mut cmd = build_cli_command(&provider.binary, &provider.home);
     cmd.args([
@@ -27,7 +27,7 @@ pub(super) async fn stream(
         &provider.model,
         "--skip-git-repo-check",
     ]);
-    cmd.args(sandbox_args(&request.cli_sandbox, scratch.path()));
+    cmd.args(isolation_args(&request.cli_sandbox, scratch.path()));
 
     if let Some(effort) = request
         .thinking_level
@@ -48,17 +48,17 @@ pub(super) async fn stream(
                 bridge.server_name
             ),
         ]);
-        // The per-turn loopback bridge already enforces the active group's membership,
-        // leadership and board permissions. Headless Codex cannot show a second prompt.
-        if bridge.server_name == "rushdino"
-            && bridge.url.starts_with("http://127.0.0.1:")
-            && bridge.tool_names.iter().any(|name| name == "group_chat")
-        {
-            cmd.args([
-                "-c",
-                "mcp_servers.rushdino.tools.group_chat.approval_mode=\"approve\"",
-            ]);
-        }
+        // Headless Codex cannot show a prompt, and under `approval_policy = "never"` it refuses
+        // every MCP call that would need one, which is every bridge tool outside a full-access
+        // sandbox. The bridge's tools carry RushDino's own checks (sandbox, action review, group
+        // and board permissions), so Codex approves them all.
+        cmd.args([
+            "-c",
+            &format!(
+                "mcp_servers.{}.default_tools_approval_mode=\"approve\"",
+                bridge.server_name
+            ),
+        ]);
     }
 
     cmd.arg("-");
@@ -70,47 +70,61 @@ pub(super) async fn stream(
     run_ndjson_cli(cmd, Some(prompt), Some(scratch), CodexState::default())
 }
 
-/// The harness's sandbox as `codex exec` flags. Each one overrides the operator's
-/// `~/.codex/config.toml` (and a project's `.codex/config.toml`) for this call only: `--sandbox`
-/// also stops a `default_permissions` profile from applying, `approval_policy = "never"` hands a
-/// refused command back to the model instead of waiting for a person nobody is watching, and the
-/// workspace-write table is reset so a config cannot add writable folders or turn on network.
-/// Codex keeps `.git` inside the root read-only on its own.
-fn sandbox_args(sandbox: &CliSandbox, scratch: &Path) -> Vec<OsString> {
-    let mut args: Vec<OsString> = Vec::new();
-    match sandbox {
-        CliSandbox::ChannelRestricted | CliSandbox::ReadOnly => {
-            args.extend(["--sandbox".into(), "read-only".into(), "--cd".into()]);
-            args.push(scratch.into());
-            if *sandbox == CliSandbox::ChannelRestricted {
-                args.push("--ignore-user-config".into());
-                for feature in [
-                    "shell_tool",
-                    "unified_exec",
-                    "view_image",
-                    "apps",
-                    "plugins",
-                    "hooks",
-                    "computer_use",
-                    "browser_use",
-                    "multi_agent",
-                ] {
-                    args.extend(["--disable".into(), feature.into()]);
-                }
-            }
-        }
-        CliSandbox::WorkspaceWrite { root } => {
-            args.extend(["--sandbox".into(), "workspace-write".into(), "--cd".into()]);
-            args.push(root.into());
-            args.extend([
-                "-c".into(),
-                "sandbox_workspace_write.writable_roots=[]".into(),
-                "-c".into(),
-                "sandbox_workspace_write.network_access=false".into(),
-            ]);
-        }
+/// Codex's own tools, switched off on every call so the model acts only through RushDino's tools
+/// on the bridge: its shell (`shell_tool`, `unified_exec`), its JavaScript code mode, image
+/// viewing and generation, apps and plugins, hooks, computer and browser use, subagents, goals,
+/// memories and waiting. Unknown keys only log a warning, so older Codex versions accept the list.
+/// Codex 0.177.3 still lists its code-mode `exec`, `apply_patch` and collaboration tools; checked
+/// on a Mac, they have no shell, file read or web access, and the read-only sandbox refuses
+/// `apply_patch`, so changes still go only through the bridge.
+const OWN_FEATURES_OFF: [&str; 17] = [
+    "shell_tool",
+    "unified_exec",
+    "code_mode",
+    "code_mode_only",
+    "view_image",
+    "image_generation",
+    "apps",
+    "plugins",
+    "tool_suggest",
+    "hooks",
+    "computer_use",
+    "browser_use",
+    "multi_agent",
+    "multi_agent_v2",
+    "goals",
+    "memories",
+    "sleep_tool",
+];
+
+/// RushDino's setup as `codex exec` flags. Codex runs as a model only: `--ignore-user-config`
+/// leaves out the operator's `~/.codex/config.toml` (its MCP servers, plugins, profiles and
+/// permission settings; the sign-in is kept), its own tools and web search are off, and its
+/// sandbox stays read-only so anything left over, such as `apply_patch`, cannot write.
+/// `approval_policy = "never"` hands a refused step back to the model instead of waiting for a
+/// person nobody is watching. A turn workspace only decides where Codex starts, so it reads that
+/// folder's AGENTS.md; changes there go through RushDino's tools.
+fn isolation_args(sandbox: &CliSandbox, scratch: &Path) -> Vec<OsString> {
+    let start: &Path = match sandbox {
+        CliSandbox::Workspace { root } => root,
+        CliSandbox::ChannelRestricted | CliSandbox::Scratch => scratch,
+    };
+    let mut args: Vec<OsString> = vec![
+        "--ignore-user-config".into(),
+        "--sandbox".into(),
+        "read-only".into(),
+        "--cd".into(),
+        start.into(),
+    ];
+    for feature in OWN_FEATURES_OFF {
+        args.extend(["--disable".into(), feature.into()]);
     }
-    args.extend(["-c".into(), "approval_policy=\"never\"".into()]);
+    args.extend([
+        "-c".into(),
+        "web_search=\"disabled\"".into(),
+        "-c".into(),
+        "approval_policy=\"never\"".into(),
+    ]);
     args
 }
 
