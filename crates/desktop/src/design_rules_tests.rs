@@ -824,9 +824,7 @@ fn rejects_animation_timing_outside_the_animation_file() {
         ".transition(Transition::new(d).easing(Easing::EaseOut))"
     ));
     assert!(has_animation_timing("fn ease_in(t: f32) -> f32 { t * t }"));
-    assert!(!has_animation_timing(
-        "SpringAnimation::new(crate::theme::send_button_spring(true))"
-    ));
+    assert!(!has_animation_timing("SpringAnimation::new(theme_spring)"));
     assert!(!has_animation_timing(
         "// Animation::new( in a comment\n.with_animation(id, theme::popover_entrance(), f)"
     ));

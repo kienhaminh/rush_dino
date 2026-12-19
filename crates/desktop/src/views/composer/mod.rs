@@ -1,10 +1,12 @@
-//! The chat box every bot chat and file window uses (RushDino Mock, Composer-States).
+//! The chat box every bot chat, group and file window uses.
 //!
-//! One line by default; from two lines, or with attachments, it becomes a rectangle with its
-//! actions on a row below. No bot picker and no @ button: the placeholder hints @, which opens
-//! a picker of files, folders and Spaces anchored right above the box. + attaches files. An
-//! empty box shows a mic for dictation; typing swaps it for a round up-arrow send that pops
-//! in; while the team works and the box is empty, a round stop ends the turn.
+//! One shape in every state: a rounded box with the text on top (it grows to `MAX_LINES`, then
+//! scrolls) and a toolbar below, so nothing moves when a message wraps or a file is attached.
+//! Attachments sit above the text. The toolbar's left holds Attach and @, which types `@` like
+//! the keyboard does and opens the picker of files, folders, Spaces (and, in a group, members)
+//! right above the box. Its right holds the mic and Send, which stays in place: tonal while
+//! there is nothing to send, indigo once there is. While the team works and the box is empty,
+//! Stop takes Send's place. Dictation keeps the same box: its wave and timer take the toolbar.
 
 mod dictation;
 pub mod mention;
@@ -17,11 +19,10 @@ use std::{
 };
 
 use gpui::{
-    AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter, ExternalPaths,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Pixels, Render, SharedString, SpringAnimation,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window, canvas,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, h_flex,
@@ -41,14 +42,14 @@ use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM, RushTheme,
-    SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, transition_color,
+    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM,
+    RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
 };
 
-/// Round action buttons (mic, send, stop).
+/// Every button in the toolbar (attach, @, mic, send, stop): one round size.
 const ROUND: f32 = 28.0;
 /// Rows of text before the box scrolls.
 const MAX_LINES: usize = 8;
@@ -465,8 +466,6 @@ pub struct Composer {
     drag_over: bool,
     drag_icon: KitIcon,
     drag_label: String,
-    /// The text column's width last frame, to tell when one line wraps.
-    text_width: Pixels,
     id: SharedString,
 
     pub(crate) dictation_phase: DictationPhase,
@@ -538,7 +537,6 @@ impl Composer {
             drag_over: false,
             drag_icon: KitIcon::Upload,
             drag_label: "Drop to attach".to_owned(),
-            text_width: px(0.0),
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
             dictation_error: None,
@@ -550,7 +548,7 @@ impl Composer {
         }
     }
 
-    pub(crate) const GROUP_PLACEHOLDER: &'static str = "Message the group, @ to mention…";
+    pub(crate) const GROUP_PLACEHOLDER: &'static str = "Message the group…";
 
     pub(crate) fn set_group_members(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.group_members != ids {
@@ -1135,38 +1133,92 @@ impl Composer {
         .detach();
     }
 
-    /// From two lines on, or with attachments, the box is a rectangle.
-    fn is_tall(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.attachments.is_empty() {
-            return true;
+    /// The @ button: types `@` at the caret (after a space when it follows a word), so the picker
+    /// opens just as typing `@` opens it.
+    fn start_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mention.is_some() {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+            return;
         }
-        let text = self.input.read(cx).value().to_string();
-        if text.contains('\n') {
-            return true;
-        }
-        if self.text_width <= px(0.0) || text.is_empty() {
-            return false;
-        }
-        let run = gpui::TextRun {
-            len: text.len(),
-            font: window.text_style().font(),
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
+        let typed = {
+            let input = self.input.read(cx);
+            let text = input.value().to_string();
+            mention_typing(text.get(..input.cursor()).unwrap_or_default())
         };
-        let line = window
-            .text_system()
-            .shape_line(text.into(), TYPE_BODY, &[run], None);
-        line.width > self.text_width
+        self.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.insert(typed, window, cx);
+        });
+        self.on_change(cx);
     }
 
-    fn render_round_button(
+    /// A quiet round toolbar button: the icon in `icon`, `fill` on hover, `selection` pressed.
+    fn tool_button(
         &self,
+        suffix: &str,
+        icon: Icon,
+        tooltip: &'static str,
         rush: RushTheme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> SmoothDiv {
+        div()
+            .id(SharedString::from(format!("{}-{suffix}", self.id)))
+            .flex_shrink_0()
+            .size(px(ROUND))
+            .rounded(RADIUS_PILL)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(rush.icon)
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tooltip).build(window, cx)
+            })
+            .child(icon.size(crate::theme::ICON_MD))
+            .smooth()
+            .hover_bg(rush.fill)
+            .hover_text(rush.text)
+            .active_bg(rush.selection)
+    }
+
+    /// The toolbar's left: attach files, then @ to tag a file (or mention a group member).
+    fn render_tools(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let mention_tip = if self.group_members.is_empty() {
+            "Tag a file or folder"
+        } else {
+            "Mention a member or tag a file"
+        };
+        h_flex()
+            .gap_0p5()
+            .child(
+                self.tool_button(
+                    "attach",
+                    Icon::new(KitIcon::Paperclip),
+                    "Attach files",
+                    rush,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.attach_with_picker(window, cx))),
+            )
+            .child(
+                self.tool_button("mention", Icon::new(KitIcon::AtSign), mention_tip, rush)
+                    .on_click(cx.listener(|this, _, window, cx| this.start_mention(window, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_mic(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let busy = matches!(
+            self.dictation_phase,
+            DictationPhase::Checking | DictationPhase::Connecting
+        );
+        self.tool_button("mic", Icon::new(KitIcon::Mic), "Dictate", rush)
+            .when(busy, |button| button.opacity(DISABLED_OPACITY))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx)))
+            .into_any_element()
+    }
+
+    /// The toolbar's last button. Send stays put: tonal while the box is empty, indigo once there
+    /// is something to send. While the team works and the box is empty, Stop takes its place.
+    fn render_send(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let id = self.id.clone();
         let base = |suffix: &str| {
             div()
@@ -1177,19 +1229,13 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .cursor_pointer()
         };
-        let server_ready =
-            self.app_state.read(cx).server_status.is_ready() || !self.attachments.is_empty();
         let has_content = self.has_text || !self.attachments.is_empty();
-        let copying = self.copying_attachments();
         if self.working && !has_content {
             return base("stop")
+                .cursor_pointer()
                 .bg(rush.primary)
                 .text_color(rush.on_primary)
-                .smooth()
-                .hover_bg(rush.primary_hover)
-                .active_bg(rush.primary_press)
                 .tooltip(|window, cx| {
                     gpui_component::tooltip::Tooltip::new("Stop").build(window, cx)
                 })
@@ -1200,168 +1246,63 @@ impl Composer {
                         .rounded(crate::theme::RADIUS_MARK)
                         .bg(rush.on_primary),
                 )
+                .smooth()
+                .hover_bg(rush.primary_hover)
+                .active_bg(rush.primary_press)
                 .into_any_element();
         }
-        let busy = matches!(
-            self.dictation_phase,
-            DictationPhase::Checking | DictationPhase::Connecting
-        );
-        let hover_state = window.use_keyed_state(
-            SharedString::from(format!("{}-round-hover", self.id)),
-            cx,
-            |_, _| false,
-        );
-        let hovered = *hover_state.read(cx);
-        let mic_bg = transition_color(
-            SharedString::from(format!("{}-mic-bg", self.id)),
-            if !has_content && hovered {
-                rush.fill
-            } else {
-                gpui::transparent_black()
-            },
-            window,
-            cx,
-        );
-        let mic_fg = transition_color(
-            SharedString::from(format!("{}-mic-fg", self.id)),
-            if !has_content && hovered {
-                rush.text
-            } else {
-                rush.icon
-            },
-            window,
-            cx,
-        );
-        let send_bg = transition_color(
-            SharedString::from(format!("{}-send-bg", self.id)),
-            if has_content && hovered {
-                rush.primary_hover
-            } else {
+        let server_ready =
+            self.app_state.read(cx).server_status.is_ready() || !self.attachments.is_empty();
+        let copying = self.copying_attachments();
+        let sendable = has_content && !copying;
+        base("send")
+            .bg(if has_content {
                 rush.primary
-            },
-            window,
-            cx,
-        );
-        let button = if has_content {
-            base("send")
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(if copying {
-                        "Saving attachments…"
-                    } else {
-                        "Send"
-                    })
-                    .build(window, cx)
-                })
-                .when(!copying, |button| {
-                    button.on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                })
-        } else {
-            base("mic")
-        }
-        .on_hover(move |entered, _, cx| {
-            let entered = *entered;
-            hover_state.update(cx, |state, cx| {
-                if *state != entered {
-                    *state = entered;
-                    cx.notify();
-                }
-            });
-        });
-        let dictate = cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx));
-        // One spring keeps its position and velocity if typing interrupts a deletion.
-        // The arrow pops in, but returns without bouncing before revealing the mic.
-        const MIC_PHASE: f32 = 0.25;
-        let motion = SpringAnimation::new(crate::theme::send_button_spring(has_content))
-            .to(if has_content { 1.0 } else { 0.0 })
-            .from(if has_content { MIC_PHASE } else { 0.0 });
-        button
-            .when(!server_ready || (!has_content && busy) || copying, |s| {
-                s.opacity(0.45)
+            } else {
+                rush.tonal
             })
-            .with_spring(
-                SharedString::from(format!("{}-send-motion", self.id)),
-                motion,
-                move |button, phase| {
-                    if phase <= MIC_PHASE {
-                        let opacity = (1.0 - phase / MIC_PHASE).clamp(0.0, 1.0);
-                        return button
-                            .bg(mic_bg)
-                            .text_color(mic_fg)
-                            .when(!has_content, |s| {
-                                s.tooltip(|window, cx| {
-                                    gpui_component::tooltip::Tooltip::new("Dictate")
-                                        .build(window, cx)
-                                })
-                                .on_click(dictate)
-                            })
-                            .child(
-                                Icon::new(KitIcon::Mic)
-                                    .size(crate::theme::ICON_MD)
-                                    .opacity(opacity),
-                            );
-                    }
-                    let progress = (phase - MIC_PHASE) / (1.0 - MIC_PHASE);
-                    let scale = 0.4 + 0.6 * progress;
-                    button.child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(ROUND * scale))
-                            .rounded(RADIUS_PILL)
-                            .bg(send_bg)
-                            .text_color(rush.on_primary)
-                            .opacity(progress.min(1.0))
-                            .child(
-                                Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD * scale),
-                            ),
-                    )
-                },
-            )
-            .into_any_element()
-    }
-
-    fn render_plus(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id(SharedString::from(format!("{}-attach", self.id)))
-            .flex_shrink_0()
-            .size(px(ROUND))
-            .rounded(RADIUS_PILL)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .text_color(rush.icon)
+            .text_color(if has_content {
+                rush.on_primary
+            } else {
+                rush.text_subtle
+            })
+            .when(has_content && (!server_ready || copying), |button| {
+                button.opacity(DISABLED_OPACITY)
+            })
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(if copying {
+                    "Saving attachments…"
+                } else {
+                    "Send"
+                })
+                .build(window, cx)
+            })
+            .when(sendable, |button| {
+                button
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+            })
+            .child(Icon::new(IconName::ArrowUp).size(crate::theme::ICON_MD))
             .smooth()
-            .hover_bg(rush.fill)
-            .hover_text(rush.text)
-            .active_bg(rush.selection)
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx)
+            .transition_bg()
+            .transition_text()
+            .when(sendable, |button| {
+                button
+                    .hover_bg(rush.primary_hover)
+                    .active_bg(rush.primary_press)
             })
-            .on_click(cx.listener(|this, _, window, cx| this.attach_with_picker(window, cx)))
-            .child(Icon::new(IconName::Plus).size(crate::theme::ICON_MD))
             .into_any_element()
     }
 
-    fn render_textarea(&self, rush: RushTheme, cx: &mut Context<Self>) -> gpui::Div {
-        let entity = cx.entity().downgrade();
-        let width_probe = canvas(
-            move |bounds, _, cx| {
-                let _ = entity.update(cx, |this, _| this.text_width = bounds.size.width);
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
+    /// The text, inset so its first letter lines up with the toolbar icons below.
+    fn render_textarea(&self, rush: RushTheme) -> gpui::Div {
         div()
-            .relative()
-            .flex_1()
+            .w_full()
             .min_w_0()
+            .px_0p5()
+            .pt_1()
             .type_size(TYPE_BODY)
             .text_color(rush.text)
-            .child(width_probe)
             .child(
                 Textarea::new(&self.input)
                     .xsmall()
@@ -1682,48 +1623,52 @@ impl Composer {
         )
     }
 
-    fn render_dictation(&self, rush: RushTheme, tall: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_dictation(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let elapsed = self.dictation_started.map_or(0, |t| t.elapsed().as_secs());
         let timer = format!("{}:{:02}", elapsed / 60, elapsed % 60);
         let finishing = self.dictation_phase == DictationPhase::Finalizing;
-        let bars = h_flex()
-            .gap(px(2.0))
-            .items_center()
-            .h(px(16.0))
-            .children((0..7).map(|i| {
-                let base = [6.0, 12.0, 16.0, 10.0, 14.0, 8.0, 5.0][i];
-                div()
-                    .w(px(2.0))
-                    .h(px(base))
-                    .rounded(crate::theme::RADIUS_MARK)
-                    .bg(rush.accent)
-                    .with_animation(
-                        SharedString::from(format!("{}-wave-{i}", self.id)),
-                        crate::theme::dictation_wave(i),
-                        move |el, t| {
-                            let wave = (t * std::f32::consts::TAU).sin().abs();
-                            el.h(px(4.0 + (base - 4.0) * wave))
-                        },
-                    )
-            }));
-        let cancel = div()
-            .id(SharedString::from(format!("{}-dictation-cancel", self.id)))
-            .size(px(ROUND))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(RADIUS_PILL)
-            .cursor_pointer()
-            .text_color(rush.icon)
-            .smooth()
-            .hover_bg(rush.fill)
-            .hover_text(rush.text)
-            .active_bg(rush.selection)
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Cancel dictation").build(window, cx)
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)))
-            .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD));
+        // The wave runs the toolbar's whole width, from the text's inset to the timer. It is drawn
+        // bar by bar so it fills any width; under Reduce Motion it holds still.
+        let started = self.dictation_started;
+        let moving = crate::theme::motion_allowed(cx);
+        let color = rush.accent;
+        let wave = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let t = if moving {
+                    started.map_or(0.0, |s| s.elapsed().as_secs_f32())
+                } else {
+                    0.0
+                };
+                let count = (bounds.size.width / px(WAVE_STEP)).floor().max(0.0) as usize;
+                let middle = bounds.center().y;
+                for i in 0..count {
+                    let height = px(wave_bar_height(i, count, t));
+                    let x = bounds.left() + px(i as f32 * WAVE_STEP);
+                    window.paint_quad(
+                        gpui::fill(
+                            gpui::Bounds::new(
+                                gpui::point(x, middle - height / 2.0),
+                                gpui::size(px(WAVE_BAR), height),
+                            ),
+                            color,
+                        )
+                        .corner_radii(px(WAVE_BAR / 2.0)),
+                    );
+                }
+            },
+        )
+        .flex_1()
+        .min_w_0()
+        .h(px(WAVE_HEIGHT));
+        let cancel = self
+            .tool_button(
+                "dictation-cancel",
+                Icon::new(IconName::Close),
+                "Cancel dictation",
+                rush,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)));
         let done = div()
             .id(SharedString::from(format!("{}-dictation-done", self.id)))
             .size(px(ROUND))
@@ -1740,42 +1685,61 @@ impl Composer {
             })
             .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
             .child(Icon::new(IconName::Check).size(crate::theme::ICON_MD));
-        let meta = h_flex()
-            .gap_2()
-            .items_center()
+        let timer = div()
             .flex_shrink_0()
-            .child(bars)
+            .px_1p5()
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text_subtle)
+            .child(timer);
+        v_flex()
+            .w_full()
+            .gap_0p5()
+            .child(self.render_textarea(rush))
             .child(
-                div()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text_subtle)
-                    .child(timer),
-            );
-        if tall {
-            v_flex()
-                .w_full()
-                .gap_2()
-                .child(self.render_textarea(rush, cx))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .child(meta)
-                        .child(div().flex_1())
-                        .child(cancel)
-                        .child(done),
-                )
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .gap_2()
-                .items_center()
-                .child(meta)
-                .child(self.render_textarea(rush, cx))
-                .child(cancel)
-                .child(done)
-                .into_any_element()
-        }
+                h_flex()
+                    .h(px(ROUND))
+                    .gap_0p5()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().pl_1p5().flex().child(wave))
+                    .child(timer)
+                    .child(cancel)
+                    .child(done),
+            )
+            .into_any_element()
+    }
+}
+
+/// Dictation wave: 2px bars on a 4px pitch, up to 16px tall.
+const WAVE_BAR: f32 = 2.0;
+const WAVE_STEP: f32 = 4.0;
+const WAVE_HEIGHT: f32 = 16.0;
+const WAVE_REST: f32 = 3.0;
+
+/// Bar `i` of `count` at `t` seconds: each bar swings at its own pace, like speech, and the
+/// first and last few taper so the wave fades in and out at its ends.
+fn wave_bar_height(i: usize, count: usize, t: f32) -> f32 {
+    let x = i as f32;
+    // Each bar has its own pace (0.6-1.2 s) and start, so neighbours never move in step, and a
+    // slow swell travels along the wave.
+    let pace = 0.6 + ((i * 37) % 11) as f32 * 0.06;
+    let start = ((i * 7919) % 101) as f32 * 0.0622;
+    let swing = (t * std::f32::consts::TAU / pace + start).sin().abs();
+    let swell = 0.45 + 0.55 * (x * 0.09 - t * 1.4).sin().abs();
+    let taper = ((i + 1).min(count.saturating_sub(i)) as f32 / 6.0).min(1.0);
+    WAVE_REST + (WAVE_HEIGHT - WAVE_REST) * swing * swell * taper
+}
+
+/// What the @ button types at the caret: `@`, after a space when the caret ends a word, since
+/// a picker opens only for an `@` that starts a word.
+fn mention_typing(before_caret: &str) -> &'static str {
+    if before_caret
+        .chars()
+        .next_back()
+        .is_some_and(|c| !c.is_whitespace())
+    {
+        " @"
+    } else {
+        "@"
     }
 }
 
@@ -1815,35 +1779,26 @@ impl Render for Composer {
             // The timer ticks while listening.
             window.request_animation_frame();
         }
-        let tall = self.is_tall(window, cx);
-        let dictating = self.dictation_phase.is_active();
-
-        let body = if dictating {
-            self.render_dictation(rush, tall, cx)
-        } else if tall {
+        let body = if self.dictation_phase.is_active() {
+            self.render_dictation(rush, cx)
+        } else {
             v_flex()
                 .w_full()
-                .gap_2()
+                .gap_0p5()
                 .when(!self.attachments.is_empty(), |this| {
                     this.child(self.render_chips(rush, cx))
                 })
-                .child(self.render_textarea(rush, cx))
+                .child(self.render_textarea(rush))
                 .child(
                     h_flex()
+                        .h(px(ROUND))
+                        .gap_0p5()
                         .items_center()
-                        .child(self.render_plus(rush, cx))
+                        .child(self.render_tools(rush, cx))
                         .child(div().flex_1())
-                        .child(self.render_round_button(rush, window, cx)),
+                        .child(self.render_mic(rush, cx))
+                        .child(self.render_send(rush, cx)),
                 )
-                .into_any_element()
-        } else {
-            h_flex()
-                .w_full()
-                .gap_0p5()
-                .items_center()
-                .child(self.render_plus(rush, cx))
-                .child(self.render_textarea(rush, cx))
-                .child(self.render_round_button(rush, window, cx))
                 .into_any_element()
         };
 
@@ -1863,13 +1818,16 @@ impl Render for Composer {
             .border_color(rush.hair2)
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rush.accent))
             .when(drag_over, |s| s.bg(rush.accent_surface))
-            .map(|this| {
-                if tall {
-                    this.rounded(RADIUS_LG).px_2p5().py_2()
-                } else {
-                    this.rounded(RADIUS_PILL).p_1p5()
-                }
-            })
+            .rounded(RADIUS_LG)
+            .p_1p5()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    // The whole box is the field: a click beside the text or between the
+                    // toolbar buttons puts the caret in the text, as in the theme's text areas.
+                    this.input.update(cx, |input, cx| input.focus(window, cx));
+                }),
+            )
             .on_drag_move::<ExternalPaths>(cx.listener(
                 |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
                     let over = event.bounds.contains(&event.event.position);
@@ -1948,7 +1906,7 @@ impl Render for Composer {
                         .gap_2()
                         .items_center()
                         .justify_center()
-                        .rounded(if tall { RADIUS_LG } else { RADIUS_PILL })
+                        .rounded(RADIUS_LG)
                         .bg(rush.accent_surface)
                         .type_size(TYPE_SECONDARY)
                         .text_color(rush.accent_text)

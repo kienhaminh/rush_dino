@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::{Animation, App, Pixels, SpringConfig, px};
+use gpui::{Animation, App, Pixels, px};
 use gpui_base::motion::Transition;
 use gpui_base::{Easing, Spring};
 use gpui_component::{MotionTokens, dialog::DialogEntrance};
@@ -76,20 +76,6 @@ pub fn interaction_policy() -> Transition {
 /// A popover built in a view fades in and drops [`POPOVER_TRAVEL`] over [`MOTION_FAST`].
 pub fn popover_entrance() -> Animation {
     Animation::new(MOTION_FAST).with_easing(gpui::ease_out_quint())
-}
-
-/// The composer's send button morphing between mic and arrow: one spring, so typing that
-/// interrupts a deletion keeps its position and speed. Typing pops the arrow in with a little
-/// overshoot; clearing the box returns to the mic without one.
-pub fn send_button_spring(has_content: bool) -> SpringConfig {
-    let damping = if has_content { 42.0 } else { 70.0 };
-    SpringConfig::new(1200.0, damping, 1.0)
-}
-
-/// One bar of the dictation wave, looping. Each bar's loop is 70ms longer than the one before,
-/// so the bars drift apart instead of moving as one.
-pub fn dictation_wave(bar: usize) -> Animation {
-    Animation::new(Duration::from_millis(900 + bar as u64 * 70)).repeat()
 }
 
 /// Ease-out cubic on `t` (`0.0..=1.0`): a bot cursor's glide.
