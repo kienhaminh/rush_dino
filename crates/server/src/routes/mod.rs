@@ -17,6 +17,7 @@ pub mod dictation;
 pub mod dreams;
 pub mod evals;
 pub mod event_triggers;
+pub mod github_account;
 pub mod groups;
 pub mod input_requests;
 pub mod knowledge;

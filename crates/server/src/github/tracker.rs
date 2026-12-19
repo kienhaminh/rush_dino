@@ -38,6 +38,8 @@ pub struct TrackedView {
     pub account: Option<Account>,
     /// Why the last refresh could not finish; the statuses are then the ones before it.
     pub error: Option<String>,
+    /// No GitHub account to read them as: signing in helps.
+    pub signed_out: bool,
     pub refreshed_at: Option<String>,
     /// By the link exactly as the task holds it.
     pub pulls: BTreeMap<String, PullStatus>,
@@ -62,6 +64,7 @@ impl Tracker {
     pub(super) fn signed_out(&self) {
         self.update(|view| {
             view.account = None;
+            view.signed_out = true;
             view.error = Some(SIGNED_OUT.to_owned());
         });
     }

@@ -5,9 +5,10 @@
 //! use it; bots reach GitHub through their own `github` tool, and no token goes to a bot or to
 //! the desktop.
 
-mod account;
+pub(crate) mod account;
 pub(crate) mod actions;
 mod client;
+pub(crate) mod login;
 pub(crate) mod pulls;
 mod tracker;
 
@@ -26,11 +27,32 @@ pub(crate) use tracker::{TrackedView, EVERY};
 
 use crate::config_store::ConfigStore;
 
+/// Why a connector that uses the machine's GitHub account cannot connect.
+pub(crate) const SIGN_IN_TO_GITHUB: &str = "sign in to GitHub on the server's machine to use it";
+
 pub(crate) struct GithubService {
     accounts: Arc<account::Accounts>,
     http: RwLock<reqwest::Client>,
     base: RwLock<String>,
     tracker: tracker::Tracker,
+    login: login::DeviceLogin,
+    /// The last token's account name, so each look at the account need not ask GitHub.
+    known_login: tokio::sync::Mutex<Option<(String, String)>>,
+}
+
+/// The GitHub account this server acts as, for Settings and the sign-in dialog.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct AccountView {
+    pub signed_in: bool,
+    /// The account's GitHub name, once GitHub confirmed it.
+    pub login: Option<String>,
+    pub source: Option<account::TokenSource>,
+    /// Whether the server can run the GitHub CLI, which signing in needs.
+    pub cli: bool,
+    /// The sign-in started from RushDino, if one was.
+    pub sign_in: Option<login::SignIn>,
+    /// Why GitHub could not be asked about the account.
+    pub error: Option<String>,
 }
 
 fn http_client() -> reqwest::Client {
@@ -61,7 +83,80 @@ impl GithubService {
             http: RwLock::new(http_client()),
             base: RwLock::new(client::API.to_owned()),
             tracker: tracker::Tracker::default(),
+            login: login::DeviceLogin::default(),
+            known_login: tokio::sync::Mutex::new(None),
         }
+    }
+
+    /// Where the account's token comes from, shared with GitHub's MCP connector.
+    pub(crate) fn accounts(&self) -> Arc<account::Accounts> {
+        Arc::clone(&self.accounts)
+    }
+
+    /// The account this server acts as, and any sign-in under way.
+    pub(crate) async fn account(&self) -> AccountView {
+        let mut view = AccountView {
+            signed_in: false,
+            login: None,
+            source: None,
+            cli: self.accounts.gh_program().is_some(),
+            sign_in: self.login.state(),
+            error: None,
+        };
+        let Some(api) = self.api().await else {
+            return view;
+        };
+        view.source = Some(api.token.source);
+        let known = self.known_login.lock().await.clone();
+        if let Some((_, login)) = known.filter(|(token, _)| *token == api.token.value) {
+            view.signed_in = true;
+            view.login = Some(login);
+            return view;
+        }
+        match api.rest(reqwest::Method::GET, "/user", None).await {
+            Ok(user) => {
+                view.signed_in = true;
+                view.login = user["login"].as_str().map(str::to_owned);
+                if let Some(login) = &view.login {
+                    *self.known_login.lock().await = Some((api.token.value.clone(), login.clone()));
+                }
+            }
+            Err(AppError::Refused {
+                code: "github_signed_out",
+                ..
+            }) => view.source = None,
+            Err(error) => {
+                view.signed_in = true;
+                view.error = Some(plain(&error));
+            }
+        }
+        view
+    }
+
+    /// Starts signing this machine in to GitHub with its CLI; `on_signed_in` runs once GitHub
+    /// approved. Signed in already, it says so and starts nothing.
+    pub(crate) async fn sign_in(&self, on_signed_in: login::OnSignedIn) -> Result<login::SignIn> {
+        if self.account().await.signed_in {
+            return Ok(login::SignIn::SignedIn);
+        }
+        let gh = self.accounts.gh_program().ok_or_else(login::cli_missing)?;
+        let accounts = Arc::clone(&self.accounts);
+        self.login
+            .start(
+                gh,
+                Box::new(move || {
+                    Box::pin(async move {
+                        accounts.forget_cli_answer().await;
+                        on_signed_in().await;
+                    })
+                }),
+            )
+            .await
+    }
+
+    /// Stops a sign-in that waits for the operator.
+    pub(crate) fn cancel_sign_in(&self) {
+        self.login.cancel();
     }
 
     /// GitHub as the account this machine has, if it has one.
@@ -94,6 +189,7 @@ impl GithubService {
             self.tracker.update(|view| {
                 view.pulls.clear();
                 view.error = None;
+                view.signed_out = false;
             });
             return Ok(());
         }
@@ -106,7 +202,17 @@ impl GithubService {
             Ok(found) => found,
             Err(error) => {
                 let reason = plain(&error);
-                self.tracker.update(|view| view.error = Some(reason));
+                let signed_out = matches!(
+                    error,
+                    AppError::Refused {
+                        code: "github_signed_out",
+                        ..
+                    }
+                );
+                self.tracker.update(|view| {
+                    view.error = Some(reason);
+                    view.signed_out = signed_out;
+                });
                 return Err(error);
             }
         };
@@ -148,6 +254,7 @@ impl GithubService {
         self.tracker.update(|view| {
             view.account = Some(account);
             view.error = None;
+            view.signed_out = false;
             view.refreshed_at = Some(chrono::Utc::now().to_rfc3339());
             view.pulls = fresh;
         });

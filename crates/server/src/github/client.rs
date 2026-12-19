@@ -14,8 +14,8 @@ use super::account::{Accounts, Token};
 pub(crate) const API: &str = "https://api.github.com";
 const MESSAGE_MAX_CHARS: usize = 300;
 
-pub(crate) const SIGNED_OUT: &str = "Sign in to GitHub on the server's machine: run `gh auth \
-     login` there, or add the GitHub connector in Settings › Connectors.";
+pub(crate) const SIGNED_OUT: &str = "Not signed in to GitHub on the server's machine. Sign in \
+     to GitHub from the task, or run `gh auth login` there.";
 
 pub(crate) fn signed_out() -> AppError {
     AppError::forbidden("github_signed_out", SIGNED_OUT)

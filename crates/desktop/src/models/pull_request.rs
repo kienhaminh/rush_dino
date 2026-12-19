@@ -149,6 +149,9 @@ pub struct TrackedPulls {
     /// Why the last refresh could not finish (signed out, GitHub refused).
     #[serde(default)]
     pub error: Option<String>,
+    /// No GitHub account on the server's machine: signing in helps.
+    #[serde(default)]
+    pub signed_out: bool,
     #[serde(default)]
     pub pulls: BTreeMap<String, PullStatus>,
 }

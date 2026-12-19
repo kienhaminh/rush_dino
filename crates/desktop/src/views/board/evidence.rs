@@ -5,6 +5,10 @@ use gpui::ClickEvent;
 use super::*;
 use crate::models::{PullStage, PullStatus, pull_repo_and_number};
 
+/// Under a task's pull requests when the server has no GitHub account; the button beside it
+/// signs in.
+const SIGNED_OUT_NOTE: &str = "Not signed in to GitHub on the server's machine.";
+
 fn evidence_label(url: &str) -> String {
     if let Some((repo, number)) = pull_repo_and_number(url) {
         return format!("{repo}  ·  PR #{number}");
@@ -202,17 +206,13 @@ impl BoardView {
     ) -> AnyElement {
         let id = task.id.clone();
         // Why statuses are missing (signed out of GitHub), under the pull requests it affects.
-        let pulls_error = self
-            .app_state
-            .read(cx)
-            .board_pulls
-            .error
-            .clone()
-            .filter(|_| {
-                task.evidence
-                    .iter()
-                    .any(|url| pull_repo_and_number(url).is_some())
-            });
+        let has_pulls = task
+            .evidence
+            .iter()
+            .any(|url| pull_repo_and_number(url).is_some());
+        let pulls = &self.app_state.read(cx).board_pulls;
+        let pulls_error = pulls.error.clone().filter(|_| has_pulls);
+        let signed_out = pulls.signed_out && has_pulls;
         v_flex()
             .w_full()
             .gap_2()
@@ -321,7 +321,43 @@ impl BoardView {
                     })
             }))
             .when_some(pulls_error, |section, error| {
-                section.child(theme::note(theme::plain_reason(&error), &rush))
+                let app = self.app_state.clone();
+                section.child(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(theme::note(
+                            if signed_out {
+                                SIGNED_OUT_NOTE.to_owned()
+                            } else {
+                                theme::plain_reason(&error)
+                            },
+                            &rush,
+                        )))
+                        .when(signed_out, |row| {
+                            row.child(
+                                theme::secondary_button(SharedString::from(format!(
+                                    "github-sign-in-{}",
+                                    task.id
+                                )))
+                                .label("Sign in to GitHub")
+                                .on_click(
+                                    move |_, window, cx| {
+                                        let after = app.clone();
+                                        crate::views::github_sign_in::open(
+                                            app.clone(),
+                                            move |cx| {
+                                                after.update(cx, |app, cx| app.refresh_work(cx))
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
+                        }),
+                )
             })
             .into_any_element()
     }

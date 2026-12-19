@@ -121,3 +121,24 @@ async fn a_signed_out_cli_or_a_missing_one_gives_no_token() {
     accounts.set_sources_for_tests(Some(dir.path().join("missing-gh")), false);
     assert!(accounts.token().await.is_none());
 }
+
+#[test]
+fn only_githubs_mcp_server_gets_the_machine_token() {
+    for url in [
+        "https://api.githubcopilot.com/mcp/",
+        "https://api.githubcopilot.com/mcp/readonly",
+        " https://api.githubcopilot.com/mcp/x/repos ",
+    ] {
+        assert!(is_github_mcp(url), "{url}");
+    }
+    for url in [
+        "http://api.githubcopilot.com/mcp/",
+        "https://api.githubcopilot.com:8443/mcp/",
+        "https://user@api.githubcopilot.com/mcp/",
+        "https://api.githubcopilot.com.example.com/mcp/",
+        "https://example.com/mcp?u=https://api.githubcopilot.com",
+        "not a url",
+    ] {
+        assert!(!is_github_mcp(url), "{url}");
+    }
+}
