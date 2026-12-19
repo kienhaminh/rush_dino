@@ -1013,9 +1013,12 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             let send = ctx.on_action.clone();
             let state = ctx.state_entity.clone();
             let key = path.to_owned();
-            button
-                .label(label)
-                .on_click(move |_, window, cx| run_action(&action, &key, &send, &state, window, cx))
+            // A button keeps its own width, as in the rest of the app, instead of filling the
+            // reply's column.
+            h_flex()
+                .child(button.label(label).on_click(move |_, window, cx| {
+                    run_action(&action, &key, &send, &state, window, cx)
+                }))
                 .into_any_element()
         }
         UiNode::Chart {
