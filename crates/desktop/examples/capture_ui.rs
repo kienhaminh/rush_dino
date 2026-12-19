@@ -116,6 +116,9 @@ const EXPECTED_NO_EFFECT: &[&str] = &[
     "brain_search_hidden",
 ];
 
+/// The composer's text area, above the window's bottom edge.
+const COMPOSER: ClickAt = |w, h| (w / 2.0 - 40.0, h - 85.0);
+
 struct Scene {
     name: &'static str,
     setup: fn(&mut AppState),
@@ -131,6 +134,8 @@ struct Scene {
     more_clicks: &'static [ClickAt],
     /// Keystrokes sent last (`simulate_keystrokes` syntax, e.g. `"escape"`).
     keys: Option<&'static str>,
+    /// Text typed into the focused field after the clicks, before `keys`.
+    text: Option<&'static str>,
 }
 
 const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Scene {
@@ -143,6 +148,7 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         click: None,
         more_clicks: &[],
         keys: None,
+        text: None,
     }
 }
 
@@ -156,6 +162,7 @@ const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickA
         click: Some(click),
         more_clicks: &[],
         keys: None,
+        text: None,
     }
 }
 
@@ -176,6 +183,7 @@ const fn steps_scene(
         click,
         more_clicks,
         keys,
+        text: None,
     }
 }
 
@@ -245,6 +253,24 @@ fn scenes() -> Vec<Scene> {
         scene("home_empty", setup_home_empty, false),
         scene("home_tools", setup_home_tools, false),
         scene("home_team_replies", setup_home_team_replies, false),
+        // A lead bot's chat while its team works: one line per stretch of bot messages, in the
+        // header of the reply it led to.
+        scene("home_team_traffic", setup_home_team_traffic, false),
+        // The 21:50 reply's team line opened: each message, who to whom, and its first line.
+        click_scene("home_team_traffic_open", setup_home_team_traffic, |_, _| {
+            (560.0, 472.0)
+        }),
+        // The composer: focused with one line typed, and grown with several lines.
+        Scene {
+            text: Some("Kiểm tra lại PR #522 rồi báo anh nhé"),
+            ..click_scene("composer_typed", setup_home, COMPOSER)
+        },
+        Scene {
+            text: Some(
+                "Anh cần em làm 3 việc:\n1. Merge PR #522 vào dev\n2. Cập nhật bản Mac\n3. Báo lại khi xong",
+            ),
+            ..click_scene("composer_long", setup_home, COMPOSER)
+        },
         scene("home_table", setup_home_table, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
         scene("home_web_image", setup_home_web_image, false),
@@ -1765,6 +1791,10 @@ fn capture_scene(
         );
         settle(cx);
     }
+    if let Some(text) = scene.text {
+        cx.simulate_input(window, text);
+        settle(cx);
+    }
     if let Some(keys) = scene.keys {
         let before = cx
             .capture_screenshot(window)
@@ -2287,6 +2317,166 @@ fn setup_home_team_replies(state: &mut AppState) {
             )
         })
         .collect();
+}
+
+/// Dino leads Architect, Builder and Reviewer through a blocked fix: many bot messages between
+/// few replies, two of them bot-started turns.
+fn setup_home_team_traffic(state: &mut AppState) {
+    let at = |time: &str| format!("2026-12-18T{time}Z");
+    let wake = |id: &str, from: &str, time: &str| {
+        message(
+            id,
+            ChatRole::User,
+            &format!(
+                "[Started by agent {from}, not the user]\n\nIncoming team message from `{from}`."
+            ),
+            &at(time),
+        )
+    };
+    state.messages = Arc::new(vec![
+        message(
+            "q0",
+            ChatRole::Assistant,
+            "Em đã giao Architect và Builder sửa 4 lỗi P1, Reviewer sẽ kiểm tra sau.",
+            &at("21:10:00"),
+        ),
+        message(
+            "q1",
+            ChatRole::User,
+            "xong chưa sao không thấy báo cáo gì cả thế",
+            &at("21:23:00"),
+        ),
+        message(
+            "q2",
+            ChatRole::Assistant,
+            "Xin lỗi anh vì để anh chờ gần 40 phút. Chưa xong ạ: Builder bị chặn quyền ghi code, yêu cầu cấp quyền đã hết hạn sau 30 phút. **Cả 4 lỗi P1 vẫn chưa được sửa.**\n\nEm đã yêu cầu Architect cho Builder gửi lại yêu cầu cấp quyền giới hạn trong 6 file Rust.",
+            &at("21:23:30"),
+        ),
+        wake("q3", "architect", "21:23:45"),
+        message(
+            "q4",
+            ChatRole::Assistant,
+            "Architect đã yêu cầu Builder gửi lại yêu cầu cấp quyền. Em sẽ báo anh ngay nếu team gặp vướng mắc tiếp.",
+            &at("21:23:50"),
+        ),
+        wake("q5", "architect", "21:47:10"),
+        message(
+            "q6",
+            ChatRole::Assistant,
+            "Server vừa khởi động lại làm gián đoạn công việc của Builder. Phần sửa RPC và đồng bộ skill vẫn còn trong 4 file, nhưng chưa kiểm thử xong.",
+            &at("21:50:00"),
+        ),
+        wake("q7", "builder", "21:50:40"),
+        message(
+            "q8",
+            ChatRole::Assistant,
+            "Sau khi server khởi động lại, Builder không xác nhận được quyền ghi còn hiệu lực. Em đã giao Reviewer review trước 4 file đã sửa.",
+            &at("21:51:00"),
+        ),
+        wake("q9", "reviewer", "21:51:25"),
+        message(
+            "q10",
+            ChatRole::Assistant,
+            "Reviewer phát hiện bản sửa đồng bộ skill vẫn có thể ghi đè chỉnh sửa của người dùng. Team vẫn đang chờ quyền ghi code anh nhé.",
+            &at("21:51:40"),
+        ),
+    ]);
+    let note = |id: &str, from: &str, to: &str, text: &str, time: &str| {
+        team_message(id, from, to, text, &at(time), "processed")
+    };
+    state.team_activity = vec![
+        note(
+            "n1",
+            "main",
+            "architect",
+            "Sửa lỗi P1 trong RPC và đồng bộ skill.",
+            "21:10:20",
+        ),
+        note(
+            "n2",
+            "main",
+            "builder",
+            "Sửa phần desktop của 4 lỗi P1.",
+            "21:10:21",
+        ),
+        note(
+            "n3",
+            "main",
+            "architect",
+            "Builder bị chặn quyền ghi. Kiểm tra giúp vì sao yêu cầu cấp quyền hết hạn.",
+            "21:23:10",
+        ),
+        note(
+            "n4",
+            "main",
+            "builder",
+            "Gửi lại yêu cầu cấp quyền, chỉ trong 6 file Rust.",
+            "21:23:35",
+        ),
+        note(
+            "n5",
+            "architect",
+            "main",
+            "Đã nhắc Builder gửi lại yêu cầu cấp quyền giới hạn trong 6 file Rust.",
+            "21:23:40",
+        ),
+        note(
+            "n6",
+            "main",
+            "architect",
+            "Server vừa khởi động lại. Quyền ghi của Builder còn hiệu lực không?",
+            "21:45:00",
+        ),
+        note(
+            "n7",
+            "architect",
+            "main",
+            "Quyền ghi đã mất sau khi server khởi động lại.",
+            "21:47:00",
+        ),
+        note(
+            "n8",
+            "main",
+            "builder",
+            "Tiếp tục phần desktop ngay khi có quyền lại.",
+            "21:48:00",
+        ),
+        note(
+            "n9",
+            "builder",
+            "main",
+            "Không xác nhận được quyền ghi còn hiệu lực.",
+            "21:50:30",
+        ),
+        note(
+            "n10",
+            "main",
+            "reviewer",
+            "Review trước 4 file đã sửa.",
+            "21:50:50",
+        ),
+        note(
+            "n11",
+            "main",
+            "architect",
+            "Chờ review của Reviewer.",
+            "21:50:51",
+        ),
+        note(
+            "n12",
+            "main",
+            "builder",
+            "Dừng sửa tới khi có quyền.",
+            "21:50:52",
+        ),
+        note(
+            "n13",
+            "reviewer",
+            "main",
+            "Bản sửa đồng bộ skill vẫn có thể ghi đè chỉnh sửa của người dùng.",
+            "21:51:20",
+        ),
+    ];
 }
 
 fn short_transcript(state: &mut AppState) {

@@ -259,3 +259,40 @@ fn attachment_category_size_and_badges_cover_rich_file_types() {
     assert_eq!(attachment.subtitle(), "PDF · 10 B");
     std::fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn the_mention_button_opens_the_picker_wherever_the_caret_is() {
+    for before in ["", "Check ", "Check", "line one\n", "Ask @Designer"] {
+        let typed = mention_typing(before);
+        let text = format!("{before}{typed}");
+        assert_eq!(
+            mention_query(&text, text.len()),
+            Some((text.len() - 1, "")),
+            "{before:?} + {typed:?}"
+        );
+    }
+    assert_eq!(mention_typing("Check"), " @");
+    assert_eq!(mention_typing("Check "), "@");
+}
+
+#[test]
+fn the_dictation_wave_stays_in_its_row_and_fades_at_both_ends() {
+    let count = 120;
+    for step in 0..40 {
+        let t = step as f32 * 0.137;
+        for i in 0..count {
+            let h = wave_bar_height(i, count, t);
+            assert!(
+                (WAVE_REST..=WAVE_HEIGHT).contains(&h),
+                "bar {i} at {t}: {h}"
+            );
+        }
+        let faded = WAVE_REST + (WAVE_HEIGHT - WAVE_REST) / 6.0 + 0.001;
+        assert!(wave_bar_height(0, count, t) <= faded);
+        assert!(wave_bar_height(count - 1, count, t) <= faded);
+    }
+    // Bars move on their own: a frame later the wave has changed.
+    let a: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.0)).collect();
+    let b: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.1)).collect();
+    assert_ne!(a, b);
+}

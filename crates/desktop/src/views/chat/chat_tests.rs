@@ -415,19 +415,17 @@ fn a_bots_chat_leaves_outside_chat_traffic_to_the_channels_page() {
         false,
         false,
     );
-    let notes: Vec<(&[String], &str)> = plan
+    let notes: Vec<(&[String], usize)> = plan
         .rows
         .iter()
         .filter_map(|row| match row {
-            TranscriptRow::AgentNote {
-                target_agent_ids,
-                prefix,
-                ..
-            } => Some((target_agent_ids.as_slice(), *prefix)),
+            TranscriptRow::TeamNote { activity, .. } => {
+                Some((activity.bots.as_slice(), activity.exchanges.len()))
+            }
             _ => None,
         })
         .collect();
-    assert_eq!(notes, [(&["builder".to_owned()][..], "Messaged")]);
+    assert_eq!(notes, [(&["builder".to_owned()][..], 1)]);
 
     // The teammate's chat keeps the operator's exchange and drops the group's.
     let architect = make_agent("architect", "Architect");
@@ -456,7 +454,7 @@ fn a_bots_chat_leaves_outside_chat_traffic_to_the_channels_page() {
         .filter_map(|row| match row {
             TranscriptRow::PeerOperatorMessage { .. } => Some("operator"),
             TranscriptRow::PeerBotReply { id, .. } => Some(id.as_str()),
-            TranscriptRow::PeerHandoffNote { target_id, .. } => Some(target_id.as_str()),
+            TranscriptRow::TeamNote { activity, .. } => Some(activity.key()),
             _ => None,
         })
         .collect();
@@ -753,7 +751,7 @@ fn a_turn_a_bot_started_names_its_senders_not_the_operator() {
 }
 
 #[test]
-fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
+fn a_bot_started_turn_shows_in_the_header_of_the_reply_it_led_to() {
     use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
 
     let options = build_bot_options(&[]);
@@ -796,30 +794,34 @@ fn transcript_shows_a_bot_started_turn_as_a_message_from_note() {
         })
         .collect();
     assert_eq!(operator_bubbles, ["u1"]);
-    let notes: Vec<(&[String], &str)> = plan
+    // The bot's message moves into the header of the reply it led to: no row of its own.
+    assert!(
+        !plan
+            .rows
+            .iter()
+            .any(|row| matches!(row, TranscriptRow::TeamNote { .. }))
+    );
+    // Each reply: who started it (if a bot did) and whether it hides its header.
+    let replies: Vec<(Option<&str>, bool)> = plan
         .rows
         .iter()
         .filter_map(|row| match row {
-            TranscriptRow::AgentNote {
-                target_agent_ids,
-                prefix,
-                ..
-            } => Some((target_agent_ids.as_slice(), *prefix)),
+            TranscriptRow::MainAgentTurn { team, compact, .. } => Some((
+                team.as_ref().map(|t| t.exchanges[0].from.as_str()),
+                *compact,
+            )),
             _ => None,
         })
         .collect();
     assert_eq!(
-        notes,
-        [(&["build-architect".to_owned()][..], "Message from")]
+        replies,
+        [
+            (None, false),
+            (Some("build-architect"), false),
+            (None, true),
+        ],
+        "a reply with a team line always shows its header"
     );
-    // The note sits tight above the reply it introduces, not a full sender change apart.
-    let note_at = plan
-        .rows
-        .iter()
-        .position(|row| matches!(row, TranscriptRow::AgentNote { .. }))
-        .expect("note row");
-    assert_eq!(plan.rows[note_at].extra_top(), gpui::px(8.0));
-    assert_eq!(plan.rows[note_at + 1].extra_top(), gpui::px(4.0));
     let retry_prompts: Vec<Option<&str>> = plan
         .rows
         .iter()
@@ -1214,30 +1216,39 @@ fn peer_chat_attributes_main_bot_messages_to_main_not_operator() {
         false,
     );
 
-    let kinds: Vec<(&str, &str, &str)> = plan
+    let kinds: Vec<(&str, &str)> = plan
         .rows
         .iter()
         .filter_map(|row| match row {
-            TranscriptRow::PeerOperatorMessage { id, .. } => Some(("operator", "", id.as_str())),
-            TranscriptRow::PeerHandoffNote {
-                id,
-                target_id,
-                prefix,
-                ..
-            } => Some((prefix, target_id.as_str(), id.as_str())),
-            TranscriptRow::PeerBotReply { id, .. } => Some(("peer", "", id.as_str())),
+            TranscriptRow::PeerOperatorMessage { id, .. } => Some(("operator", id.as_str())),
+            TranscriptRow::TeamNote { activity, .. } => Some(("note", activity.key())),
+            TranscriptRow::PeerBotReply { id, .. } => Some(("peer", id.as_str())),
             _ => None,
         })
         .collect();
+    assert_eq!(kinds, vec![("operator", "op1"), ("peer", "r2")]);
 
+    // Main reads as one bot under its id or `main`; the reply names it once.
+    let team = plan
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TranscriptRow::PeerBotReply { team, .. } => team.as_ref(),
+            _ => None,
+        })
+        .expect("the reply carries the team line");
+    assert_eq!(team.bots, [main_id]);
+    let exchanges: Vec<(&str, &str, &str)> = team
+        .exchanges
+        .iter()
+        .map(|e| (e.id.as_str(), e.from.as_str(), e.to.as_str()))
+        .collect();
     assert_eq!(
-        kinds,
-        vec![
-            ("operator", "", "op1"),
-            ("Message from", main_id, "m1"),
-            ("Message from", "main", "m2"),
-            ("Messaged", main_id, "r1"),
-            ("peer", "", "r2"),
+        exchanges,
+        [
+            ("m1", main_id, "ethan"),
+            ("m2", "main", "ethan"),
+            ("r1", "ethan", main_id),
         ]
     );
 }
@@ -1334,8 +1345,11 @@ fn peer_chat_hides_board_task_wakes_while_keeping_direct_and_bot_handoffs() {
         .iter()
         .filter_map(|row| match row {
             TranscriptRow::PeerOperatorMessage { id, .. } => Some(("operator", id.as_str())),
-            TranscriptRow::PeerHandoffNote { id, prefix, .. } => Some((*prefix, id.as_str())),
-            TranscriptRow::PeerBotReply { id, .. } => Some(("peer", id.as_str())),
+            TranscriptRow::TeamNote { activity, .. } => Some(("note", activity.key())),
+            TranscriptRow::PeerBotReply { id, team, .. } => Some((
+                if team.is_some() { "peer+team" } else { "peer" },
+                id.as_str(),
+            )),
             _ => None,
         })
         .collect();
@@ -1344,12 +1358,21 @@ fn peer_chat_hides_board_task_wakes_while_keeping_direct_and_bot_handoffs() {
         shown,
         vec![
             ("operator", "op-real"),
-            ("Message from", "owen-in"),
-            ("Messaged", "owen-out"),
-            ("peer", "greet-reply"),
+            ("peer+team", "greet-reply"),
             ("peer", "bot-real"),
         ]
     );
+    let handoffs: Vec<&str> = plan
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TranscriptRow::PeerBotReply { team: Some(t), .. } => {
+                Some(t.exchanges.iter().map(|e| e.id.as_str()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default();
+    assert_eq!(handoffs, ["owen-in", "owen-out"]);
 }
 
 #[test]
@@ -1409,7 +1432,7 @@ fn message_divider_separates_non_compact_message_groups_only() {
                 TranscriptRow::DayDivider(_) => "day",
                 TranscriptRow::MainUserTurn { id, .. } => id.as_str(),
                 TranscriptRow::MainAgentTurn { .. } => "agent",
-                TranscriptRow::AgentNote { .. } => "note",
+                TranscriptRow::TeamNote { .. } => "note",
                 _ => "other",
             };
             (label, should_show_message_divider(prev, row))
@@ -1425,8 +1448,7 @@ fn message_divider_separates_non_compact_message_groups_only() {
             ("u2", true),
             ("u3", false),
             ("u4", true),
-            ("note", false),
-            ("agent", false),
+            ("agent", true),
         ]
     );
 
@@ -1459,7 +1481,7 @@ fn message_divider_separates_non_compact_message_groups_only() {
             let label = match row {
                 TranscriptRow::DayDivider(_) => "day",
                 TranscriptRow::PeerOperatorMessage { id, .. } => id.as_str(),
-                TranscriptRow::PeerHandoffNote { id, .. } => id.as_str(),
+                TranscriptRow::TeamNote { activity, .. } => activity.key(),
                 TranscriptRow::PeerBotReply { id, .. } => id.as_str(),
                 _ => "other",
             };
@@ -1473,10 +1495,241 @@ fn message_divider_separates_non_compact_message_groups_only() {
             ("day", false),
             ("p-op", false),
             ("p-b1", true),
-            ("p-hand", false),
-            ("p-b2", false),
+            ("p-b2", true),
             ("p-b3", false),
             ("p-b4", true),
         ]
     );
+}
+
+// Failure case: every message bots sent each other drew a centred row of its own, so a lead
+// bot's chat read as a column of "Messaged …" / "Message from …" lines between its replies.
+#[test]
+fn bot_messages_between_two_replies_read_as_one_line_in_the_reply_they_led_to() {
+    use super::transcript::{TranscriptRow, build_transcript_plan};
+
+    let main_id = "main-uuid";
+    let zulius: AgentSummary = serde_json::from_value(json!({
+        "id": main_id,
+        "slug": "main",
+        "name": "Zulius",
+        "isMain": true
+    }))
+    .unwrap();
+    let agents = vec![
+        zulius,
+        make_agent("ethan", "Ethan"),
+        make_agent("owen", "Owen"),
+        make_agent("nora", "Nora"),
+    ];
+    let options = build_bot_options(&agents);
+    let main_bot = active_bot_option(&options, None);
+    let at = |id: &str, role: ChatRole, content: &str, time: &str| {
+        let mut msg = make_msg(id, role, content);
+        msg.created_at = Some(format!("2026-12-19T{time}Z"));
+        msg
+    };
+    let wake = |id: &str, from: &str, time: &str| {
+        at(
+            id,
+            ChatRole::User,
+            &format!(
+                "[Started by agent {from}, not the user]\n\nIncoming team message from `{from}`."
+            ),
+            time,
+        )
+    };
+    let history = vec![
+        at("u1", ChatRole::User, "xong chưa", "14:23:00"),
+        at("a1", ChatRole::Assistant, "Chưa xong.", "14:23:30"),
+        wake("w1", "ethan", "14:23:50"),
+        at(
+            "a2",
+            ChatRole::Assistant,
+            "Ethan đã yêu cầu Owen.",
+            "14:23:55",
+        ),
+        wake("w2", "ethan", "14:40:00"),
+        at(
+            "a3",
+            ChatRole::Assistant,
+            "Server vừa khởi động lại.",
+            "14:50:00",
+        ),
+    ];
+    let team = |id: &str, from: &str, to: &str, time: &str| {
+        make_team_msg(id, from, to, &format!("2026-12-19T{time}Z"))
+    };
+    let mut ethan_report = team("e1", "ethan", main_id, "14:23:48");
+    ethan_report.content = "Owen's write approval\n\nexpired after 30 minutes.".to_owned();
+    let activity = vec![
+        team("d1", main_id, "ethan", "14:23:10"),
+        team("d2", main_id, "owen", "14:23:40"),
+        ethan_report,
+        team("d3", main_id, "ethan", "14:30:00"),
+        team("d4", main_id, "owen", "14:45:00"),
+        // After the last reply, and one teammate to another.
+        team("d5", main_id, "nora", "14:52:00"),
+        team("d6", "ethan", "owen", "14:53:00"),
+    ];
+    let plan = build_transcript_plan(
+        &main_bot,
+        &history,
+        &[],
+        &activity,
+        &agents,
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+
+    let shape: Vec<(String, Vec<&str>, Vec<&str>)> = plan
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let (label, team) = match row {
+                TranscriptRow::MainUserTurn { id, .. } => (id.clone(), None),
+                TranscriptRow::MainAgentTurn { turn_id, team, .. } => {
+                    (turn_id.clone(), team.as_ref())
+                }
+                TranscriptRow::TeamNote { activity, .. } => ("line".to_owned(), Some(activity)),
+                _ => return None,
+            };
+            let bots = team.map_or_else(Vec::new, |t| t.bots.iter().map(String::as_str).collect());
+            let ids = team.map_or_else(Vec::new, |t| {
+                t.exchanges.iter().map(|e| e.id.as_str()).collect()
+            });
+            Some((label, bots, ids))
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("u1".to_owned(), vec![], vec![]),
+            ("a1".to_owned(), vec!["ethan"], vec!["d1"]),
+            (
+                "a2".to_owned(),
+                vec!["owen", "ethan"],
+                vec!["d2", "w1:ethan"]
+            ),
+            (
+                "a3".to_owned(),
+                vec!["ethan", "owen"],
+                vec!["d3", "w2:ethan", "d4"]
+            ),
+            // Nothing followed yet: one line of its own for the whole stretch.
+            (
+                "line".to_owned(),
+                vec!["nora", "ethan", "owen"],
+                vec!["d5", "d6"]
+            ),
+        ]
+    );
+
+    // The bot-started turn shows the message that started it.
+    let a2_team = plan
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TranscriptRow::MainAgentTurn { turn_id, team, .. } if turn_id == "a2" => team.clone(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        a2_team.exchanges[1].text.as_deref(),
+        Some("Owen's write approval expired after 30 minutes.")
+    );
+    assert_eq!(a2_team.chat_bot, main_id);
+    // A later turn by the same bot never borrows a message an earlier turn already showed.
+    let a3_wake = plan
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TranscriptRow::MainAgentTurn { turn_id, team, .. } if turn_id == "a3" => {
+                team.as_ref().map(|t| t.exchanges[1].text.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(a3_wake, None);
+
+    // A reply with a team line shows its header and reads as a new message group; the line of
+    // its own keeps its first note's key so it holds its place in the list.
+    for row in &plan.rows {
+        if let TranscriptRow::MainAgentTurn {
+            team: Some(_),
+            compact,
+            ..
+        } = row
+        {
+            assert!(!compact);
+        }
+    }
+    let line_at = plan
+        .rows
+        .iter()
+        .position(|row| matches!(row, TranscriptRow::TeamNote { .. }))
+        .unwrap();
+    assert!(
+        plan.keys[line_at].starts_with("note:"),
+        "{}",
+        plan.keys[line_at]
+    );
+    assert_eq!(plan.keys.len(), plan.rows.len());
+}
+
+#[test]
+fn a_team_line_names_its_bots_and_counts_its_messages() {
+    use super::team_line::{TeamActivity, TeamExchange, one_line};
+
+    let agents = vec![
+        make_agent("ethan", "Ethan"),
+        make_agent("owen", "Owen"),
+        make_agent("nora", "Nora"),
+        make_agent("pip", "Pip"),
+    ];
+    let exchange = |id: &str| TeamExchange {
+        id: id.to_owned(),
+        from: "main".to_owned(),
+        to: "ethan".to_owned(),
+        text: None,
+        at: None,
+    };
+    let line = |bots: &[&str], messages: usize| TeamActivity {
+        exchanges: (0..messages).map(|i| exchange(&format!("m{i}"))).collect(),
+        bots: bots.iter().map(|b| (*b).to_owned()).collect(),
+        chat_bot: "main".to_owned(),
+    };
+    assert_eq!(line(&["ethan"], 1).names(&agents), "Ethan");
+    assert_eq!(line(&["ethan"], 1).count_label(), "1 message");
+    assert_eq!(line(&["ethan", "owen"], 3).names(&agents), "Ethan and Owen");
+    assert_eq!(line(&["ethan", "owen"], 3).count_label(), "3 messages");
+    assert_eq!(
+        line(&["owen", "ethan", "nora"], 4).names(&agents),
+        "Owen, Ethan and Nora"
+    );
+    assert_eq!(
+        line(&["owen", "ethan", "nora", "pip"], 4).names(&agents),
+        "Owen, Ethan +2"
+    );
+
+    // Absorbing a later stretch keeps the first key and names new bots after the known ones.
+    let mut first = line(&["ethan"], 1);
+    let mut later = line(&["owen", "ethan"], 2);
+    later.exchanges[0].id = "later".to_owned();
+    first.absorb(later);
+    assert_eq!(first.key(), "m0");
+    assert_eq!(first.bots, ["ethan", "owen"]);
+    assert_eq!(first.exchanges.len(), 3);
+
+    assert_eq!(
+        one_line("Check   this\n\n- first\n- second").as_deref(),
+        Some("Check this - first - second")
+    );
+    assert_eq!(one_line(" \n "), None);
+    let long = one_line(&"word ".repeat(100)).unwrap();
+    assert!(long.ends_with('…'));
+    assert!(long.chars().count() <= 241);
 }
