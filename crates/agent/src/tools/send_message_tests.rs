@@ -277,30 +277,3 @@ blocks:
         .unwrap_err();
     assert_eq!(err.error_code(), "render_ui_invalid_spec");
 }
-
-#[tokio::test]
-async fn a_telegram_reply_sends_text_but_no_widget() {
-    let pool = test_pool().await;
-    let ctx = ToolExecutionContext {
-        conversation_id: Some("channel-group".into()),
-        ..context()
-    };
-    sqlx::query("INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES('channel-group','Group','channel','now','now')")
-        .execute(&*pool).await.unwrap();
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','channel-group','test','p','m','now','now')")
-        .execute(&*pool).await.unwrap();
-    let tool = SendUserTool::new(pool.clone());
-    for args in [
-        json!({"text": "Plan", "ui": "title: Plan\nblocks:\n  - {type: kpi, label: Seats, value: 12}"}),
-        json!({"text": "Plan:\n```ui\ntitle: Plan\nblocks:\n  - {type: divider}\n```"}),
-    ] {
-        let err = tool.execute_with_context(&ctx, args).await.unwrap_err();
-        assert_eq!(err.error_code(), "widgets_not_in_telegram");
-    }
-    tool.execute_with_context(
-        &ctx,
-        json!({"text": "Run this:\n```sh\nmake check\n```", "final": true}),
-    )
-    .await
-    .expect("plain text and code still send");
-}

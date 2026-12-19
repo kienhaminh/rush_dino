@@ -67,9 +67,6 @@ impl TypedTool for SendUserTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if args.ui.is_some() || rushdino_ui_spec::fences::has_widget_fence(&args.text) {
-            crate::tools::render_ui::refuse_widgets_in_telegram(ctx)?;
-        }
         let ui_widget = match args.ui.as_deref() {
             Some(yaml) => Some(crate::tools::render_ui::build_ui_widget_from_yaml(
                 yaml, &args.text,

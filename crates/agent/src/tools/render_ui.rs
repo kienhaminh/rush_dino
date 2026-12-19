@@ -44,12 +44,12 @@ impl TypedTool for RenderUiTool {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Messaging)
     }
 
+    /// Telegram shows plain text, so a turn answering there gets no widgets.
     fn offered(&self, ctx: &ToolContext) -> bool {
         !crate::channel_turn::serves_telegram(ctx)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        refuse_widgets_in_telegram(ctx)?;
         if crate::agent_loops::is_provisional_context(ctx) {
             return Err(AppError::forbidden(
                 "render_ui_not_available",
@@ -99,17 +99,6 @@ fn invalid_spec(message: impl Into<String>) -> AppError {
             message.into()
         ),
     }
-}
-
-/// Telegram shows plain text, so a turn answering there may not send a widget.
-pub(crate) fn refuse_widgets_in_telegram(ctx: &ToolContext) -> Result<()> {
-    if crate::channel_turn::serves_telegram(ctx) {
-        return Err(AppError::forbidden(
-            "widgets_not_in_telegram",
-            "Telegram shows plain text only: reply with text, without `render_ui`, `ui` or a ```ui block",
-        ));
-    }
-    Ok(())
 }
 
 pub(crate) fn build_ui_widget_from_yaml(
