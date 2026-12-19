@@ -123,7 +123,7 @@ jobs:
             echo "macOS desktop package must not include the server binary" >&2
             exit 1
           fi
-          lipo -verify_arch arm64 "$tmp/RushDino.app/Contents/MacOS/RushDino"
+          lipo "$tmp/RushDino.app/Contents/MacOS/RushDino" -verify_arch arm64
           codesign --verify --strict "$tmp/RushDino.app/Contents/MacOS/RushDino"
           codesign --verify --strict "$tmp/RushDino.app"
           hdiutil verify dist/rushdino-desktop-macos-aarch64.dmg >/dev/null
@@ -160,7 +160,17 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+            # A Mac may have published this release with scripts/local-desktop-release.sh.
+            # Keep the files it verified and add only the missing ones.
+            published="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+            for file in dist/*; do
+              name="$(basename "$file")"
+              if grep -qxF "$name" <<<"$published"; then
+                echo "Keeping published $name"
+              else
+                gh release upload "$TAG" "$file"
+              fi
+            done
           else
             # Always keep --latest=false so desktop releases never hijack /releases/latest from CLI v* tags.
             extra_args=(--latest=false)
