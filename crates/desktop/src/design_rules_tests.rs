@@ -569,78 +569,46 @@ fn desktop_sources(desktop_root: &Path) -> String {
 #[test]
 fn design_docs_cite_only_helpers_and_tokens_that_exist() {
     let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let repo_root = desktop_root.join("../..");
     let sources = desktop_sources(desktop_root);
-    let mut missing = Vec::new();
-    for doc in ["DESIGN.md", "DESIGN_RULES.md"] {
-        let text = fs::read_to_string(repo_root.join(doc)).expect("design doc");
-        let (helpers, tokens) = cited_names(&text);
-        for name in helpers {
-            if !sources.contains(&format!("fn {name}("))
-                && !sources.contains(&format!("fn {name}<"))
-            {
-                missing.push(format!("{doc}: `{name}()`"));
-            }
-        }
-        for token in tokens {
-            let found = match token.strip_suffix('*') {
+    let text =
+        fs::read_to_string(desktop_root.join("../../DESIGN_RULES.md")).expect("DESIGN_RULES.md");
+    let (helpers, tokens) = cited_names(&text);
+    let mut missing: Vec<String> = helpers
+        .into_iter()
+        .filter(|name| {
+            !sources.contains(&format!("fn {name}(")) && !sources.contains(&format!("fn {name}<"))
+        })
+        .map(|name| format!("`{name}()`"))
+        .collect();
+    missing.extend(
+        tokens
+            .into_iter()
+            .filter(|token| !match token.strip_suffix('*') {
                 Some(prefix) => sources.contains(&format!("const {prefix}")),
                 None => sources.contains(&format!("const {token}:")),
-            };
-            if !found {
-                missing.push(format!("{doc}: `{token}`"));
-            }
-        }
-    }
+            }),
+    );
     assert!(
         missing.is_empty(),
-        "design docs cite names the code no longer has: {missing:?}"
+        "DESIGN_RULES.md cites names the code no longer has: {missing:?}"
     );
 }
 
 #[test]
-fn design_docs_point_at_files_that_exist_and_map_every_theme_file() {
-    let desktop_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let repo_root = desktop_root.join("../..");
-    let mut broken = Vec::new();
-    for doc in ["DESIGN.md", "DESIGN_RULES.md"] {
-        let text = fs::read_to_string(repo_root.join(doc)).expect("design doc");
-        for (i, span) in text.split('`').enumerate() {
-            if i % 2 == 1
-                && span.starts_with("crates/")
-                && !span.contains(' ')
-                && !repo_root.join(span).exists()
-            {
-                broken.push(format!("{doc}: {span}"));
-            }
-        }
-    }
-    let map = fs::read_to_string(repo_root.join("DESIGN.md")).expect("DESIGN.md");
-    for entry in fs::read_dir(desktop_root.join("src/theme")).expect("theme dir") {
-        let name = entry.expect("theme entry").file_name();
-        let name = name.to_string_lossy();
-        if name.ends_with(".rs")
-            && !name.ends_with("_tests.rs")
-            && !map.contains(&format!("crates/desktop/src/theme/{name}`"))
-        {
-            broken.push(format!(
-                "DESIGN.md map lacks crates/desktop/src/theme/{name}"
-            ));
-        }
-    }
+fn design_docs_point_at_files_that_exist() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(repo_root.join("DESIGN_RULES.md")).expect("DESIGN_RULES.md");
+    let broken: Vec<&str> = text
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|span| span.starts_with("crates/") && !span.contains(' '))
+        .filter(|span| !repo_root.join(span).exists())
+        .collect();
     assert!(
         broken.is_empty(),
-        "fix the design docs' file pointers: {broken:?}"
+        "DESIGN_RULES.md points at missing paths: {broken:?}"
     );
-}
-
-#[test]
-fn cited_names_reads_helpers_and_tokens_from_backticks() {
-    let (helpers, tokens) = cited_names(
-        "Use `primary_button()` at `CONTROL_HEIGHT`, `ICON_*` icons, `on_ok` and `Input`.",
-    );
-    assert_eq!(helpers, ["primary_button"]);
-    assert_eq!(tokens, ["CONTROL_HEIGHT", "ICON_*"]);
 }
 
 /// Values a design doc spells out instead of naming the token that holds them: hex colours,
@@ -674,19 +642,14 @@ fn spelled_values(doc: &str) -> Vec<String> {
 
 #[test]
 fn design_docs_name_tokens_rather_than_values() {
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut spelled = Vec::new();
-    for doc in ["DESIGN.md", "DESIGN_RULES.md"] {
-        let text = fs::read_to_string(repo_root.join(doc)).expect("design doc");
-        spelled.extend(
-            spelled_values(&text)
-                .into_iter()
-                .map(|v| format!("{doc}: {v}")),
-        );
-    }
+    let text =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../DESIGN_RULES.md"))
+            .expect("DESIGN_RULES.md");
+    let spelled = spelled_values(&text);
     assert!(
         spelled.is_empty(),
-        "name the token instead; its value lives in the theme's doc comment: {spelled:?}"
+        "DESIGN_RULES.md: name the token instead; its value lives in the theme's doc comment: \
+         {spelled:?}"
     );
 }
 

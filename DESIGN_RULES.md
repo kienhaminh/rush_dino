@@ -1,8 +1,8 @@
 # Desktop design rules
 
-How to put together the components that [DESIGN.md](DESIGN.md) points to, for RushDino's own controls in `crates/desktop/`. Documents, canvases and other user content follow their own brief.
+Rules for RushDino's own controls in `crates/desktop/`. Documents, canvases and other user content follow their own brief.
 
-Values (colours, sizes, times) and what each helper or token is for live in their doc comments in `crates/desktop/src/theme/`. This file holds only the rules a doc comment can't. `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable rules.
+The design system is the theme in `crates/desktop/src/theme/`. Before writing or changing a view, list what it offers (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read the doc comment of the one that fits (it says what it is for and holds its values), and copy how a view already calls it. A missing component goes into the theme first, with a doc comment, a test and an example in `crates/desktop/examples/gallery/`. This file holds only the rules a doc comment can't; `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable ones.
 
 ## System
 
