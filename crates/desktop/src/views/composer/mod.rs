@@ -15,14 +15,14 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AppContext as _, Context, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
+    Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, h_flex,
@@ -1627,26 +1627,40 @@ impl Composer {
         let elapsed = self.dictation_started.map_or(0, |t| t.elapsed().as_secs());
         let timer = format!("{}:{:02}", elapsed / 60, elapsed % 60);
         let finishing = self.dictation_phase == DictationPhase::Finalizing;
-        let bars = h_flex()
-            .gap(px(2.0))
-            .items_center()
-            .h(px(16.0))
-            .children((0..7).map(|i| {
-                let base = [6.0, 12.0, 16.0, 10.0, 14.0, 8.0, 5.0][i];
-                div()
-                    .w(px(2.0))
-                    .h(px(base))
-                    .rounded(crate::theme::RADIUS_MARK)
-                    .bg(rush.accent)
-                    .with_animation(
-                        SharedString::from(format!("{}-wave-{i}", self.id)),
-                        Animation::new(Duration::from_millis(900 + i as u64 * 70)).repeat(),
-                        move |el, t| {
-                            let wave = (t * std::f32::consts::TAU).sin().abs();
-                            el.h(px(4.0 + (base - 4.0) * wave))
-                        },
-                    )
-            }));
+        // The wave runs the toolbar's whole width, from the text's inset to the timer. It is drawn
+        // bar by bar so it fills any width; under Reduce Motion it holds still.
+        let started = self.dictation_started;
+        let moving = crate::theme::motion_allowed(cx);
+        let color = rush.accent;
+        let wave = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let t = if moving {
+                    started.map_or(0.0, |s| s.elapsed().as_secs_f32())
+                } else {
+                    0.0
+                };
+                let count = (bounds.size.width / px(WAVE_STEP)).floor().max(0.0) as usize;
+                let middle = bounds.center().y;
+                for i in 0..count {
+                    let height = px(wave_bar_height(i, count, t));
+                    let x = bounds.left() + px(i as f32 * WAVE_STEP);
+                    window.paint_quad(
+                        gpui::fill(
+                            gpui::Bounds::new(
+                                gpui::point(x, middle - height / 2.0),
+                                gpui::size(px(WAVE_BAR), height),
+                            ),
+                            color,
+                        )
+                        .corner_radii(px(WAVE_BAR / 2.0)),
+                    );
+                }
+            },
+        )
+        .flex_1()
+        .min_w_0()
+        .h(px(WAVE_HEIGHT));
         let cancel = self
             .tool_button(
                 "dictation-cancel",
@@ -1671,17 +1685,12 @@ impl Composer {
             })
             .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
             .child(Icon::new(IconName::Check).size(crate::theme::ICON_MD));
-        let meta = h_flex()
-            .gap_2()
-            .items_center()
+        let timer = div()
             .flex_shrink_0()
-            .child(bars)
-            .child(
-                div()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text_subtle)
-                    .child(timer),
-            );
+            .px_1p5()
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text_subtle)
+            .child(timer);
         v_flex()
             .w_full()
             .gap_0p5()
@@ -1691,13 +1700,33 @@ impl Composer {
                     .h(px(ROUND))
                     .gap_0p5()
                     .items_center()
-                    .child(meta.pl_1p5())
-                    .child(div().flex_1())
+                    .child(div().flex_1().min_w_0().pl_1p5().flex().child(wave))
+                    .child(timer)
                     .child(cancel)
                     .child(done),
             )
             .into_any_element()
     }
+}
+
+/// Dictation wave: 2px bars on a 4px pitch, up to 16px tall.
+const WAVE_BAR: f32 = 2.0;
+const WAVE_STEP: f32 = 4.0;
+const WAVE_HEIGHT: f32 = 16.0;
+const WAVE_REST: f32 = 3.0;
+
+/// Bar `i` of `count` at `t` seconds: each bar swings at its own pace, like speech, and the
+/// first and last few taper so the wave fades in and out at its ends.
+fn wave_bar_height(i: usize, count: usize, t: f32) -> f32 {
+    let x = i as f32;
+    // Each bar has its own pace (0.6-1.2 s) and start, so neighbours never move in step, and a
+    // slow swell travels along the wave.
+    let pace = 0.6 + ((i * 37) % 11) as f32 * 0.06;
+    let start = ((i * 7919) % 101) as f32 * 0.0622;
+    let swing = (t * std::f32::consts::TAU / pace + start).sin().abs();
+    let swell = 0.45 + 0.55 * (x * 0.09 - t * 1.4).sin().abs();
+    let taper = ((i + 1).min(count.saturating_sub(i)) as f32 / 6.0).min(1.0);
+    WAVE_REST + (WAVE_HEIGHT - WAVE_REST) * swing * swell * taper
 }
 
 /// What the @ button types at the caret: `@`, after a space when the caret ends a word, since
