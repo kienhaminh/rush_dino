@@ -23,12 +23,13 @@ Build native Rust/GPUI cards, calculators, dashboards, charts, tables, and diagr
 
 - **Direct chat (`send_user`)**: pass `ui` as a compact YAML string alongside 1–2 short conversational sentences in `text`. Never repeat widget numbers, rows, or labels in prose.
 - **Inline fence (` ```ui ` or ` ```rushui `)**: also renders natively inside direct chat or `group_chat` messages and replies.
-- **Standalone tool (`render_ui`)**: accepts an equivalent object `spec` with `title` and plain-text `summary` for non-desktop channel fallbacks.
+- **Standalone tool (`render_ui`)**: accepts an equivalent object `spec` with `title` and a plain-text `summary` for previews.
+- **Telegram**: shows plain text only, so widgets are not available there: no `render_ui`, `ui` or ` ```ui ` fence. Reply with prose, a short list, or a Markdown table instead.
 
 ## Root YAML schema
 
 - `title` (optional, max 160 chars): short header shown above the interactive canvas.
-- `summary` (optional, max 2000 chars): concise plain-text fallback for non-desktop channels and search history.
+- `summary` (optional, max 2000 chars): concise plain-text fallback for previews and search history.
 - `state` (optional): `{ key: number | boolean | string }` initial values for reactive controls and expressions.
 - `blocks` (preferred; `children` or `body` also accepted): list of up to 150 UI nodes, max nesting depth 12.
 
@@ -226,4 +227,4 @@ blocks:
 
 - Prefer `grid` (`columns: 2..=4`) or `kpi` cards instead of packing metrics into one line separated by middle dots, pipes, or bullets.
 - Keep labels concrete: button labels must name the exact action (for example `"Apply 12 Seats"` or `"Inspect Gateway"`), never generic `"OK"` or `"Submit"`.
-- Include a concise `summary` whenever sending `ui` so non-desktop channels still receive useful context.
+- Include a concise `summary` whenever sending `ui` so previews and search history still carry useful context.

@@ -8,6 +8,7 @@
 mod check;
 pub mod data;
 pub mod expr;
+pub mod fences;
 mod lenient;
 pub mod links;
 mod parse;

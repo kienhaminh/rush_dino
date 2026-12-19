@@ -7,7 +7,7 @@ description: >-
   objects using the same `blocks`, `children`, or `body` node schema. Do NOT use for simple text
   replies, single small Markdown tables, raw code snippets, or blocking choices
   (`request_user_input`). Keep accompanying chat text short without repeating the widget content,
-  and provide a concise plain-text `summary` for non-desktop channels.
+  and provide a concise plain-text `summary` for previews and search history.
 
   Declarative `spec` schema:
   - Root object: `{ "state"?: { "key": number|boolean|string }, "blocks"?: UiNode[], "children"?: UiNode[], "body"?: UiNode | UiNode[] }`
@@ -42,7 +42,7 @@ parameters:
       description: Declarative Rust/GPUI UI specification object.
       type: object
     summary:
-      description: Concise plain-text summary shown on channels without widget support (such as Telegram) and in search history.
+      description: Concise plain-text summary shown in previews and search history.
       maxLength: 2000
       minLength: 1
       type: string

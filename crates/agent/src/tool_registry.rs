@@ -695,6 +695,14 @@ impl SessionToolContext {
                 }
             }
         }
+        if crate::channel_turn::serves_telegram(ctx) {
+            // Telegram shows plain text; `render_ui` already leaves itself out.
+            if let Some(send) = defs.iter_mut().find(|t| t.name == "send_user") {
+                if let Some(fields) = send.parameters["properties"].as_object_mut() {
+                    fields.remove("ui");
+                }
+            }
+        }
         if outside {
             if let Some(memory) = defs.iter_mut().find(|t| t.name == "memory") {
                 let outside = &crate::tool_catalog::MEMORY_OUTSIDE;

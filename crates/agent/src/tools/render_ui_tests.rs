@@ -117,6 +117,35 @@ async fn render_ui_works_for_peer_and_rejects_background_or_delegated_turns() {
 }
 
 #[tokio::test]
+async fn render_ui_stays_out_of_telegram() {
+    let tool = RenderUiTool;
+    assert!(Tool::offered(&tool, &desktop_context()));
+    for conversation in [
+        "telegram-dm:main:1:2",
+        "channel-group",
+        "inbox-sales@channel-group",
+    ] {
+        let ctx = ToolExecutionContext {
+            conversation_id: Some(conversation.into()),
+            ..desktop_context()
+        };
+        assert!(!Tool::offered(&tool, &ctx), "{conversation}");
+        let err = tool
+            .execute_with_context(
+                &ctx,
+                json!({
+                    "title": "Widget",
+                    "spec": { "children": [{ "type": "text", "text": "Hi" }] },
+                    "summary": "Hello"
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.error_code(), "widgets_not_in_telegram", "{err}");
+    }
+}
+
+#[tokio::test]
 async fn render_ui_rejects_invalid_specs_and_accepts_charts_and_tables() {
     let tool = RenderUiTool;
     for bad_spec in [

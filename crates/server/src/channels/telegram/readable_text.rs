@@ -1,7 +1,9 @@
-//! Telegram sends plain text: a ```` ```ui ```` widget becomes its title and summary, and a
-//! Markdown table becomes readable records.
+//! Telegram sends plain text. Bots get no widgets there, so a ```` ```ui ```` fence that still
+//! reaches a reply becomes its title and summary, and a Markdown table becomes readable records.
 
 use std::borrow::Cow;
+
+use rushdino_ui_spec::fences::fence_line;
 
 pub(super) fn readable(text: &str) -> Cow<'_, str> {
     let text = if text.contains("```") || text.contains("~~~") {
@@ -14,26 +16,6 @@ pub(super) fn readable(text: &str) -> Cow<'_, str> {
     } else {
         text
     }
-}
-
-/// The fence a line opens or closes: its character, length and info string.
-fn fence(line: &str) -> Option<(char, usize, &str)> {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return None;
-    }
-    let ch = trimmed
-        .chars()
-        .next()
-        .filter(|ch| matches!(ch, '`' | '~'))?;
-    let count = trimmed.chars().take_while(|c| *c == ch).count();
-    (count >= 3).then(|| (ch, count, trimmed[count..].trim()))
-}
-
-fn is_widget(info: &str) -> bool {
-    info.split_whitespace()
-        .next()
-        .is_some_and(|lang| lang.eq_ignore_ascii_case("ui") || lang.eq_ignore_ascii_case("rushui"))
 }
 
 /// A widget's title and summary; nothing when it has neither. `None` when the spec cannot be
@@ -55,21 +37,21 @@ fn widgets_as_text(text: &str) -> String {
     let mut index = 0;
     while index < lines.len() {
         let line = lines[index];
-        let Some((ch, count, info)) = fence(line) else {
+        let Some(open) = fence_line(line) else {
             out.push_str(line);
             index += 1;
             continue;
         };
-        let close = lines[index + 1..].iter().position(|next| {
-            fence(next).is_some_and(|(c, n, rest)| c == ch && n >= count && rest.is_empty())
-        });
+        let close = lines[index + 1..]
+            .iter()
+            .position(|next| fence_line(next).is_some_and(|fence| fence.closes(&open)));
         let Some(close) = close.map(|offset| index + 1 + offset) else {
             // An unclosed fence runs to the end, as Markdown reads it.
             lines[index..].iter().for_each(|rest| out.push_str(rest));
             break;
         };
         let source: String = lines[index + 1..close].concat();
-        match is_widget(info).then(|| widget_text(&source)).flatten() {
+        match open.is_widget().then(|| widget_text(&source)).flatten() {
             Some(summary) => {
                 if !summary.is_empty() {
                     out.push_str(&summary);
