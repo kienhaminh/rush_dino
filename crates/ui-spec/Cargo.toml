@@ -1,0 +1,12 @@
+[package]
+name = "rushdino-ui-spec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The chat widget schema, shared by the agent (checks what a bot sends) and the desktop
+# (draws it). Kept free of server dependencies so the desktop workspace can use it.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = "0.9"

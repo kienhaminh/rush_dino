@@ -23,12 +23,12 @@ Build native Rust/GPUI cards, calculators, dashboards, charts, tables, and diagr
 
 - **Direct chat (`send_user`)**: pass `ui` as a compact YAML string alongside 1–2 short conversational sentences in `text`. Never repeat widget numbers, rows, or labels in prose.
 - **Inline fence (` ```ui ` or ` ```rushui `)**: also renders natively inside direct chat or `group_chat` messages and replies.
-- **Standalone tool (`render_ui`)**: accepts an equivalent object `spec` with `title` and plain-text `summary` for non-desktop channel fallbacks.
+- **Standalone tool (`render_ui`)**: accepts an equivalent object `spec` with `title` and a plain-text `summary` for previews.
 
 ## Root YAML schema
 
 - `title` (optional, max 160 chars): short header shown above the interactive canvas.
-- `summary` (optional, max 2000 chars): concise plain-text fallback for non-desktop channels and search history.
+- `summary` (optional, max 2000 chars): concise plain-text fallback for previews and search history.
 - `state` (optional): `{ key: number | boolean | string }` initial values for reactive controls and expressions.
 - `blocks` (preferred; `children` or `body` also accepted): list of up to 150 UI nodes, max nesting depth 12.
 
@@ -54,16 +54,19 @@ Build native Rust/GPUI cards, calculators, dashboards, charts, tables, and diagr
 - `slider`: `state_key`, `label?`, `min`, `max` (`min < max`), `step?`, `prefix?`, `unit?`
 - `toggle`: `state_key`, `label`, `description?`
 - `accordion`: `items: [{ title, open?, children }]`
-- `table`: `columns` (strings), `rows` (2D array), `searchable?`, `sortable?`
-- `button`: `label`, `action` (prompt text sent when clicked; supports `{{expr}}`), `style?` (`primary | secondary | ghost`)
+- `table`: `columns` (strings), `rows` (2D array), `searchable?`, `sortable?`; or `file` (see Data from files) in place of `rows`, where `columns` picks and orders the file's columns
+- `button`: `label`, `action`, `style?` (`primary | secondary | ghost`). `action` is text sent as the user's message when clicked, or `{ copy: text }`, or `{ open: link }` for an `https://` page or a `rushdino://space/…` file; supports `{{expr}}`
 
 ### Charts and diagrams
-- `chart`: `kind` (`bar | hbar | line | area | donut`), `title?`, `labels`, `series: [{ name, values? | exprs?, tone? }]`, `prefix?`, `unit?`, `height?`
+- `chart`: `kind` (`bar | hbar | line | area | donut`), `title?`, `labels`, `series: [{ name, values? | exprs?, tone? }]`, `prefix?`, `unit?`, `height?`; or `file` with `x?` (the label column, first by default) and `series?: [{ column, name?, tone? }]` (every number column by default)
 - `diagram`: `title?`, and either Mermaid `source` (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `erDiagram`, `timeline`) or structured `graph: { type: flowchart | sequence | timeline, direction?: LR | TD, groups?, nodes: [{ id, label, subtitle?, detail?, tone?, action? }], edges: [{ from, to, label?, style?: solid | dashed }] }`
 
 ### Tones and expressions
 - **Tones**: `neutral`, `accent`, `success`, `attention`, `danger`, `muted`.
-- **Expressions (`expr` or `{{expr}}`)**: `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `min`, `max`, `round`, `floor`, `ceil`, `abs`, `clamp`, `if(cond, a, b)`, `pow`, `currency(v)`, `compact(v)`, `percent(v)`, `number(v)`.
+- **Expressions (`expr` or `{{expr}}`)**: `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `min`, `max`, `round`, `floor`, `ceil`, `abs`, `clamp`, `if(cond, a, b)`, `pow`, `currency(v)`, `compact(v)`, `percent(v)`, `number(v)`. An expression may name only keys from `state` or a control's `state_key`; one it cannot read shows `—`.
+
+### Data from files
+- A `table` or `chart` can show a Space file instead of retyping its data: `file: rushdino://space/<spaceId>/<url-encoded path>` naming a `.csv` with a header row or a `.json` list of records. The desktop reads the file when the widget opens, so it shows the file's current rows (up to 1,000).
 
 ## Compact YAML recipes
 
@@ -190,8 +193,37 @@ blocks:
           style: dashed
 ```
 
+### 5. Chart and table from a Space file, with copy and open buttons
+```yaml
+title: Q3 Sales
+summary: Monthly revenue from reports/sales.csv.
+blocks:
+  - type: chart
+    kind: line
+    file: rushdino://space/<spaceId>/reports%2Fsales.csv
+    x: month
+    series:
+      - column: revenue
+        tone: accent
+  - type: table
+    file: rushdino://space/<spaceId>/reports%2Fsales.csv
+    columns: [month, revenue]
+    sortable: true
+  - type: row
+    children:
+      - type: button
+        label: Open sales.csv
+        action:
+          open: rushdino://space/<spaceId>/reports%2Fsales.csv
+      - type: button
+        label: Copy the query
+        action:
+          copy: SELECT month, revenue FROM sales
+        style: ghost
+```
+
 ## Design rules
 
 - Prefer `grid` (`columns: 2..=4`) or `kpi` cards instead of packing metrics into one line separated by middle dots, pipes, or bullets.
 - Keep labels concrete: button labels must name the exact action (for example `"Apply 12 Seats"` or `"Inspect Gateway"`), never generic `"OK"` or `"Submit"`.
-- Include a concise `summary` whenever sending `ui` so non-desktop channels still receive useful context.
+- Include a concise `summary` whenever sending `ui` so previews and search history still carry useful context.

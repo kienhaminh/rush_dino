@@ -46,6 +46,7 @@ pub fn fixture_reply(message: &crate::models::ChatMessage, cx: &gpui::App) -> gp
         helpers::renderable_message_markdown(message).into(),
         rush,
         turn_cards::build_markdown_style(&rush),
+        None,
     )
 }
 
@@ -55,10 +56,12 @@ pub fn fixture_reply_markdown(message: &crate::models::ChatMessage) -> String {
 }
 
 /// Present a group message with the same bubble, alignment and Markdown behavior as a direct chat.
+/// `on_send` posts a widget's send button text to the group.
 pub(crate) fn group_bubble(
     id: &str,
     body: &str,
     is_user: bool,
+    on_send: crate::native_ui::renderer::ActionHandler,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     use crate::theme::ActiveRushTheme as _;
@@ -77,6 +80,7 @@ pub(crate) fn group_bubble(
             body.to_owned().into(),
             rush,
             turn_cards::build_markdown_style(&rush),
+            Some(on_send),
         )
     }
 }

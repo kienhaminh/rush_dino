@@ -17,7 +17,7 @@ use crate::models::canvas::{FrameContent, FrameKind, frame_key};
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control_sm, secondary_button,
+    RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, secondary_button,
     section_heading,
 };
 
@@ -330,7 +330,7 @@ impl FileWindow {
                         let swatch = (property(index) == Property::Fill)
                             .then(|| gpui::Rgba::try_from(value.as_ref()).ok())
                             .flatten();
-                        let input = field_control_sm(Input::new(&self.inspector.inputs[index]))
+                        let input = field_control(Input::new(&self.inspector.inputs[index]))
                             .aria_label(label)
                             .when(modified, |input| {
                                 input.suffix(

@@ -6347,6 +6347,7 @@ dependencies = [
  "reqwest",
  "rushdino-dino",
  "rushdino-local-client",
+ "rushdino-ui-spec",
  "rushdino-video",
  "rustls",
  "rustls-webpki",
@@ -6395,6 +6396,15 @@ dependencies = [
  "tracing",
  "uuid",
  "walkdir",
+]
+
+[[package]]
+name = "rushdino-ui-spec"
+version = "0.1.5"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]

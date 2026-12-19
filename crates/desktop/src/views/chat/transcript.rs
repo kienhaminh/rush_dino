@@ -1337,8 +1337,7 @@ pub fn render_transcript_area(
             px(gpui_base::motion::transition(
                 "chat-composer-box-height",
                 f32::from(view.composer_height),
-                gpui_base::motion::Transition::new(crate::theme::MOTION_PANEL)
-                    .easing(gpui_base::Easing::EaseOut),
+                crate::theme::ease_out(crate::theme::MOTION_PANEL),
                 window,
                 cx,
             ))

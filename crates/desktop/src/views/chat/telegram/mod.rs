@@ -35,7 +35,7 @@ use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, NOTE_HIDE_AFTER, RADIUS_MD, RushTheme, TYPE_SECONDARY, ThemeButton,
-    action_icon, destructive_action, field_control, ghost_button, primary_action,
+    action_icon, destructive_button, field_control, ghost_button, primary_button,
 };
 use crate::theme::{DialogWidth, dialog_frame, dialog_title, field_invalid, form_label};
 use gpui::{
@@ -466,7 +466,7 @@ impl TelegramDialog {
             Panel::Overview,
             cx,
         );
-        let primary = primary_action("telegram-next");
+        let primary = primary_button("telegram-next");
         Some(match self.active_panel()? {
             Panel::Token => row
                 .when(!status.token_configured, |row| {
@@ -486,7 +486,7 @@ impl TelegramDialog {
                         .on_click(cx.listener(|view, _, _, cx| view.act(Action::Connect, cx))),
                 ),
             Panel::Disconnect => row.justify_end().child(cancel).child(
-                destructive_action("telegram-disconnect-confirm")
+                destructive_button("telegram-disconnect-confirm")
                     .label(if busy {
                         "Disconnecting…"
                     } else {

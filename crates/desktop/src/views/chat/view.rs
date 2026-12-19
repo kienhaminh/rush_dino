@@ -8,10 +8,7 @@ use gpui::{
     ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_base::{
-    Easing,
-    motion::{Presence, Transition},
-};
+use gpui_base::motion::Presence;
 use gpui_component::{
     Icon, h_flex,
     input::{InputEvent, InputState},
@@ -23,7 +20,7 @@ use serde_json::Value;
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_action};
+use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{
     INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options,
@@ -1012,7 +1009,7 @@ impl Render for ChatView {
         };
         let status_presence =
             Presence::new("chat-pinned-status-presence", current_pinned.is_some())
-                .transition(Transition::new(status_duration).easing(Easing::EaseOut))
+                .transition(crate::theme::ease_out(status_duration))
                 .sample(window, cx);
         if !status_presence.should_render() {
             self.last_pinned_status = None;
@@ -1206,7 +1203,7 @@ impl Render for ChatView {
 }
 
 pub(super) fn connect_provider_button(app_state: Entity<AppState>) -> impl IntoElement {
-    primary_action("chat-connect-provider-open")
+    primary_button("chat-connect-provider-open")
         .label("Connect provider")
         .on_click(move |_, _, cx| {
             app_state.update(cx, |s, cx| {

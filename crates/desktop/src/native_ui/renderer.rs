@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, ClipboardItem, ElementId, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Icon, h_flex,
@@ -18,18 +19,24 @@ use serde_json::Value;
 
 use super::charts::NativeChart;
 use super::diagram::{DiagramInput, NativeDiagram};
-use super::expr::{eval_number, eval_template, format_value};
+use super::expr::{UNREADABLE, eval_number, eval_template, format_value};
+use super::sources::{self, SourceState};
 use super::spec::{
-    ButtonStyle, DeltaTone, StateVal, TextStyle, UiNode, UiSpec, UiTone, tone_palette,
+    ButtonStyle, ChartSeriesSpec, DeltaTone, StateVal, TextStyle, UiAction, UiNode, UiSpec, UiTone,
+    tone_palette,
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_SM, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
+    ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
     SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
     ghost_button, primary_button, secondary_button,
 };
 
+/// Sends a text as the user's next message: what a `send` button does.
 pub type ActionHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// The most table rows drawn at once; a search reaches the rest.
+const MAX_SHOWN_ROWS: usize = 200;
 
 struct WidgetRuntimeState {
     values: BTreeMap<String, StateVal>,
@@ -39,6 +46,10 @@ struct WidgetRuntimeState {
     table_queries: HashMap<String, String>,
     table_inputs: HashMap<String, Entity<InputState>>,
     sliders: HashMap<String, Entity<SliderState>>,
+    /// The rows of each Space file the widget's tables and charts read, by link.
+    sources: HashMap<String, SourceState>,
+    /// The copy button that was just pressed, which reads "Copied" for a moment.
+    copied: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -52,11 +63,48 @@ impl WidgetRuntimeState {
             table_queries: HashMap::new(),
             table_inputs: HashMap::new(),
             sliders: HashMap::new(),
+            sources: HashMap::new(),
+            copied: None,
             _subs: Vec::new(),
         };
         let root = spec.root_nodes();
         this.seed_controls(&root, "r", window, cx);
+        this.read_sources(&root, cx);
         this
+    }
+
+    fn read_sources(&mut self, nodes: &[UiNode], cx: &mut gpui::Context<Self>) {
+        let mut links = Vec::new();
+        data_files(nodes, &mut links);
+        for link in links {
+            if self.sources.contains_key(&link) {
+                continue;
+            }
+            self.sources.insert(link.clone(), SourceState::Loading);
+            let this = cx.weak_entity();
+            let key = link.clone();
+            sources::load(&link, cx, move |state, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.sources.insert(key, state);
+                    cx.notify();
+                });
+            });
+        }
+    }
+
+    fn show_copied(&mut self, key: String, cx: &mut gpui::Context<Self>) {
+        self.copied = Some(key.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTE_HIDE_AFTER).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copied.as_deref() == Some(key.as_str()) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn seed_controls(
@@ -219,6 +267,8 @@ impl RenderOnce for NativeUiWidget {
             table_queries: &snapshot.table_queries,
             table_inputs: &snapshot.table_inputs,
             sliders: &snapshot.sliders,
+            sources: &snapshot.sources,
+            copied: snapshot.copied.as_deref(),
             on_action: &self.on_action,
         };
 
@@ -243,7 +293,84 @@ struct RenderCtx<'a> {
     table_queries: &'a HashMap<String, String>,
     table_inputs: &'a HashMap<String, Entity<InputState>>,
     sliders: &'a HashMap<String, Entity<SliderState>>,
+    sources: &'a HashMap<String, SourceState>,
+    copied: Option<&'a str>,
     on_action: &'a ActionHandler,
+}
+
+/// The Space files the nodes' tables and charts read, each once.
+fn data_files(nodes: &[UiNode], links: &mut Vec<String>) {
+    for node in nodes {
+        match node {
+            UiNode::Table {
+                file: Some(link), ..
+            }
+            | UiNode::Chart {
+                file: Some(link), ..
+            } => {
+                if !links.contains(link) {
+                    links.push(link.clone());
+                }
+            }
+            UiNode::Stack { children, .. }
+            | UiNode::Row { children, .. }
+            | UiNode::Grid { children, .. }
+            | UiNode::Card { children, .. } => data_files(children, links),
+            UiNode::Tabs { tabs, .. } => {
+                for tab in tabs {
+                    data_files(&tab.children, links);
+                }
+            }
+            UiNode::Accordion { items } => {
+                for item in items {
+                    data_files(&item.children, links);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A quiet line in place of a part that cannot draw (yet).
+fn muted_note(text: impl Into<SharedString>, rush: RushTheme) -> AnyElement {
+    div()
+        .w_full()
+        .type_size(TYPE_MICRO)
+        .text_color(rush.text_muted)
+        .child(text.into())
+        .into_any_element()
+}
+
+/// What a data file's node shows while the file is read or when it cannot be.
+fn source_note(link: &str, state: Option<&SourceState>, rush: RushTheme) -> AnyElement {
+    match state {
+        Some(SourceState::Failed(reason)) => muted_note(reason.clone(), rush),
+        _ => {
+            let name = rushdino_ui_spec::links::space_file(link)
+                .map(|file| file.name().to_owned())
+                .unwrap_or_default();
+            muted_note(format!("Reading {name}…"), rush)
+        }
+    }
+}
+
+fn run_action(
+    action: &UiAction,
+    key: &str,
+    send: &ActionHandler,
+    state: &Entity<WidgetRuntimeState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match action {
+        UiAction::Send(text) => send(text.clone(), window, cx),
+        UiAction::Copy(text) => {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            let key = key.to_owned();
+            state.update(cx, |state, cx| state.show_copied(key, cx));
+        }
+        UiAction::Open(link) => crate::views::links::open_message_link(link.trim(), cx),
+    }
 }
 
 fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
@@ -381,6 +508,8 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .into_any_element()
         }
         UiNode::Divider => div().w_full().h(px(1.0)).bg(rush.hair).into_any_element(),
+        // A part the spec got wrong: the rest of the widget still draws.
+        UiNode::Unavailable => muted_note("Part of this view couldn't be shown.", rush),
         UiNode::Text { text, style } => {
             let rendered = eval_template(text, ctx.values);
             let mut d = div().child(rendered);
@@ -412,13 +541,15 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             delta,
             delta_tone,
         } => {
-            let num = expr
+            // A value the expression cannot give shows as a dash, never as a made-up 0.
+            let formatted = expr
                 .as_deref()
                 .and_then(|e| eval_number(e, ctx.values))
                 .or(*value)
-                .unwrap_or(0.0);
-            let formatted =
-                format_value(num, format.as_deref(), prefix.as_deref(), unit.as_deref());
+                .map_or_else(
+                    || UNREADABLE.to_owned(),
+                    |num| format_value(num, format.as_deref(), prefix.as_deref(), unit.as_deref()),
+                );
             let delta_color = match delta_tone {
                 DeltaTone::Up => rush.success_fill,
                 DeltaTone::Down => rush.danger,
@@ -827,219 +958,106 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
         UiNode::Table {
             columns,
             rows,
+            file,
             searchable,
             sortable,
         } => {
-            let query = ctx
-                .table_queries
-                .get(path)
-                .map(|s| s.trim().to_ascii_lowercase())
-                .unwrap_or_default();
-            let sort = ctx.table_sorts.get(path).copied();
-
-            let mut row_strings: Vec<Vec<String>> = rows
-                .iter()
-                .map(|r| -> Vec<String> {
-                    (0..columns.len())
-                        .map(|i| cell_to_string(r.get(i), ctx.values))
-                        .collect()
-                })
-                .filter(|r| {
-                    query.is_empty()
-                        || r.iter()
-                            .any(|cell| cell.to_ascii_lowercase().contains(&query))
-                })
-                .collect();
-
-            if let Some((col_idx, asc)) = sort {
-                row_strings.sort_by(|a, b| {
-                    let va = a.get(col_idx).map(String::as_str).unwrap_or("");
-                    let vb = b.get(col_idx).map(String::as_str).unwrap_or("");
-                    let cmp = match (parse_sortable_num(va), parse_sortable_num(vb)) {
-                        (Some(na), Some(nb)) => na.total_cmp(&nb),
-                        _ => va.cmp(vb),
-                    };
-                    if asc { cmp } else { cmp.reverse() }
-                });
-            }
-
-            let shown = row_strings.len();
-            let total = rows.len();
-            let count_text = if shown == total {
-                format!("{total} rows")
-            } else {
-                format!("{shown} / {total} rows")
+            let Some(link) = file else {
+                if columns.is_empty() {
+                    return muted_note("Part of this view couldn't be shown.", rush);
+                }
+                let rows = rows
+                    .iter()
+                    .map(|row| {
+                        (0..columns.len())
+                            .map(|i| cell_to_string(row.get(i), ctx.values))
+                            .collect()
+                    })
+                    .collect();
+                return render_table(path, columns, rows, 0, *searchable, *sortable, ctx);
             };
-
-            v_flex()
-                .w_full()
-                .gap_2()
-                .when(*searchable, |col| {
-                    col.child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .when_some(ctx.table_inputs.get(path), |row, input| {
-                                row.child(div().w(px(220.0)).child(Input::new(input)))
-                            })
-                            .child(
-                                div()
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(RADIUS_PILL)
-                                    .bg(rush.sunken)
-                                    .border_1()
-                                    .border_color(rush.border)
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_muted)
-                                    .child(count_text),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "{}-{path}-tbl-scroll",
-                            ctx.root_id
-                        )))
-                        .w_full()
-                        .rounded(RADIUS_MD)
-                        .bg(rush.canvas)
-                        .border_1()
-                        .border_color(rush.border)
-                        .overflow_hidden()
-                        .overflow_x_scroll()
-                        .restrict_scroll_to_axis()
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .min_w(px((columns.len().max(1) as f32) * 110.0))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .bg(rush.sunken)
-                                        .border_b_1()
-                                        .border_color(rush.border)
-                                        .children(columns.iter().enumerate().map(
-                                            |(c_idx, col_name)| {
-                                                let indicator = match sort {
-                                                    Some((idx, true)) if idx == c_idx => " ▲",
-                                                    Some((idx, false)) if idx == c_idx => " ▼",
-                                                    _ => "",
-                                                };
-                                                let se = ctx.state_entity.clone();
-                                                let key = path.to_owned();
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "{}-{path}-th-{c_idx}",
-                                                        ctx.root_id
-                                                    )))
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .px_2p5()
-                                                    .py_1p5()
-                                                    .when(*sortable, |d| {
-                                                        d.cursor_pointer()
-                                                            .hover(|s| s.bg(rush.fill))
-                                                            .on_click(move |_, _, cx| {
-                                                                se.update(cx, |s, cx| {
-                                                                    let next = match s
-                                                                        .table_sorts
-                                                                        .get(&key)
-                                                                    {
-                                                                        Some((idx, asc))
-                                                                            if *idx == c_idx =>
-                                                                        {
-                                                                            (c_idx, !asc)
-                                                                        }
-                                                                        _ => (c_idx, true),
-                                                                    };
-                                                                    s.table_sorts
-                                                                        .insert(key.clone(), next);
-                                                                    cx.notify();
-                                                                });
-                                                            })
-                                                    })
-                                                    .truncate()
-                                                    .type_size(TYPE_MICRO)
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rush.text_muted)
-                                                    .child(format!("{col_name}{indicator}"))
-                                            },
-                                        )),
-                                )
-                                .children(row_strings.into_iter().enumerate().map(
-                                    |(r_idx, row)| {
-                                        h_flex()
-                                            .w_full()
-                                            .when(r_idx > 0, |r| {
-                                                r.border_t_1().border_color(rush.hair)
-                                            })
-                                            .children(row.into_iter().map(|cell| {
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .px_2p5()
-                                                    .py_1p5()
-                                                    .truncate()
-                                                    .type_size(TYPE_MICRO)
-                                                    .tabular_nums()
-                                                    .text_color(rush.text)
-                                                    .child(cell)
-                                            }))
-                                    },
-                                )),
-                        ),
-                )
-                .into_any_element()
+            match ctx.sources.get(link) {
+                Some(SourceState::Ready(data)) => match data.pick(columns) {
+                    // A file's cells are its data: no `{{…}}` is filled in.
+                    Ok(table) => render_table(
+                        path,
+                        &table.columns,
+                        table.rows,
+                        table.dropped_rows,
+                        *searchable,
+                        *sortable,
+                        ctx,
+                    ),
+                    Err(reason) => muted_note(sources::content_error(link, &reason), rush),
+                },
+                state => source_note(link, state, rush),
+            }
         }
         UiNode::Button {
             label,
             action,
             style,
         } => {
-            let lbl = eval_template(label, ctx.values);
-            let act = eval_template(action, ctx.values);
+            let action = action.with_text(eval_template(action.text(), ctx.values));
+            let label = if matches!(action, UiAction::Copy(_)) && ctx.copied == Some(path) {
+                "Copied".to_owned()
+            } else {
+                eval_template(label, ctx.values)
+            };
             let btn_id = SharedString::from(format!("{}-{path}-btn", ctx.root_id));
-            let on_act = ctx.on_action.clone();
-            match style {
-                ButtonStyle::Primary => primary_button(btn_id)
-                    .label(lbl)
-                    .on_click(move |_, window, cx| on_act(act.clone(), window, cx))
-                    .into_any_element(),
-                ButtonStyle::Secondary => secondary_button(btn_id)
-                    .label(lbl)
-                    .on_click(move |_, window, cx| on_act(act.clone(), window, cx))
-                    .into_any_element(),
-                ButtonStyle::Ghost => ghost_button(btn_id)
-                    .label(lbl)
-                    .on_click(move |_, window, cx| on_act(act.clone(), window, cx))
-                    .into_any_element(),
-            }
+            let button = match style {
+                ButtonStyle::Primary => primary_button(btn_id),
+                ButtonStyle::Secondary => secondary_button(btn_id),
+                ButtonStyle::Ghost => ghost_button(btn_id),
+            };
+            let send = ctx.on_action.clone();
+            let state = ctx.state_entity.clone();
+            let key = path.to_owned();
+            // A button keeps its own width, as in the rest of the app, instead of filling the
+            // reply's column.
+            h_flex()
+                .child(button.label(label).on_click(move |_, window, cx| {
+                    run_action(&action, &key, &send, &state, window, cx)
+                }))
+                .into_any_element()
         }
         UiNode::Chart {
             kind,
             title,
             labels,
             series,
+            file,
+            x,
             prefix,
             unit,
             height,
-        } => NativeChart::from_spec(
-            SharedString::from(format!("{}-{path}-chart", ctx.root_id)),
-            *kind,
-            title.clone(),
-            labels,
-            series,
-            prefix.clone(),
-            unit.clone(),
-            *height,
-            ctx.values,
-            rush,
-        )
-        .into_any_element(),
+        } => {
+            let chart = |labels: &[String], series: &[ChartSeriesSpec]| {
+                NativeChart::from_spec(
+                    SharedString::from(format!("{}-{path}-chart", ctx.root_id)),
+                    *kind,
+                    title.clone(),
+                    labels,
+                    series,
+                    prefix.clone(),
+                    unit.clone(),
+                    *height,
+                    ctx.values,
+                    rush,
+                )
+                .into_any_element()
+            };
+            let Some(link) = file else {
+                return chart(labels, series);
+            };
+            match ctx.sources.get(link) {
+                Some(SourceState::Ready(data)) => match data.chart(x.as_deref(), series) {
+                    Ok(drawn) => chart(&drawn.labels, &drawn.series),
+                    Err(reason) => muted_note(sources::content_error(link, &reason), rush),
+                },
+                state => source_note(link, state, rush),
+            }
+        }
         UiNode::Diagram {
             title,
             source,
@@ -1061,6 +1079,174 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             .into_any_element()
         }
     }
+}
+
+/// A table's header and rows, filtered by its search and sorted by the clicked column.
+/// `dropped_rows` are rows its file had past what is read.
+fn render_table(
+    path: &str,
+    columns: &[String],
+    rows: Vec<Vec<String>>,
+    dropped_rows: usize,
+    searchable: bool,
+    sortable: bool,
+    ctx: &RenderCtx<'_>,
+) -> AnyElement {
+    let rush = ctx.rush;
+    let row_count = rows.len();
+    let query = ctx
+        .table_queries
+        .get(path)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let sort = ctx.table_sorts.get(path).copied();
+
+    let mut row_strings: Vec<Vec<String>> = rows
+        .into_iter()
+        .filter(|r| {
+            query.is_empty()
+                || r.iter()
+                    .any(|cell| cell.to_ascii_lowercase().contains(&query))
+        })
+        .collect();
+
+    if let Some((col_idx, asc)) = sort {
+        row_strings.sort_by(|a, b| {
+            let va = a.get(col_idx).map(String::as_str).unwrap_or("");
+            let vb = b.get(col_idx).map(String::as_str).unwrap_or("");
+            let cmp = match (parse_sortable_num(va), parse_sortable_num(vb)) {
+                (Some(na), Some(nb)) => na.total_cmp(&nb),
+                _ => va.cmp(vb),
+            };
+            if asc { cmp } else { cmp.reverse() }
+        });
+    }
+
+    let matched = row_strings.len();
+    let total = row_count + dropped_rows;
+    let count_text = if matched == total {
+        format!("{total} rows")
+    } else {
+        format!("{matched} / {total} rows")
+    };
+    // Drawing thousands of rows at once would stall the chat; a search reaches the rest.
+    row_strings.truncate(MAX_SHOWN_ROWS);
+    let shown = row_strings.len();
+    let cut_note = (shown < matched || dropped_rows > 0)
+        .then(|| format!("Showing {shown} of {} rows.", matched + dropped_rows));
+
+    v_flex()
+        .w_full()
+        .gap_2()
+        .when(searchable, |col| {
+            col.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .when_some(ctx.table_inputs.get(path), |row, input| {
+                        row.child(div().w(px(220.0)).child(Input::new(input)))
+                    })
+                    .child(
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded(RADIUS_PILL)
+                            .bg(rush.sunken)
+                            .border_1()
+                            .border_color(rush.border)
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(count_text),
+                    ),
+            )
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "{}-{path}-tbl-scroll",
+                    ctx.root_id
+                )))
+                .w_full()
+                .rounded(RADIUS_MD)
+                .bg(rush.canvas)
+                .border_1()
+                .border_color(rush.border)
+                .overflow_hidden()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w(px((columns.len().max(1) as f32) * 110.0))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .bg(rush.sunken)
+                                .border_b_1()
+                                .border_color(rush.border)
+                                .children(columns.iter().enumerate().map(|(c_idx, col_name)| {
+                                    let indicator = match sort {
+                                        Some((idx, true)) if idx == c_idx => " ▲",
+                                        Some((idx, false)) if idx == c_idx => " ▼",
+                                        _ => "",
+                                    };
+                                    let se = ctx.state_entity.clone();
+                                    let key = path.to_owned();
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "{}-{path}-th-{c_idx}",
+                                            ctx.root_id
+                                        )))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .when(sortable, |d| {
+                                            d.cursor_pointer().hover(|s| s.bg(rush.fill)).on_click(
+                                                move |_, _, cx| {
+                                                    se.update(cx, |s, cx| {
+                                                        let next = match s.table_sorts.get(&key) {
+                                                            Some((idx, asc)) if *idx == c_idx => {
+                                                                (c_idx, !asc)
+                                                            }
+                                                            _ => (c_idx, true),
+                                                        };
+                                                        s.table_sorts.insert(key.clone(), next);
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            )
+                                        })
+                                        .truncate()
+                                        .type_size(TYPE_MICRO)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rush.text_muted)
+                                        .child(format!("{col_name}{indicator}"))
+                                })),
+                        )
+                        .children(row_strings.into_iter().enumerate().map(|(r_idx, row)| {
+                            h_flex()
+                                .w_full()
+                                .when(r_idx > 0, |r| r.border_t_1().border_color(rush.hair))
+                                .children(row.into_iter().map(|cell| {
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .truncate()
+                                        .type_size(TYPE_MICRO)
+                                        .tabular_nums()
+                                        .text_color(rush.text)
+                                        .child(cell)
+                                }))
+                        })),
+                ),
+        )
+        .when_some(cut_note, |col, note| col.child(muted_note(note, rush)))
+        .into_any_element()
 }
 
 fn cell_to_string(cell: Option<&Value>, state: &BTreeMap<String, StateVal>) -> String {
