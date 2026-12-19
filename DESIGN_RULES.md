@@ -2,26 +2,31 @@
 
 Rules for RushDino's own controls in `crates/desktop/`. Documents, canvases and other user content follow their own brief.
 
-The design system is the theme in `crates/desktop/src/theme/`. Before writing or changing a view, list what it offers (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read the doc comment of the one that fits (it says what it is for and holds its values), and copy how a view already calls it. A missing component goes into the theme first, with a doc comment, a test and an example in `crates/desktop/examples/gallery/`. This file holds only the rules a doc comment can't; `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable ones.
+The design system is the theme in `crates/desktop/src/theme/`. Before writing or changing a view, list what it offers (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read the doc comment of the one that fits (it says what it is for and holds its values), and copy how a view already calls it. A missing component goes into the theme first, with a doc comment, a test and an example in `crates/desktop/examples/gallery/`; a look changes in the theme, never in one view. This file holds only the rules a doc comment can't; `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable ones.
 
-## System
+## Restraint
 
-- Change a look in the theme (a helper or token, with a test), never in one view.
-- The accent colour marks state and focus and fills the one primary button per view. Everything else is neutral.
+RushDino is a tool the operator works in, not a landing page. Generated UI drifts toward decoration ("AI slop"); every container, colour, icon, number and word earns its place.
+
+- Containers: a section is a heading and its content on the page surface. A container appears only where the person handles the group as one thing (a list, a dialog, a floating menu) and never holds another container; inside it, separate with spacing, type weight or one hairline where a divider clarifies, such as before a destructive action. Repeated things are rows in a list, not a grid of identical tiles.
+- Colour carries meaning: neutral surfaces; the accent for state, focus and the one primary button per view; a status colour beside its word. Gradients, glows, glass and tinted panels stay out of the work area, a one-sided stripe marks only selection or status, and shadows belong to floating layers.
+- Icons come from the app's icon set and logos from the services; emoji belong to user content. Use the familiar glyph (a pencil to edit, a plus to create, a down chevron for a choice) and keep text for ambiguous actions. An icon tile stands in only for a missing logo or picture.
+- Numbers and charts appear when they drive a decision, from real data: no hero stats, metric tiles or decorative sparklines.
+- Words say each thing once: a subtitle adds what the title doesn't, and nothing restates the heading. Sentence case, specific verbs, no filler such as "seamless" or "powerful", and no internal IDs or raw JSON in ordinary flows.
+- Text aligns left; only a page's empty or failed notice is centred.
+- Work happens in place first (an inline edit, a disclosure row, the side panel); a dialog is for a short focused task or a confirmation.
+- Motion shows a change of state, nothing more.
 
 ## Controls
 
 - One size: every control has the one control height wherever it sits. A view picks a kind, never a size.
 - Buttons stay flat: a fill, no outline or shadow.
-- Icons: recognizable glyphs for common actions, official logos for services, a pencil to edit, a down chevron for a choice, a plus to create. Keep text for ambiguous actions and states.
 
 ## Layout
 
-- Group with spacing first. Add a hairline only where a divider clarifies a group, for example before a destructive action. One surface per level: no nested cards.
 - Each region has one scroll owner; close controls and action footers stay reachable.
-- Titles are sentence case with specific verbs, and show no internal IDs or raw JSON in ordinary flows.
 - Rows put the label and explanation on the left, the value or action on the right, at a stable height. Fills mark only hover, selection and focus. Navigation, groups, conversations and task queues have no row dividers. In the chat inspector the trailing control holds the click target and a visible verb.
-- Disclose progressively: lead with what it is, its state in one line, a short summary and the main action. Lists, long text, logs and occasional actions go behind a disclosure row; empty parts are hidden. Each card, row and dialog does one job.
+- Disclose progressively: lead with what it is, its state in one line, a short summary and the main action. Lists, long text, logs and occasional actions go behind a disclosure row; empty parts are hidden. Each row and dialog does one job.
 
 ## Forms and dialogs
 
@@ -31,5 +36,4 @@ The design system is the theme in `crates/desktop/src/theme/`. Before writing or
 
 ## States
 
-- Pair a status colour with a word or an icon.
 - Put the next action beside its reason: a missing prerequisite in the empty workspace, one clearable notice for a filtered-out board, one reconnect action for a dropped server.

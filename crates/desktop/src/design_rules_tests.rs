@@ -247,6 +247,72 @@ fn has_row_button_in_footer(text: &str) -> bool {
         .any(|call| NOT_IN_FOOTER.iter().any(|button| call.contains(button)))
 }
 
+/// A hand-built container: a `div`/`h_flex`/`v_flex` chain with a container corner and a fill
+/// or edge. A fixed-size tile (`.size(..)`, an icon badge) is not a container.
+fn is_container(calls: &[String]) -> bool {
+    let corner = calls
+        .iter()
+        .any(|c| c.starts_with("rounded(") && (c.contains("RADIUS_LG") || c.contains("RADIUS_MD")));
+    let face = calls
+        .iter()
+        .any(|c| c.starts_with("bg(") || c.starts_with("border_1("));
+    let tile = calls.iter().any(|c| c.starts_with("size("));
+    corner && face && !tile
+}
+
+const CONTAINER_HELPERS: [&str; 3] = ["detail_list(", "floating_surface(", "dialog_surface("];
+
+fn holds_container(text: &str) -> bool {
+    CONTAINER_HELPERS.iter().any(|helper| text.contains(helper))
+        || ["div(", "h_flex(", "v_flex("].iter().any(|start| {
+            chained_calls(text, start)
+                .iter()
+                .any(|calls| is_container(calls))
+        })
+}
+
+/// A container whose own children include another container: a card in a card.
+fn has_nested_container(text: &str) -> bool {
+    ["div(", "h_flex(", "v_flex("].iter().any(|start| {
+        chained_calls(text, start).iter().any(|calls| {
+            is_container(calls)
+                && calls.iter().any(|c| {
+                    (c.starts_with("child(") || c.starts_with("children(")) && holds_container(c)
+                })
+        })
+    })
+}
+
+/// Emoji and pictographs in the app's own chrome; icons come from the icon set.
+fn has_emoji(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(str::chars)
+        .any(|c| matches!(c as u32, 0x1F300..=0x1FAFF | 0x2600..=0x27BF))
+}
+
+const FILLER_WORDS: [&str; 10] = [
+    "seamless",
+    "seamlessly",
+    "effortless",
+    "effortlessly",
+    "powerful",
+    "supercharge",
+    "unlock",
+    "leverage",
+    "empower",
+    "magical",
+];
+
+/// Marketing filler inside a string literal.
+fn has_filler_copy(text: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(|line| line.split('"').skip(1).step_by(2))
+        .flat_map(|literal| literal.split(|c: char| !c.is_ascii_alphabetic()))
+        .any(|word| FILLER_WORDS.contains(&word.to_ascii_lowercase().as_str()))
+}
+
 fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     let mut files = Vec::new();
@@ -358,6 +424,25 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         {
             errors.push(format!(
                 "{rel}: confirm with theme::confirm_dialog, not a native prompt"
+            ));
+        }
+
+        let chrome = (rel.starts_with("crates/desktop/src/views/")
+            || rel.starts_with("crates/desktop/src/shell/"))
+            && !test_file;
+        if chrome && has_nested_container(&text) {
+            errors.push(format!(
+                "{rel}: a container holds another container; separate inside it with spacing, a heading or one hairline"
+            ));
+        }
+        if chrome && has_emoji(&text) {
+            errors.push(format!(
+                "{rel}: emoji in the app's own UI; use an icon from the icon set (emoji belong to user content)"
+            ));
+        }
+        if chrome && has_filler_copy(&text) {
+            errors.push(format!(
+                "{rel}: marketing filler in UI copy; say what it does with a specific verb"
             ));
         }
 
@@ -660,4 +745,33 @@ fn spelled_values_finds_colours_sizes_times_and_ratios() {
          one `CONTROL_HEIGHT`, 3 kinds and step 2.",
     );
     assert_eq!(found, ["28px", "28", "#4F46E5", "200", "4.5:1", "13/18"]);
+}
+
+#[test]
+fn rejects_a_container_inside_a_container() {
+    let card = "div().p_3().rounded(RADIUS_LG).bg(rush.item)";
+    assert!(has_nested_container(&format!(
+        "{card}.child(div().rounded(RADIUS_MD).border_1().child(\"x\"))"
+    )));
+    assert!(has_nested_container(&format!(
+        "{card}.child(theme::detail_list(rows, &rush))"
+    )));
+    // Spacing, a hairline and an icon tile inside a container are fine.
+    assert!(!has_nested_container(&format!(
+        "{card}.child(div().size(px(40.0)).rounded(RADIUS_MD).bg(tile)).child(v_flex().gap_2().border_t_1())"
+    )));
+    // Siblings are not nested.
+    assert!(!has_nested_container(&format!(
+        "v_flex().gap_4().child({card}).child({card})"
+    )));
+}
+
+#[test]
+fn rejects_emoji_and_filler_in_app_copy() {
+    assert!(has_emoji("label(\"\u{1F680} Launch\")"));
+    assert!(!has_emoji("// \u{1F680} in a comment\nlabel(\"Launch\")"));
+    assert!(has_filler_copy("note(\"Seamlessly sync your files\")"));
+    assert!(!has_filler_copy(
+        "note(\"Sync your files\"); let powerful = 1;"
+    ));
 }
