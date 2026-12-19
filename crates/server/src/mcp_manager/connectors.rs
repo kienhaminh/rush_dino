@@ -29,25 +29,12 @@ const GOOGLE_CLIENT_SETUP_URL: &str = "https://console.cloud.google.com/auth/ove
 const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.";
 const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.";
 pub(crate) const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
-/// Registers a GitHub OAuth app. Its callback URL is `http://127.0.0.1/callback`: GitHub lets a
-/// loopback redirect use any port.
-const GITHUB_CLIENT_SETUP_URL: &str = "https://github.com/settings/applications/new";
 /// What Railway's MCP server asks for, plus a refresh token so a sign-in outlasts the hour.
 const RAILWAY_SCOPES: [&str; 4] = [
     "workspace:member",
     "support:read",
     "support:write",
     "offline_access",
-];
-/// What GitHub's read-only tools need: `repo` is GitHub's only way to read private repositories.
-const GITHUB_READ_SCOPES: [&str; 7] = [
-    "repo",
-    "read:org",
-    "read:user",
-    "user:email",
-    "read:packages",
-    "read:project",
-    "notifications",
 ];
 /// Every Supabase scope that only reads.
 const SUPABASE_READ_SCOPES: [&str; 8] = [
@@ -73,6 +60,9 @@ pub(crate) struct Preset {
     /// Where the operator makes the OAuth client this connector needs, when its
     /// authorization server registers none itself.
     pub client_setup: Option<ClientSetup>,
+    /// Reached as the GitHub account signed in on the server's machine: nothing to sign in to
+    /// or register here.
+    pub github_account: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -92,13 +82,6 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             client_saved: credentials.mcp_oauth_clients.contains_key(GOOGLE_ISSUER),
         })
     };
-    let github = || {
-        Some(ClientSetup {
-            issuer: GITHUB_ISSUER,
-            url: GITHUB_CLIENT_SETUP_URL,
-            client_saved: credentials.mcp_oauth_clients.contains_key(GITHUB_ISSUER),
-        })
-    };
     let gmail = |scopes: &[&str]| scopes.iter().map(|s| format!("{GMAIL_SCOPE}{s}")).collect();
     Ok(vec![
         Preset {
@@ -109,6 +92,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             url: "https://gmailmcp.googleapis.com/mcp/v1",
             scopes: gmail(&["readonly", "compose", "modify", "settings.basic"]),
             client_setup: google(),
+            github_account: false,
         },
         Preset {
             id: "gmail_readonly",
@@ -118,6 +102,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             url: "https://gmailmcp.googleapis.com/mcp/v1",
             scopes: gmail(&["readonly"]),
             client_setup: google(),
+            github_account: false,
         },
         Preset {
             id: "drive",
@@ -130,6 +115,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
                 .map(|s| format!("{DRIVE_SCOPE}{s}"))
                 .collect(),
             client_setup: google(),
+            github_account: false,
         },
         Preset {
             id: "github",
@@ -137,9 +123,9 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             description: "Work with repos, issues and PRs.",
             name: "github",
             url: "https://api.githubcopilot.com/mcp/",
-            // The server's own list, every scope it has.
             scopes: Vec::new(),
-            client_setup: github(),
+            client_setup: None,
+            github_account: true,
         },
         Preset {
             id: "github_readonly",
@@ -147,8 +133,9 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             description: "Read repos, issues and PRs; nothing can be changed.",
             name: "github",
             url: "https://api.githubcopilot.com/mcp/readonly",
-            scopes: owned(&GITHUB_READ_SCOPES),
-            client_setup: github(),
+            scopes: Vec::new(),
+            client_setup: None,
+            github_account: true,
         },
         Preset {
             id: "railway",
@@ -158,6 +145,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             url: "https://mcp.railway.com",
             scopes: owned(&RAILWAY_SCOPES),
             client_setup: None,
+            github_account: false,
         },
         Preset {
             id: "vercel",
@@ -167,6 +155,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             url: "https://mcp.vercel.com",
             scopes: owned(&["openid", "offline_access"]),
             client_setup: None,
+            github_account: false,
         },
         Preset {
             id: "supabase",
@@ -177,6 +166,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             // The server's own list, every scope it has.
             scopes: Vec::new(),
             client_setup: None,
+            github_account: false,
         },
         Preset {
             id: "supabase_readonly",
@@ -186,6 +176,7 @@ pub(crate) fn presets(state: &AppState) -> Result<Vec<Preset>> {
             url: "https://mcp.supabase.com/mcp?read_only=true",
             scopes: owned(&SUPABASE_READ_SCOPES),
             client_setup: None,
+            github_account: false,
         },
     ])
 }
@@ -206,6 +197,10 @@ pub struct NewConnector {
     pub oauth: bool,
     #[serde(default)]
     pub scopes: Vec<String>,
+    /// Reach it as the GitHub account signed in on the server's machine (GitHub's own MCP
+    /// server only).
+    #[serde(default)]
+    pub github_account: bool,
 }
 
 /// Changes to a connector; absent fields stay.
@@ -239,12 +234,22 @@ pub(crate) async fn add(state: &AppState, input: NewConnector) -> Result<McpServ
         auth_header: clean_header(input.auth_header),
         oauth: input.oauth,
         scopes: valid_scopes(input.scopes)?,
+        github_account: input.github_account,
     };
     if config.oauth && config.auth_header.is_some() {
         return Err(invalid(
             "connector_auth_conflict",
             "a connector signs in with OAuth or sends a fixed header, not both",
         ));
+    }
+    if config.github_account {
+        if config.oauth || config.auth_header.is_some() {
+            return Err(invalid(
+                "connector_auth_conflict",
+                "a connector that uses this machine's GitHub account needs no other sign-in",
+            ));
+        }
+        github_only(&config.url)?;
     }
     save_servers(state, |servers| {
         if servers.iter().any(|server| server.name == name) {
@@ -270,10 +275,13 @@ pub(crate) async fn update(
         let server = find_mut(servers, name)?;
         if let Some(url) = patch.url {
             server.url = valid_url(&url, server.oauth)?;
+            if server.github_account {
+                github_only(&server.url)?;
+            }
         }
         if let Some(header) = patch.auth_header {
             server.auth_header = clean_header(header);
-            if server.oauth && server.auth_header.is_some() {
+            if (server.oauth || server.github_account) && server.auth_header.is_some() {
                 return Err(invalid(
                     "connector_auth_conflict",
                     "a connector signs in with OAuth or sends a fixed header, not both",
@@ -471,7 +479,13 @@ pub(crate) async fn finish_sign_in(
 
 /// Signs out of connector `name`: deletes the sign-in and asks the server to revoke it.
 pub(crate) async fn sign_out(state: &AppState, name: &str) -> Result<McpServerStatus> {
-    server_config(state, name)?;
+    if server_config(state, name)?.github_account {
+        return Err(invalid(
+            "connector_github_account",
+            "this connector uses the GitHub account signed in on the server's machine; \
+             remove the connector, or sign out there with `gh auth logout`",
+        ));
+    }
     if let Some(grant) = take_grant(state, name).await? {
         revoke_in_background(state, name, grant);
     }
@@ -591,6 +605,19 @@ fn valid_url(url: &str, oauth: bool) -> Result<String> {
         ));
     }
     Ok(url.to_owned())
+}
+
+/// The machine's GitHub token only ever goes to GitHub's own MCP server.
+fn github_only(url: &str) -> Result<()> {
+    if crate::github::account::is_github_mcp(url) {
+        Ok(())
+    } else {
+        Err(invalid(
+            "connector_not_github",
+            "only GitHub's MCP server (https://api.githubcopilot.com) can use this machine's \
+             GitHub account",
+        ))
+    }
 }
 
 fn valid_scopes(scopes: Vec<String>) -> Result<Vec<String>> {

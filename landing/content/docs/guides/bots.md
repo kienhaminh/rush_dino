@@ -77,15 +77,15 @@ Select a card to compare **Deliverables** with the **Summary** and **Evidence**.
 
 Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
 
-The server works on GitHub.com pull requests with one GitHub account. It uses the server environment variable `RUSHDINO_GITHUB_TOKEN` when set, then the GitHub connector in **Settings → Connectors**, then the GitHub CLI signed in on the server's computer (`gh auth login`). Limit that account to the intended repositories and keep branch protection in place.
+The server works on GitHub.com pull requests as the GitHub account signed in on the server's computer, the one the GitHub CLI (`gh`) uses. Nothing is registered in RushDino. If that computer is not signed in, choose **Sign in to GitHub** under the task's pull requests, or **Sign in** on GitHub in **Settings → Connectors**, then enter the one-time code on GitHub and approve. You can also run `gh auth login` there. The environment variable `RUSHDINO_GITHUB_TOKEN`, when set on the server, takes precedence. The GitHub connector gives bots GitHub's tools as the same account. Limit that account to the intended repositories and keep branch protection in place.
 
 While a task is not archived, the server reads its linked pull requests from GitHub every minute. The card and the evidence row show the most pressing state, such as **Checks failing**, **Changes requested**, **Needs review** or **Ready to merge**. The task history records when checks fail or pass again, a review arrives, conflicts appear, or the pull request is merged or closed on GitHub.
 
 1. Attach the canonical URL, for example `https://github.com/owner/repo/pull/42`.
-2. Select the pull request on the card, or **Review** beside the evidence link. The dialog shows the description, checks, changed files and conversation. Choose **Open on GitHub** to read the full diff.
-3. Write a note and choose **Comment**, **Request changes** or **Approve**. GitHub does not let an account approve or request changes on a pull request it opened. When bots push with the same account, comment or merge instead.
+2. Select the pull request on the card, or **Review** beside the evidence link. The dialog leads with what it does, its state, its size and **Merge…**. Open **Checks**, **Changes** or **Conversation** for the details, or choose **Open on GitHub** to read the full diff.
+3. Choose **Review…**, write a note and choose **Comment**, **Request changes** or **Approve**. GitHub does not let an account approve or request changes on a pull request it opened. When bots push with the same account, comment or merge instead.
 4. Choose **Ready for review** for a draft, or **Update branch** when the pull request is behind its base.
-5. Choose a merge method enabled by the repository and confirm **Merge on GitHub**. Merging appears once GitHub reports the pull request open and clean, with required reviews and checks done. If the commit or destination changes, refresh and review again.
+5. Choose **Merge…**, pick a merge method enabled by the repository and confirm **Merge on GitHub**. Merging appears once GitHub reports the pull request open and clean, with required reviews and checks done. If the commit or destination changes, refresh and review again.
 
 Each action is recorded in the task history.
 

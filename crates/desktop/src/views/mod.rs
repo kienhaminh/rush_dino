@@ -5,6 +5,7 @@ pub mod chat;
 pub mod composer;
 pub mod connect;
 pub mod file_window;
+pub mod github_sign_in;
 pub mod groups;
 pub mod inspector_box;
 pub mod links;

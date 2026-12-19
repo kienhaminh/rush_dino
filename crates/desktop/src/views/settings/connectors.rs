@@ -86,6 +86,8 @@ pub struct Connector {
     pub signed_in: bool,
     /// Reached with a fixed header, such as an API key (the server keeps its value).
     pub header: bool,
+    /// Reached as the GitHub account signed in on the server's machine.
+    pub github_account: bool,
     pub scopes: Vec<String>,
     /// Tools that appeared or changed since the connector's first listing, until marked
     /// reviewed: a changed description can steer bots somewhere new.
@@ -118,6 +120,8 @@ pub struct Preset {
     /// The authorization server that client is for.
     pub client_setup_issuer: Option<String>,
     pub client_saved: bool,
+    /// Uses the GitHub account signed in on the server's machine: nothing to register.
+    pub github_account: bool,
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -178,6 +182,10 @@ pub fn parse_connectors(value: &Value) -> Result<Vec<Connector>, String> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 header: item.get("header").and_then(Value::as_bool).unwrap_or(false),
+                github_account: item
+                    .get("github_account")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 scopes: strings(item.get("scopes")),
                 tools_changed: strings(item.get("tools_changed")),
             }
@@ -213,6 +221,10 @@ pub fn parse_presets(value: &Value) -> Vec<Preset> {
                             .and_then(|s| s.get("client_saved"))
                             .and_then(Value::as_bool)
                             .unwrap_or(true),
+                        github_account: item
+                            .get("github_account")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     }
                 })
                 .collect()
@@ -378,7 +390,6 @@ pub struct ClientForm {
 }
 
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
-const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
 
 /// The client form's line of help and the label of the button that opens the setup page.
 pub fn client_form_text(issuer: Option<&str>) -> (&'static str, &'static str) {
@@ -386,10 +397,6 @@ pub fn client_form_text(issuer: Option<&str>) -> (&'static str, &'static str) {
         Some(GOOGLE_ISSUER) => (
             "Google asks for an OAuth client of your own. Make one in Google Cloud (it opens set up for a desktop app), download its JSON file, and paste it here.",
             "Open Google Cloud",
-        ),
-        Some(GITHUB_ISSUER) => (
-            "GitHub asks for an OAuth app of your own. Register one with the callback URL http://127.0.0.1/callback, generate a client secret, and paste the client ID and the secret here, one per line.",
-            "Open GitHub",
         ),
         _ => (
             "This server does not register apps by itself. Paste the OAuth client ID (or client file) you made for RushDino there, with its secret on the next line if it has one.",
@@ -639,6 +646,21 @@ impl SettingsView {
     }
 
     pub(super) fn add_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
+        if preset.github_account {
+            // GitHub's connector uses the machine's GitHub account: no client, no OAuth.
+            self.connector_action(
+                cx,
+                Method::POST,
+                "/api/mcp/servers".to_owned(),
+                json!({ "name": preset.name, "url": preset.url, "github_account": true }),
+                Some(format!("Added {}.", preset.label)),
+                |view, cx| {
+                    view.connectors.panel = None;
+                    cx.notify();
+                },
+            );
+            return;
+        }
         let name = preset.name.clone();
         let needs_client = preset.client_setup_url.is_some() && !preset.client_saved;
         let setup_url = preset.client_setup_url.clone();
@@ -800,6 +822,19 @@ impl SettingsView {
                 }
                 view.refresh_connectors(cx);
             },
+        );
+    }
+
+    /// Signs the server's machine in to GitHub, for connectors that use its GitHub account.
+    pub(super) fn sign_in_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.weak_entity();
+        crate::views::github_sign_in::open(
+            self.app_state.clone(),
+            move |cx| {
+                let _ = settings.update(cx, |view, cx| view.refresh_connectors(cx));
+            },
+            window,
+            cx,
         );
     }
 
@@ -1170,6 +1205,16 @@ fn connector_row(
                 cx.notify();
             }))
             .into_any_element(),
+        );
+    } else if connector.github_account
+        && matches!(connector.state, ConnectorState::SignInRequired(_))
+    {
+        actions.push(
+            secondary_button(("connector-sign-in", idx))
+                .label("Sign in")
+                .disabled(state.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.sign_in_github(window, cx)))
+                .into_any_element(),
         );
     } else if connector.oauth && !connector.signed_in {
         let target = connector.name.clone();
