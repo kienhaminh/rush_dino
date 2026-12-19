@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::charts::NativeChart;
 use super::diagram::{DiagramInput, NativeDiagram};
-use super::expr::{eval_number, eval_template, format_value};
+use super::expr::{UNREADABLE, eval_number, eval_template, format_value};
 use super::spec::{
     ButtonStyle, DeltaTone, StateVal, TextStyle, UiNode, UiSpec, UiTone, tone_palette,
 };
@@ -381,6 +381,13 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .into_any_element()
         }
         UiNode::Divider => div().w_full().h(px(1.0)).bg(rush.hair).into_any_element(),
+        // A part the spec got wrong: the rest of the widget still draws.
+        UiNode::Unavailable => div()
+            .w_full()
+            .type_size(TYPE_MICRO)
+            .text_color(rush.text_muted)
+            .child("Part of this view couldn't be shown.")
+            .into_any_element(),
         UiNode::Text { text, style } => {
             let rendered = eval_template(text, ctx.values);
             let mut d = div().child(rendered);
@@ -412,13 +419,15 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             delta,
             delta_tone,
         } => {
-            let num = expr
+            // A value the expression cannot give shows as a dash, never as a made-up 0.
+            let formatted = expr
                 .as_deref()
                 .and_then(|e| eval_number(e, ctx.values))
                 .or(*value)
-                .unwrap_or(0.0);
-            let formatted =
-                format_value(num, format.as_deref(), prefix.as_deref(), unit.as_deref());
+                .map_or_else(
+                    || UNREADABLE.to_owned(),
+                    |num| format_value(num, format.as_deref(), prefix.as_deref(), unit.as_deref()),
+                );
             let delta_color = match delta_tone {
                 DeltaTone::Up => rush.success_fill,
                 DeltaTone::Down => rush.danger,

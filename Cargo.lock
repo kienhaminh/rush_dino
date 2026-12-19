@@ -2486,6 +2486,7 @@ dependencies = [
  "rushdino-context",
  "rushdino-providers",
  "rushdino-security",
+ "rushdino-ui-spec",
  "rushdino-workspace-hack",
  "schemars",
  "serde",
@@ -2760,6 +2761,7 @@ dependencies = [
  "rushdino-providers",
  "rushdino-security",
  "rushdino-server",
+ "rushdino-ui-spec",
  "rushdino-video",
  "rushdino-workspace-hack",
  "rustls",
@@ -2785,6 +2787,15 @@ dependencies = [
  "uuid",
  "walkdir",
  "zip",
+]
+
+[[package]]
+name = "rushdino-ui-spec"
+version = "0.1.5"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml",
 ]
 
 [[package]]

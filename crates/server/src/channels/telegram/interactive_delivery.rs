@@ -111,18 +111,14 @@ impl TelegramManager {
 
     fn interactive_text(&self, text: &str) -> std::result::Result<String, DeliveryError> {
         self.check_outgoing_text(text)?;
-        let rendered = if text.contains('|') && text.contains('\n') {
-            super::table_text::render_tables(text)
-        } else {
-            text.to_owned()
-        };
+        let rendered = super::readable_text::readable(text);
         if rendered.trim().is_empty() || rendered.chars().count() > TELEGRAM_MAX_MESSAGE_CHARS {
             return Err(DeliveryError::Permanent(
                 "invalid Telegram message text length".into(),
             ));
         }
         self.check_outgoing_text(&rendered)?;
-        Ok(rendered)
+        Ok(rendered.into_owned())
     }
 
     #[allow(clippy::too_many_arguments)]

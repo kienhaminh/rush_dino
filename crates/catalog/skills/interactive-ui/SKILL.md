@@ -63,7 +63,7 @@ Build native Rust/GPUI cards, calculators, dashboards, charts, tables, and diagr
 
 ### Tones and expressions
 - **Tones**: `neutral`, `accent`, `success`, `attention`, `danger`, `muted`.
-- **Expressions (`expr` or `{{expr}}`)**: `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `min`, `max`, `round`, `floor`, `ceil`, `abs`, `clamp`, `if(cond, a, b)`, `pow`, `currency(v)`, `compact(v)`, `percent(v)`, `number(v)`.
+- **Expressions (`expr` or `{{expr}}`)**: `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `min`, `max`, `round`, `floor`, `ceil`, `abs`, `clamp`, `if(cond, a, b)`, `pow`, `currency(v)`, `compact(v)`, `percent(v)`, `number(v)`. An expression may name only keys from `state` or a control's `state_key`; one it cannot read shows `—`.
 
 ## Compact YAML recipes
 

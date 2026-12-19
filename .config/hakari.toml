@@ -10,4 +10,9 @@ platforms = [
 
 # Keep server workspace dependencies out of the crates shared with desktop.
 [traversal-excludes]
-workspace-members = ["rushdino-video", "rushdino-client-rpc", "rushdino-local-client"]
+workspace-members = [
+    "rushdino-video",
+    "rushdino-client-rpc",
+    "rushdino-local-client",
+    "rushdino-ui-spec",
+]

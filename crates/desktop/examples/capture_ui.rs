@@ -183,6 +183,8 @@ fn scenes() -> Vec<Scene> {
     vec![
         // Home (chat): bot list, transcript, inspector, composer.
         scene("home", setup_home, true),
+        // Widgets a bot got partly wrong: each mistake costs only its own part.
+        scene("home_widgets", setup_home_widgets, false),
         Scene {
             final_hover: Some(CREATE_ROUTINE),
             ..scene("home_routine_hover", setup_home, false)
@@ -1862,6 +1864,50 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+/// A widget with a tone alias (`warning`), an unknown tone, a misspelt name in an
+/// expression and a node type the desktop does not have, then a ```ui fence with a tone alias.
+fn setup_home_widgets(state: &mut AppState) {
+    let text = "Here is the seat plan for Q4.";
+    let rich: rushdino_desktop::models::RichContent = serde_json::from_value(json!({
+        "fallbackText": text,
+        "blocks": [
+            { "type": "formatted_text", "text": text, "format": "markdown" },
+            { "type": "ui_widget", "id": "ui:seat-plan", "title": "Seat plan",
+              "summary": "12 seats at $20 a seat: $240 a month.",
+              "spec": {
+                "state": { "seats": 12, "price": 20 },
+                "blocks": [
+                    { "type": "row", "gap": 8, "children": [
+                        { "type": "badge", "label": "Over budget", "tone": "warning" },
+                        { "type": "badge", "label": "Q4 plan", "tone": "sparkly" }
+                    ]},
+                    { "type": "grid", "columns": 2, "children": [
+                        { "type": "kpi", "label": "Monthly cost", "expr": "seats * price", "prefix": "$" },
+                        { "type": "kpi", "label": "Yearly cost", "expr": "seats * prce * 12", "prefix": "$" }
+                    ]},
+                    { "type": "image", "url": "seat-plan.png" },
+                    { "type": "slider", "state_key": "seats", "label": "Seats", "min": 1, "max": 50 }
+                ]
+              } }
+        ]
+    }))
+    .expect("widget fixture");
+    let fenced = "The same note as a fenced view:\n\n```ui\ntitle: Budget note\nblocks:\n  - type: callout\n    title: Heads up\n    text: Budget is tight this quarter.\n    tone: warn\n```";
+    state.messages = Arc::new(vec![
+        message(
+            "w1",
+            ChatRole::User,
+            "Plan the seats for Q4",
+            "2026-12-19T09:00:00Z",
+        ),
+        ChatMessage {
+            rich_content: Some(rich),
+            ..message("w2", ChatRole::Assistant, text, "2026-12-19T09:00:20Z")
+        },
+        message("w3", ChatRole::Assistant, fenced, "2026-12-19T09:00:40Z"),
+    ]);
+}
 
 // Cover every persisted shape and palette color in the actual home roster. Dino retains
 // its default avatar; idle peers show their stored expressions rather than presence faces.

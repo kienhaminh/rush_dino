@@ -215,6 +215,30 @@ blocks:
     assert_eq!(bad.error_code(), "render_ui_invalid_spec");
 }
 
+/// The desktop reads the same schema, so what passes here is what it draws: a value it
+/// would drop is refused, and the refusal says where it sits.
+#[test]
+fn widgets_are_refused_for_values_the_desktop_would_drop() {
+    let yaml = "blocks:\n  - type: card\n    tone: sparkly\n    children:\n      - type: badge\n        label: Late\n        tone: warning\n";
+    let err = super::build_ui_widget_from_yaml(yaml, "x").unwrap_err();
+    assert_eq!(err.error_code(), "render_ui_invalid_spec");
+    let message = err.to_string();
+    assert!(
+        message.contains("blocks[0] (card): unknown variant `sparkly`"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("badge"),
+        "`warning` is an alias of `attention`: {message}"
+    );
+
+    let many = (0..7)
+        .map(|_| "  - type: kpi\n    label: Users\n")
+        .collect::<String>();
+    let err = super::build_ui_widget_from_yaml(&format!("blocks:\n{many}"), "x").unwrap_err();
+    assert!(err.to_string().contains("; and 2 more"), "{err}");
+}
+
 #[test]
 fn interactive_ui_skill_recipes_validate_and_contain_no_middots() {
     let doc = include_str!("../../../catalog/skills/interactive-ui/SKILL.md");

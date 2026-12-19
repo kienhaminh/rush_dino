@@ -1512,7 +1512,7 @@ impl RenderOnce for NativeUiWidgetBubble {
         );
         let reset_nonce = *reset_state.read(cx);
 
-        let parsed_spec = crate::native_ui::spec::UiSpec::from_value(&self.widget.spec).ok();
+        let parsed_spec = crate::native_ui::spec::from_value(&self.widget.spec);
         let code_text = serde_yaml::to_string(&self.widget.spec)
             .ok()
             .unwrap_or_else(|| {
@@ -1727,7 +1727,7 @@ impl RenderOnce for InlineUiBubble {
                 .into_any_element();
         }
 
-        let Ok(spec) = crate::native_ui::spec::UiSpec::from_yaml_str(&self.source) else {
+        let Ok(spec) = crate::native_ui::spec::from_yaml_str(&self.source) else {
             return render_code_block_bubble(
                 self.element_id,
                 self.copy_prefix,
