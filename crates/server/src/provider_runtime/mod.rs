@@ -140,6 +140,10 @@ pub async fn refresh_runtime_from_disk(
                 ..AgentConfig::default()
             };
             runtime.browser().set_config(config.browser.clone());
+            let audio_transcriber =
+                Arc::new(crate::audio_transcribe::AudioTranscriptionService::new(
+                    runtime.config_store().clone(),
+                ));
             let tool_contributors: Vec<Arc<dyn ToolContributor>> =
                 vec![Arc::new(crate::agent_tools::ServerCoreToolContributor {
                     pool: runtime.pool(),
@@ -147,11 +151,12 @@ pub async fn refresh_runtime_from_disk(
                     channel_outbox: runtime.channel_outbox_notify().clone(),
                     data_dir: config.data_dir.clone(),
                     browser: Some(runtime.browser().clone()),
+                    audio_transcriber: Some(audio_transcriber.clone()),
                 })];
             let engine_inner = AgentEngine::new(
                 EngineBuildInput {
                     provider,
-                    pool,
+                    pool: pool.clone(),
                     home_dir: config.data_dir.clone(),
                     tinyfish_api_key: credentials.tinyfish_api_key.clone(),
                     tinyfish_search_endpoint: config.tinyfish_search_endpoint.clone(),
@@ -170,6 +175,13 @@ pub async fn refresh_runtime_from_disk(
                     background: Some(Arc::new(runtime.background_choices())),
                     background_processes: runtime.background_processes().clone(),
                     tool_contributors,
+                    attachment_hydrator: Some(Arc::new(
+                        crate::attachment_hydrator::ServerAttachmentHydrator::new(
+                            pool.clone(),
+                            config.data_dir.clone(),
+                            audio_transcriber,
+                        ),
+                    )),
                     thinking_level_override: Some(runtime.thinking_level_override.clone()),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),

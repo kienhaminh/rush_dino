@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use rushdino_server::api_routes::{Route, ROUTES};
 use serde_json::json;
 
-const METHODS: [(&str, &str); 7] = [
+const METHODS: [(&str, &str); 8] = [
     (".get(", "GET"),
+    (".download(", "GET"),
     (".get_with_timeout(", "GET"),
     (".post(", "POST"),
     (".post_with_timeout(", "POST"),

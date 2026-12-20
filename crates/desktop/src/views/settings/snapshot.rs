@@ -62,6 +62,22 @@ pub struct SettingsFixture {
     pub checkpoint_undoing: Option<String>,
     /// The Move data dialog, open.
     pub move_data: Option<MoveDataFixture>,
+    /// The Export chats dialog, open.
+    pub export_chats: Option<ExportChatsShown>,
+}
+
+/// The Export chats dialog at one of its steps.
+#[derive(Debug, Clone)]
+pub enum ExportChatsShown {
+    /// Choosing, with this bot picked and the last try's error.
+    Choosing {
+        bot: Option<String>,
+        error: Option<String>,
+    },
+    /// Writing the file, this many bytes in.
+    Saving(u64),
+    /// Saved this many chats to this file (none: nothing matched).
+    Saved { chats: u64, file: Option<String> },
 }
 
 /// The Move data dialog from its first server to its second, at `shown`.

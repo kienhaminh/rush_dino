@@ -41,6 +41,54 @@ impl std::fmt::Debug for ToolImage {
     }
 }
 
+/// Transient multimodal attachment delivered directly on a `Role::User` message.
+/// Never stored in transcripts or traces.
+#[derive(Clone)]
+pub enum UserAttachment {
+    Image(ToolImage),
+    File {
+        filename: String,
+        mime_type: &'static str,
+        data: std::sync::Arc<[u8]>,
+    },
+    Audio {
+        filename: String,
+        format: &'static str,
+        mime_type: &'static str,
+        data: std::sync::Arc<[u8]>,
+    },
+}
+
+impl std::fmt::Debug for UserAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Image(img) => f.debug_tuple("Image").field(img).finish(),
+            Self::File {
+                filename,
+                mime_type,
+                data,
+            } => f
+                .debug_struct("File")
+                .field("filename", filename)
+                .field("mime_type", mime_type)
+                .field("bytes", &data.len())
+                .finish(),
+            Self::Audio {
+                filename,
+                format,
+                mime_type,
+                data,
+            } => f
+                .debug_struct("Audio")
+                .field("filename", filename)
+                .field("format", format)
+                .field("mime_type", mime_type)
+                .field("bytes", &data.len())
+                .finish(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
@@ -48,6 +96,8 @@ pub struct Message {
     pub content: String,
     #[serde(skip)]
     pub tool_image: Option<ToolImage>,
+    #[serde(skip)]
+    pub attachments: Vec<UserAttachment>,
     pub tool_calls: Option<Vec<ToolCall>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rich_content: Option<RichContent>,
@@ -82,6 +132,7 @@ impl Message {
             role,
             content: content.into(),
             tool_image: None,
+            attachments: Vec::new(),
             tool_calls: None,
             rich_content: None,
             thinking: None,

@@ -9,6 +9,9 @@ use pulldown_cmark::{Event, Parser, Tag};
 use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 
+#[path = "repo_rules/api_contract.rs"]
+mod api_contract;
+
 const SKIP_DIRS: &[&str] = &[
     "target",
     "node_modules",
@@ -536,6 +539,7 @@ fn check_repo(root: &Path) -> Vec<String> {
     check_sqlite_and_migrations(root, &mut errors);
     check_test_and_config_hygiene(root, tracked.as_ref(), &mut errors);
     check_docs_integrity(root, &mut errors);
+    api_contract::check(root, &mut errors);
     errors
 }
 

@@ -6,7 +6,7 @@ This deploys a single-operator **RushDino** server on Railway with **SQLite on a
 
 Choose one source:
 
-- **Image (recommended, deploys in seconds):** a Docker Image service with a numbered tag such as `haminhkien98/dinobot:0.1.4` for `linux/amd64`. GitHub releases also publish multi-arch images to GHCR.
+- **Image (recommended, deploys in seconds):** a Docker Image service with `haminhkien98/dinobot:latest` (`linux/amd64`) and **Image Auto Updates** on: each release then deploys by itself (section 7). A numbered tag such as `haminhkien98/dinobot:0.1.7` pins one release instead.
 - **Repository:** a service connected to this repository; `deploy/railway/railway.toml` builds `deploy/railway/Dockerfile` (about five minutes per deploy).
 
 Then in the service settings:
@@ -25,6 +25,8 @@ Then in the service settings:
 | `RUSHDINO_REMOTE__MODE` | Optional | `edge` on Railway by default; `off` closes the remote port (Tailscale only) |
 | `TAILSCALE_ENABLED` | Default `false` | `true` also publishes the server on your tailnet (section 4) |
 | `TS_AUTHKEY` / `TS_HOSTNAME` | With Tailscale | Tailscale auth key (first boot only) and the tailnet name (default `rushdino`) |
+| `RUSHDINO_DEPLOY_RAILWAY_TOKEN` | Optional | A Railway project token for this environment. Turns on **Update now** in RushDino Desktop: the server asks Railway to deploy itself again (section 7) |
+| `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | Recommended: `120` | How long Railway waits after SIGTERM before it kills the old deployment. The server waits up to 100 s of it for running turns (`RUSHDINO_SHUTDOWN_DRAIN_SECS`, set by the image) |
 | `LITESTREAM_REPLICA_URL` | Optional | S3 / Railway Bucket URL (e.g. `s3://my-bucket/rushdino/data.db`) for continuous SQLite backup |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_ENDPOINT_URL_S3` | With Litestream | Credentials for the bucket |
 
@@ -72,7 +74,7 @@ Bot shells run under Linux Landlock, which keeps the runtime home's credentials,
 
 ## 6. Railway template and local Docker
 
-To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:0.1.4`, a volume at `/data`, and a generated domain. Use the Railway CLI to make a connect code; the setup-code variable is ignored on Railway.
+To publish a one-click template from the dashboard, use the settings above: source image `haminhkien98/dinobot:latest`, a volume at `/data`, and a generated domain. Use the Railway CLI to make a connect code; the setup-code variable is ignored on Railway.
 
 [`deploy/docker/compose.yml`](../docker/compose.yml) runs the same image on any Docker host. There the remote port serves HTTPS itself on 28843 with a certificate the server makes on its first start; connect codes carry that certificate's pin, so the desktop checks it before sending anything, with no domain or certificate authority. For a quick test on this computer:
 
@@ -81,28 +83,29 @@ docker run --rm --name rushdino-dev \
   -p 127.0.0.1:28843:28843 \
   -e RUSHDINO_REMOTE__PUBLIC_URL=https://127.0.0.1:28843 \
   -v rushdino-dev-data:/data \
-  ghcr.io/kienhaminh/rushdino-server:latest
+  haminhkien98/dinobot:latest
 docker exec rushdino-dev rushdino connect-code
 ```
 
 On a VPS publish `28843:28843`, set `RUSHDINO_REMOTE__PUBLIC_URL` to `https://<the host's address>:28843` and open TCP 28843 in its firewall.
 
-## 7. Publish and deploy the official Docker Hub image
+## 7. Updates
 
-Choose an unused numeric image version. For example, to release the version after `0.1.4`, run this from the repository root:
+Releases (`vX.Y.Z` tags, [`release-cli.yml`](../../.github/workflows/release-cli.yml)) push `haminhkien98/dinobot:X.Y.Z` and move `haminhkien98/dinobot:latest`. A service on `latest` with Image Auto Updates on deploys each release by itself. On SIGTERM the old server stops taking new turns and waits up to 100 seconds for running ones before it stops, so set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` to `120`. To roll back, select the previous numbered tag in **Settings → Source**.
+
+RushDino Desktop checks the server's API level when it connects. A server older than the app shows no data in it until it updates, with the image tag to deploy; with auto updates on there is nothing to do but wait for the deploy.
+
+To update from the app instead of waiting, give the server a way to redeploy itself:
+
+1. In the Railway project, open **Settings → Tokens** and create a project token for the environment the service runs in.
+2. Add it to the service as `RUSHDINO_DEPLOY_RAILWAY_TOKEN`. Railway already provides `RAILWAY_SERVICE_ID` and `RAILWAY_ENVIRONMENT_ID`.
+
+RushDino Desktop then offers **Update now** when a newer release exists, and on its "Server needs an update" page. After you confirm, the server stops taking new turns, waits for running ones, and asks Railway to deploy the service again (`serviceInstanceDeployV2`), which pulls the current `latest`. A host other than Railway can set `RUSHDINO_DEPLOY_WEBHOOK_URL` (and `RUSHDINO_DEPLOY_WEBHOOK_TOKEN`, sent as `Authorization`) to a deploy hook instead; set only one of the two.
+
+To try a dev build on a test server, publish it from the repository root:
 
 ```bash
-./scripts/publish-server.sh 0.1.5
+./scripts/publish-server.sh
 ```
 
-The command needs Git, Python 3, curl, Docker Buildx with push access to `haminhkien98/dinobot`, and a Railway CLI session with write access to the `rushdino-server` production project. To check which project the CLI can reach, run:
-
-```bash
-railway status --project 592c0fc2-49f1-4ba9-ad45-e95158cc3bfd --environment 6122bd12-5e5e-4923-a3c5-9cd8cdf3ab50
-```
-
-The script builds the committed source from `origin/dev` for `linux/amd64`. It boots the image with a disposable volume, checks `/healthz`, restarts the container and checks that it reopened the same SQLite file. To run only these local checks, use `./scripts/publish-server.sh --no-push`.
-
-After the checks pass, the script publishes the numbered tag and compares its registry manifest with the tested image. It then sets the production service’s **Source Image** to that tag, for example `haminhkien98/dinobot:0.1.5`. That change triggers a Railway deployment. Keep Railway image auto-updates disabled if the release command should select each production version. To follow new pushes to `haminhkien98/dinobot:latest`, select that image and enable Railway image auto-updates. Running the numbered release command again will pin the source to its numbered tag. For an operator-triggered deploy from Desktop, see [CLI & server updates](https://docs.rushdino.app/ops/cli).
-
-If the Railway step fails after publication, the numbered image stays on Docker Hub. Retry with the same version and identical image, or select that published tag in **Settings → Source** and deploy the change. To roll back, select the previous published version there. Publish each version from one machine at a time.
+The script builds the committed source from `origin/dev` for `linux/amd64`. It boots the image with a disposable volume, checks `/healthz`, restarts the container and checks that it reopened the same SQLite file. It then pushes `haminhkien98/dinobot:dev-<commit>` and compares the registry manifest with the tested image. It never moves `latest` or a numbered tag and never deploys: select that tag on the test service yourself. To run only the local checks, use `./scripts/publish-server.sh --no-push`. The script needs Git, Python 3, curl and Docker Buildx with push access to `haminhkien98/dinobot`.

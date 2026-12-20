@@ -50,6 +50,9 @@ pub struct EngineBuildInput {
     pub background_processes: Arc<crate::background_processes::BackgroundProcesses>,
     /// Additional tool contributors supplied by the server crate (e.g. `ServerCoreToolContributor`).
     pub tool_contributors: Vec<Arc<dyn ToolContributor>>,
+    /// Optional hydrator that attaches images, native PDFs, video frames, and extracted text
+    /// directly onto the current `Role::User` message before turn 1.
+    pub attachment_hydrator: Option<Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
 }
 
 pub struct EngineDeps {
@@ -68,6 +71,7 @@ pub struct EngineDeps {
     pub turn_ctx: AgentTurnCtx,
     pub images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<super::background_processes::ProcessLauncher>,
+    pub attachment_hydrator: Option<Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
 }
 
 pub fn build_engine_deps(
@@ -96,6 +100,7 @@ pub fn build_engine_deps(
         background: _,
         background_processes,
         tool_contributors,
+        attachment_hydrator,
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
@@ -191,6 +196,7 @@ pub fn build_engine_deps(
             config: config.clone(),
             spans: spans.clone(),
             operator: Some(system_broker.clone()),
+            attachment_hydrator: attachment_hydrator.clone(),
         };
         turn_out = Some(turn_ctx);
         registry.set_disabled(capabilities.disabled_tools);
@@ -213,5 +219,6 @@ pub fn build_engine_deps(
         turn_ctx: turn_out.expect("session context built"),
         images,
         process_launcher,
+        attachment_hydrator,
     })
 }

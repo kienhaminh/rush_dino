@@ -22,7 +22,8 @@ pub mod snapshot {
 
     /// `{"channels": [...] | "error": "...", "picked": "<id>", "lessons": [...],
     /// "tasks": [...], "people": [...], "messages": [...], "<section>Error": "...",
-    /// "detailLoading": true, "actionError": "..."}`; `None` clears it.
+    /// "detailLoading": true, "actionError": "..."}` or `{"loading": true}` (no answer yet);
+    /// `None` clears it.
     pub fn set(fixture: Option<Value>) {
         FIXTURE.with(|f| *f.borrow_mut() = fixture);
     }
@@ -87,6 +88,8 @@ const PANEL_DOCK_MIN: f32 = 760.0;
 /// The chosen chat's header row (mock `.ch-hd`): platform logo beside the title, state on the right.
 const HEADER_HEIGHT: f32 = 64.0;
 const LIST_AVATAR: f32 = 32.0;
+/// Rows the list shows as skeletons before the first answer.
+const LIST_SKELETON_ROWS: usize = 4;
 /// Width of the list column at the left of the work panel.
 const LIST_WIDTH: f32 = 280.0;
 /// The face or icon at the start of a row in the chosen chat's stacks.
@@ -283,6 +286,9 @@ impl ChannelsView {
                 .unwrap_or_else(|| {
                     serde_json::from_value(Value::Array(Vec::new())).unwrap()
                 })))
+        }
+        if fixture.get("loading").and_then(Value::as_bool) == Some(true) {
+            return;
         }
         self.channels = Some(match fixture.get("error").and_then(Value::as_str) {
             Some(err) => Err(err.to_owned()),
@@ -826,6 +832,25 @@ impl ChannelsView {
         // Pending chats stack under "To review", the rest under "Chats"; labels and rows are
         // the scroll's direct children so the arrow keys can scroll a row into view.
         let mut items: Vec<AnyElement> = Vec::new();
+        // The first load holds a few rows' shapes while the server is on its way.
+        if self.channels.is_none() && self.app_state.read(cx).awaiting_first_answer(false) {
+            items.extend((0..LIST_SKELETON_ROWS).map(|n| {
+                theme::skeleton_row(
+                    "channels-row-skeleton",
+                    n,
+                    Some(px(LIST_AVATAR)),
+                    theme::TYPE_BODY,
+                    Some(TYPE_MICRO),
+                    rush,
+                    cx,
+                )
+                .flex_shrink_0()
+                .px_2()
+                .py(px(7.0))
+                .gap_2p5()
+                .into_any_element()
+            }));
+        }
         for section in list_sections(self.list()) {
             if let Some(label) = section.label {
                 items.push(list_label(label, rush));
@@ -1507,17 +1532,12 @@ impl ChannelsView {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let ready = self.app_state.read(cx).server_status.is_ready();
+        let state = self.app_state.read(cx);
+        let ready = state.server_status.is_ready();
         let body = match &self.channels {
-            None => theme::loading_line(
-                if ready {
-                    "Loading channels…"
-                } else {
-                    "Waiting for the server…"
-                },
-                rush,
-            )
-            .into_any_element(),
+            // The list's skeleton rows carry the first load; the work area waits empty.
+            None if state.awaiting_first_answer(false) => div().into_any_element(),
+            None => theme::loading_line("Waiting for the server…", rush).into_any_element(),
             Some(Err(err)) => theme::notice(
                 "Couldn't load Channels",
                 theme::plain_reason(err),

@@ -289,3 +289,26 @@ pub async fn read_range(
     }
     Ok(out)
 }
+
+/// Reads all bytes of a ready Context Hub source, refusing sources larger than `max_bytes`.
+pub async fn read_all_bounded(pool: &SqlitePool, item: &Source, max_bytes: u64) -> Result<Vec<u8>> {
+    if !item.ready {
+        return Err(AppError::Conflict("source is incomplete".into()));
+    }
+    if item.size > max_bytes {
+        return Err(AppError::Validation(format!(
+            "source exceeds maximum supported size ({max_bytes} bytes)"
+        )));
+    }
+    let mut out = Vec::with_capacity(item.size as usize);
+    let mut offset = 0u64;
+    while offset < item.size {
+        let chunk = read_range(pool, item, offset, PIECE_MAX).await?;
+        if chunk.is_empty() {
+            return Err(AppError::Conflict("source pieces are incomplete".into()));
+        }
+        offset = offset.saturating_add(chunk.len() as u64);
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}

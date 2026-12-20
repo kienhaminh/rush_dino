@@ -46,7 +46,22 @@ pub(crate) fn estimate_message_tokens(message: &Message) -> usize {
     let image_tokens = message.tool_image.as_ref().map_or(0, |image| {
         image.width.div_ceil(32) as usize * image.height.div_ceil(32) as usize * 2
     });
-    content_tokens + tool_tokens + image_tokens
+    let attachment_tokens: usize = message
+        .attachments
+        .iter()
+        .map(|attachment| match attachment {
+            rushdino_common::models::UserAttachment::Image(image) => {
+                image.width.div_ceil(32) as usize * image.height.div_ceil(32) as usize * 2
+            }
+            rushdino_common::models::UserAttachment::File { data, .. } => {
+                (data.len() / 128).clamp(256, 16_384)
+            }
+            rushdino_common::models::UserAttachment::Audio { data, .. } => {
+                (data.len() / 128).clamp(500, 8192)
+            }
+        })
+        .sum();
+    content_tokens + tool_tokens + image_tokens + attachment_tokens
 }
 
 /// Estimates tokens across active tool schemas presented to the model.

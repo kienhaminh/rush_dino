@@ -654,6 +654,7 @@ impl InboxDispatcher {
             trace: &trace,
             trace_purpose: Some(crate::tracing::Purpose::Inbox),
             user_msg_id_to_link: Some(&user_msg_id),
+            attachment_hydrator: self.turn.attachment_hydrator.as_ref(),
         })
         .await;
         process_guard.finish().await;

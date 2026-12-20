@@ -2,10 +2,10 @@
 
 pub(crate) mod cards;
 mod client;
-mod extract;
 mod inbound;
 mod interactive_delivery;
 mod media;
+pub(crate) mod media_cache;
 mod media_types;
 mod output;
 pub(crate) use media_types::{TelegramMedia, TelegramMediaKind, TelegramMediaSource};

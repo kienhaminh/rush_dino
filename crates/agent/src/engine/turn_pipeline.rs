@@ -76,12 +76,33 @@ pub(crate) struct TurnExecutionInput<'a> {
     pub trace: &'a Arc<TraceContext>,
     pub trace_purpose: Option<Purpose>,
     pub user_msg_id_to_link: Option<&'a str>,
+    pub attachment_hydrator: Option<&'a Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
 }
 
 /// Runs the model loop, drains forwarded runtime events, commits the completed turn to the
 /// conversation store before any runtime completion transition, records usage metrics, and
 /// closes the turn trace.
-pub(crate) async fn run_and_complete_turn(input: TurnExecutionInput<'_>) -> Result<ChatResponse> {
+pub(crate) async fn run_and_complete_turn(
+    mut input: TurnExecutionInput<'_>,
+) -> Result<ChatResponse> {
+    if let Some(hydrator) = input.attachment_hydrator {
+        if let Some(user_msg) =
+            input.messages.iter_mut().rev().find(|m| {
+                m.role == rushdino_common::models::Role::User && m.is_ephemeral != Some(true)
+            })
+        {
+            let hydrated = hydrator
+                .hydrate_user_message(input.tool_context, &input.provider, &user_msg.content)
+                .await;
+            user_msg.attachments.extend(hydrated.attachments);
+            if !hydrated.text_notes.is_empty() {
+                if !user_msg.content.is_empty() {
+                    user_msg.content.push_str("\n\n");
+                }
+                user_msg.content.push_str(&hydrated.text_notes.join("\n\n"));
+            }
+        }
+    }
     let model_call = Box::pin(run_react_loop(
         input.provider,
         input.tool_registry,

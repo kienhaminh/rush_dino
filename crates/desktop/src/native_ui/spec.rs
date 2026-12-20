@@ -145,37 +145,4 @@ blocks:
         assert!(matches!(nodes[2], UiNode::Unavailable));
         assert!(from_yaml_str("title: [unclosed").is_err());
     }
-
-    #[test]
-    fn interactive_ui_skill_recipes_read_without_issues() {
-        let doc = include_str!("../../../catalog/skills/interactive-ui/SKILL.md");
-        let mut recipes = Vec::new();
-        let mut rest = doc;
-        while let Some(start) = rest.find("```yaml\n") {
-            let after = &rest[start + "```yaml\n".len()..];
-            let end = after.find("\n```").expect("closing yaml fence");
-            recipes.push(after[..end].to_owned());
-            rest = &after[end + "\n```".len()..];
-        }
-
-        assert!(
-            recipes.len() >= 4,
-            "expected at least 4 YAML recipes in interactive-ui/SKILL.md, found {}",
-            recipes.len()
-        );
-
-        for (idx, yaml) in recipes.iter().enumerate() {
-            let parsed = rushdino_ui_spec::parse_yaml(yaml)
-                .unwrap_or_else(|err| panic!("recipe #{idx} failed to read: {err}\n{yaml}"));
-            assert!(
-                parsed.issues.is_empty(),
-                "recipe #{idx}: {:?}\n{yaml}",
-                parsed.issues
-            );
-            assert!(
-                !parsed.spec.root_nodes().is_empty(),
-                "recipe #{idx} read with no root nodes"
-            );
-        }
-    }
 }

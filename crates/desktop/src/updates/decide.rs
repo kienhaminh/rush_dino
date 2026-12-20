@@ -47,8 +47,8 @@ pub fn placement_for(
     Some(ServerPlacement::Hosted { image })
 }
 
-/// The image to deploy for a server version: the Docker Hub image `scripts/publish-server.sh`
-/// publishes and the Railway guide recommends.
+/// The image to deploy for a server version: the Docker Hub image each release publishes
+/// (`release-cli.yml`, also as `latest`, which the Railway guide recommends).
 pub fn hosted_image_tag(version: &str) -> String {
     format!("haminhkien98/dinobot:{version}")
 }
@@ -74,6 +74,8 @@ pub struct Inputs {
     pub server_label: String,
     /// The connection failed because the app and server cannot talk.
     pub compat: Option<CompatIssue>,
+    /// The server offers a lower API level than this app reads, so its data would be missing.
+    pub server_behind: bool,
     /// Bots at work now, for the note about the restart.
     pub working_bots: usize,
     pub app: AppPhase,
@@ -285,6 +287,9 @@ fn server_row(
 pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
     if let Some(issue) = inputs.compat {
         return Some(mismatch(inputs, issue));
+    }
+    if inputs.server_behind {
+        return Some(server_behind(inputs));
     }
 
     let status = inputs.server_status.as_ref();
@@ -565,6 +570,108 @@ fn mismatch(inputs: &Inputs, issue: CompatIssue) -> UpdateView {
     }
 }
 
+/// The server is behind this app: one way to update it, the one its placement allows. The app
+/// shows none of the server's data until then ([`crate::shell::updates::render_server_gate`]).
+fn server_behind(inputs: &Inputs) -> UpdateView {
+    let current = inputs.server_version.as_deref();
+    let latest = inputs
+        .server_latest
+        .as_ref()
+        .map(Version::to_string)
+        .filter(|latest| current.is_none_or(|current| newer(latest, current)));
+    let deploys = inputs
+        .server_status
+        .as_ref()
+        .is_some_and(|s| s.hosted_update.is_some());
+    let hosted = matches!(inputs.placement, Some(ServerPlacement::Hosted { .. }));
+    let updating = inputs.server_installing
+        || inputs.server_status.as_ref().is_some_and(|s| {
+            (!hosted && s.apply_requested) || s.hosted_update.as_ref().is_some_and(|h| h.pending)
+        });
+    let (to, hint, primary) = match inputs.placement.as_ref() {
+        _ if updating => (
+            latest,
+            Some("Updating. The server restarts, then this page closes.".to_owned()),
+            None,
+        ),
+        Some(ServerPlacement::AppBound) => (
+            None,
+            Some("Reinstall RushDino to update its built-in server.".to_owned()),
+            None,
+        ),
+        Some(ServerPlacement::Managed) => {
+            let staged = inputs
+                .server_status
+                .as_ref()
+                .and_then(|s| s.staged.as_ref())
+                .map(|s| s.version.clone());
+            (
+                staged.or(latest),
+                None,
+                Some(button("Update server", Action::InstallServer, true)),
+            )
+        }
+        Some(ServerPlacement::Hosted { .. }) if deploys => (
+            latest,
+            None,
+            Some(button("Update now", Action::DeployServer, true)),
+        ),
+        Some(ServerPlacement::Hosted { image: true }) => match latest {
+            Some(latest) => {
+                let place = if inputs.server_label.is_empty() {
+                    "the host"
+                } else {
+                    inputs.server_label.as_str()
+                };
+                let tag = hosted_image_tag(&latest);
+                (
+                    Some(latest),
+                    Some(format!("Deploy image {tag} on {place}.")),
+                    Some(button("Copy image tag", Action::Copy(tag), true)),
+                )
+            }
+            None => (
+                None,
+                Some("No server release has what this app needs yet.".to_owned()),
+                None,
+            ),
+        },
+        Some(ServerPlacement::Hosted { image: false }) | None => (
+            latest,
+            Some(format!("Run `{UPDATE_COMMAND}` on the host.")),
+            Some(button(
+                "Copy command",
+                Action::Copy(UPDATE_COMMAND.to_owned()),
+                true,
+            )),
+        ),
+    };
+    let mut buttons = vec![button("Later", Action::Later, false)];
+    buttons.extend(primary);
+    UpdateView {
+        footer: FooterState::Mismatch,
+        popover: PopoverSpec {
+            tone: Tone::Danger,
+            title: "Server needs an update".to_owned(),
+            rows: vec![server_row(
+                inputs,
+                to,
+                hint,
+                if updating {
+                    RowStatus::Installing
+                } else {
+                    RowStatus::Failed
+                },
+            )],
+            note: Some(format!(
+                "App {} needs a newer server to show its data.",
+                inputs.app_version
+            )),
+            buttons,
+        },
+    }
+}
+
 /// [`decide`], plus the two quiet states that only show while the popover is open after
 /// Check for Updates…: a check running, and "up to date".
 pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView> {
@@ -677,6 +784,7 @@ mod tests {
             placement: Some(ServerPlacement::Managed),
             server_label: "VPS".to_owned(),
             compat: None,
+            server_behind: false,
             working_bots: 2,
             app: AppPhase::Idle,
             server_installing: false,
@@ -981,6 +1089,75 @@ mod tests {
             view.popover.buttons[1].action,
             Action::Copy("rushdino update".to_owned())
         );
+    }
+
+    #[test]
+    fn a_server_behind_the_app_offers_its_placements_one_way_to_update() {
+        let mut i = base();
+        i.server_behind = true;
+        set_latest(&mut i, None, Some("0.2.1"));
+        let view = decide(&i).unwrap();
+        assert_eq!(view.footer, FooterState::Mismatch);
+        assert_eq!(view.popover.title, "Server needs an update");
+        assert_eq!(view.popover.rows.len(), 1);
+        assert_eq!(view.popover.rows[0].part, Part::Server);
+        assert_eq!(view.popover.rows[0].to.as_deref(), Some("0.2.1"));
+        assert_eq!(labels(&view), ["Later", "Update server"]);
+        assert_eq!(view.popover.buttons[1].action, Action::InstallServer);
+
+        // A hosted image server: the tag to deploy.
+        i.placement = Some(ServerPlacement::Hosted { image: true });
+        i.server_status = Some(status(false, None));
+        i.server_label = "Railway".to_owned();
+        let view = decide(&i).unwrap();
+        assert_eq!(
+            view.popover.rows[0].hint.as_deref(),
+            Some("Deploy image haminhkien98/dinobot:0.2.1 on Railway.")
+        );
+        assert_eq!(
+            view.popover.buttons[1].action,
+            Action::Copy("haminhkien98/dinobot:0.2.1".to_owned())
+        );
+
+        // No release newer than the server yet: nothing to press but Later.
+        set_latest(&mut i, None, Some("0.2.0"));
+        let view = decide(&i).unwrap();
+        assert_eq!(labels(&view), ["Later"]);
+        assert_eq!(
+            view.popover.rows[0].hint.as_deref(),
+            Some("No server release has what this app needs yet.")
+        );
+
+        // The server inside the app updates with the app.
+        i.placement = Some(ServerPlacement::AppBound);
+        assert_eq!(labels(&decide(&i).unwrap()), ["Later"]);
+    }
+
+    #[test]
+    fn a_server_behind_the_app_shows_its_update_running_without_a_second_button() {
+        let mut i = base();
+        i.server_behind = true;
+        i.server_status = Some(status(true, Some("0.2.1")));
+        if let Some(s) = i.server_status.as_mut() {
+            s.apply_requested = true;
+        }
+        let view = decide(&i).unwrap();
+        assert_eq!(view.popover.rows[0].status, RowStatus::Installing);
+        assert_eq!(labels(&view), ["Later"]);
+        i.server_status = Some(status(true, None));
+        i.server_installing = true;
+        assert_eq!(
+            decide(&i).unwrap().popover.rows[0].status,
+            RowStatus::Installing
+        );
+    }
+
+    #[test]
+    fn a_server_behind_the_app_wins_over_ordinary_updates() {
+        let mut i = base();
+        set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
+        i.server_behind = true;
+        assert_eq!(decide(&i).unwrap().popover.title, "Server needs an update");
     }
 
     #[test]

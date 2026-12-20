@@ -194,6 +194,13 @@ impl OpenCodeProvider {
                 .eq_ignore_ascii_case("https://opencode.ai/inference/go")
     }
 
+    pub fn supports_native_pdf(&self) -> bool {
+        matches!(
+            lookup(self.plan, &self.routes, &self.default_model),
+            Ok(OpenCodeApi::Messages | OpenCodeApi::Responses)
+        )
+    }
+
     fn api_for(&self, request: &ChatRequest) -> Result<OpenCodeApi> {
         let model = request.model.as_deref().unwrap_or(&self.default_model);
         lookup(self.plan, &self.routes, model)

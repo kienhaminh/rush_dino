@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use chrono::Local;
 use gpui::{
-    AnyElement, Context, FollowMode, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, FollowMode, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, list,
     prelude::FluentBuilder as _, px,
 };
@@ -33,8 +33,9 @@ use crate::views::chat::helpers::{
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
-    MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_clock_time,
-    message_divider, operator_avatar, should_group_consecutive,
+    MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar,
+    copy_action_button, message_clock_time, message_divider, operator_avatar,
+    should_group_consecutive,
 };
 use crate::views::chat::motion::{EnterMotion, animate_enter};
 use crate::views::chat::presence::{BotPresence, static_presence_avatar};
@@ -1452,6 +1453,31 @@ pub fn render_transcript_area(
         cx,
     );
 
+    let history_pending = {
+        let state = view.app_state().read(cx);
+        state.awaiting_first_answer(state.chat_history_loaded())
+    };
+    if is_empty && history_pending {
+        view.transcript_cache_key = Some(cache_key);
+        if !view.transcript_rows.is_empty() {
+            view.transcript_rows = Arc::new(Vec::new());
+            view.transcript_row_keys.clear();
+            view.transcript_tail_fp = 0;
+            view.transcript_list.reset(0);
+        }
+        return (
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .pb(composer_inset)
+                .child(header)
+                .child(render_history_skeleton(padding, rush, cx))
+                .into_any_element(),
+            false,
+        );
+    }
+
     if is_empty {
         view.transcript_cache_key = Some(cache_key);
         if !view.transcript_rows.is_empty() {
@@ -1746,27 +1772,48 @@ fn render_transcript_header(
             let on_click = cx.listener(|this, _, _, cx| {
                 this.toggle_inspector(cx);
             });
-            let avatar_el = {
+            // Before the bot list arrives the pill holds the bot's shape, not a stand-in name.
+            let loading = {
+                let state = view.app_state().read(cx);
+                state.awaiting_first_answer(state.agents_loaded)
+            };
+            let avatar_el = if loading {
+                crate::theme::skeleton_circle("chat-header-avatar-skeleton", px(36.0), &rush, cx)
+            } else {
                 let app = view.app_state().read(cx);
                 let presence = if bot_id == "main" {
                     BotPresence::of_main(app, agent)
                 } else {
                     agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
                 };
-                static_presence_avatar(agent, bot_id, 36.0, presence, cx)
+                static_presence_avatar(agent, bot_id, 36.0, presence, cx).into_any_element()
             };
             let (display_name, _) = super::roster::split_bot_name_and_role(
                 bot_name,
                 agent.and_then(|a| a.team_role.as_deref()),
                 bot_id == "main",
             );
-            let name_el = crate::theme::toolbar_title(div())
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .ml_2()
-                .min_w_0()
-                .truncate()
-                .text_color(rush.text)
-                .child(display_name);
+            let name_el = if loading {
+                div()
+                    .ml_2()
+                    .child(crate::theme::skeleton_text(
+                        "chat-header-name-skeleton",
+                        px(64.0),
+                        crate::theme::TYPE_HEADLINE,
+                        &rush,
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                crate::theme::toolbar_title(div())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .ml_2()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rush.text)
+                    .child(display_name)
+                    .into_any_element()
+            };
             let run_dot = active_run.filter(|r| r.is_active()).map(|run| {
                 let waiting = matches!(run.state.as_str(), "awaiting_approval" | "awaiting_input");
                 let dot_color = if waiting {
@@ -1806,8 +1853,13 @@ fn render_transcript_header(
                             // Solid opaque `surface` pill with an accent border ring so scrolled text stays cleanly hidden.
                             .bg(rush.surface)
                             .border_1()
-                            // The ring carries the bot's color, like its avatar and the send button.
-                            .border_color(accent.fill.opacity(0.75))
+                            // The ring carries the bot's color, like its avatar and the send button;
+                            // neutral until the bot list says which colour that is.
+                            .border_color(if loading {
+                                rush.border
+                            } else {
+                                accent.fill.opacity(0.75)
+                            })
                             .shadow(rush.shadow_control())
                             .cursor_pointer()
                             .smooth()
@@ -1838,6 +1890,60 @@ fn render_transcript_header(
                     )
             })
         })
+        .into_any_element()
+}
+
+/// The chat before its history arrives: three messages' shapes (avatar, name, lines) where the
+/// first messages will land, in place of an empty state that would say there are none.
+fn render_history_skeleton(padding: Pixels, rush: RushTheme, cx: &App) -> AnyElement {
+    // Bot, you, bot: lines of different lengths, like a real exchange.
+    const MESSAGES: [(f32, &[f32]); 3] = [
+        (48.0, &[0.92, 0.64]),
+        (32.0, &[0.38]),
+        (48.0, &[0.86, 0.94, 0.52]),
+    ];
+    v_flex()
+        .id("chat-history-skeleton")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .px(padding)
+        .pt(px(24.0))
+        .gap(px(20.0))
+        .children(MESSAGES.iter().enumerate().map(|(n, (name, lines))| {
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap(px(MESSAGE_GUTTER_GAP))
+                .child(div().pt(px(2.0)).child(crate::theme::skeleton_circle(
+                    ("chat-skeleton-avatar", n),
+                    px(MESSAGE_AVATAR_SIZE),
+                    &rush,
+                    cx,
+                )))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(crate::theme::skeleton_text(
+                            ("chat-skeleton-name", n),
+                            px(*name),
+                            TYPE_SECONDARY,
+                            &rush,
+                            cx,
+                        ))
+                        .children(lines.iter().enumerate().map(|(line, width)| {
+                            crate::theme::skeleton_text(
+                                SharedString::from(format!("chat-skeleton-line-{n}-{line}")),
+                                gpui::relative(*width),
+                                crate::theme::TYPE_BODY,
+                                &rush,
+                                cx,
+                            )
+                        })),
+                )
+        }))
         .into_any_element()
 }
 

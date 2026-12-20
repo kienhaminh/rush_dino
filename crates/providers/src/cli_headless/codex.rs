@@ -1,15 +1,15 @@
 use std::{ffi::OsString, path::Path, time::Instant};
 
-use rushdino_common::{provider_failure::ProviderFailure, Result};
+use rushdino_common::{models::UserAttachment, provider_failure::ProviderFailure, Result};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::types::{ChatChunk, ChatRequest, CliSandbox, Usage};
 
 use super::{
-    build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
-    format_conversation_prompt, prompt_with_system, record_ttft, run_ndjson_cli,
-    CliHeadlessProvider, NdjsonCliHandler, TempWorkDir,
+    attachment_ext, build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
+    format_conversation_prompt, latest_user_attachments, prompt_with_system, record_ttft,
+    run_ndjson_cli, CliHeadlessProvider, NdjsonCliHandler, TempWorkDir,
 };
 
 pub(super) async fn stream(
@@ -59,6 +59,18 @@ pub(super) async fn stream(
                 bridge.server_name
             ),
         ]);
+    }
+
+    for (idx, attachment) in latest_user_attachments(&request.messages)
+        .iter()
+        .enumerate()
+    {
+        if let UserAttachment::Image(image) = attachment {
+            let ext = attachment_ext(image.mime_type, None);
+            let path =
+                scratch.write_secret_bytes(&format!("attachment-{idx}.{ext}"), &image.data)?;
+            cmd.arg("--image").arg(path);
+        }
     }
 
     cmd.arg("-");

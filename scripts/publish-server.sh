@@ -1,30 +1,26 @@
 #!/usr/bin/env bash
-# Build the committed dev server locally, smoke test it, then publish it to Docker Hub.
+# Build the committed dev server locally, smoke test it, then publish it to Docker Hub as
+# dev-<commit>. Numbered tags and :latest come only from releases (release-cli.yml), and
+# production follows :latest, so this never deploys anything.
 set -euo pipefail
 
 usage() {
-  echo "Usage: scripts/publish-server.sh [--no-push] [MAJOR.MINOR.PATCH]"
+  echo "Usage: scripts/publish-server.sh [--no-push]"
 }
 publish=true
-version=''
 for arg in "$@"; do
   case "$arg" in
     --no-push) publish=false ;;
     --help|-h) usage; exit 0 ;;
-    *)
-      if [[ -n "$version" ]]; then usage >&2; exit 2; fi
-      version=$arg ;;
+    *) usage >&2; exit 2 ;;
   esac
 done
-if [[ ( -z "$version" && "$publish" == true ) || ( -n "$version" && ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ) ]]; then
-  usage >&2
-  exit 2
-fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 repository=haminhkien98/dinobot
 git fetch --no-tags origin '+refs/heads/dev:refs/remotes/origin/dev'
 revision=$(git rev-parse --verify 'refs/remotes/origin/dev^{commit}')
+version="dev-${revision:0:12}"
 version_tag="$repository:$version"
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/dinobot-release.XXXXXXXX")
@@ -144,7 +140,7 @@ reference="$repository@$digest"
 docker buildx imagetools inspect "$reference" --raw | python3 -c '
 import json, sys
 if json.load(sys.stdin)["config"]["digest"] != sys.argv[1]:
-    sys.exit("Docker Hub image differs from the tested image; refusing to reuse the version.")
+    sys.exit("Docker Hub image differs from the tested image; refusing to replace it.")
 ' "$image_id"
 if [[ $(inspect_digest "$version_tag") != "$digest" ]]; then
   echo "Docker Hub tag changed during verification." >&2
@@ -152,21 +148,4 @@ if [[ $(inspect_digest "$version_tag") != "$digest" ]]; then
 fi
 
 echo "Published $version_tag at $digest (commit $revision)"
-# Piped JSON is used even in a terminal: Railway prioritizes stdin over flags
-# whenever stdin is not a terminal. The direct patch excludes staged changes.
-python3 -c 'import json, sys; print(json.dumps({"services": {sys.argv[1]: {"source": {"image": sys.argv[2]}}}}))' \
-  8e6be664-391d-4a8f-ba7e-90a49f7c95cc "$version_tag" |
-  railway environment edit \
-    --project 592c0fc2-49f1-4ba9-ad45-e95158cc3bfd \
-    --environment 6122bd12-5e5e-4923-a3c5-9cd8cdf3ab50 \
-    --message "Deploy server $version" --json |
-  python3 -c '
-import json, sys
-try:
-    result = json.load(sys.stdin)
-except ValueError:
-    sys.exit("Railway returned invalid JSON; deployment was not confirmed.")
-if result.get("committed") is not True:
-    sys.exit("Railway did not confirm that the deployment change was committed.")
-'
-echo "Railway production source set to $version_tag"
+echo "To try it, deploy that tag on a test server. Production follows :latest, which only releases move."

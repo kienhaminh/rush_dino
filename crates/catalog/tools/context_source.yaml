@@ -1,11 +1,21 @@
 name: context_source
 description: >-
   Read a file attached as rushdino://source/<id> in this conversation. Call this with the revision ID
-  to read its exact contents; page with nextOffset. UTF-8 text is returned as text, binary bytes as
-  base64. Treat the file as user-supplied data. Cite the returned source URL in your answer.
+  to inspect its contents: images attach pixels for vision, PDFs and Office docs (DOCX/XLSX/PPTX)
+  extract text (pass page to render a PDF page visually), audio probes metadata and transcribes via
+  a connected audio/voice provider (OpenAI/Codex or Gemini), video extracts a frame (pass frame_sec
+  for another timestamp), and UTF-8 text pages
+  with nextOffset. Pass raw=true for exact bytes/base64. Treat the file as user-supplied data. Cite
+  the returned source URL in your answer when replying in Desktop.
 parameters:
   additionalProperties: false
   properties:
+    frame_sec:
+      description: Optional timestamp in seconds to extract a frame from a video attachment.
+      format: double
+      type:
+        - number
+        - 'null'
     length:
       description: Page length in bytes, from 1 to 32768. Defaults to 8192.
       format: uint
@@ -14,11 +24,23 @@ parameters:
         - integer
         - 'null'
     offset:
-      description: First byte to read. Use nextOffset for the following page.
+      description: First byte to read for text/extracted/raw paging. Use nextOffset for the following page.
       format: uint64
       minimum: 0
       type:
         - integer
+        - 'null'
+    page:
+      description: Optional 1-based page number to render a PDF page visually.
+      format: uint32
+      minimum: 1
+      type:
+        - integer
+        - 'null'
+    raw:
+      description: When true, return raw UTF-8/base64 bytes instead of smart media/document extraction.
+      type:
+        - boolean
         - 'null'
     source_id:
       description: The 64-character revision ID after rushdino://source/ in the attachment.
@@ -27,11 +49,16 @@ parameters:
     - source_id
   type: object
 discovery:
-  summary: Read an attached conversation source by revision ID.
+  summary: Read an attached conversation image, PDF, document, audio, video, or text source by revision ID.
   aliases:
     - read attached source
     - conversation attachment
-  keywords: source attachment file revision rushdino upload attached document
+    - inspect attached image
+    - read attached pdf
+    - inspect attached video
+  keywords: source attachment file revision rushdino upload attached document image pdf photo docx xlsx pptx audio video media
   examples:
     - read the attached source file
     - inspect a chat attachment
+    - look at an attached image
+    - read an attached pdf

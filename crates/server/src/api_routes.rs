@@ -92,6 +92,9 @@ api_routes! {
     "/api/sessions" {
         GET routes::runs::list_sessions => "List chat sessions",
     }
+    "/api/sessions/export" {
+        GET routes::runs::export_sessions => "Download chats as JSON Lines, one conversation per line",
+    }
     "/api/sessions/:id" {
         GET routes::runs::get_session => "Get a session with its messages",
     }

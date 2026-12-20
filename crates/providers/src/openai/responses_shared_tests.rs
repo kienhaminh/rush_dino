@@ -108,3 +108,44 @@ fn tool_images_preserve_call_correlation_and_text_only_output() {
         json!({"type":"function_call_output", "call_id":"call-2", "output":"plain result"})
     );
 }
+
+#[test]
+fn user_message_attachments_emit_input_image_and_input_file() {
+    use rushdino_common::models::{ToolImage, UserAttachment};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let mut user = Message::new("u1", Role::User, "read these");
+    user.attachments = vec![
+        UserAttachment::Image(ToolImage {
+            data: Arc::from(&b"img"[..]),
+            mime_type: "image/png",
+            width: 2,
+            height: 2,
+        }),
+        UserAttachment::File {
+            filename: "brief.pdf".into(),
+            mime_type: "application/pdf",
+            data: Arc::from(&b"pdf"[..]),
+        },
+    ];
+    let result = convert_responses_messages(
+        &[user],
+        None,
+        false,
+        &HashSet::new(),
+        "openai-codex",
+        &ConvertResponsesMessagesOptions::default(),
+    );
+    assert_eq!(
+        result[0],
+        json!({
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "read these"},
+                {"type": "input_image", "image_url": "data:image/png;base64,aW1n"},
+                {"type": "input_file", "filename": "brief.pdf", "file_data": "data:application/pdf;base64,cGRm"}
+            ]
+        })
+    );
+}

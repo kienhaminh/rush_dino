@@ -26,6 +26,7 @@ pub struct LlmCall {
     purpose: Purpose,
     estimate: PromptEstimate,
     tool_images: usize,
+    user_attachments: usize,
 }
 
 impl LlmCall {
@@ -44,6 +45,7 @@ impl LlmCall {
                 .iter()
                 .filter(|m| m.tool_image.is_some())
                 .count(),
+            user_attachments: request.messages.iter().map(|m| m.attachments.len()).sum(),
         }
     }
 
@@ -73,6 +75,9 @@ impl LlmCall {
         attributes.insert("purpose".into(), self.purpose.as_str().into());
         if self.tool_images != 0 {
             attributes.insert("toolImageCount".into(), self.tool_images.into());
+        }
+        if self.user_attachments != 0 {
+            attributes.insert("userAttachmentCount".into(), self.user_attachments.into());
         }
         attributes.insert("promptBreakdown".into(), breakdown);
         attributes.insert("breakdownScaled".into(), scaled.into());

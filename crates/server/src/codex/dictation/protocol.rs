@@ -18,9 +18,11 @@ impl Dialect for Dictation {
     const MAX_QUEUED_MESSAGES: usize = 128;
     const MAX_QUEUED_BYTES: usize = 128 * 1024;
     const QUEUED: &'static [&'static str] = &[
+        "thread/realtime/started",
         "thread/realtime/sdp",
         "thread/realtime/transcript/delta",
         "thread/realtime/transcript/done",
+        "thread/realtime/closed",
     ];
     const ANSWERS_REQUESTS: bool = true;
 
@@ -52,6 +54,16 @@ pub(super) async fn next_answer(client: &mut Client, thread_id: &str) -> Result<
         })
         .await?;
     answer_from(&message, thread_id)
+}
+
+pub(super) async fn wait_started(client: &mut Client, thread_id: &str) -> Result<()> {
+    let _ = client
+        .wait_for(|message| {
+            message["method"] == "thread/realtime/started"
+                && message["params"]["threadId"].as_str() == Some(thread_id)
+        })
+        .await?;
+    Ok(())
 }
 
 fn answer_from(message: &Value, thread_id: &str) -> Result<String> {
@@ -111,29 +123,40 @@ impl TranscriptDraft {
         thread_id: &str,
         events: &mpsc::Sender<DictationEvent>,
     ) -> Result<()> {
+        if let Some(is_final) = self.apply(message, thread_id)? {
+            self.emit(events, is_final).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn accept_silent(&mut self, message: &Value, thread_id: &str) -> Result<bool> {
+        Ok(self.apply(message, thread_id)?.is_some())
+    }
+
+    fn apply(&mut self, message: &Value, thread_id: &str) -> Result<Option<bool>> {
         let method = message["method"].as_str().unwrap_or_default();
         let params = &message["params"];
         if params["threadId"].as_str() != Some(thread_id) || params["role"].as_str() != Some("user")
         {
-            return Ok(());
+            return Ok(None);
         }
         match method {
             "thread/realtime/transcript/delta" => {
                 let delta = params["delta"].as_str().ok_or_else(protocol_error)?;
                 if delta.is_empty() {
-                    return Ok(());
+                    return Ok(None);
                 }
                 if self.bytes.saturating_add(delta.len()) > MAX_TEXT_BYTES {
                     return Err(protocol_error());
                 }
                 self.current.push_str(delta);
                 self.bytes += delta.len();
-                self.emit(events, false).await
+                Ok(Some(false))
             }
             "thread/realtime/transcript/done" => {
                 let text = params["text"].as_str().ok_or_else(protocol_error)?;
                 if text.is_empty() {
-                    return Ok(());
+                    return Ok(None);
                 }
                 if text.len() > MAX_TEXT_BYTES {
                     return Err(protocol_error());
@@ -146,7 +169,7 @@ impl TranscriptDraft {
                     .as_ref()
                     .is_some_and(|id| self.done_ids.contains(id))
                 {
-                    return Ok(());
+                    return Ok(None);
                 }
                 let complete_bytes = self.complete.iter().map(String::len).sum::<usize>();
                 if complete_bytes
@@ -167,14 +190,29 @@ impl TranscriptDraft {
                         self.done_ids.pop_front();
                     }
                 }
-                self.emit(events, true).await
+                Ok(Some(true))
             }
-            _ => Ok(()),
+            _ => Ok(None),
         }
     }
 
     pub(super) fn has_pending_text(&self) -> bool {
         !self.current.is_empty()
+    }
+
+    pub(super) fn has_any_text(&self) -> bool {
+        !self.complete.is_empty() || !self.current.is_empty()
+    }
+
+    pub(super) fn final_text(&self) -> String {
+        self.complete
+            .iter()
+            .map(String::as_str)
+            .chain((!self.current.is_empty()).then_some(self.current.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim()
+            .to_owned()
     }
 
     async fn emit(&self, events: &mpsc::Sender<DictationEvent>, is_final: bool) -> Result<()> {

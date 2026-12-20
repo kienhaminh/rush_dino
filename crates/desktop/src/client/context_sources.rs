@@ -228,6 +228,11 @@ impl ApiClient {
             if !metadata.is_file() {
                 continue;
             }
+            if crate::views::composer::is_image_attachment_path(&path.to_string_lossy()) {
+                let uploaded = retry(|| self.upload_chat_attachments(vec![path.clone()])).await?;
+                refs.extend(uploaded);
+                continue;
+            }
             let name = path
                 .file_name()
                 .ok_or_else(|| error("File has no name"))?
@@ -558,6 +563,148 @@ mod tests {
             .unwrap_err();
         assert!(error.message.contains("no regular files"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn images_upload_via_chat_uploads_without_touching_context_hub() {
+        use std::sync::Mutex;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = std::env::temp_dir().join(format!(
+            "rushdino-image-upload-route-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("shot.png");
+        let notes = dir.join("notes.txt");
+        let png_bytes = b"\x89PNG\r\n\x1a\npixels".to_vec();
+        let text_bytes = b"important shared doc".to_vec();
+        std::fs::write(&shot, &png_bytes).unwrap();
+        std::fs::write(&notes, &text_bytes).unwrap();
+
+        let uploaded_path = format!("{}/work/uploads/shot.png", dir.display());
+        let expected_source_id = "b".repeat(64);
+        let expected_digest = hex::encode(Sha256::digest(&text_bytes));
+        let seen_routes = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let server_routes = seen_routes.clone();
+        let server_uploaded_path = uploaded_path.clone();
+        let server_source_id = expected_source_id.clone();
+        let server_digest = expected_digest.clone();
+        let server_text_len = text_bytes.len();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..6 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut data = Vec::new();
+                let header_end = loop {
+                    let mut buf = [0u8; 2048];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    data.extend_from_slice(&buf[..n]);
+                    if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break end + 4;
+                    }
+                };
+                let header = String::from_utf8_lossy(&data[..header_end]).into_owned();
+                let first_line = header.lines().next().unwrap_or("").to_owned();
+                let len: usize = header
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while data.len() < header_end + len {
+                    let mut buf = [0u8; 2048];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    data.extend_from_slice(&buf[..n]);
+                }
+                server_routes.lock().unwrap().push(first_line.clone());
+                let body = if first_line.starts_with("POST /api/uploads ") {
+                    json!({ "id": "up-1", "chunkBytes": 1024 * 1024 }).to_string()
+                } else if first_line.starts_with("PUT /api/uploads/up-1/files/0/0 ") {
+                    json!({ "written": data.len() - header_end }).to_string()
+                } else if first_line.starts_with("POST /api/uploads/up-1/finish ") {
+                    json!({ "paths": [server_uploaded_path] }).to_string()
+                } else if first_line.starts_with("POST /api/context-hub/sources ") {
+                    json!({
+                        "id": server_source_id,
+                        "conversationId": "chat",
+                        "name": "notes.txt",
+                        "size": server_text_len,
+                        "written": 0,
+                        "ready": false,
+                        "sha256": server_digest,
+                    })
+                    .to_string()
+                } else if first_line.starts_with("PUT /api/context-hub/sources/") {
+                    json!({
+                        "id": server_source_id,
+                        "conversationId": "chat",
+                        "name": "notes.txt",
+                        "size": server_text_len,
+                        "written": server_text_len,
+                        "ready": false,
+                        "sha256": server_digest,
+                    })
+                    .to_string()
+                } else if first_line.contains("/finish ") {
+                    json!({
+                        "id": server_source_id,
+                        "conversationId": "chat",
+                        "name": "notes.txt",
+                        "size": server_text_len,
+                        "written": server_text_len,
+                        "ready": true,
+                        "sha256": server_digest,
+                    })
+                    .to_string()
+                } else {
+                    panic!("unexpected request: {first_line}");
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let api = ApiClient::new(format!("http://{address}"), &"00".repeat(32)).unwrap();
+        let refs = api
+            .upload_chat_sources("chat", vec![shot, notes], false)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(
+            refs,
+            vec![
+                uploaded_path,
+                format!("notes.txt\nrushdino://source/{expected_source_id}"),
+            ]
+        );
+        let routes = seen_routes.lock().unwrap().clone();
+        assert!(routes.iter().any(|r| r.starts_with("POST /api/uploads ")));
+        assert!(
+            routes
+                .iter()
+                .any(|r| r.starts_with("POST /api/context-hub/sources "))
+        );
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|r| r.starts_with("POST /api/context-hub/sources "))
+                .count(),
+            1
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

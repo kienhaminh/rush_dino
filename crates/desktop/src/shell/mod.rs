@@ -54,9 +54,25 @@ pub fn lights_padding(pad: gpui::Pixels, left: gpui::Pixels, fullscreen: bool) -
     pad.max(lights_inset(left, fullscreen))
 }
 
-/// Whether the OS traffic lights are absent (always on non-macOS, or fullscreen on macOS).
+/// Whether the window wears macOS's chrome: no title bar, the traffic lights over the top-left
+/// corner. Always on macOS; elsewhere only for a capture ([`use_macos_chrome`]).
+static MACOS_CHROME: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(cfg!(target_os = "macos"));
+
+/// Screenshots show the Mac app, so a capture on another OS asks for the macOS window: no
+/// title bar of its own, and room left for the traffic lights it paints
+/// ([`TrafficLightsGuide`]). The app itself never calls this.
+pub fn use_macos_chrome() {
+    MACOS_CHROME.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn macos_chrome() -> bool {
+    MACOS_CHROME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the OS traffic lights are absent (on non-macOS, or fullscreen on macOS).
 pub fn traffic_lights_hidden(window: &gpui::Window) -> bool {
-    !cfg!(target_os = "macos") || window.is_fullscreen()
+    !macos_chrome() || window.is_fullscreen()
 }
 
 /// Custom window title bar for non-macOS platforms (provides app icon, title, drag, and
@@ -70,7 +86,7 @@ pub fn window_titlebar(
 }
 
 /// Custom window title bar for non-macOS platforms (provides app icon, title, drag, and
-/// Minimize/Maximize/Close buttons).
+/// Minimize/Maximize/Close buttons); none in a capture that draws the macOS window.
 #[cfg(not(target_os = "macos"))]
 pub fn window_titlebar(
     title: impl Into<gpui::SharedString>,
@@ -78,6 +94,10 @@ pub fn window_titlebar(
 ) -> Option<gpui::AnyElement> {
     use gpui::{ParentElement as _, Styled as _, div, img};
     use gpui_component::{TitleBar, h_flex};
+
+    if macos_chrome() {
+        return None;
+    }
 
     use crate::theme::{ActiveRushTheme as _, ICON_LG, RADIUS_SM, TYPE_SECONDARY, TypeScale as _};
 

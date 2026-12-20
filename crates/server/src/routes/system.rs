@@ -136,6 +136,7 @@ pub async fn healthz(
             "server_name": crate::devices::server_display_name(),
             "api_version": crate::devices::API_VERSION,
             "min_client_api_version": crate::devices::MIN_CLIENT_API_VERSION,
+            "api_level": crate::devices::API_LEVEL,
         }));
     }
     let runtime = state.runtime_status();
@@ -145,6 +146,7 @@ pub async fn healthz(
         "server_name": crate::devices::server_display_name(),
         "api_version": crate::devices::API_VERSION,
         "min_client_api_version": crate::devices::MIN_CLIENT_API_VERSION,
+        "api_level": crate::devices::API_LEVEL,
         "schema_version": rushdino_common::db::latest_schema_version(),
         "state_format": crate::state_transfer::FORMAT,
         "state_fast_move": true,

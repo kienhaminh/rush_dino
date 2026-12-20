@@ -312,6 +312,20 @@ impl Gallery {
             )
             .child(row("Loading", r).child(t::loading_line("Looking for servers…", r)))
             .child(
+                row("Skeleton", r).child(div().w(px(240.0)).children((0..2).map(|n| {
+                    t::skeleton_row(
+                        "gallery-skeleton",
+                        n,
+                        Some(px(32.0)),
+                        t::TYPE_BODY,
+                        Some(t::TYPE_MICRO),
+                        r,
+                        cx,
+                    )
+                    .py(px(6.0))
+                }))),
+            )
+            .child(
                 row("Section error", r).child(div().flex_1().child(t::section_error(
                     "The server took too long to answer.",
                     t::retry_button("retry").on_click(cx.listener(|this, _, _, cx| {

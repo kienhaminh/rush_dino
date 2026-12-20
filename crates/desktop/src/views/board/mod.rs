@@ -23,11 +23,11 @@ use overview::{Page, Progress};
 pub use pull_request::snapshot as pull_request_snapshot;
 
 use crate::models::{
-    AgentSummary, BOARD_COLUMNS, BoardDotTone, BoardFilter, BoardLoad, BoardPriority, BoardProof,
-    BoardScope, BoardSidebar, BotTask, BotTaskNote, UpdateBotTaskPatch, board_agent_name,
-    board_assignee, board_card_meta, board_columns, board_empty_column_text, board_expected_proof,
-    board_load_state, board_open_task, board_sidebar, board_visible_labels, task_key,
-    task_status_detail_label,
+    AgentSummary, BOARD_COLUMNS, BoardColumn, BoardDotTone, BoardFilter, BoardLoad, BoardPriority,
+    BoardProof, BoardScope, BoardSidebar, BotTask, BotTaskNote, UpdateBotTaskPatch,
+    board_agent_name, board_assignee, board_card_meta, board_columns, board_empty_column_text,
+    board_expected_proof, board_load_state, board_open_task, board_sidebar, board_visible_labels,
+    task_key, task_status_detail_label,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
@@ -408,7 +408,6 @@ impl BoardView {
                 .into_any_element();
         }
         let now = chrono::Local::now();
-        let min_width = columns_min_width(padding);
 
         let column_els =
             BOARD_COLUMNS
@@ -437,41 +436,41 @@ impl BoardView {
                             })
                             .collect()
                     };
-                    v_flex()
-                        .flex_1()
-                        .min_w(px(COLUMN_MIN_WIDTH))
-                        .h_full()
-                        .min_h_0()
-                        .bg(rush.item)
-                        .rounded(theme::RADIUS_LG)
-                        .overflow_hidden()
-                        .p_2()
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .h(px(36.0))
-                                .px_2()
-                                .gap_1p5()
-                                .items_center()
-                                .child(board_dot(column.tone, rush))
-                                .child(theme::detail_heading(column.label, &rush).flex_1())
-                                .child(
-                                    div()
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_muted)
-                                        .child(count.to_string()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(("board-column", index))
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scrollbar()
-                                .child(v_flex().w_full().gap_2().children(body)),
-                        )
+                    board_column(index, column, Some(count), body, rush)
                 });
+        self.column_strip(column_els, padding)
+    }
 
+    /// The columns before the board's first answer: each column's header without its count,
+    /// and a few card shapes, so the cards land in their places.
+    fn render_skeleton_columns(
+        &self,
+        padding: gpui::Pixels,
+        rush: RushTheme,
+        cx: &App,
+    ) -> AnyElement {
+        const CARDS: [usize; BOARD_COLUMNS.len()] = [2, 1, 1, 2];
+        let column_els =
+            BOARD_COLUMNS
+                .iter()
+                .zip(CARDS)
+                .enumerate()
+                .map(|(index, (column, cards))| {
+                    let body = (0..cards)
+                        .map(|n| skeleton_card(index * 4 + n, rush, cx))
+                        .collect();
+                    board_column(index, column, None, body, rush)
+                });
+        self.column_strip(column_els, padding)
+    }
+
+    /// The columns side by side, scrolling sideways when the window is narrower than they are.
+    fn column_strip(
+        &self,
+        column_els: impl IntoIterator<Item = impl IntoElement>,
+        padding: gpui::Pixels,
+    ) -> AnyElement {
+        let min_width = columns_min_width(padding);
         div()
             .id("board-columns")
             .flex_1()
@@ -2362,6 +2361,8 @@ impl Render for BoardView {
         let progress = Progress::new(&tasks, state.purged_tasks, self.range);
         let agents = state.agents.clone();
         let load = board_load_state(state.work_loaded, state.work_error.as_deref());
+        // The first load holds the board's shape while the server is on its way.
+        let pending = state.awaiting_first_answer(state.work_loaded);
         let open_task = board_open_task(&tasks, state.board_task_id.as_deref()).cloned();
 
         if std::mem::take(&mut self.needs_focus) {
@@ -2389,10 +2390,29 @@ impl Render for BoardView {
 
         let mut show_scroll_hint = false;
         let body = match &load {
-            BoardLoad::Loading => theme::loading_line("Loading board…", &rush)
+            BoardLoad::Loading if !pending => theme::loading_line("Loading board…", &rush)
                 .flex_1()
                 .justify_center()
                 .p(padding)
+                .into_any_element(),
+            BoardLoad::Loading if self.page == Page::Board => {
+                self.render_skeleton_columns(padding, rush, cx)
+            }
+            BoardLoad::Loading => v_flex()
+                .w_full()
+                .px(padding)
+                .children((0..4).map(|n| {
+                    theme::skeleton_row(
+                        "board-row-skeleton",
+                        n,
+                        None,
+                        TYPE_SECONDARY,
+                        None,
+                        &rush,
+                        cx,
+                    )
+                    .h(px(40.0))
+                }))
                 .into_any_element(),
             BoardLoad::Error(err) => div()
                 .flex_1()
@@ -2509,6 +2529,99 @@ impl Render for BoardView {
                 window,
             ))
     }
+}
+
+/// One board column: its dot, label and (once loaded) count over its cards.
+fn board_column(
+    index: usize,
+    column: &BoardColumn,
+    count: Option<usize>,
+    body: Vec<AnyElement>,
+    rush: RushTheme,
+) -> impl IntoElement {
+    v_flex()
+        .flex_1()
+        .min_w(px(COLUMN_MIN_WIDTH))
+        .h_full()
+        .min_h_0()
+        .bg(rush.item)
+        .rounded(theme::RADIUS_LG)
+        .overflow_hidden()
+        .p_2()
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .h(px(36.0))
+                .px_2()
+                .gap_1p5()
+                .items_center()
+                .child(board_dot(column.tone, rush))
+                .child(theme::detail_heading(column.label, &rush).flex_1())
+                .when_some(count, |header, count| {
+                    header.child(
+                        div()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(count.to_string()),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .id(("board-column", index))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .child(v_flex().w_full().gap_2().children(body)),
+        )
+}
+
+/// A task card before the board's first answer, in the card's frame: the key line, the
+/// title and the assignee line as skeleton shapes.
+fn skeleton_card(n: usize, rush: RushTheme, cx: &App) -> AnyElement {
+    const TITLE: [f32; 3] = [0.84, 0.62, 0.72];
+    v_flex()
+        .w_full()
+        .gap_2()
+        .p_3()
+        .rounded(RADIUS_MD)
+        .bg(rush.item_raised)
+        .border_1()
+        .border_color(rush.hair)
+        .child(theme::skeleton_text(
+            ("board-card-skeleton-key", n),
+            px(44.0),
+            theme::TYPE_EYEBROW,
+            &rush,
+            cx,
+        ))
+        .child(theme::skeleton_text(
+            ("board-card-skeleton-title", n),
+            gpui::relative(TITLE[n % TITLE.len()]),
+            TYPE_SECONDARY,
+            &rush,
+            cx,
+        ))
+        .child(
+            h_flex()
+                .h(px(20.0))
+                .gap_1p5()
+                .items_center()
+                .child(theme::skeleton_circle(
+                    ("board-card-skeleton-avatar", n),
+                    px(16.0),
+                    &rush,
+                    cx,
+                ))
+                .child(theme::skeleton_text(
+                    ("board-card-skeleton-meta", n),
+                    px(56.0),
+                    TYPE_MICRO,
+                    &rush,
+                    cx,
+                )),
+        )
+        .into_any_element()
 }
 
 fn open_task_dialog(board: Entity<BoardView>, window: &mut Window, cx: &mut App) {

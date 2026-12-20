@@ -15,7 +15,7 @@ use std::{
 };
 
 use rushdino_common::{
-    models::{Message, Role},
+    models::{Message, Role, UserAttachment},
     provider_failure::ProviderFailure,
     AppError, Result,
 };
@@ -138,6 +138,39 @@ pub(super) fn format_conversation_prompt(messages: &[Message]) -> String {
     }
 }
 
+pub(super) fn latest_user_attachments(messages: &[Message]) -> &[UserAttachment] {
+    messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::User && m.is_ephemeral != Some(true))
+        .map(|m| m.attachments.as_slice())
+        .unwrap_or(&[])
+}
+
+pub(super) fn attachment_ext(mime_type: &str, filename: Option<&str>) -> &'static str {
+    if let Some(ext) = filename
+        .and_then(|n| n.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase())
+    {
+        return match ext.as_str() {
+            "png" => "png",
+            "jpg" | "jpeg" => "jpg",
+            "webp" => "webp",
+            "gif" => "gif",
+            "pdf" => "pdf",
+            _ => "bin",
+        };
+    }
+    match mime_type {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "application/pdf" => "pdf",
+        _ => "bin",
+    }
+}
+
 pub(super) fn prompt_with_system(system_prompt: Option<&str>, user_prompt: &str) -> String {
     match system_prompt.map(str::trim).filter(|s| !s.is_empty()) {
         Some(sys) => format!("[System instructions]\n{sys}\n\n[User message]\n{user_prompt}"),
@@ -167,6 +200,10 @@ impl TempWorkDir {
     }
 
     pub(super) fn write_secret_file(&self, relative: &str, content: &str) -> Result<PathBuf> {
+        self.write_secret_bytes(relative, content.as_bytes())
+    }
+
+    pub(super) fn write_secret_bytes(&self, relative: &str, content: &[u8]) -> Result<PathBuf> {
         let target = self.path.join(relative);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
@@ -181,11 +218,11 @@ impl TempWorkDir {
                 .write(true)
                 .mode(0o600)
                 .open(&target)?;
-            file.write_all(content.as_bytes())?;
+            file.write_all(content)?;
         }
         #[cfg(not(unix))]
         {
-            fs::write(&target, content.as_bytes())?;
+            fs::write(&target, content)?;
         }
         Ok(target)
     }

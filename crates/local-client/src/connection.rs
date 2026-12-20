@@ -96,7 +96,9 @@ impl ConnectionManager {
                 incoming = source.next() => {
                     match incoming {
                         Some(Ok(Message::Text(text))) => {
-                            self.handle_incoming(&text, &resp_tx).await;
+                            if let Some(reply) = self.handle_incoming(&text, &resp_tx) {
+                                if sink.send(reply).await.is_err() { break; }
+                            }
                         }
                         Some(Ok(Message::Ping(payload))) => {
                             if sink.send(Message::Pong(payload)).await.is_err() {
@@ -115,10 +117,10 @@ impl ConnectionManager {
         Ok(())
     }
 
-    async fn handle_incoming(&self, text: &str, resp_tx: &mpsc::Sender<String>) {
+    fn handle_incoming(&self, text: &str, resp_tx: &mpsc::Sender<String>) -> Option<Message> {
         let Ok(msg) = serde_json::from_str::<RpcMessage>(text) else {
             tracing::warn!("ignoring malformed RPC message from server");
-            return;
+            return None;
         };
 
         match msg {
@@ -130,9 +132,10 @@ impl ConnectionManager {
             } => {
                 let executor = self.executor.clone();
                 let tx = resp_tx.clone();
+                let registration = executor.track(request_id);
                 tokio::spawn(async move {
                     let reply = executor
-                        .invoke(request_id, &tool_name, arguments, timeout_ms)
+                        .invoke_registered(registration, &tool_name, arguments, timeout_ms)
                         .await;
                     if let Ok(encoded) = serde_json::to_string(&reply) {
                         let _ = tx.send(encoded).await;
@@ -143,9 +146,10 @@ impl ConnectionManager {
                 self.executor.cancel(&request_id);
             }
             RpcMessage::Ping { ts } => {
-                if let Ok(encoded) = serde_json::to_string(&RpcMessage::Pong { ts }) {
-                    let _ = resp_tx.send(encoded).await;
-                }
+                // This loop is the only response consumer; never enqueue into it here.
+                return serde_json::to_string(&RpcMessage::Pong { ts })
+                    .ok()
+                    .map(Message::Text);
             }
             RpcMessage::Pong { .. }
             | RpcMessage::Hello(_)
@@ -153,6 +157,7 @@ impl ConnectionManager {
             | RpcMessage::ToolsUpdated { .. }
             | RpcMessage::ToolResult { .. } => {}
         }
+        None
     }
 
     /// Connects in a resilient reconnect loop with exponential backoff (2s -> 10s).
@@ -182,5 +187,100 @@ impl ConnectionManager {
             tokio::time::sleep(backoff).await;
             backoff = (backoff * 2).min(Duration::from_secs(10));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        policy::LocalPolicy,
+        registry::{LocalTool, LocalToolContext, LocalToolRegistry},
+        task_manager::TaskManager,
+    };
+    use rushdino_client_rpc::RemoteToolSpec;
+    use serde_json::Value;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Probe(Arc<AtomicBool>);
+    #[async_trait::async_trait]
+    impl LocalTool for Probe {
+        fn spec(&self) -> RemoteToolSpec {
+            RemoteToolSpec {
+                name: "probe".into(),
+                description: String::new(),
+                parameters: Value::Null,
+                category: None,
+                concurrency_safe: true,
+                timeout_secs: None,
+            }
+        }
+        async fn execute(&self, _: &LocalToolContext, _: Value) -> Result<Value, String> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(Value::Null)
+        }
+    }
+
+    fn fixture() -> (ConnectionManager, Arc<TaskManager>, Arc<AtomicBool>) {
+        let ran = Arc::new(AtomicBool::new(false));
+        let registry = Arc::new(LocalToolRegistry::new());
+        registry.register(Probe(ran.clone()));
+        let tasks = Arc::new(TaskManager::new());
+        let executor = LocalToolExecutor::new(
+            registry,
+            Arc::new(LocalPolicy::with_homes(None, None)),
+            tasks.clone(),
+        );
+        (
+            ConnectionManager::new("test", "test", Arc::new(executor)),
+            tasks,
+            ran,
+        )
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancel_and_disconnect_before_worker_poll() {
+        for disconnect in [false, true] {
+            let (manager, tasks, ran) = fixture();
+            let (tx, mut rx) = mpsc::channel(1);
+            let invoke = RpcMessage::ToolInvoke {
+                request_id: "r".into(),
+                tool_name: "probe".into(),
+                arguments: Value::Null,
+                timeout_ms: disconnect.then_some(1000),
+            };
+            manager.handle_incoming(&serde_json::to_string(&invoke).unwrap(), &tx);
+            assert_eq!(tasks.active_count(), 1);
+            if disconnect {
+                manager.executor.cancel_all();
+            } else {
+                let cancel = RpcMessage::ToolCancel {
+                    request_id: "r".into(),
+                    reason: None,
+                };
+                manager.handle_incoming(&serde_json::to_string(&cancel).unwrap(), &tx);
+            }
+            drop(tx);
+            let reply = serde_json::from_str::<RpcMessage>(&rx.recv().await.unwrap()).unwrap();
+            assert!(
+                matches!(reply, RpcMessage::ToolResult { ok:false,error: Some(e), .. } if e.contains("cancelled"))
+            );
+            assert!(!ran.load(Ordering::SeqCst));
+            assert_eq!(tasks.active_count(), 0);
+        }
+    }
+
+    #[test]
+    fn pong_bypasses_saturated_response_queue() {
+        let (manager, _, _) = fixture();
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send("pending".into()).unwrap();
+        let ping = serde_json::to_string(&RpcMessage::Ping { ts: 42 }).unwrap();
+        let reply = manager.handle_incoming(&ping, &tx).unwrap();
+        assert_eq!(
+            reply,
+            Message::Text(serde_json::to_string(&RpcMessage::Pong { ts: 42 }).unwrap())
+        );
+        assert_eq!(rx.try_recv().unwrap(), "pending");
     }
 }

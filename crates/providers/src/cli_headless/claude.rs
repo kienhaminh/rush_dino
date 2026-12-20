@@ -1,6 +1,7 @@
 use std::time::Instant;
 
-use rushdino_common::{provider_failure::ProviderFailure, Result};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use rushdino_common::{models::UserAttachment, provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -8,8 +9,8 @@ use crate::types::{ChatChunk, ChatRequest, CliSandbox, ThinkingLevel, Usage};
 
 use super::{
     build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
-    format_conversation_prompt, record_ttft, run_ndjson_cli, CliHeadlessProvider, NdjsonCliHandler,
-    TempWorkDir,
+    format_conversation_prompt, latest_user_attachments, record_ttft, run_ndjson_cli,
+    CliHeadlessProvider, NdjsonCliHandler, TempWorkDir,
 };
 
 const DISALLOWED_CLI_TOOLS: &str = "Bash,Read,Write,Edit,Glob,Grep,WebFetch,WebSearch,Agent,TodoWrite,ScheduleWakeup,CronCreate,CronList,Monitor";
@@ -76,13 +77,50 @@ pub(super) async fn stream(
     }
 
     let prompt = format_conversation_prompt(&request.messages);
+    let attachments = latest_user_attachments(&request.messages);
+    let message_content: Value = if attachments.is_empty() {
+        json!(prompt)
+    } else {
+        let mut blocks = vec![json!({
+            "type": "text",
+            "text": prompt,
+        })];
+        for attachment in attachments {
+            match attachment {
+                UserAttachment::Image(image) => {
+                    blocks.push(json!({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": image.mime_type,
+                            "data": STANDARD.encode(&image.data),
+                        }
+                    }));
+                }
+                UserAttachment::File {
+                    mime_type, data, ..
+                } => {
+                    blocks.push(json!({
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": mime_type,
+                            "data": STANDARD.encode(data),
+                        }
+                    }));
+                }
+                UserAttachment::Audio { .. } => {}
+            }
+        }
+        Value::Array(blocks)
+    };
     let stdin_payload = format!(
         "{}\n",
         json!({
             "type": "user",
             "message": {
                 "role": "user",
-                "content": prompt,
+                "content": message_content,
             }
         })
     );

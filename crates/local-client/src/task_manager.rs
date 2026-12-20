@@ -1,13 +1,16 @@
 //! Tracks active local tool invocations so they can be cancelled individually
 //! (`ToolCancel`) or all at once on WebSocket disconnect.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
 pub struct TaskManager {
-    active: Mutex<HashMap<String, CancellationToken>>,
+    active: Mutex<HashMap<String, Arc<CancellationToken>>>,
 }
 
 impl TaskManager {
@@ -16,12 +19,29 @@ impl TaskManager {
     }
 
     pub fn register(&self, request_id: String) -> CancellationToken {
+        self.insert(request_id).as_ref().clone()
+    }
+
+    pub(crate) fn track(self: &Arc<Self>, request_id: String) -> Registration {
+        Registration {
+            manager: self.clone(),
+            cancel: self.insert(request_id.clone()),
+            request_id,
+        }
+    }
+
+    fn insert(&self, request_id: String) -> Arc<CancellationToken> {
         let token = CancellationToken::new();
-        self.active
+        let current = Arc::new(token);
+        let previous = self
+            .active
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(request_id, token.clone());
-        token
+            .insert(request_id, current.clone());
+        if let Some(previous) = previous {
+            previous.cancel();
+        }
+        current
     }
 
     pub fn cancel(&self, request_id: &str) -> bool {
@@ -47,7 +67,7 @@ impl TaskManager {
     }
 
     pub fn cancel_all(&self) {
-        let tokens: Vec<CancellationToken> = self
+        let tokens: Vec<_> = self
             .active
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -64,9 +84,45 @@ impl TaskManager {
     }
 }
 
+pub(crate) struct Registration {
+    manager: Arc<TaskManager>,
+    pub request_id: String,
+    pub cancel: Arc<CancellationToken>,
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        // A late worker must not retire a reused ID after reconnect.
+        let mut active = self
+            .manager
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if active
+            .get(&self.request_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.cancel))
+        {
+            active.remove(&self.request_id);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_worker_drop_preserves_reused_id() {
+        let tasks = Arc::new(TaskManager::new());
+        let old = tasks.track("r".into());
+        tasks.cancel_all();
+        let new = tasks.track("r".into());
+        drop(old);
+        assert!(tasks.cancel("r"));
+        assert!(new.cancel.is_cancelled());
+        drop(new);
+        assert_eq!(tasks.active_count(), 0);
+    }
 
     #[test]
     fn register_cancel_and_finish_lifecycle() {

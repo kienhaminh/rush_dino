@@ -136,7 +136,7 @@ pub struct LinkedPull {
 pub async fn linked_pulls(pool: &SqlitePool, limit: u32) -> Result<Vec<LinkedPull>> {
     Ok(sqlx::query_as(
         "SELECT e.task_id AS task_id, j.value AS url,
-            j.value IN (SELECT value FROM json_each(e.merged_json)) AS merged
+            EXISTS (SELECT 1 FROM json_each(e.merged_json) m WHERE m.value = j.value) AS merged
          FROM task_evidence e
          JOIN bot_tasks t ON t.id = e.task_id
          JOIN json_each(e.urls_json) j
@@ -190,7 +190,8 @@ mod tests {
         }
         let pr = "https://github.com/a/b/pull/1".to_owned();
         let other = "https://example.com/report".to_owned();
-        record(&pool, "open", None, &[pr.clone(), other])
+        let second = "https://github.com/a/b/pull/3".to_owned();
+        record(&pool, "open", None, &[pr.clone(), other, second.clone()])
             .await
             .unwrap();
         record(
@@ -201,16 +202,29 @@ mod tests {
         )
         .await
         .unwrap();
-        let linked = linked_pulls(&pool, 10).await.unwrap();
+        let first = LinkedPull {
+            task_id: "open".into(),
+            url: pr.clone(),
+            merged: false,
+        };
         assert_eq!(
-            linked,
-            [LinkedPull {
-                task_id: "open".into(),
-                url: pr.clone(),
-                merged: false
-            }]
+            linked_pulls(&pool, 1).await.unwrap(),
+            std::slice::from_ref(&first)
         );
         merged(&pool, "open", &pr).await.unwrap();
-        assert!(linked_pulls(&pool, 10).await.unwrap()[0].merged);
+        assert_eq!(
+            linked_pulls(&pool, 10).await.unwrap(),
+            [
+                LinkedPull {
+                    merged: true,
+                    ..first
+                },
+                LinkedPull {
+                    task_id: "open".into(),
+                    url: second,
+                    merged: false
+                },
+            ]
+        );
     }
 }

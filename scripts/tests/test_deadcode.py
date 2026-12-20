@@ -122,6 +122,24 @@ class WorkspaceScan(unittest.TestCase):
         self.assertEqual(deadcode.unused_symbols([ui, server], definitions, set()),
                          [f"{ui}:4 fn unused", f"{server}:1 fn decode"])
 
+    def test_serde_module_alias_only_marks_the_imported_callback(self):
+        self.ui.write_text(
+            'use crate::format::reader as r;\n'
+            '#[serde(default, deserialize_with = "r::decode")]\n'
+            '#[serde(serialize_with = "crate::format::reader::encode")]\n'
+            '/*\n#[serde(default = "r::unused")]\n*/\n'
+        )
+        ui = str(self.ui.relative_to(self.root))
+        reader = "crates/desktop/src/format/reader.rs"
+        definitions = {
+            "decode": (reader, 1, "fn", "decode"),
+            "encode": (reader, 2, "fn", "encode"),
+            "unused": (reader, 3, "fn", "unused"),
+            "local": (ui, 7, "fn", "decode"),
+        }
+        self.assertEqual(deadcode.unused_symbols([ui], definitions, set()),
+                         [f"{reader}:3 fn unused", f"{ui}:7 fn decode"])
+
     def test_gated_targets_reach_only_their_declared_modules(self):
         manifest = self.desktop / "Cargo.toml"
         manifest.write_text(

@@ -1,24 +1,17 @@
 //! Visual input for the current tool round. Only metadata crosses the text boundary.
-use std::{
-    io::{Cursor, Read},
-    path::PathBuf,
-};
+use std::{io::Read, path::PathBuf};
 
 use async_trait::async_trait;
-use image::{ImageFormat, ImageReader, Limits};
 use rushdino_agent::{
     caller::Turn, channel_turn::channel_of_context, tools::file_read::visual_input_path,
     ToolCategory, ToolContext, ToolMetadata, TypedTool,
 };
-use rushdino_common::{models::ToolImage, AppError, Result};
+use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const MAX_FILE: usize = 16 * 1024 * 1024;
-const MAX_PAYLOAD: usize = 2 * 1024 * 1024;
-const MAX_SIDE: u32 = 1600;
-const MAX_PIXELS: u64 = 24_000_000;
+use crate::media_extract::{self, MediaKind, MAX_IMAGE_FILE, MAX_PDF_FILE, MAX_VIDEO_FILE};
 
 fn can_view(ctx: &ToolContext) -> bool {
     ctx.turn != Turn::Background
@@ -52,6 +45,11 @@ pub(super) struct RenderPreview(pub PathBuf);
 pub(super) struct ImageArgs {
     /// Local file on the server, absolute or relative to your workspace.
     path: String,
+    /// Optional 1-based page number when visually inspecting a PDF file.
+    #[schemars(range(min = 1))]
+    page: Option<u32>,
+    /// Optional timestamp in seconds when extracting a frame from a video file.
+    frame_sec: Option<f64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -87,7 +85,69 @@ impl TypedTool for ViewImage {
     async fn call(&self, ctx: &ToolContext, args: ImageArgs) -> Result<Value> {
         check_slot(ctx)?;
         let path = visual_input_path(ctx, &self.0, &args.path)?;
-        attach_file(ctx, path).await
+        let read_path = path.clone();
+        let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+            if !read_path.symlink_metadata()?.is_file() {
+                return Err(AppError::Validation("Expected a regular media file".into()));
+            }
+            let mut data = Vec::new();
+            std::fs::File::open(&read_path)?
+                .take((MAX_VIDEO_FILE + 1) as u64)
+                .read_to_end(&mut data)?;
+            if data.len() > MAX_VIDEO_FILE {
+                return Err(AppError::Validation("Media file exceeds 50 MiB".into()));
+            }
+            Ok(data)
+        })
+        .await
+        .map_err(|e| AppError::Agent(format!("Image worker failed: {e}")))??;
+
+        let name = path.file_name().and_then(|s| s.to_str());
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let head = &bytes[..bytes.len().min(8192)];
+        let kind = media_extract::classify_bytes_and_name(head, None, name);
+        match kind {
+            MediaKind::Image => {
+                if bytes.len() > MAX_IMAGE_FILE {
+                    return Err(AppError::Validation("Image exceeds 16 MiB".into()));
+                }
+                attach(ctx, move || Ok(bytes)).await
+            }
+            MediaKind::Pdf => {
+                if bytes.len() > MAX_PDF_FILE {
+                    return Err(AppError::Validation("PDF exceeds 32 MiB".into()));
+                }
+                let page = args.page.unwrap_or(1);
+                let png = media_extract::render_pdf_page_png(&bytes, page)
+                    .await
+                    .map_err(|err| AppError::Validation(err.to_owned()))?;
+                let mut result = attach(ctx, move || Ok(png)).await?;
+                result["mediaKind"] = json!("pdf");
+                result["page"] = json!(page);
+                Ok(result)
+            }
+            MediaKind::Video => {
+                let metadata = media_extract::probe_media(&bytes, &ext).await;
+                let (png, frame_sec) =
+                    media_extract::extract_video_frame_png(&bytes, args.frame_sec)
+                        .await
+                        .map_err(|err| AppError::Validation(err.to_owned()))?;
+                let mut result = attach(ctx, move || Ok(png)).await?;
+                result["mediaKind"] = json!("video");
+                result["frameSec"] = json!(frame_sec);
+                if let Some(meta) = metadata {
+                    result["metadata"] = meta;
+                }
+                Ok(result)
+            }
+            _ => Err(AppError::Validation(
+                "Expected PNG, JPEG, WebP, GIF, PDF, or video file".into(),
+            )),
+        }
     }
 }
 
@@ -123,7 +183,7 @@ impl TypedTool for RenderPreview {
             .and_then(|s| s.to_str())
             .unwrap_or_default();
         if !(ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
-            || path.metadata()?.len() > MAX_FILE as u64
+            || path.metadata()?.len() > MAX_IMAGE_FILE as u64
         {
             return Err(AppError::Validation(
                 "Expected a local HTML file up to 16 MiB".into(),
@@ -144,7 +204,7 @@ pub(super) async fn attach_file(ctx: &ToolContext, path: PathBuf) -> Result<Valu
         }
         let mut data = Vec::new();
         std::fs::File::open(path)?
-            .take((MAX_FILE + 1) as u64)
+            .take((MAX_IMAGE_FILE + 1) as u64)
             .read_to_end(&mut data)?;
         Ok(data)
     })
@@ -159,70 +219,13 @@ async fn attach(
         .tool_image
         .as_ref()
         .ok_or_else(|| AppError::Validation("Missing model image slot".into()))?;
-    let image = tokio::task::spawn_blocking(move || prepare(read()?))
+    let image = tokio::task::spawn_blocking(move || media_extract::prepare_tool_image(read()?))
         .await
         .map_err(|e| AppError::Agent(format!("Image worker failed: {e}")))??;
     let metadata = json!({"attached":true,"width":image.width,"height":image.height,"format":image.mime_type,"bytes":image.data.len()});
     slot.set(image)
         .map_err(|_| AppError::Validation("Image already attached".into()))?;
     Ok(metadata)
-}
-
-fn prepare(data: Vec<u8>) -> Result<ToolImage> {
-    if data.len() > MAX_FILE {
-        return Err(AppError::Validation("Image exceeds 16 MiB".into()));
-    }
-    let invalid = |e: image::ImageError| AppError::Validation(format!("Invalid image: {e}"));
-    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
-    if !matches!(
-        reader.format(),
-        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)
-    ) {
-        return Err(AppError::Validation("Expected PNG, JPEG or WebP".into()));
-    }
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    limits.max_image_width = Some(32768);
-    limits.max_image_height = Some(32768);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().map_err(invalid)?;
-    use image::ImageDecoder;
-    let (w, h) = decoder.dimensions();
-    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return Err(AppError::Validation(
-            "Image exceeds 24 megapixels or is empty".into(),
-        ));
-    }
-    let orientation = decoder.orientation().map_err(invalid)?;
-    let mut img = image::DynamicImage::from_decoder(decoder).map_err(invalid)?;
-    img.apply_orientation(orientation);
-    if w.max(h) > MAX_SIDE {
-        img = img.thumbnail(MAX_SIDE, MAX_SIDE);
-    }
-    // Re-encode to discard metadata and keep transparent artwork when possible.
-    let mut data = Cursor::new(Vec::new());
-    img.write_to(&mut data, ImageFormat::Png).map_err(invalid)?;
-    let mut data = data.into_inner();
-    let mut mime_type = "image/png";
-    if data.len() > MAX_PAYLOAD {
-        data.clear();
-        let rgb = img.to_rgb8();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 85)
-            .encode_image(&rgb)
-            .map_err(invalid)?;
-        mime_type = "image/jpeg";
-    }
-    if data.len() > MAX_PAYLOAD {
-        return Err(AppError::Validation(
-            "Preview exceeds 2 MiB. Crop the image and retry.".into(),
-        ));
-    }
-    Ok(ToolImage {
-        data: data.into(),
-        mime_type,
-        width: img.width(),
-        height: img.height(),
-    })
 }
 
 #[cfg(test)]
@@ -261,6 +264,8 @@ mod tests {
                 &ctx,
                 ImageArgs {
                     path: "sample.webp".into(),
+                    page: None,
+                    frame_sec: None,
                 },
             )
             .await
@@ -278,8 +283,8 @@ mod tests {
                 .0,
             [12, 90, 175]
         );
-        assert!(prepare(b"not an image".to_vec()).is_err());
-        assert!(prepare(vec![0; MAX_FILE + 1]).is_err());
+        assert!(media_extract::prepare_tool_image(b"not an image".to_vec()).is_err());
+        assert!(media_extract::prepare_tool_image(vec![0; MAX_IMAGE_FILE + 1]).is_err());
     }
 
     #[tokio::test]
@@ -293,7 +298,17 @@ mod tests {
         let tool = ViewImage(home.path().to_owned());
         assert!(tool.offered(&ctx));
         for path in [outside.display().to_string(), "../notes.png".into()] {
-            assert!(tool.call(&ctx, ImageArgs { path }).await.is_err());
+            assert!(tool
+                .call(
+                    &ctx,
+                    ImageArgs {
+                        path,
+                        page: None,
+                        frame_sec: None
+                    }
+                )
+                .await
+                .is_err());
         }
         assert!(ctx.tool_image.as_ref().unwrap().get().is_none());
         ctx.turn = Turn::Background;

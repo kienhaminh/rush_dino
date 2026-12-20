@@ -248,10 +248,35 @@ def semantic_unused_exports():
     return unused_symbols(files, definitions, used)
 
 
-# SCIP misses local callbacks named by Serde derive attributes. Keep these
-# references scoped to the source file so unrelated namesakes still get reported.
+# Derive macros can refer to functions through strings that SCIP does not index.
 SERDE_ATTRIBUTE = re.compile(r"^\s*#\[\s*serde\s*\(([^\]]*)\)\s*\]", re.M)
-SERDE_CALLBACK = re.compile(r'\b(?:deserialize_with|serialize_with|default)\s*=\s*"(?:self::)?(\w+)"')
+SERDE_CALLBACK = re.compile(r'\b(?:deserialize_with|serialize_with|default)\s*=\s*"((?:\w+::)*\w+)"')
+CRATE_IMPORT = re.compile(r"^\s*use\s+crate::([\w:]+)(?:\s+as\s+(\w+))?\s*;", re.M)
+
+
+def serde_callbacks(path, text):
+    """Resolve same-file callbacks and explicit crate imports, including module aliases."""
+    text = RAW_STRING.sub("", text)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    imports = {alias or target.split("::")[-1]: target for target, alias in CRATE_IMPORT.findall(text)}
+    src = next((parent for parent in Path(path).parents if parent.name == "src"), None)
+    for attr in SERDE_ATTRIBUTE.findall(text):
+        for ref in SERDE_CALLBACK.findall(attr):
+            head, _, tail = ref.partition("::")
+            if head in imports:
+                ref = imports[head] + ("::" + tail if tail else "")
+            elif head == "crate":
+                ref = tail
+            elif head == "self" or not tail:
+                yield path, tail or head
+                continue
+            else:
+                continue
+            module, _, name = ref.rpartition("::")
+            if src and module:
+                base = src.joinpath(*module.split("::"))
+                yield str(base.with_suffix(".rs")), name
+                yield str(base / "mod.rs"), name
 
 
 def unused_symbols(files, definitions, used):
@@ -261,8 +286,7 @@ def unused_symbols(files, definitions, used):
         text = (ROOT / path).read_text(errors="ignore")
         captures.update(re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)[}:]", text))
         if "serde" in text:
-            for attribute in SERDE_ATTRIBUTE.findall(RAW_STRING.sub("", text)):
-                callbacks.update((path, name) for name in SERDE_CALLBACK.findall(attribute))
+            callbacks.update(serde_callbacks(path, text))
     unused = {
         item for symbol, item in definitions.items()
         if symbol not in used and item[3] not in captures

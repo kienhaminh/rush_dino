@@ -17,6 +17,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rushdino_common::{models::Message, rich_content::RichContentBlock, RichContent};
 use rushdino_providers::{
     types::{McpBridgeEndpoint, ToolDefinition},
@@ -388,6 +389,11 @@ async fn handle_mcp_rpc(
             if context.turn_provider.is_none() {
                 context.turn_provider = Some(state.provider.clone());
             }
+            let wants_image = matches!(
+                tool_name,
+                "view_image" | "render_preview" | "context_source"
+            ) || (tool_name == "browser" && arguments["action"] == "screenshot");
+            context.tool_image = wants_image.then(Arc::default);
             let invocation = ToolInvocation {
                 call_id: format!("mcp-{}", Uuid::new_v4()),
                 tool_name: tool_name.to_owned(),
@@ -428,6 +434,15 @@ async fn handle_mcp_rpc(
             } else {
                 outcome.output
             };
+            let attached_image = (!outcome.is_error)
+                .then(|| {
+                    outcome
+                        .invocation
+                        .context
+                        .tool_image
+                        .and_then(|slot| slot.get().cloned())
+                })
+                .flatten();
 
             {
                 let mut guard = state.stats.lock().unwrap_or_else(|e| e.into_inner());
@@ -465,14 +480,23 @@ async fn handle_mcp_rpc(
                 None => payload,
             };
 
+            let mut content = vec![json!({
+                "type": "text",
+                "text": payload
+            })];
+            if let Some(image) = attached_image {
+                content.push(json!({
+                    "type": "image",
+                    "data": STANDARD.encode(&image.data),
+                    "mimeType": image.mime_type,
+                }));
+            }
+
             Json(json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "result": {
-                    "content": [{
-                        "type": "text",
-                        "text": payload
-                    }],
+                    "content": content,
                     "isError": outcome.is_error
                 }
             }))

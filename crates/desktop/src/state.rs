@@ -24,6 +24,9 @@ use crate::theme::{AppearancePreference, apply_appearance};
 use crate::views::chat::{is_human, is_visible_peer_chat_item, legacy_operator_board_wake_ids};
 use crate::views::composer::ComposerMessage;
 
+#[path = "state_connect.rs"]
+mod connect;
+pub(crate) use connect::PendingConnect;
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
@@ -277,6 +280,11 @@ pub struct AppState {
     #[cfg(target_os = "macos")]
     pub local_connecting: bool,
     pub show_server_connect: bool,
+    /// What the connect dialog is connecting to right now (`state_connect.rs`).
+    pub(crate) pending_connect: Option<PendingConnect>,
+    /// The saved server whose last connect from the dialog failed, and why.
+    pub(crate) connect_error: Option<(String, String)>,
+    connect_attempt: u64,
     /// The operator picked a saved server in this run (pairing, Switch server), so a
     /// `RUSHDINO_URL` the app was started with no longer decides where it connects.
     env_server_released: bool,
@@ -297,19 +305,30 @@ pub struct AppState {
     pub active_conversation_id: String,
     pub active_bot_id: Option<String>,
     pub agents: Vec<AgentSummary>,
+    /// The bot list has had its first answer from this server; until then the roster and the
+    /// chat's header and inspector show skeletons.
+    pub agents_loaded: bool,
     /// Folder Spaces: the list, the open one, and each read Space's tree and
     /// presence (`views::spaces` loads it).
     pub spaces: crate::models::spaces::SpacesData,
+    /// Spaces were asked for off their own page (@ in the chat box, a group's Space picker);
+    /// they load once per connection (see [`AppState::ensure_spaces`]).
+    spaces_requested: bool,
     pub subscriptions: Vec<SubscriptionMetrics>,
     usage_request: u64,
     pub capabilities: Option<SystemCapabilitiesResponse>,
 
     pub messages: Arc<Vec<ChatMessage>>,
+    /// The open Home chat's history has had its first answer, so an empty list is an empty
+    /// chat and not one still loading.
+    pub messages_loaded: bool,
     pending_optimistic_messages: Vec<OptimisticMessage>,
     pub has_older_messages: bool,
     pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
     pub direct_bot_messages: Vec<TeamMessage>,
+    /// The bot whose direct chat (`direct_bot_messages`) has had its first answer.
+    pub direct_messages_loaded_for: Option<String>,
     pub peer_direct_previews: HashMap<String, TeamMessage>,
     pub conversation_state: Option<ConversationState>,
     pub live_draft: Option<LiveStreamDraft>,
@@ -353,6 +372,9 @@ pub struct AppState {
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
     pub hand_over: Option<crate::client::state_transfer::HandOver>,
+    /// A development build was told to show this server's data although the server is behind
+    /// the app ("Connect anyway"); it lasts while this app runs.
+    pub(crate) server_gate_waived: Option<ServerIdentity>,
     pub resuming_hand_over: bool,
     /// Provider profiles and their model catalogs for the inspector's Setup selects.
     pub provider_profiles: Vec<ProviderProfileSummary>,
@@ -733,6 +755,9 @@ impl AppState {
             #[cfg(target_os = "macos")]
             local_connecting: false,
             show_server_connect: false,
+            pending_connect: None,
+            connect_error: None,
+            connect_attempt: 0,
             env_server_released: false,
             secret_store: default_secret_store(),
             server_status: ServerStatus::Starting,
@@ -746,16 +771,20 @@ impl AppState {
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
             active_bot_id: Some("main".to_owned()),
             agents: Vec::new(),
+            agents_loaded: false,
             spaces: Default::default(),
+            spaces_requested: false,
             subscriptions: Vec::new(),
             usage_request: 0,
             capabilities: None,
             messages: Arc::new(Vec::new()),
+            messages_loaded: false,
             pending_optimistic_messages: Vec::new(),
             has_older_messages: false,
             loading_older_messages: false,
             team_activity: Vec::new(),
             direct_bot_messages: Vec::new(),
+            direct_messages_loaded_for: None,
             peer_direct_previews: HashMap::new(),
             conversation_state: None,
             live_draft: None,
@@ -788,6 +817,7 @@ impl AppState {
             file_windows: HashMap::new(),
             telegram_status: HashMap::new(),
             hand_over: None,
+            server_gate_waived: None,
             resuming_hand_over: false,
             provider_profiles: Vec::new(),
             provider_models: HashMap::new(),
@@ -973,34 +1003,24 @@ impl AppState {
                         credential,
                         profile_id,
                     } => {
-                        let (mut process, health) =
-                            BackendProcess::connect_remote(&base_url, credential).await?;
-                        if let Some(profile_id) = profile_id
-                            && !process.credential.is_device()
-                            && health.api_version.unwrap_or(1) >= 2
-                        {
-                            match move_to_device_key(
-                                &process.base_url,
-                                &process.credential,
-                                profile_id,
-                                secret_store,
-                            )
-                            .await
-                            {
-                                Ok(device) => process.credential = device,
-                                Err(err) => log::warn!(
-                                    "this desktop keeps signing with the operator secret for {base_url}: {err}"
-                                ),
-                            }
-                        }
-                        (process, health)
+                        connect_remote_profile(&base_url, credential, profile_id, secret_store)
+                            .await?
                     }
                     BootTarget::Local(expected, home_id) => {
                         #[cfg(target_os = "macos")]
-                        { BackendProcess::connect_existing_local(expected.as_deref().expect("confirmed local endpoint"), home_id.as_deref().expect("confirmed local home")).await? }
+                        {
+                            BackendProcess::connect_existing_local(
+                                expected.as_deref().expect("confirmed local endpoint"),
+                                home_id.as_deref().expect("confirmed local home"),
+                            )
+                            .await?
+                        }
                         #[cfg(not(target_os = "macos"))]
-                        { let _ = (expected, home_id); BackendProcess::start().await? }
-                    },
+                        {
+                            let _ = (expected, home_id);
+                            BackendProcess::start().await?
+                        }
+                    }
                 };
                 let api = Arc::new(ApiClient::with_credential(
                     process.base_url.clone(),
@@ -1023,20 +1043,28 @@ impl AppState {
                         state.active_server = None;
                         state.server_status = ServerStatus::Unconfigured;
                         state.last_error = Some(msg);
+                        state.fail_pending_connect();
                         state.open_server_connect(cx);
                         return;
                     }
                     state.server_status = ServerStatus::Error(msg.clone());
                     state.last_error = Some(msg);
+                    state.fail_pending_connect();
                     let server = state.server_identity();
                     cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(5))
+                            .await;
                         let _ = this.update(cx, |state, cx| {
-                            if state.connection_generation == generation && state.server_identity() == server && matches!(state.server_status, ServerStatus::Error(_)) {
+                            if state.connection_generation == generation
+                                && state.server_identity() == server
+                                && matches!(state.server_status, ServerStatus::Error(_))
+                            {
                                 state.boot_with_credential(retry_credential, cx);
                             }
                         });
-                    }).detach();
+                    })
+                    .detach();
                 }
             },
         );
@@ -1111,12 +1139,13 @@ impl AppState {
         self.updates.server_status = None;
         self.updates.server_host = None;
         self.refresh_updates(cx);
-        self.refresh_all(cx);
+        self.load_visible(cx);
         self.start_feed(cx);
         self.start_peer_feed(cx);
         self.deliver_attachment_drafts(cx);
         self.start_inspector_refresh(cx);
         self.start_board_refresh(cx);
+        self.finish_pending_connect();
     }
 
     pub(crate) fn connection_chooser_visible(&self) -> bool {
@@ -1180,6 +1209,7 @@ impl AppState {
             self.local_binary_available = BackendProcess::resolve_server_binary().is_ok();
         }
         self.show_server_connect = true;
+        self.connect_error = None;
         #[cfg(target_os = "macos")]
         {
             self.local_discovered = None;
@@ -1192,6 +1222,7 @@ impl AppState {
     pub fn close_server_connect(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.server_status, ServerStatus::Unconfigured) && self.show_server_connect {
             self.show_server_connect = false;
+            self.drop_pending_connect();
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
             cx.notify();
@@ -1282,8 +1313,14 @@ impl AppState {
             if let Err(err) = save_saved_servers(&self.saved_servers) {
                 self.last_error = Some(format!("Failed to save server profile: {err}"));
             }
-            self.show_server_connect = false;
+            // The dialog stays open, busy, until the server is ready (`finish_pending_connect`).
+            if self.show_server_connect {
+                self.pending_connect = Some(PendingConnect::Current);
+            }
             self.boot(cx);
+            if !matches!(self.server_status, ServerStatus::Starting) {
+                self.pending_connect = None;
+            }
             cx.notify();
         }
     }
@@ -1355,7 +1392,8 @@ impl AppState {
         }
     }
 
-    /// Saves a server that just accepted this desktop (connect code or pairing) and connects.
+    /// Saves a server that just accepted this desktop (connect code or pairing) and connects to
+    /// it; the app switches once it answers, so until then the saved selection stays.
     pub fn complete_remote_pairing(
         &mut self,
         server_name: String,
@@ -1366,18 +1404,16 @@ impl AppState {
     ) -> Result<(), String> {
         let mut next = self.saved_servers.clone();
         let profile = next.upsert_remote(server_name, api_url, cert_sha256);
+        next.active_profile_id = self.saved_servers.active_profile_id.clone();
         self.secret_store
             .save_secret(&profile.id, &credential.to_stored())
             .map_err(|err| format!("Failed to store credential in {SECRET_STORE_LABEL}: {err}"))?;
         save_saved_servers(&next).map_err(|err| format!("Failed to save server profile: {err}"))?;
 
         let paired = (profile.id.clone(), credential.clone());
-        self.reset_server_session_state(cx);
-        self.env_server_released = true;
         self.saved_servers = next;
-        self.show_server_connect = false;
-        self.boot_with_credential(Some(paired), cx);
-        cx.notify();
+        // The dialog stays open until the server answers; the server in use keeps running.
+        self.connect_remote_first(profile.id, Some(paired), cx);
         Ok(())
     }
 
@@ -1418,16 +1454,20 @@ impl AppState {
         self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
         self.active_bot_id = Some("main".to_owned());
         self.agents.clear();
+        self.agents_loaded = false;
         self.sync_roster_agents_global(cx);
         self.spaces = Default::default();
+        self.spaces_requested = false;
         self.subscriptions.clear();
         self.capabilities = None;
         self.messages = Arc::new(Vec::new());
+        self.messages_loaded = false;
         self.pending_optimistic_messages.clear();
         self.has_older_messages = false;
         self.loading_older_messages = false;
         self.team_activity.clear();
         self.direct_bot_messages.clear();
+        self.direct_messages_loaded_for = None;
         self.peer_direct_previews.clear();
         self.conversation_state = None;
         self.live_draft = None;
@@ -1933,6 +1973,7 @@ impl AppState {
         }
         self.active_conversation_id = next;
         self.messages = Arc::new(Vec::new());
+        self.messages_loaded = false;
         self.pending_optimistic_messages.clear();
         self.has_older_messages = false;
         self.loading_older_messages = false;
@@ -1984,6 +2025,7 @@ impl AppState {
             self.persist_dev_state();
             if let Some(bot_id) = id.filter(|id| id != "main") {
                 self.direct_bot_messages.clear();
+                self.direct_messages_loaded_for = None;
                 self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
                 self.refresh_direct_bot_messages(bot_id, cx);
             } else {
@@ -2000,6 +2042,62 @@ impl AppState {
             .as_deref()
             .filter(|id| *id != "main")
             .map(str::to_owned)
+    }
+
+    /// What a new connection loads: what the app sidebar shows on every page (bots and their
+    /// last messages, chats for search, quota rings, Needs you, a stopped move) and the open
+    /// page's own data. Other pages load when they open ([`Self::navigate`]); Spaces and their
+    /// file trees when Spaces opens or something asks for them ([`Self::ensure_spaces`]).
+    fn load_visible(&mut self, cx: &mut Context<Self>) {
+        self.refresh_agents(cx);
+        self.refresh_conversations(cx);
+        self.refresh_team_activity(cx);
+        self.refresh_capabilities(cx);
+        self.refresh_usage(cx);
+        self.refresh_work(cx);
+        self.refresh_hand_over(cx);
+        match self.active_section {
+            NavSection::Chat => {
+                if let Some(bot_id) = self.active_peer_bot_id() {
+                    self.refresh_direct_bot_messages(bot_id, cx);
+                }
+                self.refresh_telegram(cx);
+                self.refresh_setup_catalog(cx);
+            }
+            NavSection::Spaces | NavSection::Groups => self.refresh_spaces(cx),
+            NavSection::Settings => self.refresh_setup_catalog(cx),
+            NavSection::Board | NavSection::Brain | NavSection::Channels => {}
+        }
+    }
+
+    /// Loads Spaces once for a part outside the Spaces page that needs them (@ in the chat box,
+    /// a group's Space picker). The Spaces page reloads them each time it opens.
+    pub fn ensure_spaces(&mut self, cx: &mut Context<Self>) {
+        if self.spaces.loaded || self.spaces_requested || self.api.is_none() {
+            return;
+        }
+        self.spaces_requested = true;
+        self.refresh_spaces(cx);
+    }
+
+    /// Whether a part that hasn't had its first answer (`loaded` false) holds its skeleton: the
+    /// server is starting or answering. A failed or stopped server sends nothing, so the part
+    /// keeps its plain state rather than a skeleton that never resolves.
+    pub fn awaiting_first_answer(&self, loaded: bool) -> bool {
+        !loaded
+            && matches!(
+                self.server_status,
+                ServerStatus::Starting | ServerStatus::Ready(_)
+            )
+    }
+
+    /// Whether the open chat (Home's, or a bot's direct chat) has had its first answer, so an
+    /// empty chat shows its empty state rather than a skeleton.
+    pub fn chat_history_loaded(&self) -> bool {
+        match self.active_peer_bot_id() {
+            None => self.messages_loaded,
+            Some(bot_id) => self.direct_messages_loaded_for.as_deref() == Some(bot_id.as_str()),
+        }
     }
 
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
@@ -2247,6 +2345,7 @@ impl AppState {
             .active_bot_id
             .clone()
             .unwrap_or_else(|| "main".to_owned());
+        let conn_gen = self.connection_generation;
         self.spawn_tokio(
             cx,
             {
@@ -2255,6 +2354,9 @@ impl AppState {
             },
             // One failed read keeps the last known status instead of falling back to "Connect".
             move |state, result, _| {
+                if state.connection_generation != conn_gen {
+                    return;
+                }
                 if let Ok(status) = result {
                     state.telegram_status.insert(bot_id, status);
                 }
@@ -2334,10 +2436,14 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        let conn_gen = self.connection_generation;
         self.spawn_tokio(
             cx,
             async move { api.list_team_activity(None, None, 100).await },
-            |state, result, _| {
+            move |state, result, _| {
+                if state.connection_generation != conn_gen {
+                    return;
+                }
                 if let Ok(page) = result
                     && state.team_activity != page.items
                 {
@@ -2353,12 +2459,19 @@ impl AppState {
             return;
         };
         let target_id = agent_id.clone();
+        let conn_gen = self.connection_generation;
         self.spawn_tokio(
             cx,
             async move { api.list_team_activity(Some(&agent_id), None, 50).await },
             move |state, result, _| {
-                if state.active_bot_id.as_deref() != Some(target_id.as_str()) {
+                if state.connection_generation != conn_gen
+                    || state.active_bot_id.as_deref() != Some(target_id.as_str())
+                {
                     return;
+                }
+                if state.direct_messages_loaded_for.as_deref() != Some(target_id.as_str()) {
+                    state.direct_messages_loaded_for = Some(target_id.clone());
+                    state.direct_messages_version = state.direct_messages_version.wrapping_add(1);
                 }
                 if let Ok(mut page) = result {
                     page.items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
@@ -2387,10 +2500,14 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        let conn_gen = self.connection_generation;
         self.spawn_tokio(
             cx,
             async move { api.get_capabilities().await },
-            |state, result, _| {
+            move |state, result, _| {
+                if state.connection_generation != conn_gen {
+                    return;
+                }
                 if let Ok(caps) = result {
                     state.capabilities = Some(caps);
                 }
@@ -2402,10 +2519,12 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        let conn_gen = self.connection_generation;
         self.spawn_tokio(
             cx,
             async move { api.list_conversations().await },
-            |state, result, cx| match result {
+            move |state, result, cx| match result {
+                _ if state.connection_generation != conn_gen => {}
                 Ok(mut resp) => {
                     // Paired DMs are answered on Telegram. Home owns its own composer and feed.
                     resp.items
@@ -2455,6 +2574,11 @@ impl AppState {
                     || state.roster_edit_generation != edit_generation
                 {
                     return;
+                }
+                // A failure ends the skeleton too: the error shows in the status card.
+                if !state.agents_loaded {
+                    state.agents_loaded = true;
+                    state.agents_version = state.agents_version.wrapping_add(1);
                 }
                 match result {
                     Ok(agents) => {
@@ -2924,6 +3048,12 @@ impl AppState {
             };
         }
         let prev_len = self.messages.len();
+        let loaded_changed = snapshot.loaded && !self.messages_loaded;
+        self.messages_loaded |= snapshot.loaded;
+        if loaded_changed {
+            // The transcript's cache keys on the version: the skeleton gives way.
+            self.messages_version = self.messages_version.wrapping_add(1);
+        }
         let next_messages =
             self.apply_optimistic_to_snapshot(&snapshot.conversation_id, snapshot.messages);
         let messages_changed =
@@ -2998,6 +3128,7 @@ impl AppState {
                 run_changed,
             ),
             notify: len_or_ptr_changed
+                || loaded_changed
                 || state_changed
                 || live_draft_changed
                 || connected_changed
@@ -3016,6 +3147,36 @@ impl AppState {
 struct FeedApplyOutcome {
     refresh: SnapshotMetadataRefresh,
     notify: bool,
+}
+
+/// Connects to a remote server and, for a saved profile that still signs with the operator
+/// secret, moves it to a device key of this desktop's own (a failure there keeps the secret).
+async fn connect_remote_profile(
+    base_url: &str,
+    credential: Credential,
+    profile_id: Option<String>,
+    secret_store: Arc<dyn SecretStore>,
+) -> anyhow::Result<(BackendProcess, HealthResponse)> {
+    let (mut process, health) = BackendProcess::connect_remote(base_url, credential).await?;
+    if let Some(profile_id) = profile_id
+        && !process.credential.is_device()
+        && health.api_version.unwrap_or(1) >= 2
+    {
+        match move_to_device_key(
+            &process.base_url,
+            &process.credential,
+            profile_id,
+            secret_store,
+        )
+        .await
+        {
+            Ok(device) => process.credential = device,
+            Err(err) => log::warn!(
+                "this desktop keeps signing with the operator secret for {base_url}: {err}"
+            ),
+        }
+    }
+    Ok((process, health))
 }
 
 /// A remote profile saved before device keys still holds the operator secret. One request signed
@@ -3136,6 +3297,7 @@ mod tests {
                 epoch_id: None,
             }),
             live_draft: None,
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -3157,6 +3319,7 @@ mod tests {
                 epoch_id: None,
             }),
             live_draft: None,
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -3176,6 +3339,7 @@ mod tests {
                 epoch_id: None,
             }),
             live_draft: None,
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -3190,6 +3354,7 @@ mod tests {
             messages: Arc::new(Vec::new()),
             state: None,
             live_draft: None,
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -3300,6 +3465,7 @@ mod tests {
                 text: "streaming...".to_owned(),
                 thinking: String::new(),
             }),
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -3324,6 +3490,7 @@ mod tests {
             )]),
             state: None,
             live_draft: None,
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -3354,6 +3521,7 @@ mod tests {
             messages: Arc::new(vec![test_message("m1", ChatRole::User, "hi")]),
             state: None,
             live_draft: None,
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,
@@ -3374,6 +3542,7 @@ mod tests {
             ]),
             state: None,
             live_draft: None,
+            loaded: true,
             has_older: false,
             loading_older: false,
             connected: true,

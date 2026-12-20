@@ -1,15 +1,15 @@
 use std::time::Instant;
 
-use rushdino_common::{provider_failure::ProviderFailure, Result};
+use rushdino_common::{models::UserAttachment, provider_failure::ProviderFailure, Result};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::types::{ChatChunk, ChatRequest, CliSandbox, Usage};
 
 use super::{
-    build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
-    format_conversation_prompt, prompt_with_system, record_ttft, run_ndjson_cli,
-    CliHeadlessProvider, NdjsonCliHandler, TempWorkDir,
+    attachment_ext, build_cli_command, done_chunk, extract_system_prompt, first_non_empty_stderr,
+    format_conversation_prompt, latest_user_attachments, prompt_with_system, record_ttft,
+    run_ndjson_cli, CliHeadlessProvider, NdjsonCliHandler, TempWorkDir,
 };
 
 pub(super) async fn stream(
@@ -63,6 +63,28 @@ pub(super) async fn stream(
         cmd.arg("--auto");
     }
     temp.write_secret_file("opencode.json", &opencode_json.to_string())?;
+
+    for (idx, attachment) in latest_user_attachments(&request.messages)
+        .iter()
+        .enumerate()
+    {
+        let (ext, bytes) = match attachment {
+            UserAttachment::Image(image) => (attachment_ext(image.mime_type, None), &image.data),
+            UserAttachment::File {
+                filename,
+                mime_type,
+                data,
+            }
+            | UserAttachment::Audio {
+                filename,
+                mime_type,
+                data,
+                ..
+            } => (attachment_ext(mime_type, Some(filename)), data),
+        };
+        let path = temp.write_secret_bytes(&format!("attachment-{idx}.{ext}"), bytes)?;
+        cmd.arg("--file").arg(path);
+    }
 
     let system_prompt = extract_system_prompt(&request);
     let user_prompt = format_conversation_prompt(&request.messages);

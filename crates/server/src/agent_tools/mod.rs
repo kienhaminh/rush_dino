@@ -28,6 +28,8 @@ pub struct ServerCoreToolContributor {
     pub data_dir: PathBuf,
     /// The bots' browser, when `[browser]` lets bots use one.
     pub browser: Option<Arc<crate::browser::BrowserService>>,
+    /// Audio transcription service backed by connected subscription/API providers.
+    pub audio_transcriber: Option<Arc<crate::audio_transcribe::AudioTranscriptionService>>,
 }
 
 impl ToolContributor for ServerCoreToolContributor {
@@ -41,7 +43,10 @@ impl ToolContributor for ServerCoreToolContributor {
                 crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
                 self.pool.clone(),
             )),
-            Arc::new(context_source::ContextSource(self.pool.clone())),
+            Arc::new(context_source::ContextSource {
+                pool: self.pool.clone(),
+                audio_transcriber: self.audio_transcriber.clone(),
+            }),
             Arc::new(spaces::SpaceTool::new(crate::spaces::SpaceStore::new(
                 self.pool.clone(),
                 self.data_dir.clone(),

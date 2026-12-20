@@ -111,6 +111,7 @@ async fn reset_preserves_conversation_record() {
             &conversation.id,
             &Message {
                 tool_image: None,
+                attachments: Vec::new(),
                 id: Uuid::new_v4().to_string(),
                 role: Role::User,
                 content: "hello".to_owned(),

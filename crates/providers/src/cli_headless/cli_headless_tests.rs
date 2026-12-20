@@ -730,3 +730,121 @@ fn assert_denies_opencode_own_tools(config: &serde_json::Value) {
         "{rules:?}"
     );
 }
+
+#[tokio::test]
+async fn cli_headless_passes_user_attachments_for_claude_codex_and_opencode() {
+    use rushdino_common::models::{ToolImage, UserAttachment};
+    use std::sync::Arc;
+
+    let make_user = || {
+        let mut msg = Message::new("u1", Role::User, "check attachments");
+        msg.attachments = vec![
+            UserAttachment::Image(ToolImage {
+                mime_type: "image/png",
+                data: Arc::from(&b"img"[..]),
+                width: 2,
+                height: 2,
+            }),
+            UserAttachment::File {
+                filename: "note.pdf".into(),
+                mime_type: "application/pdf",
+                data: Arc::from(&b"pdf"[..]),
+            },
+            UserAttachment::Audio {
+                filename: "voice.mp3".into(),
+                format: "mp3",
+                mime_type: "audio/mpeg",
+                data: Arc::from(&b"aud"[..]),
+            },
+        ];
+        msg
+    };
+
+    // Claude receives structured multimodal blocks on stdin.
+    let claude_dir = ShimDir::new("claude-attach");
+    let claude_stdin = claude_dir.path().join("stdin.json");
+    let claude_bin = claude_dir.write_script(
+        "claude",
+        &format!(
+            "cat > \"{}\"\nprintf '%s\\n' '{{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\"}}'",
+            claude_stdin.display()
+        ),
+    );
+    let claude = CliHeadlessProvider::new(
+        CliBackendKind::Claude,
+        claude_bin,
+        claude_dir.path().to_path_buf(),
+        "claude-sonnet-4-6".into(),
+    );
+    claude
+        .chat(ChatRequest {
+            messages: vec![make_user()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let payload: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&claude_stdin).unwrap()).unwrap();
+    assert_eq!(
+        payload["message"]["content"],
+        serde_json::json!([
+            {"type": "text", "text": "check attachments"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aW1n"}},
+            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "cGRm"}}
+        ])
+    );
+
+    // Codex receives --image <temp-path> for image attachments.
+    let codex_dir = ShimDir::new("codex-attach");
+    let codex_args = codex_dir.path().join("args.log");
+    let codex_bytes = codex_dir.path().join("img.bin");
+    let codex_bin = codex_dir.write_script(
+        "codex",
+        &format!(
+            "prev=\"\"\nfor arg in \"$@\"; do\n  printf '%s\\n' \"$arg\" >> \"{}\"\n  if [ \"$prev\" = \"--image\" ]; then cp \"$arg\" \"{}\"; fi\n  prev=\"$arg\"\ndone\ncat > /dev/null\nprintf '%s\\n' '{{\"type\":\"item.completed\",\"item\":{{\"id\":\"m1\",\"type\":\"agent_message\",\"text\":\"ok\"}}}}'\nprintf '%s\\n' '{{\"type\":\"turn.completed\"}}'",
+            codex_args.display(),
+            codex_bytes.display()
+        ),
+    );
+    let codex = CliHeadlessProvider::new(
+        CliBackendKind::Codex,
+        codex_bin,
+        codex_dir.path().to_path_buf(),
+        "gpt-5-codex".into(),
+    );
+    codex
+        .chat(ChatRequest {
+            messages: vec![make_user()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let args = fs::read_to_string(&codex_args).unwrap();
+    assert!(args.contains("--image\n"), "{args}");
+    assert_eq!(fs::read(&codex_bytes).unwrap(), b"img");
+
+    // OpenCode receives --file <temp-path> for both images and files.
+    let oc_dir = ShimDir::new("opencode-attach");
+    let oc_args = oc_dir.path().join("args.log");
+    let oc_bin = oc_dir.write_script(
+        "opencode",
+        &format!(
+            "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"{}\"; done\nprintf '%s\\n' '{{\"type\":\"text\",\"part\":{{\"text\":\"ok\"}}}}'",
+            oc_args.display()
+        ),
+    );
+    let oc = CliHeadlessProvider::new(
+        CliBackendKind::OpenCode,
+        oc_bin,
+        oc_dir.path().to_path_buf(),
+        "openai/gpt-5".into(),
+    );
+    oc.chat(ChatRequest {
+        messages: vec![make_user()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let args = fs::read_to_string(&oc_args).unwrap();
+    assert_eq!(args.matches("--file\n").count(), 3, "{args}");
+}

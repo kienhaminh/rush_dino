@@ -1,6 +1,7 @@
 //! `rushdino session` and `run start --conversation-id` against the production server: a turn
 //! starts in the named session but never from a teammate's shell, and `history` lists that run
-//! for the operator and Main but not a teammate (ADR 0064).
+//! for the operator and Main but not a teammate (ADR 0064), and `export` saves the session as a
+//! JSON line.
 //! Writes `$CARGO_TARGET_TMPDIR/session_cli.json`.
 //!
 //! Failure modes this guards:
@@ -108,6 +109,49 @@ async fn session_commands_reach_real_routes_and_reject_caller_tokens() {
     record("operator", &list, &out);
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(out.stdout.contains(&id), "{}", out.stdout);
+
+    // The export holds the session with its message and run, one chat per line.
+    let file = home.join("chats.jsonl");
+    let file_arg = file.to_string_lossy().into_owned();
+    let export = [
+        "session",
+        "export",
+        "--since",
+        "2000-01-01",
+        "--out",
+        &file_arg,
+    ];
+    let out = cli_env(home, &[], &export).await;
+    record("operator", &export, &out);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = std::fs::read_to_string(&file).expect("exported file");
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect();
+    let noun = if lines.len() == 1 { "chat" } else { "chats" };
+    assert!(
+        out.stderr
+            .contains(&format!("Exported {} {noun}", lines.len())),
+        "{}",
+        out.stderr
+    );
+    let chat = lines
+        .iter()
+        .find(|line| line["conversation"]["id"] == id.as_str())
+        .expect("the session's line");
+    assert_eq!(chat["messages"][0]["content"], "Summarize the notes");
+    assert_eq!(chat["runs"][0]["id"], run_id.as_str(), "{chat}");
+    // An existing file is never overwritten, and a later range holds nothing.
+    let out = cli_env(home, &[], &export).await;
+    assert_ne!(out.code, 0);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let later = ["session", "export", "--since", "2999-01-01"];
+    let out = cli_env(home, &[], &later).await;
+    record("operator", &later, &out);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+    assert!(out.stderr.contains("Exported 0 chats"), "{}", out.stderr);
 
     std::fs::write(
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("session_cli.json"),

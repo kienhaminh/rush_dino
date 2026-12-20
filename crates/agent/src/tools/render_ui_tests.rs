@@ -264,22 +264,27 @@ fn interactive_ui_skill_recipes_validate_and_contain_no_middots() {
         "interactive-ui skill must not contain middle dot separators"
     );
 
-    let mut recipes = Vec::new();
+    let mut count = 0;
     let mut rest = doc;
-    while let Some(start) = rest.find("```yaml\n") {
-        let after = &rest[start + "```yaml\n".len()..];
-        let end = after.find("\n```").expect("closing yaml fence");
-        recipes.push(after[..end].to_owned());
-        rest = &after[end + "\n```".len()..];
-    }
+    while let Some((_, after)) = rest.split_once("```yaml\n") {
+        let (yaml, next) = after.split_once("\n```").expect("closing yaml fence");
+        rest = next;
+        let idx = count;
+        count += 1;
 
-    assert!(
-        recipes.len() >= 4,
-        "expected at least 4 YAML recipes in interactive-ui/SKILL.md, found {}",
-        recipes.len()
-    );
+        // Exercise both the desktop YAML parser and the agent's stricter widget validation.
+        let parsed = rushdino_ui_spec::parse_yaml(yaml)
+            .unwrap_or_else(|err| panic!("recipe #{idx} failed to read: {err}\n{yaml}"));
+        assert!(
+            parsed.issues.is_empty(),
+            "recipe #{idx}: {:?}\n{yaml}",
+            parsed.issues
+        );
+        assert!(
+            !parsed.spec.root_nodes().is_empty(),
+            "recipe #{idx} read with no root nodes"
+        );
 
-    for (idx, yaml) in recipes.iter().enumerate() {
         let block = super::build_ui_widget_from_yaml(yaml, "Recipe fallback")
             .unwrap_or_else(|err| panic!("recipe #{idx} failed validation: {err}\n{yaml}"));
         match block {
@@ -296,4 +301,8 @@ fn interactive_ui_skill_recipes_validate_and_contain_no_middots() {
             other => panic!("expected UiWidget block for recipe #{idx}, got {other:?}"),
         }
     }
+    assert!(
+        count >= 4,
+        "expected at least 4 interactive-ui YAML recipes, found {count}"
+    );
 }

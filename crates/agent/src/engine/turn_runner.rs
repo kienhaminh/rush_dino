@@ -22,4 +22,6 @@ pub struct AgentTurnCtx {
     pub spans: SpanOpener,
     /// Asks the user a question for a turn; a routine turn asks through it at its step limit.
     pub operator: Option<crate::system_broker::SharedUserInputBroker>,
+    /// Optional hydrator that attaches multimodal user files directly onto turn 1.
+    pub attachment_hydrator: Option<Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
 }

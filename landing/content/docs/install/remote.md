@@ -18,6 +18,8 @@ Useful flags:
 - `--tailscale` — configure private access over Tailscale instead of exposing a public port.
 - `--url https://your-host.example:28843` — specify the exact HTTPS address Desktop should reach.
 
+Bots read video, voice notes and PDFs a model can't take directly with `ffmpeg` and `poppler-utils`. The Docker and Railway images include both; on a VPS, install them with your package manager, for example `sudo apt-get install ffmpeg poppler-utils`.
+
 ## Tailscale
 
 Use **Tailscale** in Desktop to request approval over your private network. If you already have a one-time connect code from the installer, you can use **Remote server** instead.

@@ -141,12 +141,42 @@ pub fn convert_responses_messages(
             Role::System => {}
 
             Role::User => {
+                let mut content = vec![json!({
+                    "type": "input_text",
+                    "text": &msg.content
+                })];
+                for attachment in &msg.attachments {
+                    match attachment {
+                        rushdino_common::models::UserAttachment::Image(image) => {
+                            content.push(json!({
+                                "type": "input_image",
+                                "image_url": format!(
+                                    "data:{};base64,{}",
+                                    image.mime_type,
+                                    STANDARD.encode(&image.data)
+                                )
+                            }));
+                        }
+                        rushdino_common::models::UserAttachment::File {
+                            filename,
+                            mime_type,
+                            data,
+                        } => {
+                            content.push(json!({
+                                "type": "input_file",
+                                "filename": filename,
+                                "file_data": format!(
+                                    "data:{mime_type};base64,{}",
+                                    STANDARD.encode(data)
+                                )
+                            }));
+                        }
+                        rushdino_common::models::UserAttachment::Audio { .. } => {}
+                    }
+                }
                 result.push(json!({
                     "role": "user",
-                    "content": [{
-                        "type": "input_text",
-                        "text": &msg.content
-                    }]
+                    "content": content
                 }));
             }
 

@@ -474,8 +474,21 @@ pub struct Composer {
     pub(crate) dictation: Option<ActiveDictation>,
     pub(crate) dictation_task: Option<gpui::Task<()>>,
     dictation_started: Option<Instant>,
+    /// What the open @ menu was built from (see [`mention_spaces_key`]): Spaces load the first
+    /// time @ is typed, and the menu fills in as they arrive.
+    mention_spaces: (bool, usize, usize),
 
     _subscriptions: Vec<Subscription>,
+}
+
+/// How far Spaces have loaded for the @ menu: the list, and how many Spaces and file trees.
+fn mention_spaces_key(spaces: &crate::models::spaces::SpacesData) -> (bool, usize, usize) {
+    let trees = spaces
+        .trees
+        .values()
+        .filter(|tree| tree.ready().is_some())
+        .count();
+    (spaces.loaded, spaces.list.len(), trees)
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -515,6 +528,14 @@ impl Composer {
                 _ => {}
             },
         );
+        let spaces_sub = cx.observe(&app_state, |this: &mut Self, state, cx| {
+            if this.mention.is_some()
+                && mention_spaces_key(&state.read(cx).spaces) != this.mention_spaces
+            {
+                this.refresh_mention(cx);
+                cx.notify();
+            }
+        });
         Self {
             app_state,
             input,
@@ -544,7 +565,8 @@ impl Composer {
             dictation: None,
             dictation_task: None,
             dictation_started: None,
-            _subscriptions: vec![input_sub],
+            mention_spaces: (false, 0, 0),
+            _subscriptions: vec![input_sub, spaces_sub],
         }
     }
 
@@ -942,13 +964,25 @@ impl Composer {
     }
 
     fn on_change(&mut self, cx: &mut Context<Self>) {
+        self.has_text = !self.input.read(cx).value().trim().is_empty();
+        self.persist_draft(cx);
+        self.refresh_mention(cx);
+        cx.notify();
+    }
+
+    /// Builds the @ menu for the text at the cursor; the first @ asks for Spaces.
+    fn refresh_mention(&mut self, cx: &mut Context<Self>) {
         let (text, cursor) = {
             let input = self.input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        self.has_text = !text.trim().is_empty();
-        self.persist_draft(cx);
-        self.mention = mention_query(&text, cursor).map(|(at, query)| {
+        let query = mention_query(&text, cursor);
+        if query.is_some() {
+            self.app_state
+                .update(cx, |state, cx| state.ensure_spaces(cx));
+            self.mention_spaces = mention_spaces_key(&self.app_state.read(cx).spaces);
+        }
+        self.mention = query.map(|(at, query)| {
             let state = self.app_state.read(cx);
             let list = mention::with_members(
                 mention_items(&state.spaces, query),
@@ -967,7 +1001,6 @@ impl Composer {
                 list,
             }
         });
-        cx.notify();
     }
 
     fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {

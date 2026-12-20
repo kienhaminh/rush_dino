@@ -43,6 +43,9 @@ impl GroupsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The Space picker lists the server's Spaces.
+        self.app_state
+            .update(cx, |state, cx| state.ensure_spaces(cx));
         let state = self.app_state.read(cx);
         let connection = state.connection_generation;
         let (members, lead) = if let Some(g) = &group {
