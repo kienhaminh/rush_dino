@@ -210,8 +210,8 @@ fn brace_delta(line: &str) -> i32 {
             // A char literal such as '{' (a lifetime has no closing quote two chars on).
             '\'' => {
                 let rest: String = chars.clone().take(3).collect();
-                if rest.starts_with('\\') {
-                    if let Some(end) = rest[1..].find('\'') {
+                if let Some(escaped) = rest.strip_prefix('\\') {
+                    if let Some(end) = escaped.find('\'') {
                         for _ in 0..end + 2 {
                             chars.next();
                         }
