@@ -44,6 +44,48 @@ fn tool_result_image_is_nested_with_metadata_and_preserves_ids() {
 }
 
 #[test]
+fn user_message_attachments_emit_image_and_document_blocks() {
+    use rushdino_common::models::{Message, Role, ToolImage, UserAttachment};
+    use std::sync::Arc;
+    let mut user = Message::new("u1", Role::User, "check these");
+    user.attachments = vec![
+        UserAttachment::Image(ToolImage {
+            data: Arc::from(&b"img"[..]),
+            mime_type: "image/png",
+            width: 2,
+            height: 2,
+        }),
+        UserAttachment::File {
+            filename: "doc.pdf".into(),
+            mime_type: "application/pdf",
+            data: Arc::from(&b"pdf"[..]),
+        },
+    ];
+    let req = ChatRequest {
+        messages: vec![user],
+        tools: None,
+        temperature: None,
+        max_tokens: None,
+        model: None,
+        thinking_level: None,
+        prompt_cache_key: None,
+        system_layers: None,
+        mcp_bridge: None,
+        cli_sandbox: Default::default(),
+        tools_off: false,
+    };
+    let body = to_anthropic_body(req, "claude-sonnet-4-6".into(), false, false);
+    assert_eq!(
+        body["messages"][0]["content"],
+        json!([
+            {"type": "text", "text": "check these"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aW1n"}},
+            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "cGRm"}}
+        ])
+    );
+}
+
+#[test]
 fn append_tool_partial_routes_by_slot() {
     // Two pending tool calls
     let mut tools: Vec<ToolCall> = vec![

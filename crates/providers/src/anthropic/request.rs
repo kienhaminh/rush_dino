@@ -247,6 +247,40 @@ pub(super) fn to_anthropic_body(
                     blocks
                 })
             })
+        } else if matches!(m.role, rushdino_common::models::Role::User) && !m.attachments.is_empty()
+        {
+            let mut blocks = Vec::with_capacity(m.attachments.len() + 1);
+            if !m.content.is_empty() {
+                blocks.push(json!({"type": "text", "text": m.content}));
+            }
+            for attachment in &m.attachments {
+                match attachment {
+                    rushdino_common::models::UserAttachment::Image(image) => {
+                        blocks.push(json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": image.mime_type,
+                                "data": STANDARD.encode(&image.data),
+                            }
+                        }));
+                    }
+                    rushdino_common::models::UserAttachment::File {
+                        mime_type, data, ..
+                    } => {
+                        blocks.push(json!({
+                            "type": "document",
+                            "source": {
+                                "type": "base64",
+                                "media_type": mime_type,
+                                "data": STANDARD.encode(data),
+                            }
+                        }));
+                    }
+                    rushdino_common::models::UserAttachment::Audio { .. } => {}
+                }
+            }
+            Some(blocks)
         } else {
             None
         };

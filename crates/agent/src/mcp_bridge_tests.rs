@@ -610,3 +610,118 @@ async fn a_message_the_cli_never_saw_gets_one_more_call_before_the_run_ends() {
     }
     assert!(reset, "the unshown answer's live preview is cleared");
 }
+
+#[tokio::test]
+async fn mcp_bridge_emits_image_content_block_only_on_success() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    struct ImageTool;
+    #[async_trait]
+    impl Tool for ImageTool {
+        fn name(&self) -> &str {
+            "context_source"
+        }
+        fn description(&self) -> &str {
+            "Returns a test image"
+        }
+        fn parameters(&self) -> Value {
+            json!({
+                "type": "object",
+                "properties": { "fail": { "type": "boolean" } }
+            })
+        }
+        fn action_scope(&self, _args: &Value) -> crate::ActionScope {
+            crate::ActionScope::Conversation
+        }
+        async fn execute_with_context(&self, ctx: &ToolContext, args: Value) -> Result<String> {
+            let slot = ctx.tool_image.as_ref().expect("image slot allocated");
+            slot.set(rushdino_common::models::ToolImage {
+                mime_type: "image/png",
+                data: Arc::from([9u8, 8, 7]),
+                width: 1,
+                height: 1,
+            })
+            .unwrap();
+            if args["fail"].as_bool() == Some(true) {
+                return Err(rushdino_common::AppError::Validation("boom".into()));
+            }
+            Ok("{\"attached\":true}".into())
+        }
+    }
+
+    let registry = Arc::new(ToolRegistry::new());
+    registry.register(ImageTool);
+    let provider = Arc::new(
+        Provider::from_config(&ProviderConfig::OpenRouter {
+            model: "test".to_owned(),
+            api_key: "key".to_owned(),
+            base_url: None,
+        })
+        .unwrap(),
+    );
+    let def = ToolDefinition {
+        name: "context_source".into(),
+        description: "Returns a test image".into(),
+        parameters: ImageTool.parameters(),
+    };
+    let bridge = McpToolBridge::start(
+        registry,
+        test_exec_ctx(),
+        TaintLevel::Clean,
+        None,
+        None,
+        None,
+        provider,
+        vec![def],
+        Default::default(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let endpoint = bridge.endpoint();
+    let client = reqwest::Client::new();
+
+    let ok_resp: Value = client
+        .post(&endpoint.url)
+        .bearer_auth(&endpoint.bearer_token)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "context_source", "arguments": { "fail": false } }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let content = ok_resp["result"]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2);
+    assert_eq!(content[0]["type"], "text");
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    assert_eq!(content[1]["data"], STANDARD.encode([9u8, 8, 7]));
+
+    let err_resp: Value = client
+        .post(&endpoint.url)
+        .bearer_auth(&endpoint.bearer_token)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "context_source", "arguments": { "fail": true } }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let err_content = err_resp["result"]["content"].as_array().unwrap();
+    assert_eq!(err_resp["result"]["isError"], true);
+    assert_eq!(err_content.len(), 1);
+    assert_eq!(err_content[0]["type"], "text");
+
+    bridge.close().await;
+}

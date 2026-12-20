@@ -386,3 +386,260 @@ async fn paired_dm_cannot_discover_or_call_management_tools() {
         assert_eq!(participants_after, participants_before);
     }
 }
+
+fn minimal_pdf_bytes(text: &str) -> Vec<u8> {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)");
+    let stream = format!("BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET");
+    let objects = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_owned(),
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_owned(),
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /MediaBox [0 0 612 792] /Contents 5 0 R >>\nendobj\n".to_owned(),
+        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_owned(),
+        format!(
+            "5 0 obj\n<< /Length {} >>\nstream\n{stream}\nendstream\nendobj\n",
+            stream.len()
+        ),
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![0usize];
+    for obj in &objects {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(obj.as_bytes());
+    }
+    let xref_pos = pdf.len();
+    pdf.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for offset in &offsets[1..] {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    pdf
+}
+
+#[tokio::test]
+async fn telegram_dm_photo_and_pdf_reach_model_without_polluting_context_hub() {
+    let home = tempfile::tempdir().unwrap();
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+
+    // 1. Photo attachment arrives directly on Role::User on turn 1 with ZERO tool calls.
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 3, image::Rgb([220, 40, 40])))
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    tg.files.lock().unwrap().insert(
+        "photo-1".into(),
+        ("photos/red.png".into(), axum::body::Bytes::from(png_bytes)),
+    );
+    *tg.tool_responder.lock().unwrap() = None;
+    *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("I see a red square.".into())));
+    tg.updates.lock().unwrap().push(json!({
+        "update_id": 2,
+        "message": {
+            "message_id": 2, "chat": {"id": 777, "type": "private"},
+            "from": {"id": 777, "is_bot": false},
+            "caption": "Describe this photo",
+            "photo": [{"file_id": "photo-1"}]
+        }
+    }));
+    let req = provider_request(&tg, "Describe this photo", false).await;
+    let has_user_image = req["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "user"
+            && m["content"].as_array().is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p["type"] == "image_url"
+                        && p["image_url"]["url"]
+                            .as_str()
+                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
+                })
+            })
+    });
+    assert!(
+        has_user_image,
+        "expected direct Role::User image_url in Telegram DM turn 1: {req}"
+    );
+    let sent = support::eventually(
+        || async { tg.sent_messages.lock().unwrap().clone() },
+        |msgs| {
+            msgs.iter()
+                .any(|(chat, text)| *chat == 777 && text.contains("red square"))
+        },
+    )
+    .await;
+    let reply = sent
+        .iter()
+        .find(|(chat, text)| *chat == 777 && text.contains("red square"))
+        .unwrap()
+        .1
+        .clone();
+    assert!(
+        !reply.contains("rushdino://source/") && !reply.contains("rushdino://tg-media/"),
+        "Telegram reply must not leak internal media links: {reply}"
+    );
+
+    // 2. Native PDF attachment arrives directly on Role::User on turn 1 with ZERO tool calls.
+    let pdf = minimal_pdf_bytes("Telegram PDF Value 88");
+    tg.files.lock().unwrap().insert(
+        "pdf-1".into(),
+        ("documents/report.pdf".into(), axum::body::Bytes::from(pdf)),
+    );
+    tg.updates.lock().unwrap().push(json!({
+        "update_id": 3,
+        "message": {
+            "message_id": 3, "chat": {"id": 777, "type": "private"},
+            "from": {"id": 777, "is_bot": false},
+            "caption": "Read this PDF",
+            "document": {"file_id": "pdf-1", "mime_type": "application/pdf", "file_name": "report.pdf"}
+        }
+    }));
+    let pdf_req = provider_request(&tg, "Read this PDF", false).await;
+    let has_user_pdf = pdf_req["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "user"
+            && m["content"].as_array().is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p["type"] == "file"
+                        && p["file"]["file_data"]
+                            .as_str()
+                            .is_some_and(|u| u.starts_with("data:application/pdf;base64,"))
+                })
+            })
+    });
+    assert!(
+        has_user_pdf,
+        "expected direct Role::User native PDF in Telegram DM turn 1: {pdf_req}"
+    );
+    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(
+        hub_count, 0,
+        "Telegram attachments must not pollute context_hub_sources"
+    );
+}
+
+#[tokio::test]
+async fn telegram_active_group_photo_is_readable_only_by_that_channel() {
+    let home = tempfile::tempdir().unwrap();
+    let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
+    pair_dm(&api, &tg, "main", 1, 777).await;
+    wait_for_telegram_cursor(&state, "main", 1).await;
+    tg.updates.lock().unwrap().push(group_membership_update(
+        2,
+        json!({"status":"left"}),
+        json!({"status":"member"}),
+    ));
+    wait_for_telegram_cursor(&state, "main", 2).await;
+    let mut other_group =
+        group_membership_update(3, json!({"status":"left"}), json!({"status":"member"}));
+    other_group["my_chat_member"]["chat"]["id"] = json!(-501);
+    tg.updates.lock().unwrap().push(other_group);
+    wait_for_telegram_cursor(&state, "main", 3).await;
+
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 3, image::Rgb([20, 180, 90])))
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    tg.files.lock().unwrap().insert(
+        "group-photo-1".into(),
+        (
+            "photos/green.png".into(),
+            axum::body::Bytes::from(png_bytes),
+        ),
+    );
+    *tg.tool_responder.lock().unwrap() = None;
+    *tg.responder.lock().unwrap() = Some(Arc::new(|_| Some("Green image seen.".into())));
+
+    let mut photo_msg = group_update(
+        4,
+        104,
+        json!({"id":777,"is_bot":false,"first_name":"Operator"}),
+        "Check group photo",
+    );
+    photo_msg["message"].as_object_mut().unwrap().remove("text");
+    photo_msg["message"]["caption"] = json!("Check group photo");
+    photo_msg["message"]["photo"] = json!([{"file_id": "group-photo-1"}]);
+    photo_msg["message"]["chat"]["id"] = json!(-500);
+    photo_msg["message"]["chat"]["type"] = json!("supergroup");
+    tg.updates.lock().unwrap().push(photo_msg);
+
+    let req = provider_request(&tg, "Check group photo", false).await;
+    let has_user_image = req["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "user"
+            && m["content"].as_array().is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p["type"] == "image_url"
+                        && p["image_url"]["url"]
+                            .as_str()
+                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
+                })
+            })
+    });
+    assert!(
+        has_user_image,
+        "expected direct Role::User image_url in active group turn 1: {req}"
+    );
+    let user_text = req["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(support::text_of)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let media_id: String = user_text
+        .split_once("rushdino://tg-media/")
+        .expect("ephemeral media link in group user text")
+        .1
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit())
+        .collect();
+    assert_eq!(media_id.len(), 32);
+
+    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(
+        hub_count, 0,
+        "Telegram group photo must not pollute context_hub_sources"
+    );
+
+    // Pasting -500's media link into another active group (-501) must NOT hydrate the image.
+    let mut probe = group_update(
+        5,
+        105,
+        json!({"id":777,"is_bot":false,"first_name":"Operator"}),
+        &format!("Try steal photo rushdino://tg-media/{media_id}"),
+    );
+    probe["message"]["chat"]["id"] = json!(-501);
+    probe["message"]["chat"]["type"] = json!("supergroup");
+    tg.updates.lock().unwrap().push(probe);
+    let steal_req = provider_request(&tg, "Try steal photo", false).await;
+    let leaked_image = steal_req["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "user"
+            && m["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+    });
+    assert!(
+        !leaked_image,
+        "cross-channel source must NOT hydrate into -501 Role::User: {steal_req}"
+    );
+}

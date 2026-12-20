@@ -145,6 +145,7 @@ pub struct AgentEngine {
     live_stream: std::sync::RwLock<Option<Arc<live_stream::LiveStreamBus>>>,
     /// Asks the user a question for a run; a routine run asks through it at its step limit.
     operator: Option<crate::system_broker::SharedUserInputBroker>,
+    pub(crate) attachment_hydrator: Option<Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
 }
 
 pub(crate) struct AssistantRunJob {
@@ -316,6 +317,7 @@ impl AgentEngine {
             images: deps.images,
             process_launcher: deps.process_launcher,
             operator,
+            attachment_hydrator: deps.attachment_hydrator,
         })
     }
 

@@ -180,7 +180,9 @@ impl ModelTurns<'_> {
                 rich_content.blocks.extend(extra_widgets);
             }
         }
-        self.exec_ctx.source_reads.cite(&mut rich_content);
+        if !crate::channel_turn::serves_telegram(self.exec_ctx) {
+            self.exec_ctx.source_reads.cite(&mut rich_content);
+        }
         response.content = rich_content.fallback_text.clone();
         response.rich_content = Some(rich_content);
         response.usage = self.total_usage.clone();

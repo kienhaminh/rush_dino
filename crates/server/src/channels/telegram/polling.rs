@@ -280,7 +280,23 @@ impl TelegramManager {
             } else {
                 false
             };
-            if let Some(text) = self.inbound_text(token, message, allow_media).await {
+            let media_conv_id = if allow_media {
+                self.resolve_channel_conversation_id(pool.as_ref(), agent_id, message)
+                    .await?
+            } else {
+                None
+            };
+            let home_dir = runtime.config().data_dir.clone();
+            if let Some(text) = self
+                .inbound_text(
+                    &home_dir,
+                    media_conv_id.as_deref(),
+                    token,
+                    message,
+                    allow_media,
+                )
+                .await
+            {
                 // Acknowledge this account's copy only after its durable receipt or decision.
                 // Re-delivery after an interrupted commit is idempotent per speaking bot.
                 self.ingest_channel_message(ctx, runtime, agent_id, message, &text)
@@ -348,7 +364,28 @@ impl TelegramManager {
         } else {
             false
         };
-        let Some(text) = self.inbound_text(token, &message, allow_media).await else {
+        let media_conv_id = if paired {
+            token
+                .split_once(':')
+                .and_then(|(id, _)| id.parse::<u64>().ok())
+                .map(|account_id| format!("telegram-dm:{agent_id}:{account_id}:{chat_id}"))
+        } else if allow_media {
+            self.resolve_channel_conversation_id(pool.as_ref(), agent_id, &message)
+                .await?
+        } else {
+            None
+        };
+        let home_dir = runtime.config().data_dir.clone();
+        let Some(text) = self
+            .inbound_text(
+                &home_dir,
+                media_conv_id.as_deref(),
+                token,
+                &message,
+                allow_media,
+            )
+            .await
+        else {
             return Ok(());
         };
 
@@ -567,6 +604,51 @@ impl TelegramManager {
 }
 
 impl TelegramManager {
+    async fn resolve_channel_conversation_id(
+        &self,
+        pool: &SqlitePool,
+        agent_id: &str,
+        message: &TelegramMessage,
+    ) -> Result<Option<String>> {
+        let topic = (message.chat.chat_type == "supergroup" && message.is_topic_message)
+            .then_some(message.message_thread_id)
+            .flatten();
+        let kind = match (message.chat.chat_type.as_str(), topic) {
+            ("private", _) => ChannelKind::Dm,
+            (_, Some(_)) => ChannelKind::Topic,
+            _ => ChannelKind::Group,
+        };
+        let title = match kind {
+            ChannelKind::Dm => message
+                .from
+                .as_ref()
+                .map(|u| u.display_name())
+                .unwrap_or_default(),
+            _ => message.chat.title.clone().unwrap_or_default(),
+        };
+        let thread_id = topic.map(|id| id.to_string()).unwrap_or_default();
+        let chat_id = message.chat.id.to_string();
+        let channel = crate::channels::membership::observe_chat(
+            pool,
+            crate::channels::membership::ObservedChat {
+                platform: "telegram",
+                chat_id: &chat_id,
+                thread_id: &thread_id,
+                kind,
+                title: &title,
+            },
+            agent_id,
+            false,
+        )
+        .await?;
+        let conversation_id: Option<String> =
+            sqlx::query_scalar("SELECT conversation_id FROM channels WHERE id = ?1")
+                .bind(&channel.id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(conversation_id)
+    }
+
     /// Hands a message from a channel to the gateway in its platform-neutral shape.
     async fn ingest_channel_message(
         &self,

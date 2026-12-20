@@ -105,6 +105,14 @@ pub struct TelegramMessage {
     pub voice: Option<TelegramFile>,
     #[serde(default)]
     pub audio: Option<TelegramFile>,
+    #[serde(default)]
+    pub video: Option<TelegramFile>,
+    #[serde(default)]
+    pub animation: Option<TelegramFile>,
+    #[serde(default)]
+    pub video_note: Option<TelegramFile>,
+    #[serde(default)]
+    pub sticker: Option<TelegramSticker>,
     pub forward_origin: Option<serde_json::Value>,
     #[serde(default)]
     pub reply_to_message: Option<Box<TelegramMessage>>,
@@ -119,6 +127,21 @@ pub struct TelegramFile {
     pub mime_type: Option<String>,
     #[serde(default)]
     pub file_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramSticker {
+    pub file_id: String,
+    #[serde(default)]
+    pub file_size: Option<u64>,
+    #[serde(default)]
+    pub is_animated: bool,
+    #[serde(default)]
+    pub is_video: bool,
+    #[serde(default)]
+    pub emoji: Option<String>,
+    #[serde(default)]
+    pub thumbnail: Option<TelegramFile>,
 }
 
 impl TelegramMessage {

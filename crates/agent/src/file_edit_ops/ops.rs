@@ -33,18 +33,85 @@ pub async fn read_file(
     limit: usize,
 ) -> Result<String> {
     let bytes = fs::read(path).await?;
-    let file = TextFile::decode(&bytes).map_err(|reason| {
-        refusal(
-            path,
-            &reason,
-            "read opens text only; inspect it with bash (`file`, `xxd | head`)",
-        )
-    })?;
+    let name = path.file_name().and_then(|s| s.to_str()).map(str::to_owned);
+    if let Some(kind) = crate::media::documents::detect_document(&bytes, name.as_deref()) {
+        let doc_bytes = bytes;
+        let extracted = tokio::task::spawn_blocking(move || match kind {
+            crate::media::documents::DocumentKind::Pdf => {
+                crate::media::documents::extract_pdf_pure(&doc_bytes)
+            }
+            other => crate::media::documents::extract_office(
+                other,
+                &doc_bytes,
+                crate::media::documents::MAX_EXTRACTED_TEXT_BYTES,
+            )
+            .map(|text| crate::media::documents::ExtractedDocument {
+                kind: other,
+                text,
+                page_count: None,
+            }),
+        })
+        .await
+        .map_err(|err| AppError::Agent(format!("document worker failed: {err}")))?
+        .map_err(|err| refusal(path, err, "use bash or view_image to inspect it"))?;
+        if extracted.text.trim().is_empty() && kind == crate::media::documents::DocumentKind::Pdf {
+            let display_name = name.as_deref().unwrap_or("document.pdf");
+            let pages = extracted
+                .page_count
+                .map(|n| format!(" ({n} pages)"))
+                .unwrap_or_default();
+            return Ok(format!(
+                "[PDF file: {display_name}{pages} contains no selectable text (likely scanned). Use view_image with path and page=1 to inspect it visually.]"
+            ));
+        }
+        let page = paginate(&extracted.text, offset, limit);
+        if offset == 0 {
+            let meta = match (kind, extracted.page_count) {
+                (crate::media::documents::DocumentKind::Pdf, Some(n)) => {
+                    format!("[Extracted from PDF ({n} pages)]\n")
+                }
+                _ => format!("[Extracted from {}]\n", kind.label()),
+            };
+            return Ok(format!("{meta}{page}"));
+        }
+        return Ok(page);
+    }
+    let file = match TextFile::decode(&bytes) {
+        Ok(file) => file,
+        Err(reason) => {
+            if is_visual_media(&bytes, name.as_deref()) {
+                return Err(refusal(
+                    path,
+                    &reason,
+                    "this is a visual media file; inspect it with view_image",
+                ));
+            }
+            return Err(refusal(
+                path,
+                &reason,
+                "read opens text only; inspect it with bash (`file`, `xxd | head`)",
+            ));
+        }
+    };
     let canonical = fs::canonicalize(path).await?;
     states
         .record_async(session, &canonical, &bytes, modified(&canonical).await)
         .await;
     Ok(paginate(&file.text, offset, limit))
+}
+
+fn is_visual_media(bytes: &[u8], name: Option<&str>) -> bool {
+    let image_magic = bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP");
+    if image_magic {
+        return true;
+    }
+    name.and_then(|n| n.rsplit_once('.'))
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .is_some_and(|ext| matches!(ext.as_str(), "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v"))
 }
 
 fn paginate(text: &str, offset: usize, limit: usize) -> String {

@@ -26,6 +26,22 @@ pub fn estimate_tokens(text: &str) -> usize {
     (text.chars().count() / 4).max(1)
 }
 
+fn model_supports_native_audio(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    [
+        "gemini-2",
+        "gemini-3",
+        "gpt-4o-audio",
+        "gpt-4o-mini-audio",
+        "gpt-audio",
+        "voxtral",
+        "qwen2.5-omni",
+        "qwen-omni",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// OpenRouter's OpenAI-compatible endpoint.
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Vercel AI Gateway's OpenAI-compatible endpoint.
@@ -49,9 +65,28 @@ pub enum ProviderService {
 impl ProviderService {
     /// Whether this transport can send transient images in tool results.
     pub fn supports_tool_images(&self) -> bool {
+        true
+    }
+
+    /// Whether this transport accepts native PDF documents on `Role::User` messages.
+    pub fn supports_native_pdf(&self) -> bool {
         match self {
-            Self::OpenAI(provider) => provider.is_codex(),
-            Self::Anthropic(_) => true,
+            Self::Anthropic(_) | Self::OpenAI(_) | Self::OpenRouter(_) | Self::Vercel(_) => true,
+            Self::OpenCode(p) => p.supports_native_pdf(),
+            Self::CliHeadless(p) => matches!(
+                p.backend,
+                types::CliBackendKind::Claude | types::CliBackendKind::OpenCode
+            ),
+        }
+    }
+
+    /// Whether this provider and model accept native audio on `Role::User` messages.
+    pub fn supports_native_audio(&self) -> bool {
+        match self {
+            Self::OpenRouter(p) | Self::Vercel(p) => model_supports_native_audio(&p.model),
+            Self::CliHeadless(p) if p.backend == types::CliBackendKind::OpenCode => {
+                model_supports_native_audio(&p.model)
+            }
             _ => false,
         }
     }

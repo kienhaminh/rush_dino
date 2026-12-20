@@ -122,3 +122,54 @@ fn has_custom_endpoint_detects_non_default_openrouter_vercel_and_opencode_urls()
     .unwrap();
     assert!(custom_opencode.has_custom_endpoint());
 }
+
+#[test]
+fn supports_native_audio_matches_audio_capable_models_only() {
+    let openrouter = |model: &str| {
+        ProviderService::from_config(&ProviderConfig::OpenRouter {
+            model: model.into(),
+            api_key: "k".into(),
+            base_url: None,
+        })
+        .unwrap()
+    };
+    let vercel = |model: &str| {
+        ProviderService::from_config(&ProviderConfig::Vercel {
+            model: model.into(),
+            api_key: "k".into(),
+            base_url: None,
+        })
+        .unwrap()
+    };
+    assert!(openrouter("google/gemini-2.5-flash").supports_native_audio());
+    assert!(openrouter("google/gemini-3-flash-preview").supports_native_audio());
+    assert!(openrouter("openai/gpt-4o-audio-preview").supports_native_audio());
+    assert!(openrouter("openai/gpt-4o-mini-audio-preview").supports_native_audio());
+    assert!(openrouter("openai/gpt-audio").supports_native_audio());
+    assert!(vercel("mistral/voxtral-small").supports_native_audio());
+    assert!(vercel("alibaba/qwen2.5-omni-7b").supports_native_audio());
+    assert!(openrouter("qwen/qwen-omni-turbo").supports_native_audio());
+
+    assert!(!openrouter("anthropic/claude-sonnet-4-6").supports_native_audio());
+    assert!(!vercel("openai/gpt-5").supports_native_audio());
+
+    let anthropic = ProviderService::from_config(&ProviderConfig::Anthropic {
+        auth: AnthropicAuth::ApiKey {
+            api_key: "k".into(),
+        },
+        model: "claude-sonnet-4-6".into(),
+        base_url: None,
+    })
+    .unwrap();
+    assert!(!anthropic.supports_native_audio());
+
+    let openai = ProviderService::from_config(&ProviderConfig::OpenAI {
+        auth: OpenAIAuth::Codex {
+            access_token: "token".into(),
+        },
+        model: "gpt-5-codex".into(),
+        base_url: None,
+    })
+    .unwrap();
+    assert!(!openai.supports_native_audio());
+}

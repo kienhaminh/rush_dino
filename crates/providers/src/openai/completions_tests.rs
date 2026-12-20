@@ -128,3 +128,165 @@ async fn stream_chat_preserves_utf8_across_chunk_splits_and_accumulates_tool_arg
     assert_eq!(response.tool_calls[0].name, "echo");
     assert_eq!(response.tool_calls[0].arguments, json!({"text": "🦀"}));
 }
+
+#[test]
+fn request_body_emits_multimodal_user_message_for_tool_images_only_when_present() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use rushdino_common::models::{ToolCall, ToolImage};
+
+    let compat = CompletionsProvider::new(
+        "https://openrouter.ai/api/v1".into(),
+        "openai/gpt-4o".into(),
+        None,
+        Some("openrouter".into()),
+    )
+    .detect_compat();
+    let opts = CompletionsStreamOptions::default();
+
+    let mut assistant = Message::new("a1", Role::Assistant, "");
+    assistant.tool_calls = Some(vec![
+        ToolCall {
+            id: "call_img".into(),
+            name: "context_source".into(),
+            arguments: json!({"source_id": "s1"}),
+        },
+        ToolCall {
+            id: "call_txt".into(),
+            name: "read".into(),
+            arguments: json!({"path": "a.txt"}),
+        },
+    ]);
+    let mut img_result = Message::new("call_img", Role::Tool, "{\"attached\":true}");
+    img_result.tool_image = Some(ToolImage {
+        mime_type: "image/png",
+        data: std::sync::Arc::from([1u8, 2, 3]),
+        width: 1,
+        height: 1,
+    });
+    let txt_result = Message::new("call_txt", Role::Tool, "plain text");
+
+    let with_img = crate::openai::completions_body::request_body(
+        ChatRequest {
+            messages: vec![
+                user_message("Look"),
+                assistant.clone(),
+                img_result,
+                txt_result.clone(),
+            ],
+            ..simple_request("")
+        },
+        "openai/gpt-4o".into(),
+        &compat,
+        "openrouter",
+        &opts,
+    );
+    let msgs = with_img["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 5);
+    assert_eq!(msgs[2]["role"], "tool");
+    assert_eq!(msgs[2]["tool_call_id"], "call_img");
+    assert_eq!(msgs[2]["content"], "{\"attached\":true}");
+    assert_eq!(msgs[3]["role"], "tool");
+    assert_eq!(msgs[3]["tool_call_id"], "call_txt");
+    assert_eq!(msgs[4]["role"], "user");
+    let parts = msgs[4]["content"].as_array().unwrap();
+    assert_eq!(parts[0]["type"], "text");
+    assert!(parts[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("untrusted data"));
+    assert_eq!(parts[1]["type"], "image_url");
+    assert_eq!(
+        parts[1]["image_url"]["url"],
+        format!("data:image/png;base64,{}", STANDARD.encode([1u8, 2, 3]))
+    );
+
+    let without_img = crate::openai::completions_body::request_body(
+        ChatRequest {
+            messages: vec![user_message("Look"), assistant, txt_result],
+            ..simple_request("")
+        },
+        "openai/gpt-4o".into(),
+        &compat,
+        "openrouter",
+        &opts,
+    );
+    let msgs = without_img["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(msgs[2]["role"], "tool");
+}
+
+#[test]
+fn request_body_emits_user_image_and_file_attachments_directly() {
+    use rushdino_common::models::{ToolImage, UserAttachment};
+
+    let compat = CompletionsProvider::new(
+        "https://openrouter.ai/api/v1".into(),
+        "openai/gpt-4o".into(),
+        None,
+        Some("openrouter".into()),
+    )
+    .detect_compat();
+    let mut user = user_message("inspect");
+    user.attachments = vec![
+        UserAttachment::Image(ToolImage {
+            mime_type: "image/png",
+            data: std::sync::Arc::from(&b"img"[..]),
+            width: 1,
+            height: 1,
+        }),
+        UserAttachment::File {
+            filename: "brief.pdf".into(),
+            mime_type: "application/pdf",
+            data: std::sync::Arc::from(&b"pdf"[..]),
+        },
+    ];
+    let body = crate::openai::completions_body::request_body(
+        ChatRequest {
+            messages: vec![user],
+            ..simple_request("")
+        },
+        "openai/gpt-4o".into(),
+        &compat,
+        "openrouter",
+        &CompletionsStreamOptions::default(),
+    );
+    assert_eq!(
+        body["messages"][0],
+        json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "inspect"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,aW1n"}},
+                {"type": "file", "file": {"filename": "brief.pdf", "file_data": "data:application/pdf;base64,cGRm"}}
+            ]
+        })
+    );
+
+    let mut audio_user = user_message("listen");
+    audio_user.attachments = vec![UserAttachment::Audio {
+        filename: "voice.wav".into(),
+        format: "wav",
+        mime_type: "audio/wav",
+        data: std::sync::Arc::from(&b"aud"[..]),
+    }];
+    let audio_body = crate::openai::completions_body::request_body(
+        ChatRequest {
+            messages: vec![audio_user],
+            ..simple_request("")
+        },
+        "google/gemini-2.5-flash".into(),
+        &compat,
+        "openrouter",
+        &CompletionsStreamOptions::default(),
+    );
+    assert_eq!(
+        audio_body["messages"][0],
+        json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "listen"},
+                {"type": "input_audio", "input_audio": {"data": "YXVk", "format": "wav"}}
+            ]
+        })
+    );
+}

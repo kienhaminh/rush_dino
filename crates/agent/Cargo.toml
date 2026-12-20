@@ -16,9 +16,11 @@ chrono-tz.workspace = true
 futures.workspace = true
 iana-time-zone = "0.1"
 libc = "0.2"
+pdf-extract = "0.12"
 rand.workspace = true
 regex = "1"
 reqwest.workspace = true
+roxmltree = "0.20"
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -30,6 +32,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 walkdir.workspace = true
+zip = { version = "2.6.1", default-features = false, features = ["flate2", "deflate-flate2"] }
 rushdino-catalog = { path = "../catalog" }
 rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-common = { path = "../common" }

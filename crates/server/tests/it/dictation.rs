@@ -326,3 +326,108 @@ async fn dictation_disconnect_kills_the_worker_process_group() {
     .await
     .expect("dictation descendant stopped on disconnect");
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn codex_audio_file_transcription_streams_pcm16_over_websocket() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("codex-audio-fixture.py");
+    std::fs::write(
+        &script,
+        r#"#!/Library/Developer/CommandLineTools/usr/bin/python3
+import base64
+import json
+import sys
+
+THREAD = "audio-file-thread"
+chunks = []
+started = False
+
+def send(value):
+    print(json.dumps(value), flush=True)
+
+def event(method, **params):
+    send({"method": method, "params": dict(threadId=THREAD, **params)})
+
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get("method")
+    params = req.get("params", {})
+    result = {}
+    if method == "account/login/start":
+        assert params["type"] == "chatgptAuthTokens"
+        assert params["chatgptAccountId"] == "dictation-test-account"
+    elif method == "thread/start":
+        assert params["ephemeral"] is True
+        result = {"thread": {"id": THREAD}}
+    elif method == "thread/realtime/start":
+        assert params["transport"]["type"] == "websocket"
+        assert params["version"] == "v3"
+        assert params["outputModality"] == "audio"
+        if "id" in req:
+            send({"id": req["id"], "result": result})
+        started = True
+        event("thread/realtime/started", version="v3")
+        continue
+    elif method == "thread/realtime/appendAudio":
+        assert started, "appendAudio sent before thread/realtime/started"
+        audio = params["audio"]
+        assert audio["sampleRate"] == 24000
+        assert audio["numChannels"] == 1
+        raw = base64.b64decode(audio["data"])
+        assert len(raw) == audio["samplesPerChannel"] * 2
+        chunks.append(raw)
+        if "id" in req:
+            send({"id": req["id"], "result": {}})
+        if len(chunks) == 12:
+            assert chunks[0] == b"\x01\x00" * 4800
+            assert chunks[1] == b"\x02\x00" * 10
+            for silence in chunks[2:]:
+                assert silence == b"\x00" * 9600
+            event("thread/realtime/transcript/delta", role="assistant", delta="IGNORE ASSISTANT")
+            event("thread/realtime/transcript/done", role="assistant", text="IGNORE ASSISTANT")
+            event("thread/realtime/transcript/delta", role="user", delta="Xin ")
+            event("thread/realtime/transcript/done", role="user", text="Xin chào từ file.")
+        continue
+    elif method == "thread/realtime/stop":
+        if "id" in req:
+            send({"id": req["id"], "result": {}})
+        event("thread/realtime/closed", reason="stopped")
+        continue
+    if "id" in req:
+        send({"id": req["id"], "result": result})
+"#,
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&script).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script, perms).unwrap();
+
+    let mut pcm = Vec::new();
+    for _ in 0..4800 {
+        pcm.extend_from_slice(&1i16.to_le_bytes());
+    }
+    for _ in 0..10 {
+        pcm.extend_from_slice(&2i16.to_le_bytes());
+    }
+
+    let auth = rushdino_auth::codex::CodexOAuthAuth {
+        access_token: token(),
+        account_id: "dictation-test-account".into(),
+        plan_type: Some("pro".into()),
+    };
+    let scratch_parent = dir.path().join("scratch");
+    std::fs::create_dir_all(&scratch_parent).unwrap();
+
+    let transcript = rushdino_server::codex_dictation::transcribe_pcm16_24k_with_binary(
+        &script,
+        auth,
+        &pcm,
+        Some(scratch_parent),
+    )
+    .await
+    .unwrap();
+    assert_eq!(transcript, "Xin chào từ file.");
+}

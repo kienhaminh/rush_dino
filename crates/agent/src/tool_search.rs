@@ -75,6 +75,10 @@ impl TurnTools {
                 include_str!("../../catalog/prompts/tools/find-view-image.md"),
             ),
             (
+                "context_source",
+                include_str!("../../catalog/prompts/tools/find-context-source.md"),
+            ),
+            (
                 "render_preview",
                 include_str!("../../catalog/prompts/tools/find-render-preview.md"),
             ),

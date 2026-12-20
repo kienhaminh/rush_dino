@@ -314,6 +314,7 @@ async fn drive(
                     })
                     .map(|(_, mut message)| {
                         message.tool_image = None;
+                        message.attachments.clear();
                         message
                     }),
             );
@@ -767,6 +768,7 @@ fn completion_transcript(mut messages: Vec<Message>, archived: Vec<Message>) -> 
     crate::tool_orchestrator::strip_space_history(&mut messages);
     for message in &mut messages {
         message.tool_image = None;
+        message.attachments.clear();
     }
     messages
 }

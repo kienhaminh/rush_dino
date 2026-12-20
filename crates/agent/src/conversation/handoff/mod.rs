@@ -63,6 +63,39 @@ pub async fn can_read_granted_source(
         .bind(source_id).bind(ctx.actor_or_main()).bind(chat).fetch_one(pool).await?)
 }
 
+/// Whether the current live channel turn may read a Context Hub source uploaded directly into
+/// its own active channel conversation.
+pub async fn can_read_channel_source(
+    pool: &SqlitePool,
+    ctx: &ToolExecutionContext,
+    owner_conversation_id: &str,
+) -> Result<bool> {
+    if ctx.turn == Turn::Background || ctx.delegation_depth != 0 {
+        return Ok(false);
+    }
+    let (Some(channel), Some(receipt)) = (
+        crate::channel_turn::channel_of_context(ctx),
+        ctx.channel_receipt_id.as_deref(),
+    ) else {
+        return Ok(false);
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM channels c
+            JOIN channel_seats seat ON seat.channel_id=c.id AND seat.bot_id=?3 AND seat.role IN ('lead','member')
+            JOIN channel_messages m ON m.channel_id=c.id
+            JOIN channel_message_turns t ON t.inbound_id=m.id AND t.bot_id=seat.bot_id
+            JOIN agent_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id AND a.from_agent='channel:'||c.id
+            WHERE c.id=?1 AND c.state='active' AND c.conversation_id=?2
+              AND t.agent_message_id=?4 AND a.state='processing' AND a.kind='request' AND a.loop_id IS NULL)",
+    )
+    .bind(channel)
+    .bind(owner_conversation_id)
+    .bind(ctx.actor_or_main())
+    .bind(receipt)
+    .fetch_one(pool)
+    .await?)
+}
+
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WriteNote {
     pub operation_id: String,

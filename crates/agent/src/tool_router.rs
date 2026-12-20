@@ -132,8 +132,10 @@ pub(crate) async fn dispatch_tool_calls(
         if context.turn_provider.is_none() {
             context.turn_provider = provider.clone();
         }
-        let wants_image = matches!(call.name.as_str(), "view_image" | "render_preview")
-            || (call.name == "browser" && call.arguments["action"] == "screenshot");
+        let wants_image = matches!(
+            call.name.as_str(),
+            "view_image" | "render_preview" | "context_source"
+        ) || (call.name == "browser" && call.arguments["action"] == "screenshot");
         context.tool_image = if wants_image
             && image_slots > 0
             && context

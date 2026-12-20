@@ -1,6 +1,7 @@
 name: read
 description: >-
-  Read numbered lines on the server. Relative paths start in the workspace, then the runtime home.
+  Read numbered lines from a local text file or extracted text from PDF, DOCX, XLSX, and PPTX
+  documents on the server. Relative paths start in the workspace, then the runtime home.
 parameters:
   additionalProperties: false
   properties:

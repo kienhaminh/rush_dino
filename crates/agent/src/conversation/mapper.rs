@@ -53,6 +53,7 @@ pub fn map_message(row: sqlx::sqlite::SqliteRow) -> Result<Message> {
 
     Ok(Message {
         tool_image: None,
+        attachments: Vec::new(),
         id: row.try_get("id")?,
         role: parse_role(&role),
         content,

@@ -261,6 +261,7 @@ impl AgentEngine {
             trace: &trace,
             trace_purpose: None,
             user_msg_id_to_link: persist_user_message.then_some(user_msg_id.as_str()),
+            attachment_hydrator: self.attachment_hydrator.as_ref(),
         })
         .await?;
         if origin == AdmissionOrigin::DirectOperator

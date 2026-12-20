@@ -36,6 +36,7 @@ async fn turn_ctx(
             Default::default(),
         ),
         operator: None,
+        attachment_hydrator: None,
     }
 }
 
@@ -1179,6 +1180,7 @@ async fn main_inbox_worker_does_not_consume_teammate_semaphore_permits() {
                     temp_dir.join("engine-bg"),
                 ),
                 tool_contributors: Vec::new(),
+                attachment_hydrator: None,
             },
             "openrouter".to_owned(),
             rushdino_common::config::AuthMethod::ApiKey,

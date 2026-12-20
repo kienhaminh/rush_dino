@@ -119,21 +119,99 @@ fn convert_request(body: Value) -> Result<Value, String> {
                 let call = json!({"id": field(item, "call_id")?, "type": "function", "function": {
                     "name": field(item, "name")?, "arguments": field(item, "arguments")?
                 }});
-                if messages.last().is_none_or(|message| message["role"] != "assistant") {
+                if messages
+                    .last()
+                    .is_none_or(|message| message["role"] != "assistant")
+                {
                     messages.push(json!({"role": "assistant", "content": null, "tool_calls": []}));
                 }
                 let last = messages.last_mut().unwrap();
-                if last.get("tool_calls").is_none() { last["tool_calls"] = json!([]); }
+                if last.get("tool_calls").is_none() {
+                    last["tool_calls"] = json!([]);
+                }
                 last["tool_calls"].as_array_mut().unwrap().push(call);
             }
-            Some("function_call_output") => messages.push(json!({"role": "tool", "tool_call_id": field(item, "call_id")?, "content": field(item, "output")?})),
+            Some("function_call_output") => {
+                let call_id = field(item, "call_id")?;
+                let content = match item.get("output") {
+                    Some(Value::String(text)) => json!(text),
+                    Some(Value::Array(parts)) => {
+                        let mut converted = Vec::with_capacity(parts.len());
+                        for part in parts {
+                            match part["type"].as_str() {
+                                Some("input_text" | "output_text" | "text") => {
+                                    converted.push(json!({
+                                        "type": "text",
+                                        "text": field(part, "text")?,
+                                    }));
+                                }
+                                Some("input_image") => {
+                                    converted.push(json!({
+                                        "type": "image_url",
+                                        "image_url": {
+                                            "url": field(part, "image_url")?,
+                                        },
+                                    }));
+                                }
+                                other => {
+                                    return Err(format!("unsupported tool output part: {other:?}"));
+                                }
+                            }
+                        }
+                        Value::Array(converted)
+                    }
+                    _ => return Err("missing string or array field output".into()),
+                };
+                messages.push(json!({"role": "tool", "tool_call_id": call_id, "content": content}));
+            }
             Some("message") | None => {
                 let role = field(item, "role")?;
                 if !matches!(role, "system" | "developer" | "user" | "assistant") {
                     return Err(format!("unsupported message role: {role}"));
                 }
-                let text = content_text(item.get("content").ok_or("message has no content")?)?;
-                let content = if role == "assistant" { json!([{"type": "text", "text": text}]) } else { json!(text) };
+                let raw_content = item.get("content").ok_or("message has no content")?;
+                let has_media = raw_content.as_array().is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .any(|p| matches!(p["type"].as_str(), Some("input_image" | "input_file")))
+                });
+                let content = if role == "assistant" {
+                    json!([{"type": "text", "text": content_text(raw_content)?}])
+                } else if has_media {
+                    let parts = raw_content.as_array().unwrap();
+                    let mut converted = Vec::with_capacity(parts.len());
+                    for part in parts {
+                        match part["type"].as_str() {
+                            Some("input_text" | "output_text" | "text") => {
+                                converted.push(json!({
+                                    "type": "text",
+                                    "text": field(part, "text")?,
+                                }));
+                            }
+                            Some("input_image") => {
+                                converted.push(json!({
+                                    "type": "image_url",
+                                    "image_url": { "url": field(part, "image_url")? },
+                                }));
+                            }
+                            Some("input_file") => {
+                                converted.push(json!({
+                                    "type": "file",
+                                    "file": {
+                                        "filename": part["filename"],
+                                        "file_data": field(part, "file_data")?,
+                                    },
+                                }));
+                            }
+                            other => {
+                                return Err(format!("unsupported message content: {other:?}"));
+                            }
+                        }
+                    }
+                    Value::Array(converted)
+                } else {
+                    json!(content_text(raw_content)?)
+                };
                 messages.push(json!({"role": role, "content": content}));
             }
             other => return Err(format!("unsupported Responses input type: {other:?}")),

@@ -7,7 +7,12 @@ pub mod antigravity_images;
 mod antigravity_images;
 pub mod api_routes;
 mod approval_reply;
+mod attachment_hydrator;
 mod attention_service;
+#[cfg(feature = "test-support")]
+pub mod audio_transcribe;
+#[cfg(not(feature = "test-support"))]
+mod audio_transcribe;
 mod background_choice;
 mod background_workers;
 mod broker;
@@ -21,6 +26,9 @@ pub mod client_gateway;
 mod codex;
 #[cfg(target_os = "macos")]
 pub(crate) use codex::app_server as codex_app_server;
+#[cfg(feature = "test-support")]
+pub use codex::dictation as codex_dictation;
+#[cfg(not(feature = "test-support"))]
 pub(crate) use codex::dictation as codex_dictation;
 pub(crate) use codex::images as codex_images;
 pub(crate) use rushdino_auth::codex as codex_oauth;
@@ -44,6 +52,7 @@ pub mod input_request_gate;
 mod input_request_gate;
 mod local_cli;
 mod mcp_manager;
+pub(crate) mod media_extract;
 pub(crate) use mcp_manager::connectors as mcp_connectors;
 mod metrics_service;
 mod middleware;

@@ -684,3 +684,194 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     server.kill().await;
     provider.stop().await;
 }
+
+fn minimal_pdf_bytes(text: &str) -> Vec<u8> {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)");
+    let stream = format!("BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET");
+    let objects = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_owned(),
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_owned(),
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /MediaBox [0 0 612 792] /Contents 5 0 R >>\nendobj\n".to_owned(),
+        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_owned(),
+        format!(
+            "5 0 obj\n<< /Length {} >>\nstream\n{stream}\nendstream\nendobj\n",
+            stream.len()
+        ),
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![0usize];
+    for obj in &objects {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(obj.as_bytes());
+    }
+    let xref_pos = pdf.len();
+    pdf.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
+    for offset in &offsets[1..] {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    pdf
+}
+
+#[tokio::test]
+async fn context_source_attaches_image_pixels_and_extracts_pdf_text() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+
+    // Upload a tiny PNG image to Context Hub.
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        4,
+        4,
+        image::Rgb([20, 120, 220]),
+    ))
+    .write_to(
+        &mut std::io::Cursor::new(&mut png_bytes),
+        image::ImageFormat::Png,
+    )
+    .unwrap();
+    let img_created = start(&h.api, "desktop", "chart.png", &png_bytes).await;
+    let img_id = img_created["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        piece(&h.api, &img_id, 0, &png_bytes).await.0,
+        StatusCode::OK
+    );
+    let (status, body) = h
+        .api
+        .call(Method::POST, &format!("{ROOT}/{img_id}/finish"), None)
+        .await;
+    assert!(status.is_success(), "{body}");
+
+    // Upload a minimal PDF to Context Hub.
+    let pdf_bytes = minimal_pdf_bytes("Desktop PDF Secret 42");
+    let pdf_created = start(&h.api, "desktop", "brief.pdf", &pdf_bytes).await;
+    let pdf_id = pdf_created["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        piece(&h.api, &pdf_id, 0, &pdf_bytes).await.0,
+        StatusCode::OK
+    );
+    let (status, body) = h
+        .api
+        .call(Method::POST, &format!("{ROOT}/{pdf_id}/finish"), None)
+        .await;
+    assert!(status.is_success(), "{body}");
+
+    // 1. Image attachment arrives directly on Role::User on turn 1 with ZERO tool calls.
+    let img_prompt =
+        format!("What is in this image?\n\nAttached:\nchart.png\nrushdino://source/{img_id}");
+    h.api.turn("desktop", &img_prompt).await;
+    let img_req = h.requests.lock().unwrap().last().unwrap().clone();
+    let has_user_image = img_req["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "user"
+            && m["content"].as_array().is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p["type"] == "image_url"
+                        && p["image_url"]["url"]
+                            .as_str()
+                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
+                })
+            })
+    });
+    assert!(
+        has_user_image,
+        "expected direct Role::User image_url on turn 1 without tool calls: {img_req}"
+    );
+
+    // 2. Native PDF attachment arrives directly on Role::User on turn 1 with ZERO tool calls.
+    let pdf_prompt = format!("Read this PDF\n\nAttached:\nbrief.pdf\nrushdino://source/{pdf_id}");
+    h.api.turn("desktop", &pdf_prompt).await;
+    let pdf_req = h.requests.lock().unwrap().last().unwrap().clone();
+    let has_user_pdf = pdf_req["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "user"
+            && m["content"].as_array().is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p["type"] == "file"
+                        && p["file"]["file_data"]
+                            .as_str()
+                            .is_some_and(|u| u.starts_with("data:application/pdf;base64,"))
+                })
+            })
+    });
+    assert!(
+        has_user_pdf,
+        "expected direct Role::User PDF file on turn 1 without tool calls: {pdf_req}"
+    );
+
+    // 3. On-demand context_source still extracts PDF text when requested explicitly.
+    let pdf_tool_text = h
+        .tool("desktop", "context_source", json!({"source_id": pdf_id}))
+        .await;
+    let pdf_meta: Value = serde_json::from_str(&pdf_tool_text)
+        .unwrap_or_else(|e| panic!("expected JSON tool text, got {pdf_tool_text}: {e}"));
+    assert_eq!(pdf_meta["mediaKind"], "pdf", "{pdf_meta}");
+    assert!(
+        pdf_meta["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("Desktop PDF Secret 42")),
+        "{pdf_meta}"
+    );
+
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn desktop_uploaded_image_reaches_model_without_polluting_context_hub() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+
+    let uploads_dir = rushdino_common::init::work_dir(home.path()).join("uploads");
+    std::fs::create_dir_all(&uploads_dir).unwrap();
+    let shot_path = uploads_dir.join("shot.png");
+    let mut png_bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(2, 2, image::Rgb([15, 90, 210])))
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    std::fs::write(&shot_path, &png_bytes).unwrap();
+
+    let prompt = format!(
+        "Check this screenshot\n\nAttached:\n{}",
+        shot_path.display()
+    );
+    h.api.turn("desktop", &prompt).await;
+    let req = h.requests.lock().unwrap().last().unwrap().clone();
+    let has_user_image = req["messages"].as_array().unwrap().iter().any(|m| {
+        m["role"] == "user"
+            && m["content"].as_array().is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p["type"] == "image_url"
+                        && p["image_url"]["url"]
+                            .as_str()
+                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
+                })
+            })
+    });
+    assert!(
+        has_user_image,
+        "expected direct Role::User image_url from work/uploads without tool calls: {req}"
+    );
+
+    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(
+        hub_count, 0,
+        "Desktop chat image uploads must not pollute context_hub_sources"
+    );
+
+    h.stop().await;
+}
