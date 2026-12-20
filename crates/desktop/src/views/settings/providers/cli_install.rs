@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 pub(crate) use crate::models::CliSignInSession;
+use crate::models::CliProviderStatus;
 use crate::views::settings::SettingsView;
 use crate::views::settings::components::DotTone;
 
@@ -77,6 +78,18 @@ impl CliInstall {
     pub fn busy(&self) -> bool {
         matches!(self.state.as_str(), "running" | "done")
     }
+}
+
+/// The install that speaks for `cli`'s row: one still running (or done, until the CLIs are looked
+/// for again), even when a look at the CLIs already finds the binary its installer is still
+/// setting up; a failed one while the CLI is still missing.
+pub(crate) fn row_install<'a>(
+    install: Option<&'a CliInstall>,
+    cli: &CliProviderStatus,
+) -> Option<&'a CliInstall> {
+    install.filter(|install| {
+        install.cli == cli.id && (install.busy() || cli.auth_state == "not_installed")
+    })
 }
 
 /// How a CLI's row reads while its install runs or after it failed; `None` when the row should

@@ -639,13 +639,15 @@ fn account_row(
     {
         return subscription_oauth::render_sign_in_row(session, account.name.clone(), rush, cx);
     }
-    let not_installed = account.cli.filter(|cli| cli.auth_state == "not_installed");
     // A CLI's own install, while it runs or after it failed, speaks for its row.
-    let install = not_installed.and_then(|cli| {
-        view.cli_install
-            .as_ref()
-            .filter(|install| install.cli == cli.id)
-    });
+    let install = account
+        .cli
+        .and_then(|cli| cli_install::row_install(view.cli_install.as_ref(), cli));
+    let installing = install.is_some_and(cli_install::CliInstall::busy);
+    // While its installer runs, a CLI keeps its install button even once the binary shows up.
+    let not_installed = account
+        .cli
+        .filter(|cli| cli.auth_state == "not_installed" || installing);
     let (tone, label, detail) = install
         .and_then(cli_install::install_status)
         .unwrap_or_else(|| account_status(account, developer_mode, remote));
@@ -707,7 +709,6 @@ fn account_row(
     // the official script where the server runs; a failed install tries again at once. Without
     // a script to run (a Windows server), the vendor's guide. One install at a time.
     if let Some(cli) = not_installed {
-        let installing = install.is_some_and(|install| install.busy());
         let other_installing = view
             .cli_install
             .as_ref()
@@ -745,7 +746,10 @@ fn account_row(
     }
     // A CLI keeps its own sign-in: Sign in… shows the command to run in a terminal and checks
     // again after.
-    if let Some(cli) = account.cli.filter(|cli| cli.auth_state == "needs_login") {
+    if let Some(cli) = account
+        .cli
+        .filter(|cli| cli.auth_state == "needs_login" && !installing)
+    {
         let id = cli.id.clone();
         trailing.push(
             secondary_button(("account-cli-sign-in", idx))
