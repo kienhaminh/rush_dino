@@ -1449,6 +1449,7 @@ route /api/runs/{}/steer
 route /api/security/checkpoints
 route /api/security/checkpoints/{}/restore
 route /api/security/grants
+route /api/sessions/export{}
 route /api/skills
 route /api/spaces/personal
 route /api/spaces/{}/cursors

@@ -35,7 +35,7 @@ const PIN_TABLE: &str = "LEVELS in crates/common/tests/repo_rules/api_contract.r
 /// a new level appends one.
 const LEVELS: &[(u32, &str)] = &[(
     1,
-    "eac8e082b218d52f70d94ce90c5e4c559474c8889e23cd1f3161f2afb21ee7dd",
+    "c7b5b4daf22504dc50282ef53fb4853f4bddc4b5b8e5abad9ff188bac97dcae7",
 )];
 
 /// A struct by the file that declares it (relative to `crates/desktop`) and its name.
