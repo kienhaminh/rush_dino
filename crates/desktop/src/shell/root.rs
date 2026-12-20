@@ -274,6 +274,12 @@ impl Render for RootShell {
         }
         let active_view = if is_unconfigured && show_connect {
             div().size_full().bg(rush.sunken).into_any_element()
+        } else if let Some(gate) = (active_section != NavSection::Settings)
+            .then(|| super::updates::render_server_gate(&self.app_state, cx))
+            .flatten()
+        {
+            // A server behind the app would show its pages with data missing.
+            gate
         } else {
             self.active_view(active_section, window, cx)
         };

@@ -205,6 +205,11 @@ async fn device_routes_need_a_signature_and_health_reports_the_api() {
     assert_eq!(health["service"], "rushdino");
     assert_eq!(health["api_version"], 3);
     assert_eq!(health["min_client_api_version"], 3);
+    // Before it signs, a desktop learns the level of what the server offers.
+    assert!(
+        health["api_level"].as_u64().is_some_and(|level| level >= 1),
+        "{health}"
+    );
 }
 
 async fn signed_by_device(

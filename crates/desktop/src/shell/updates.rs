@@ -300,3 +300,54 @@ pub(crate) fn confirm_hosted_update(
         cx,
     );
 }
+
+/// The page that stands in for every page but Settings while the server is behind this app
+/// ([`AppState::server_gated`]): what is wrong, the one way to update this server, and in a
+/// development build "Connect anyway", since a build from the branch often runs ahead of the
+/// released servers. `None` when the server's data can show.
+pub fn render_server_gate(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
+    let state = app_state.read(cx);
+    if !state.server_gated() {
+        return None;
+    }
+    let view = crate::updates::decide::decide(&state.update_inputs())?;
+    let rush = *cx.rush_theme();
+    let popover = view.popover;
+    let row = popover.rows.first();
+    let versions = row
+        .and_then(|row| row.from.as_deref())
+        .map(|from| format!("Server {from}, app {}.", crate::updates::app_version()));
+    let detail = [
+        Some("This app reads data the server doesn't send yet.".to_owned()),
+        versions,
+        row.and_then(|row| row.hint.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
+    let primary = popover
+        .buttons
+        .iter()
+        .find(|b| b.primary)
+        .map(|spec| action_button(app_state, SharedString::from("server-gate-update"), spec));
+    let anyway = cfg!(debug_assertions).then(|| {
+        let state = app_state.clone();
+        ghost_button("server-gate-anyway")
+            .label("Connect anyway")
+            .on_click(move |_, _, cx| state.update(cx, |s, cx| s.waive_server_gate(cx)))
+            .into_any_element()
+    });
+    let actions = (primary.is_some() || anyway.is_some()).then(|| {
+        h_flex()
+            .gap_2()
+            .children(primary)
+            .children(anyway)
+            .into_any_element()
+    });
+    Some(
+        crate::theme::notice(popover.title, detail, actions, &rush)
+            .p_6()
+            .into_any_element(),
+    )
+}

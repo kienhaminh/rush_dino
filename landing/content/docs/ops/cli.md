@@ -24,6 +24,11 @@ The `rushdino` CLI manages the background server that powers RushDino Desktop an
 
 ## Updating a server
 
-- **macOS / Linux:** Re-run the install script or update from Desktop when prompted.
+- **macOS / Linux service:** Installs new releases by itself (checked every 6 hours), waiting until no bot is working. `rushdino updates mode off|download|auto` changes that; Desktop can also start an update.
 - **Windows:** Stop the service with `rushdino stop`, re-run the PowerShell installer, then run `rushdino start`.
-- **Docker / Railway:** Pull the latest image tag (`haminhkien98/dinobot:<version>`) and restart the container.
+- **Railway:** Use the image `haminhkien98/dinobot:latest` with Railway image auto updates on. Each release then deploys by itself, and running turns get up to 100 seconds to finish before the old server stops.
+- **Docker:** Run `docker compose pull && docker compose up -d` with `haminhkien98/dinobot:latest`, or pin a numbered tag such as `haminhkien98/dinobot:0.1.7`.
+
+## When Desktop is newer than the server
+
+A server tells Desktop the level of what it offers. When it offers less than Desktop reads, Desktop shows none of its data, since some of it would be missing, and offers the one way to update that server: **Update server** for a service, the image tag to deploy for Railway or Docker, or the command to run on the host. Settings stays open, so you can switch to another server meanwhile.

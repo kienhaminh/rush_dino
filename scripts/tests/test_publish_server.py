@@ -1,4 +1,4 @@
-"""Verify publishing and deployment ordering at the release command boundary."""
+"""Verify that publishing a dev server image smoke tests it, pushes only its dev tag and deploys nothing."""
 
 import json
 import os
@@ -93,69 +93,61 @@ class PublishServer(unittest.TestCase):
             built = (root / "built").read_text() if (root / "built").exists() else None
             self.assertEqual((checkout / "payload").read_text(), "uncommitted")
             payload = json.loads((root / "railway-input").read_text()) if (root / "railway-input").exists() else None
-            return result, calls, built, payload
+            revision = subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], check=True,
+                                      capture_output=True, text=True).stdout.strip()
+            return result, calls, built, payload, revision
 
-    def test_release_builds_origin_dev_and_deploys_verified_tag(self):
-        result, calls, built, payload = self.run_release("0.1.5")
+    def test_publish_builds_origin_dev_and_pushes_its_dev_tag_without_deploying(self):
+        result, calls, built, payload, revision = self.run_release()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(built, "new release")
         self.assertIn("docker rm -fv test-container", calls)
-        self.assertIn("docker push haminhkien98/dinobot:0.1.5", calls)
-        self.assertIn("railway environment edit --project 592c0fc2-49f1-4ba9-ad45-e95158cc3bfd --environment 6122bd12-5e5e-4923-a3c5-9cd8cdf3ab50 --message Deploy server 0.1.5 --json", calls)
-        self.assertEqual(payload, {"services": {"8e6be664-391d-4a8f-ba7e-90a49f7c95cc": {"source": {"image": "haminhkien98/dinobot:0.1.5"}}}})
-        self.assertLess(calls.index("--raw"), calls.index("railway "))
+        self.assertIn(f"docker push haminhkien98/dinobot:dev-{revision[:12]}", calls)
+        self.assertNotIn("railway ", calls)
+        self.assertIsNone(payload)
         self.assertNotIn(":latest", calls)
 
     def test_no_push_runs_smoke_only(self):
-        result, calls, _, _ = self.run_release("--no-push")
+        result, calls, _, _, _ = self.run_release("--no-push")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("docker push", calls)
         self.assertNotIn("railway ", calls)
         self.assertNotIn("curl -sS", calls)
 
     def test_storage_failure_stops_before_registry(self):
-        result, calls, _, _ = self.run_release("0.1.5", FAILURE="storage")
+        result, calls, _, _, _ = self.run_release(FAILURE="storage")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SQLite file was replaced", result.stderr)
         self.assertNotIn("docker push", calls)
-        self.assertNotIn("railway ", calls)
 
-    def test_registry_error_does_not_push_or_deploy(self):
-        result, calls, _, _ = self.run_release("0.1.5", TAG_STATUS="500")
+    def test_registry_error_does_not_push(self):
+        result, calls, _, _, _ = self.run_release(TAG_STATUS="500")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("HTTP 500", result.stderr)
         self.assertNotIn("docker push", calls)
-        self.assertNotIn("railway ", calls)
 
     def test_existing_different_image_is_never_overwritten(self):
-        result, calls, _, _ = self.run_release("0.1.5", TAG_STATUS="200", IMAGE="other")
+        result, calls, _, _, _ = self.run_release(TAG_STATUS="200", IMAGE="other")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("differs from the tested image", result.stderr)
         self.assertNotIn("docker push", calls)
-        self.assertNotIn("railway ", calls)
 
-    def test_existing_identical_image_can_retry_deploy(self):
-        result, calls, _, _ = self.run_release("0.1.5", TAG_STATUS="200")
+    def test_existing_identical_image_is_reported_again(self):
+        result, calls, _, _, _ = self.run_release(TAG_STATUS="200")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("docker push", calls)
-        self.assertIn("railway environment edit", calls)
+        self.assertIn("Published haminhkien98/dinobot:dev-", result.stdout)
 
-    def test_railway_noop_does_not_report_success(self):
-        result, calls, _, _ = self.run_release("0.1.5", RAILWAY_RESULT='{"committed": false}')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("did not confirm", result.stderr)
-        self.assertIn("railway environment edit", calls)
-
-    def test_new_registry_image_mismatch_does_not_deploy(self):
-        result, calls, _, _ = self.run_release("0.1.5", IMAGE="other")
+    def test_new_registry_image_mismatch_fails(self):
+        result, calls, _, _, _ = self.run_release(IMAGE="other")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("docker push", calls)
-        self.assertNotIn("railway ", calls)
 
-    def test_invalid_versions_fail_before_work(self):
-        for version in ("", "latest", "v1.2.3", "1.2", "01.2.3", "1.2.3-rc1"):
-            with self.subTest(version=version):
-                result, calls, _, _ = self.run_release(version)
+    def test_a_version_or_unknown_argument_fails_before_work(self):
+        # Numbered tags belong to releases; this script never takes one.
+        for args in (("0.1.5",), ("latest",), ("--no-push", "0.1.5")):
+            with self.subTest(args=args):
+                result, calls, _, _, _ = self.run_release(*args)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(calls, "")
 

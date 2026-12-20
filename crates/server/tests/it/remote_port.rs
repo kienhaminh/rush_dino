@@ -156,6 +156,11 @@ async fn the_remote_port_serves_the_pinned_certificate_and_takes_only_device_sig
     let health: Value = health.json().await.unwrap();
     assert_eq!(health["service"], "rushdino");
     assert_eq!(health["api_version"], 3);
+    // The level of what the server offers: a desktop checks it before it shows any data.
+    assert!(
+        health["api_level"].as_u64().is_some_and(|level| level >= 1),
+        "{health}"
+    );
     assert!(health.get("version").is_none(), "{health}");
     assert!(health.get("provider").is_none(), "{health}");
 

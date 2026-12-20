@@ -29,6 +29,10 @@ use crate::models::HealthResponse;
 /// The API generation this desktop speaks: 2 signs remote requests with its own device key; 3
 /// signs the query string too and pins a server's own certificate.
 pub const DESKTOP_API_VERSION: u32 = 3;
+/// The level of server data this desktop reads: the highest level in `api-contract.txt`. A
+/// server below it lacks some of the routes and fields the app shows, so the app shows none of
+/// its data until it updates. The repo rules keep it equal to the server's `API_LEVEL`.
+pub const DESKTOP_API_LEVEL: u32 = 1;
 
 #[cfg(any(not(target_os = "macos"), test))]
 const MAX_STDERR_BYTES: usize = 4096;
@@ -809,6 +813,11 @@ pub fn server_compat_issue(
         return Some((CompatIssue::ServerTooOld, false));
     }
     None
+}
+
+/// The server offers less than this desktop reads: some of its data would be missing.
+pub fn server_behind_app(health: &HealthResponse) -> bool {
+    health.api_level.unwrap_or(0) < DESKTOP_API_LEVEL
 }
 
 /// Refuses a server that needs a newer desktop, and a server from before device keys when this
