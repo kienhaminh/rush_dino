@@ -115,11 +115,15 @@ RUN --mount=type=cache,id=rushdino-cargo-registry,target=/usr/local/cargo/regist
 
 FROM debian:bookworm-slim AS runtime
 
+# ffmpeg (video frames, audio for transcription) and poppler-utils (PDF text and page images)
+# let the server read attachments a model cannot take natively.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        ffmpeg \
         git \
+        poppler-utils \
         ripgrep \
         tini \
     && rm -rf /var/lib/apt/lists/* \
