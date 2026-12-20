@@ -1617,7 +1617,9 @@ fn main() {
         gpui_component::init(app);
         markdown_editor::init(app);
         theme::init_theme(app);
-        // Paint where the macOS traffic lights sit, so a header under them shows.
+        // Paint where the macOS traffic lights sit, so a header under them shows, and draw the
+        // macOS window on every OS (a Linux capture would add its own title bar).
+        rushdino_desktop::shell::use_macos_chrome();
         app.set_global(rushdino_desktop::shell::TrafficLightsGuide(
             [0xff5f57, 0xfebc2e, 0x28c840].map(theme::hex),
         ));
