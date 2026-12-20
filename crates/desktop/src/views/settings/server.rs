@@ -18,6 +18,7 @@ use crate::state::ServerStatus;
 use crate::theme::{RushTheme, TYPE_MICRO, detail_list, kv_row, secondary_button};
 
 pub(super) mod devices;
+pub(super) mod export_chats;
 pub(super) mod move_data;
 
 use super::SettingsView;
@@ -81,9 +82,10 @@ pub fn render_server_section(
     let active_server = state.active_server.clone();
     let api_base_url = state.api.as_ref().map(|a| a.base_url.clone());
     let can_move_data = state.transfer_servers().len() >= 2;
+    let can_export = state.api.is_some() && matches!(state.server_status, ServerStatus::Ready(_));
 
     // One row names the server and says whether it can chat; the rare actions (reconnect, move
-    // data, copy the address) wait in its ⋯ menu.
+    // data, export chats, copy the address) wait in its ⋯ menu.
     let (srv_tone, srv_label, srv_detail) = connection_line(&server_status, chat_ready);
     let server_name = active_server
         .as_ref()
@@ -142,6 +144,14 @@ pub fn render_server_section(
                         entity.update(cx, |this, cx| this.open_move_data(window, cx));
                     },
                 ));
+            }
+            if can_export {
+                let entity = view_entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new("Export chats…").on_click(move |_, _, cx| {
+                        entity.update(cx, |this, cx| this.open_export_chats(cx));
+                    }),
+                );
             }
             if let Some(address) = address.clone() {
                 menu = menu.item(

@@ -341,6 +341,61 @@ pub async fn get_session(
     Ok(Json(state.engine()?.session_detail(&id, None).await?))
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct ExportQuery {
+    /// A bot's id or slug: only the conversations it works in.
+    pub bot: Option<String>,
+    /// RFC 3339: activity from this instant on.
+    pub since: Option<String>,
+    /// RFC 3339: activity before this instant.
+    pub until: Option<String>,
+}
+
+/// Every chat with activity in the range as JSON Lines (`chat_export`), streamed one
+/// conversation at a time. `x-rushdino-chats` says how many lines follow.
+pub async fn export_sessions(
+    Query(query): Query<ExportQuery>,
+    State(state): State<AppState>,
+) -> Result<axum::response::Response> {
+    use axum::{
+        body::{Body, Bytes},
+        http::{header, HeaderValue},
+    };
+    use futures::StreamExt as _;
+
+    let bot =
+        crate::agent_workspace_service::optional_bot_filter(&state, query.bot.as_deref()).await?;
+    let filter =
+        crate::chat_export::Filter::new(bot, query.since.as_deref(), query.until.as_deref())?;
+    let pool = state.pool();
+    let bots = crate::chat_export::Bots::load(&pool).await?;
+    let chats = crate::chat_export::chats(&pool, &filter, &bots).await?;
+    let count = chats.len();
+    let shared = std::sync::Arc::new((pool, filter, bots));
+    let lines = futures::stream::iter(chats).then(move |chat| {
+        let shared = shared.clone();
+        async move {
+            let (pool, filter, bots) = shared.as_ref();
+            crate::chat_export::line(pool, &chat, filter, bots)
+                .await
+                .map(Bytes::from)
+                .map_err(std::io::Error::other)
+        }
+    });
+    let mut response = axum::response::Response::new(Body::from_stream(lines));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    headers.insert(crate::chat_export::COUNT_HEADER, HeaderValue::from(count));
+    Ok(response)
+}
+
 pub async fn reset_session(
     Path(id): Path<String>,
     State(state): State<AppState>,

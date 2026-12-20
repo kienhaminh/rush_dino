@@ -24,3 +24,17 @@ All evaluation resources live under a single layered `evals/` directory at the r
 - **`evals/components/` (`scope = "component"`):** Focused suites for conversation & style, safety & boundaries, grounded knowledge & docs, workspace files, and individual skills.
 - **`evals/workflows/` (`scope = "workflow"`):** Multi-step and multi-bot workflows entering through `Main` (team delegation, product delivery).
 - **`evals/system/` (`scope = "full_system"`):** Composite end-to-end smoke suites evaluating the whole system together.
+
+## Export real chats
+
+To score what your bots actually did, export their chats: **Settings › Server › ⋯ › Export chats…** (pick a bot and a period), or `rushdino sessions export --out chats.jsonl` from the terminal.
+
+The file has one JSON object per line, one line per conversation, with only what happened in the chosen period:
+
+- `conversation` and `bot`: which chat it is and the bot whose turns it holds (`null` for background work such as routines).
+- `messages`: every message in order, with thinking, the assistant's `toolCalls` (full arguments) and each tool message's `toolCallId` and full result.
+- `runs`: each turn's model, input, output, error and timeline of `events`.
+- `toolCalls`: every recorded tool call with its status, duration and Jev's `judge` scores (`relevance`, `argumentsAlignment`, `usefulness`, 0 to 1).
+
+Messages, runs and tool scores are kept until you clear a chat or delete its bot. Detailed traces are not in the file: they are kept for `tracing.retention_days` (30 by default), and each message and run carries its `traceId` to look one up while it is still kept.
+
