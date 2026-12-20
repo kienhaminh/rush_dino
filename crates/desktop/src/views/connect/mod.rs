@@ -109,6 +109,8 @@ pub struct ServerConnectView {
     discovery: Discovery,
     /// A used connect code is cleared at the next render (clearing needs the window).
     clear_code: bool,
+    /// The server being connected to was paired by this form, so its Connect button is busy.
+    form_connecting: bool,
     poll_task: Option<Task<()>>,
     code_attempt: Option<(String, Option<String>, ed25519_dalek::SigningKey)>,
     _subscriptions: Vec<Subscription>,
@@ -228,7 +230,8 @@ impl ServerConnectView {
         subscriptions.push(state_sub);
         Self {
             review_tailnet: false,
-            show_recovery: interrupted(app_state.read(cx)).is_some(),
+            show_recovery: interrupted(app_state.read(cx)).is_some()
+                || app_state.read(cx).reconnecting(),
             app_state,
             code_input,
             url_input,
@@ -239,6 +242,7 @@ impl ServerConnectView {
             phase: PairPhase::Idle,
             discovery: Discovery::Idle,
             clear_code: false,
+            form_connecting: false,
             poll_task: None,
             code_attempt: None,
             _subscriptions: subscriptions,
@@ -266,7 +270,9 @@ impl ServerConnectView {
     /// With a connect code: registers this desktop's key at once. Without one: starts a
     /// 6-character pairing that someone approves on the server.
     fn start_pair(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. }) {
+        if matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. })
+            || self.app_state.read(cx).pending_connect.is_some()
+        {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -467,13 +473,15 @@ impl ServerConnectView {
         })
     }
 
+    /// Saves the server that accepted this desktop and starts connecting to it; the dialog
+    /// closes once it answers.
     fn save_server(
-        &self,
+        &mut self,
         connected: ConnectedServer,
         base_url: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.app_state.update(cx, |state, cx| {
+        let saved = self.app_state.update(cx, |state, cx| {
             state.complete_remote_pairing(
                 connected.server_name,
                 base_url,
@@ -481,7 +489,9 @@ impl ServerConnectView {
                 connected.cert_sha256,
                 cx,
             )
-        })
+        });
+        self.form_connecting = saved.is_ok();
+        saved
     }
 
     fn find_servers(&mut self, cx: &mut Context<Self>) {
@@ -569,8 +579,16 @@ impl ServerConnectView {
             .filter(|p| !cfg!(target_os = "macos") || p.kind != ServerKind::Local)
             .cloned()
             .collect();
+        let reconnecting = state.reconnecting();
+        // A server being reached keeps the dialog open; the server in use runs until then.
+        let connecting = state.pending_connect.is_some();
+        if !connecting {
+            self.form_connecting = false;
+        }
+        let form_connecting = self.form_connecting;
+        let pairing_busy = matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. });
         let recovery = interrupted(state);
-        let recovering = recovery.is_some();
+        let recovering = recovery.is_some() || reconnecting;
         self.show_recovery &= recovering;
         let show_recovery = self.show_recovery;
         #[cfg(target_os = "macos")]
@@ -579,8 +597,13 @@ impl ServerConnectView {
         let local_busy = state.local_connecting;
         #[cfg(not(target_os = "macos"))]
         let local_available = state.local_binary_available;
+        // Off macOS this computer's server starts from the dialog, which waits for it.
         #[cfg(not(target_os = "macos"))]
-        let local_busy = false;
+        let local_busy = state.reconnecting()
+            && state
+                .active_server
+                .as_ref()
+                .is_some_and(|s| s.kind == ServerKind::Local);
 
         let local_error = state
             .last_error
@@ -605,8 +628,7 @@ impl ServerConnectView {
             }
             None => Method::Local,
         });
-        let busy =
-            local_busy || matches!(self.phase, PairPhase::Starting | PairPhase::Waiting { .. });
+        let busy = local_busy || pairing_busy || connecting;
         #[cfg(target_os = "macos")]
         let local_folder = state.local_data_folder.clone();
 
@@ -615,15 +637,17 @@ impl ServerConnectView {
         #[cfg(not(feature = "visual-snapshot"))]
         let snapshot_waiting: Option<(String, String)> = None;
 
-        let saved_group = (!show_recovery && !busy && !saved_profiles.is_empty()).then(|| {
-            render_saved_group(
-                self.app_state.clone(),
-                &saved_profiles,
-                state,
-                recovering,
-                &rush,
-            )
-        });
+        let saved_group =
+            (!show_recovery && !pairing_busy && !saved_profiles.is_empty()).then(|| {
+                render_saved_group(
+                    self.app_state.clone(),
+                    &saved_profiles,
+                    state,
+                    recovering,
+                    busy,
+                    &rush,
+                )
+            });
         let waiting = match &self.phase {
             PairPhase::Waiting {
                 pairing, copied, ..
@@ -646,7 +670,8 @@ impl ServerConnectView {
             } else {
                 "Connect to RushDino"
             }));
-        let can_dismiss = can_close && !busy;
+        // Leaving while a server is being reached drops that attempt; pairing has its own Cancel.
+        let can_dismiss = can_close && !pairing_busy && !local_busy;
         let cancel = self.app_state.clone();
         let enter = cx.entity();
         let frame = dialog_frame(dialog.title(title), DialogWidth::Large, cx)
@@ -670,19 +695,20 @@ impl ServerConnectView {
         let app = self.app_state.clone();
         let back = ghost_button("server-connect-back")
             .label(if can_close { "Cancel" } else { "Open settings" })
-            .disabled(busy)
+            .disabled(pairing_busy || local_busy)
             .on_click(move |_, _, cx| {
                 app.update(cx, |s, cx| {
                     if can_close {
                         s.close_server_connect(cx);
                     } else {
+                        s.drop_pending_connect();
                         s.show_server_connect = false;
                         s.navigate(crate::state::NavSection::Settings, cx);
                         cx.notify();
                     }
                 })
             });
-        if show_recovery && let Some(reason) = recovery {
+        if show_recovery {
             let active = state.active_server.as_ref();
             let profile = state.saved_servers.active_profile();
             let name = active
@@ -709,7 +735,14 @@ impl ServerConnectView {
                     h_flex()
                         .items_center()
                         .gap_2()
-                        .child(crate::theme::status_dot(DotTone::Bad, &rush))
+                        .child(crate::theme::status_dot(
+                            if reconnecting {
+                                DotTone::Live
+                            } else {
+                                DotTone::Bad
+                            },
+                            &rush,
+                        ))
                         .child(
                             crate::theme::section_heading(div())
                                 .min_w_0()
@@ -726,12 +759,16 @@ impl ServerConnectView {
                         .w_full()
                         .gap_3()
                         .child(server)
-                        .child(error_block(
-                            &app,
-                            &crate::theme::plain_reason(reason),
-                            compat_action(&app, Some(reason), cx),
-                            &rush,
-                        ))
+                        // While it reconnects the button says so; the last reason comes back only
+                        // if it fails again.
+                        .children(recovery.map(|reason| {
+                            error_block(
+                                &app,
+                                &crate::theme::plain_reason(reason),
+                                compat_action(&app, Some(reason), cx),
+                                &rush,
+                            )
+                        }))
                         .child(crate::theme::note(hint, &rush)),
                 )
                 .footer(
@@ -750,13 +787,8 @@ impl ServerConnectView {
                         .child(div().flex_1())
                         .child(back)
                         .child(
-                            connect_button("connect-retry", "Reconnect", false).on_click(
-                                move |_, _, cx| {
-                                    app.update(cx, |s, cx| {
-                                        s.close_server_connect(cx);
-                                        s.retry_connect(cx);
-                                    })
-                                },
+                            connect_button("connect-retry", "Reconnect", reconnecting).on_click(
+                                move |_, _, cx| app.update(cx, |s, cx| s.reconnect_from_dialog(cx)),
                             ),
                         ),
                 );
@@ -829,6 +861,7 @@ impl ServerConnectView {
                 let app = self.app_state.clone();
                 footer.child(
                     connect_button("server-use-local", "Use local server", local_busy)
+                        .disabled(busy)
                         .on_click(move |_, _, cx| app.update(cx, |s, cx| s.use_local_server(cx))),
                 )
             }
@@ -841,7 +874,7 @@ impl ServerConnectView {
                         Discovery::Searching => "Searching…",
                         _ => "Search again",
                     },
-                    busy,
+                    pairing_busy,
                 )
                 .disabled(busy || matches!(self.discovery, Discovery::Searching))
                 .on_click(cx.listener(|this, _, _, cx| this.find_servers(cx))),
@@ -857,7 +890,7 @@ impl ServerConnectView {
                 let missing =
                     self.tailscale() && self.tailnet_input.read(cx).value().trim().is_empty();
                 footer.child(
-                    connect_button("server-pair-start", label, busy)
+                    connect_button("server-pair-start", label, pairing_busy || form_connecting)
                         .disabled(busy || missing)
                         .on_click(cx.listener(|this, _, _, cx| this.start_pair(cx))),
                 )
@@ -1226,11 +1259,15 @@ fn render_waiting_panel(
         .into_any_element()
 }
 
+/// The saved servers. Connect on a row reaches that server while the one in use keeps running:
+/// the row shows it connecting, then the dialog closes; a failure stays on the row with its
+/// reason and Try again.
 fn render_saved_group(
     app_state: Entity<AppState>,
     profiles: &[ServerProfile],
     state: &AppState,
     recovering: bool,
+    busy: bool,
     rush: &RushTheme,
 ) -> gpui::Div {
     let status = &state.server_status;
@@ -1258,10 +1295,18 @@ fn render_saved_group(
         let app_remove = app_state.clone();
 
         let connected = is_active && !recovering && matches!(status, ServerStatus::Ready(_));
+        let connecting = state.connecting_to(&profile.id);
+        let failed = state
+            .connect_error
+            .as_ref()
+            .filter(|(id, _)| id == &profile.id)
+            .map(|(_, reason)| crate::theme::plain_reason(reason));
         let dot = crate::theme::status_dot(
             if connected {
                 DotTone::Ok
-            } else if is_active && recovering {
+            } else if connecting {
+                DotTone::Live
+            } else if (is_active && recovering) || failed.is_some() {
                 DotTone::Bad
             } else {
                 DotTone::Idle
@@ -1301,7 +1346,10 @@ fn render_saved_group(
                                     .text_color(rush.text_subtle)
                                     .truncate()
                                     .child(subtitle),
-                            ),
+                            )
+                            .when_some(failed.clone(), |column, reason| {
+                                column.child(div().pt_1().child(error_line(&reason, rush)))
+                            }),
                     ),
             );
 
@@ -1326,16 +1374,25 @@ fn render_saved_group(
         } else {
             actions = actions.child(
                 secondary_button(("server-connect", idx))
-                    .label("Connect")
+                    .label(if connecting {
+                        "Connecting…"
+                    } else if failed.is_some() {
+                        crate::theme::TRY_AGAIN
+                    } else {
+                        "Connect"
+                    })
+                    .loading(connecting)
+                    .disabled(busy)
                     .on_click(move |_, _, cx| {
                         app_connect.update(cx, |s, cx| {
-                            s.select_server_profile(profile_id_connect.clone(), cx);
+                            s.connect_saved_server(profile_id_connect.clone(), cx);
                         });
                     }),
             );
         }
         actions = actions.child(
             crate::theme::action_icon(("server-remove", idx), KitIcon::Trash, "Remove server")
+                .disabled(busy)
                 .on_click(move |_, _, cx| {
                     app_remove.update(cx, |s, cx| {
                         s.remove_server_profile(&profile_id_remove, cx);

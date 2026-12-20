@@ -63,6 +63,20 @@ pub const DAY_DIVIDER_ENTER: RowEnter = RowEnter {
 /// first frame to land.
 pub const ROW_ENTER_WINDOW: Duration = Duration::from_millis(600);
 
+/// One breath of a loading skeleton, from full to [`SKELETON_PULSE_LOW`] and back: slow, so a
+/// page that waits reads as waiting rather than alarmed.
+pub const SKELETON_PULSE: Duration = Duration::from_millis(1600);
+/// The faintest a skeleton gets in its breath.
+pub const SKELETON_PULSE_LOW: f32 = 0.5;
+
+/// A skeleton's breath ([`SKELETON_PULSE`]), looping until its data arrives; the value is the
+/// opacity.
+pub fn skeleton_pulse() -> Animation {
+    Animation::new(SKELETON_PULSE)
+        .repeat()
+        .with_easing(gpui::pulsating_between(SKELETON_PULSE_LOW, 1.0))
+}
+
 /// An ease-out transition over `duration`: every state change that isn't a spring.
 pub fn ease_out(duration: Duration) -> Transition {
     Transition::new(duration).easing(Easing::EaseOut)

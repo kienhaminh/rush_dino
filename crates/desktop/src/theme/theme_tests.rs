@@ -424,6 +424,33 @@ fn motion_follows_the_design_ladder() {
 }
 
 #[test]
+fn skeletons_breathe_slowly_and_sit_inside_their_line() {
+    use super::{SKELETON_PULSE, SKELETON_PULSE_LOW, SKELETON_TEXT_SHARE};
+    // A wait reads calm: one breath is far slower than any state change, and never fades out.
+    assert!(SKELETON_PULSE >= MOTION_FAST * 8, "{SKELETON_PULSE:?}");
+    assert!(SKELETON_PULSE <= std::time::Duration::from_millis(2000));
+    assert!((0.4..1.0).contains(&SKELETON_PULSE_LOW));
+    // A bar stands for the letters of its line: shorter than the line, so a column of bars
+    // keeps the gaps of the text it stands in for.
+    for size in [
+        TYPE_EYEBROW,
+        TYPE_MICRO,
+        TYPE_SECONDARY,
+        TYPE_BODY,
+        TYPE_HEADING,
+        TYPE_TITLE,
+        TYPE_HEADLINE,
+    ] {
+        let bar = (f32::from(size) * SKELETON_TEXT_SHARE).round();
+        let line = f32::from(line_height(size));
+        assert!(
+            bar >= f32::from(size) / 2.0 && bar <= line - 6.0,
+            "{size:?}: {bar} in {line}"
+        );
+    }
+}
+
+#[test]
 fn view_motions_stay_short_and_end_where_they_aim() {
     use super::{
         CURSOR_FADE, CURSOR_GLIDE, DAY_DIVIDER_ENTER, RECEIVED_MESSAGE_ENTER, ROW_ENTER_WINDOW,

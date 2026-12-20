@@ -1,16 +1,17 @@
-//! Shared state parts: the status dot, the loading line, the error line, the section error,
-//! and the centred notice that every empty or failed page uses. Pages compose these instead of
-//! drawing their own, so one state looks the same everywhere.
+//! Shared state parts: the status dot, the loading line, the skeleton, the error line, the
+//! section error, and the centred notice that every empty or failed page uses. Pages compose
+//! these instead of drawing their own, so one state looks the same everywhere.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
-    SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnimationExt as _, AnyElement, App, ClickEvent, DefiniteLength, Div, ElementId, FontWeight,
+    Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
 
 use super::{
     RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
-    TypeScale as _, secondary_button,
+    TypeScale as _, line_height, motion_allowed, secondary_button, skeleton_pulse,
 };
 
 /// The label of every control that asks again after a failure.
@@ -153,6 +154,118 @@ pub fn loading_line(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
         .text_color(rush.text_muted)
         .child(Spinner::new().small().color(rush.text_muted))
         .child(label.into())
+}
+
+/// How tall a [`skeleton_text`] bar is against its text size: about the height of the
+/// letters, so a column of bars reads as lines of text.
+pub const SKELETON_TEXT_SHARE: f32 = 0.7;
+
+/// Text that is on its way, before a page or row has had its first answer: a `tonal` bar
+/// `width` long on the line of `size`, so the text takes its place without moving anything.
+/// Use it only where the shape of the data is known (a row, a message); a refresh keeps the
+/// data on screen, a failure replaces the skeleton with its error, and a page whose shape is
+/// unknown shows [`loading_line`]. Bars breathe slowly ([`skeleton_pulse`]) unless motion is
+/// off. `id` must be unique among the skeleton's siblings.
+pub fn skeleton_text(
+    id: impl Into<ElementId>,
+    width: impl Into<DefiniteLength>,
+    size: Pixels,
+    rush: &RushTheme,
+    cx: &App,
+) -> AnyElement {
+    let bar = px((f32::from(size) * SKELETON_TEXT_SHARE).round());
+    div()
+        .flex_none()
+        .w(width.into())
+        .h(line_height(size))
+        .flex()
+        .items_center()
+        .child(skeleton_shape(
+            id.into(),
+            div().w_full().h(bar).rounded(RADIUS_PILL),
+            rush,
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// An avatar or picture that is on its way: a `tonal` circle `diameter` across. See
+/// [`skeleton_text`].
+pub fn skeleton_circle(
+    id: impl Into<ElementId>,
+    diameter: Pixels,
+    rush: &RushTheme,
+    cx: &App,
+) -> AnyElement {
+    skeleton_shape(
+        id.into(),
+        div().flex_none().size(diameter).rounded(RADIUS_PILL),
+        rush,
+        cx,
+    )
+}
+
+/// Title and second-line lengths a [`skeleton_row`] picks from by its index, so a column of
+/// rows varies like names and messages do instead of reading as a pattern.
+const SKELETON_TITLE_WIDTHS: [f32; 3] = [64.0, 92.0, 76.0];
+const SKELETON_DETAIL_WIDTHS: [f32; 3] = [140.0, 108.0, 124.0];
+
+/// A list row that is on its way, laid out like the row it stands in for: a `lead` circle
+/// (an avatar or a mark) when given, then a title line in `title` size and, when given, a
+/// second line in `detail` size under it. `n` is the row's index: it varies the lengths and
+/// keeps ids apart. The caller sets the row's height and padding to match the real row, so
+/// the data lands without moving anything. See [`skeleton_text`].
+pub fn skeleton_row(
+    id: &'static str,
+    n: usize,
+    lead: Option<Pixels>,
+    title: Pixels,
+    detail: Option<Pixels>,
+    rush: &RushTheme,
+    cx: &App,
+) -> Div {
+    let pick = |widths: [f32; 3]| px(widths[n % widths.len()]);
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(8.0))
+        .when_some(lead, |row, diameter| {
+            row.child(skeleton_circle((id, n * 3), diameter, rush, cx))
+        })
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(skeleton_text(
+                    (id, n * 3 + 1),
+                    pick(SKELETON_TITLE_WIDTHS),
+                    title,
+                    rush,
+                    cx,
+                ))
+                .when_some(detail, |lines, size| {
+                    lines.child(skeleton_text(
+                        (id, n * 3 + 2),
+                        pick(SKELETON_DETAIL_WIDTHS),
+                        size,
+                        rush,
+                        cx,
+                    ))
+                }),
+        )
+}
+
+fn skeleton_shape(id: ElementId, shape: Div, rush: &RushTheme, cx: &App) -> AnyElement {
+    let shape = shape.bg(rush.tonal);
+    if motion_allowed(cx) {
+        shape
+            .with_animation(id, skeleton_pulse(), |shape, opacity| {
+                shape.opacity(opacity)
+            })
+            .into_any_element()
+    } else {
+        shape.into_any_element()
+    }
 }
 
 /// A failure in a sentence: a 14px `danger` circled cross on the first line, then the sentence

@@ -46,3 +46,5 @@ Every container, colour, icon, number and word earns its place.
 ## States
 
 - Put the next action beside its reason: a missing prerequisite in the empty workspace, one clearable notice for a filtered-out board, one reconnect action for a dropped server.
+- Before its first answer, a part whose shape is known holds the theme's skeleton, never an empty state or a "nothing yet" line, which would claim the data is gone; a refresh keeps what is shown. A failed or stopped server shows its plain state instead of a skeleton that never resolves.
+- A switch to another server connects first: the connect dialog shows the attempt and its error, and the window changes only once the new server answers.
