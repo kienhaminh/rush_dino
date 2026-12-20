@@ -1243,6 +1243,33 @@ fn scenes() -> Vec<Scene> {
             setup_settings_server_hosted_update,
             false,
         ),
+        // A newer release on a server that can't install it itself: the one action its
+        // placement allows, and the hint for what the button leaves to do.
+        scene(
+            "settings_server_update_railway",
+            setup_settings_server_update_railway,
+            false,
+        ),
+        scene(
+            "settings_server_update_hosted_deploy",
+            setup_settings_server_update_hosted_deploy,
+            false,
+        ),
+        scene(
+            "settings_server_update_by_hand",
+            setup_settings_server_update_by_hand,
+            false,
+        ),
+        scene(
+            "settings_server_update_source",
+            setup_settings_server_update_source,
+            false,
+        ),
+        scene(
+            "settings_server_update_app_bound",
+            setup_settings_server_update_app_bound,
+            false,
+        ),
         click_scene(
             "settings_server_server_menu",
             setup_settings_server_update_ready,
@@ -4604,6 +4631,57 @@ fn setup_settings_server_hosted_update(state: &mut AppState) {
         update_status: Some(status),
         ..Default::default()
     }));
+}
+
+/// A server that staged 0.1.4 (Check for updates on a server that is no service) while that
+/// release is out: `install_supported` says whether a release can replace its program.
+fn setup_settings_server_update_unmanaged(
+    state: &mut AppState,
+    platform: Option<&str>,
+    install_supported: bool,
+) {
+    setup_settings_server_update_ready(state);
+    state.updates.server_host = Some(host_fixture("web", platform));
+    state.updates.latest_server = Some(semver::Version::new(0, 1, 4));
+    let mut status = update_status_fixture();
+    status.managed_service = false;
+    status.install_supported = install_supported;
+    settings_snapshot::set(Some(SettingsFixture {
+        update_status: Some(status),
+        ..Default::default()
+    }));
+}
+
+/// Railway without a deploy token: the image tag to deploy.
+fn setup_settings_server_update_railway(state: &mut AppState) {
+    setup_settings_server_update_unmanaged(state, Some("Railway"), true);
+}
+
+/// Railway with a deploy token and a newer release: Update now.
+fn setup_settings_server_update_hosted_deploy(state: &mut AppState) {
+    setup_settings_server_hosted_update(state);
+    state.updates.server_host = Some(host_fixture("web", Some("Railway")));
+    state.updates.latest_server = Some(semver::Version::new(0, 1, 4));
+}
+
+/// A release in ~/.local/bin run by hand, not as a service: the command to run.
+fn setup_settings_server_update_by_hand(state: &mut AppState) {
+    setup_settings_server_update_unmanaged(state, None, true);
+}
+
+/// A build from source: the news and why no button.
+fn setup_settings_server_update_source(state: &mut AppState) {
+    setup_settings_server_update_unmanaged(state, None, false);
+}
+
+/// The server inside the app: Update app.
+fn setup_settings_server_update_app_bound(state: &mut AppState) {
+    use rushdino_desktop::desktop_updates::DesktopRelease;
+    setup_settings_server_update_unmanaged(state, None, false);
+    state.updates.desktop_release = Some(DesktopRelease::fixture(&next_app_version().to_string()));
+    state.updates.desktop_checked = true;
+    state.updates.placement_override =
+        Some(rushdino_desktop::updates::decide::ServerPlacement::AppBound);
 }
 
 fn setup_settings_server_cant_connect(state: &mut AppState) {

@@ -16,6 +16,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
 use crate::state::ServerStatus;
 use crate::theme::{RushTheme, TYPE_MICRO, detail_list, kv_row, secondary_button};
+use crate::updates::decide::{ServerPlacement, server_offer};
 
 pub(super) mod devices;
 pub(super) mod export_chats;
@@ -288,9 +289,11 @@ fn render_config_summary_group(view: &SettingsView, rush: &RushTheme) -> gpui::D
     settings_group(Some("Configuration"), None, None, content, rush)
 }
 
-/// The server's version row: whether it is up to date, Install update or Retry update when one
-/// waits, and a ⋯ menu to check now or choose how updates arrive. Problems follow on their own
-/// line; receipts and dates are details for Developer mode.
+/// The server's version row: whether it is up to date, and when a newer version is out the one
+/// way its placement installs it ([`server_offer`]: Install update, Update app, Update now, or
+/// the image tag or command to copy), Retry update after a failure, and a ⋯ menu to check now
+/// or, on a service, choose how updates arrive. Problems follow on their own line; receipts and
+/// dates are details for Developer mode.
 fn render_update_rows(
     view: &SettingsView,
     rush: &RushTheme,
@@ -300,6 +303,9 @@ fn render_update_rows(
     let has_api = state.api.is_some();
     let developer_mode = state.developer_mode;
     let health_version = state.health.as_ref().and_then(|h| h.version.clone());
+    let inputs = state.update_inputs();
+    let managed = inputs.placement == Some(ServerPlacement::Managed);
+    let offer = server_offer(&inputs);
     let updates = &state.updates;
     let status_owned = updates.server_status.clone();
     let status = status_owned.as_ref();
@@ -314,32 +320,30 @@ fn render_update_rows(
         {
             (DotTone::Live, "Updating server")
         }
-        Some(s) if s.hosted_update.is_some() => (DotTone::Idle, "Hosted server"),
+        Some(s) if s.hosted_update.is_some() && offer.is_none() => (DotTone::Idle, "Hosted server"),
         Some(s) if s.interrupted_install.is_some() => (DotTone::Bad, "Repair required"),
         Some(s) if s.failure.is_some() => (DotTone::Bad, "Update failed"),
         Some(s) if s.apply_requested => (DotTone::Live, "Installing update"),
-        Some(s) if s.staged.is_some() => (DotTone::Live, "Update ready"),
+        Some(_) if offer.as_ref().is_some_and(|o| o.ready) => (DotTone::Live, "Update ready"),
+        Some(_) if offer.is_some() => (DotTone::Live, "Update available"),
         Some(_) => (DotTone::Ok, "Up to date"),
         None if has_api && view.loading_data => (DotTone::Live, "Checking status"),
         None => (DotTone::Idle, "Status unavailable"),
     };
 
     let current_version = status.map(|s| s.current_version.clone()).or(health_version);
-    let version_detail = match (
-        current_version.as_deref(),
-        status
-            .filter(|s| s.hosted_update.is_none())
-            .and_then(|s| s.staged.as_ref()),
-    ) {
-        (Some(cur), Some(staged)) => Some(format!("v{cur} → v{}", staged.version)),
+    let version_detail = match (current_version.as_deref(), offer.as_ref()) {
+        (Some(cur), Some(offer)) => Some(format!("v{cur} → v{}", offer.to)),
         (Some(cur), None) => Some(format!("v{cur}")),
-        (None, Some(staged)) => Some(format!("Staged v{}", staged.version)),
-        (None, None) => None,
+        (None, _) => None,
     };
 
-    // At rest the row says only what someone can act on: a failed check. The hold, receipts,
-    // dates and install layout are for Developer mode.
+    // At rest the row says only what someone can act on: how a newer version gets installed, a
+    // failed check. The hold, receipts, dates and install layout are for Developer mode.
     let mut detail_parts: Vec<String> = Vec::new();
+    if let Some(hint) = offer.as_ref().and_then(|o| o.hint.clone()) {
+        detail_parts.push(hint);
+    }
     if let Some(check) = status
         .filter(|s| s.hosted_update.is_none())
         .and_then(|s| s.last_check.as_ref())
@@ -361,13 +365,12 @@ fn render_update_rows(
             let short_ts = check.at.split('T').next().unwrap_or(&check.at);
             detail_parts.push(format!("Last checked {short_ts}"));
         }
-        if s.hosted_update.is_none() && (!s.managed_service || !s.install_supported) {
+        if !managed && offer.is_none() {
             detail_parts.push("Installs on its own only as a managed service.".to_owned());
         }
     }
 
-    let can_install = status
-        .is_some_and(|s| s.hosted_update.is_none() && s.managed_service && s.install_supported);
+    let can_install = managed && status.is_some_and(|s| s.hosted_update.is_none());
     let mut actions: Vec<AnyElement> = Vec::new();
     if let Some(hosted) = status.and_then(|s| s.hosted_update.as_ref()) {
         let app_state = view.app_state.clone();
@@ -395,7 +398,7 @@ fn render_update_rows(
                     }))
                     .into_any_element(),
             );
-        } else if s.staged.is_some() && !s.apply_requested {
+        } else if offer.is_some() && !s.apply_requested {
             actions.push(
                 secondary_button("settings-updates-install")
                     .label("Install update")
@@ -408,10 +411,31 @@ fn render_update_rows(
             );
         }
     }
+    // Every other placement: the offer's one action (Update app, or what to copy for its host).
+    // A hosted deploy and a service already have theirs above.
+    if !managed
+        && status.is_some_and(|s| s.hosted_update.is_none())
+        && let Some(spec) = offer.as_ref().and_then(|o| o.action.clone())
+    {
+        let action = spec.action.clone();
+        let busy = inputs.app == crate::updates::AppPhase::Working;
+        actions.push(
+            secondary_button("settings-updates-offer")
+                .label(spec.label)
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let action = action.clone();
+                    this.app_state
+                        .update(cx, |s, cx| s.run_update_action(action, cx))
+                }))
+                .into_any_element(),
+        );
+    }
 
     let app_state = view.app_state.clone();
+    // Only a service installs on its own, so only a service offers how updates arrive.
     let active_mode = status
-        .filter(|s| s.hosted_update.is_none())
+        .filter(|s| managed && s.hosted_update.is_none())
         .map(|s| s.mode.unwrap_or(s.effective_mode));
     let can_check = has_api && !update_busy && !update_checking;
     actions.push(
