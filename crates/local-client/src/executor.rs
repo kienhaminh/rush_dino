@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::{
     policy::LocalPolicy,
     registry::{LocalToolContext, LocalToolRegistry},
-    task_manager::TaskManager,
+    task_manager::{Registration, TaskManager},
 };
 
 pub struct LocalToolExecutor {
@@ -50,6 +50,30 @@ impl LocalToolExecutor {
         arguments: Value,
         timeout_ms: Option<u64>,
     ) -> RpcMessage {
+        self.invoke_registered(self.track(request_id), tool_name, arguments, timeout_ms)
+            .await
+    }
+
+    pub(crate) fn track(&self, request_id: String) -> Registration {
+        self.task_manager.track(request_id)
+    }
+
+    pub(crate) async fn invoke_registered(
+        &self,
+        registration: Registration,
+        tool_name: &str,
+        arguments: Value,
+        timeout_ms: Option<u64>,
+    ) -> RpcMessage {
+        let request_id = registration.request_id.clone();
+        if registration.cancel.is_cancelled() {
+            return RpcMessage::ToolResult {
+                request_id,
+                ok: false,
+                output: None,
+                error: Some("Tool invocation cancelled".into()),
+            };
+        }
         let Some(tool) = self.registry.get(tool_name) else {
             return RpcMessage::ToolResult {
                 request_id,
@@ -59,7 +83,7 @@ impl LocalToolExecutor {
             };
         };
 
-        let cancel = self.task_manager.register(request_id.clone());
+        let cancel = registration.cancel.as_ref();
         let ctx = LocalToolContext {
             policy: self.policy.clone(),
             cancel: cancel.clone(),
@@ -73,6 +97,7 @@ impl LocalToolExecutor {
         let result = match timeout_duration {
             Some(dur) => {
                 tokio::select! {
+                    biased;
                     _ = cancel.cancelled() => Err("Tool invocation cancelled".to_owned()),
                     res = tokio::time::timeout(dur, tool.execute(&ctx, arguments)) => {
                         match res {
@@ -87,13 +112,12 @@ impl LocalToolExecutor {
             }
             None => {
                 tokio::select! {
+                    biased;
                     _ = cancel.cancelled() => Err("Tool invocation cancelled".to_owned()),
                     res = tool.execute(&ctx, arguments) => res,
                 }
             }
         };
-
-        self.task_manager.finish(&request_id);
 
         match result {
             Ok(output) => RpcMessage::ToolResult {

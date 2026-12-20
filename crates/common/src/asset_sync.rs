@@ -282,7 +282,7 @@ async fn sync_skills_from_inner(
             DestinationAction::SkipModified => {
                 report.skipped_modified += 1;
             }
-            DestinationAction::Write { existed } => {
+            DestinationAction::Write { previous_hash } => {
                 let file_url = format!("{base_url}/{}", entry.path);
                 let resp = client.get(&file_url).send().await.map_err(|e| {
                     SyncError::Other(AppError::Provider(format!(
@@ -313,10 +313,24 @@ async fn sync_skills_from_inner(
                 if let Some(parent) = destination.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| SyncError::Other(e.into()))?;
                 }
+                // Only overwrite the exact version classified before the download.
+                let unchanged = match std::fs::read(&destination) {
+                    Ok(current) => previous_hash
+                        .as_ref()
+                        .is_some_and(|hash| *hash == sha256_hex(current)),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        previous_hash.is_none()
+                    }
+                    Err(err) => return Err(SyncError::Other(err.into())),
+                };
+                if !unchanged {
+                    report.skipped_modified += 1;
+                    continue;
+                }
                 std::fs::write(&destination, &bytes).map_err(|e| SyncError::Other(e.into()))?;
                 manifest.files.insert(entry.path, entry.sha256);
                 manifest_changed = true;
-                if existed {
+                if previous_hash.is_some() {
                     report.updated += 1;
                 } else {
                     report.installed += 1;
@@ -371,7 +385,7 @@ pub fn sync_skills_from_dir(home: &Path, source_dir: &Path) -> Result<SkillSyncR
             DestinationAction::SkipModified => {
                 report.skipped_modified += 1;
             }
-            DestinationAction::Write { existed } => {
+            DestinationAction::Write { previous_hash } => {
                 let bytes = std::fs::read(source_dir.join(&entry.path))?;
                 let actual_hash = sha256_hex(&bytes);
                 if actual_hash != entry.sha256 {
@@ -386,7 +400,7 @@ pub fn sync_skills_from_dir(home: &Path, source_dir: &Path) -> Result<SkillSyncR
                 std::fs::write(&destination, &bytes)?;
                 manifest.files.insert(entry.path, entry.sha256);
                 manifest_changed = true;
-                if existed {
+                if previous_hash.is_some() {
                     report.updated += 1;
                 } else {
                     report.installed += 1;
@@ -405,7 +419,7 @@ pub fn sync_skills_from_dir(home: &Path, source_dir: &Path) -> Result<SkillSyncR
 enum DestinationAction {
     UpToDate,
     SkipModified,
-    Write { existed: bool },
+    Write { previous_hash: Option<String> },
 }
 
 fn classify_destination(
@@ -415,7 +429,9 @@ fn classify_destination(
     manifest: &BundledManifest,
 ) -> DestinationAction {
     if !destination.exists() {
-        return DestinationAction::Write { existed: false };
+        return DestinationAction::Write {
+            previous_hash: None,
+        };
     }
     let on_disk = sha256_file(destination);
     if on_disk == expected_hash {
@@ -432,7 +448,9 @@ fn classify_destination(
         on_disk == stored_hash
     };
     if is_pristine_shipped {
-        DestinationAction::Write { existed: true }
+        DestinationAction::Write {
+            previous_hash: Some(on_disk),
+        }
     } else {
         DestinationAction::SkipModified
     }

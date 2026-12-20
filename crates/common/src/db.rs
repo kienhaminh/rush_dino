@@ -57,7 +57,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
         .fetch_one(pool)
         .await?
     {
-        forget_misnumbered_cleanup(pool).await?;
+        repair_migration_versions(pool).await?;
         MIGRATOR.run(pool).await?;
         return Ok(());
     }
@@ -79,26 +79,34 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// For a few minutes on 2026-12-18, dev shipped the connector-grants cleanup (now
-/// 20270104000000) under 20270103000000, the version of `context_graph` too. SQLx applies a
-/// tie in directory order, so a database may have recorded the cleanup under that version and
-/// never run `context_graph`. Forget that row so both run under their own versions; the
-/// cleanup is a plain DELETE and safe to run again.
-async fn forget_misnumbered_cleanup(pool: &SqlitePool) -> Result<()> {
+/// Two dev builds used migration numbers later assigned to other SQL.
+/// Only repair rows matching the exact embedded migration that ran.
+async fn repair_migration_versions(pool: &SqlitePool) -> Result<()> {
+    const GRAPH: i64 = 20270103000000;
     const CLEANUP: i64 = 20270104000000;
-    const SHARED: i64 = 20270103000000;
-    let Some(cleanup) = MIGRATOR
-        .iter()
-        .find(|migration| migration.version == CLEANUP)
-    else {
+    if !migrations_tracked(pool).await? {
         return Ok(());
-    };
-    if migrations_tracked(pool).await? {
+    }
+    // The cleanup is an idempotent DELETE. Free the graph slot and let SQLx replay it.
+    if let Some(cleanup) = MIGRATOR.iter().find(|m| m.version == CLEANUP) {
         sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?1 AND checksum = ?2")
-            .bind(SHARED)
+            .bind(GRAPH)
             .bind(cleanup.checksum.as_ref())
             .execute(pool)
             .await?;
+    }
+    // The early graph build used the event conditions slot. Its CREATE TABLEs
+    // cannot be replayed, so move the successful record with its checksum intact.
+    if let Some(graph) = MIGRATOR.iter().find(|m| m.version == GRAPH) {
+        sqlx::query(
+            "UPDATE _sqlx_migrations SET version = ?1
+             WHERE version = 20270101000000 AND success = 1 AND checksum = ?2
+             AND NOT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = ?1)",
+        )
+        .bind(GRAPH)
+        .bind(graph.checksum.as_ref())
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }

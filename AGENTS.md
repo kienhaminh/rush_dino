@@ -1,4 +1,4 @@
-# Working styke
+# Working style
 
 - Choose an approach that fits the task and preserve unrelated edits. When delegating, verify each subagent’s findings against the source and validate the integrated result yourself.
 - When I push back, judge the feedback on its merits: defend your reasoning if it holds, investigate if unsure, or name the exact mistake and fix it if wrong.
@@ -15,6 +15,7 @@
 - Desktop UI: before writing or changing a view, follow [DESIGN_RULES.md](DESIGN_RULES.md) to find the existing component in the theme; a missing one goes into the theme first. Run desktop Cargo commands from `crates/desktop/`.
 - For model changes, keep provider settings out of shared prompts and preserve operator instructions, tool contracts and required output formats.
 - When changing prompts, tool guidance or injected context, cross-check the Context Manager (`TurnContext::prepare` in [bootstrap.rs](crates/agent/src/engine/bootstrap.rs)). Keep each rule in one place. Inspect the assembled requests for Main and affected peers. Check that instructions appear once, agree with each other and keep the cache prefix stable across turns.
+- Delete working tree and regarding branchs on both remote and local.
 
 ## Verification
 

@@ -693,3 +693,42 @@ async fn a_database_that_ran_the_misnumbered_cleanup_still_gets_the_context_grap
     // A healthy database is left alone on the next start.
     run_migrations(&pool).await.unwrap();
 }
+
+#[tokio::test]
+async fn misnumbered_context_graph_keeps_data_and_allows_event_conditions() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = init_pool(&home.path().join("data.db")).await.unwrap();
+    let mut earlier: Vec<_> = MIGRATOR
+        .iter()
+        .filter(|m| m.version < 20270101000000 || m.version == 20270103000000)
+        .cloned()
+        .collect();
+    earlier.last_mut().unwrap().version = 20270101000000;
+    sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(earlier),
+        ..sqlx::migrate::Migrator::DEFAULT
+    }
+    .run(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO kg_nodes(id, kind, layer, summary, scope_kind, event_at, updated_at)
+         VALUES ('saved', 'task', 'operational', 'existing', 'global', 't', 't')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run_migrations(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    sqlx::query("SELECT wake_condition FROM event_triggers LIMIT 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT summary FROM kg_nodes WHERE id='saved'")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "existing"
+    );
+}
