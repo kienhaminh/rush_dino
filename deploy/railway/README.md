@@ -25,6 +25,7 @@ Then in the service settings:
 | `RUSHDINO_REMOTE__MODE` | Optional | `edge` on Railway by default; `off` closes the remote port (Tailscale only) |
 | `TAILSCALE_ENABLED` | Default `false` | `true` also publishes the server on your tailnet (section 4) |
 | `TS_AUTHKEY` / `TS_HOSTNAME` | With Tailscale | Tailscale auth key (first boot only) and the tailnet name (default `rushdino`) |
+| `RUSHDINO_DEPLOY_RAILWAY_TOKEN` | Optional | A Railway project token for this environment. Turns on **Update now** in RushDino Desktop: the server asks Railway to deploy itself again (section 7) |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | Recommended: `120` | How long Railway waits after SIGTERM before it kills the old deployment. The server waits up to 100 s of it for running turns (`RUSHDINO_SHUTDOWN_DRAIN_SECS`, set by the image) |
 | `LITESTREAM_REPLICA_URL` | Optional | S3 / Railway Bucket URL (e.g. `s3://my-bucket/rushdino/data.db`) for continuous SQLite backup |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_ENDPOINT_URL_S3` | With Litestream | Credentials for the bucket |
@@ -93,6 +94,13 @@ On a VPS publish `28843:28843`, set `RUSHDINO_REMOTE__PUBLIC_URL` to `https://<t
 Releases (`vX.Y.Z` tags, [`release-cli.yml`](../../.github/workflows/release-cli.yml)) push `haminhkien98/dinobot:X.Y.Z` and move `haminhkien98/dinobot:latest`. A service on `latest` with Image Auto Updates on deploys each release by itself. On SIGTERM the old server stops taking new turns and waits up to 100 seconds for running ones before it stops, so set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` to `120`. To roll back, select the previous numbered tag in **Settings → Source**.
 
 RushDino Desktop checks the server's API level when it connects. A server older than the app shows no data in it until it updates, with the image tag to deploy; with auto updates on there is nothing to do but wait for the deploy.
+
+To update from the app instead of waiting, give the server a way to redeploy itself:
+
+1. In the Railway project, open **Settings → Tokens** and create a project token for the environment the service runs in.
+2. Add it to the service as `RUSHDINO_DEPLOY_RAILWAY_TOKEN`. Railway already provides `RAILWAY_SERVICE_ID` and `RAILWAY_ENVIRONMENT_ID`.
+
+RushDino Desktop then offers **Update now** when a newer release exists, and on its "Server needs an update" page. After you confirm, the server stops taking new turns, waits for running ones, and asks Railway to deploy the service again (`serviceInstanceDeployV2`), which pulls the current `latest`. A host other than Railway can set `RUSHDINO_DEPLOY_WEBHOOK_URL` (and `RUSHDINO_DEPLOY_WEBHOOK_TOKEN`, sent as `Authorization`) to a deploy hook instead; set only one of the two.
 
 To try a dev build on a test server, publish it from the repository root:
 
