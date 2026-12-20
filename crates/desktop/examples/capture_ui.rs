@@ -1405,6 +1405,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
+            "settings_providers_installing_found",
+            setup_settings_providers_installing_found,
+            false,
+        ),
+        scene(
             "settings_providers_install_failed",
             setup_settings_providers_install_failed,
             false,
@@ -4933,6 +4938,31 @@ fn setup_settings_providers_installing(state: &mut AppState) {
     settings_snapshot::set(Some(SettingsFixture {
         cli_providers: Some(Ok(clis_not_installed())),
         cli_install: Some(("claude", "running", "Running the installer")),
+        ..Default::default()
+    }));
+}
+
+/// Antigravity's installer has put `agy` in place but is still running: a look at the CLIs
+/// already reads it as signed out, and the row keeps saying Installing until the installer ends.
+fn setup_settings_providers_installing_found(state: &mut AppState) {
+    setup_settings_providers(state);
+    state
+        .subscriptions
+        .retain(|sub| sub.provider != "antigravity");
+    let clis = cli_providers_fixture()
+        .into_iter()
+        .map(|mut cli| {
+            if cli.id == "antigravity" {
+                cli.auth_state = "needs_login".to_owned();
+                cli.install_command =
+                    Some("curl -fsSL https://antigravity.google/cli/install.sh | bash".to_owned());
+            }
+            cli
+        })
+        .collect();
+    settings_snapshot::set(Some(SettingsFixture {
+        cli_providers: Some(Ok(clis)),
+        cli_install: Some(("antigravity", "running", "Running the installer")),
         ..Default::default()
     }));
 }
