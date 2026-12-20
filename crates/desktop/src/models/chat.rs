@@ -305,6 +305,10 @@ pub struct HealthResponse {
     /// The oldest desktop API generation the server still accepts.
     #[serde(default, alias = "min_client_api_version")]
     pub min_client_api_version: Option<u32>,
+    /// The level of what the server offers (`crates/desktop/api-contract.txt`); servers from
+    /// before levels send none (0).
+    #[serde(default, alias = "api_level")]
+    pub api_level: Option<u32>,
 }
 
 /// The machine a server runs on (`host` of `GET /api/system/summary`).

@@ -372,6 +372,9 @@ pub struct AppState {
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
     pub hand_over: Option<crate::client::state_transfer::HandOver>,
+    /// A development build was told to show this server's data although the server is behind
+    /// the app ("Connect anyway"); it lasts while this app runs.
+    pub(crate) server_gate_waived: Option<ServerIdentity>,
     pub resuming_hand_over: bool,
     /// Provider profiles and their model catalogs for the inspector's Setup selects.
     pub provider_profiles: Vec<ProviderProfileSummary>,
@@ -814,6 +817,7 @@ impl AppState {
             file_windows: HashMap::new(),
             telegram_status: HashMap::new(),
             hand_over: None,
+            server_gate_waived: None,
             resuming_hand_over: false,
             provider_profiles: Vec::new(),
             provider_models: HashMap::new(),

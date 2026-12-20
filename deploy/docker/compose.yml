@@ -13,10 +13,15 @@
 # server then also joins your tailnet as https://<TS_HOSTNAME>.<tailnet>.ts.net through
 # Tailscale Serve, and you may remove the published port.
 
+# Update to the newest release: docker compose -f deploy/docker/compose.yml pull && docker compose -f deploy/docker/compose.yml up -d
+# (or pin a release with RUSHDINO_IMAGE_TAG=0.1.7).
+
 services:
   rushdino:
-    image: ghcr.io/kienhaminh/rushdino-server:${RUSHDINO_IMAGE_TAG:-dev}
+    image: haminhkien98/dinobot:${RUSHDINO_IMAGE_TAG:-latest}
     restart: unless-stopped
+    # A stop lets running turns finish first (the image waits up to 100 s).
+    stop_grace_period: 2m
     ports:
       - "28843:28843"
     environment:

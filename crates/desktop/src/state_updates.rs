@@ -46,6 +46,29 @@ impl AppState {
         }
     }
 
+    /// The connected server offers less than this app reads (its API level is lower), so its
+    /// data would be missing.
+    pub fn server_behind_app(&self) -> bool {
+        match &self.server_status {
+            ServerStatus::Ready(health) => crate::client::backend::server_behind_app(health),
+            _ => false,
+        }
+    }
+
+    /// The app holds the server's data back: the server is behind, and this run was not told
+    /// to show it anyway.
+    pub fn server_gated(&self) -> bool {
+        self.server_behind_app()
+            && (self.server_gate_waived.is_none()
+                || self.server_gate_waived != self.server_identity())
+    }
+
+    /// "Connect anyway" (development builds): show this server's data although it is behind.
+    pub fn waive_server_gate(&mut self, cx: &mut Context<Self>) {
+        self.server_gate_waived = self.server_identity();
+        cx.notify();
+    }
+
     /// The one primary action for a connection blocked by `issue`, for the connection error page.
     pub fn compat_button(&self, issue: CompatIssue) -> Option<crate::updates::decide::ButtonSpec> {
         let mut inputs = self.update_inputs();
@@ -88,6 +111,7 @@ impl AppState {
             }),
             server_label,
             compat: self.compat_issue(),
+            server_behind: self.server_behind_app(),
             working_bots: self
                 .agents
                 .iter()

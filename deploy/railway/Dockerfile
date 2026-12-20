@@ -136,10 +136,13 @@ COPY --chmod=0755 deploy/railway/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY --from=builder --chmod=0755 /out/rushdino /usr/local/bin/rushdino
 
 # HOME on the volume keeps the bots' CLI sign-ins (codex, claude), git config and SSH keys
-# across deploys. The server copies data.db aside before a new version migrates it.
+# across deploys. The server copies data.db aside before a new version migrates it. A stop
+# (Railway deploying a new image) waits up to 100 s for running turns; the host's own grace
+# (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, compose stop_grace_period) is a little longer.
 ENV RUSHDINO_HOME=/data/rushdino \
     HOME=/data/home \
     RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1 \
+    RUSHDINO_SHUTDOWN_DRAIN_SECS=100 \
     TAILSCALE_STATE_DIR=/data/tailscale \
     RUSHDINO_HOST=127.0.0.1 \
     RUSHDINO_PORT=28847

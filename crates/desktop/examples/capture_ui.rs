@@ -250,6 +250,17 @@ fn scenes() -> Vec<Scene> {
         scene("updates_app_bound", setup_updates_app_bound, false),
         scene("updates_hosted", setup_updates_hosted, false),
         scene("updates_mismatch", setup_updates_mismatch, false),
+        scene("updates_server_behind", setup_updates_server_behind, false),
+        scene(
+            "updates_server_behind_managed",
+            setup_updates_server_behind_managed,
+            false,
+        ),
+        scene(
+            "updates_server_behind_updating",
+            setup_updates_server_behind_updating,
+            false,
+        ),
         scene("updates_installing", setup_updates_installing, false),
         scene("updates_failed", setup_updates_failed, false),
         scene("updates_uptodate", setup_updates_uptodate, false),
@@ -1606,7 +1617,9 @@ fn main() {
         gpui_component::init(app);
         markdown_editor::init(app);
         theme::init_theme(app);
-        // Paint where the macOS traffic lights sit, so a header under them shows.
+        // Paint where the macOS traffic lights sit, so a header under them shows, and draw the
+        // macOS window on every OS (a Linux capture would add its own title bar).
+        rushdino_desktop::shell::use_macos_chrome();
         app.set_global(rushdino_desktop::shell::TrafficLightsGuide(
             [0xff5f57, 0xfebc2e, 0x28c840].map(theme::hex),
         ));
@@ -4467,6 +4480,37 @@ fn setup_updates_mismatch(state: &mut AppState) {
         ServerStatus::Error(CompatIssue::ServerNeedsNewerApp.message(false).to_owned());
 }
 
+/// A server from before this app's API level: the page in place of the app's pages, with the
+/// one way to update a Railway server.
+fn setup_updates_server_behind(state: &mut AppState) {
+    setup_updates_hosted(state);
+    state.updates.open = false;
+    server_behind(state);
+}
+
+/// The same for a server the installer runs as a service, with an update already downloaded.
+fn setup_updates_server_behind_managed(state: &mut AppState) {
+    setup_home(state);
+    state.updates.server_host = Some(host_fixture("vps-1", None));
+    updates_fixture(state, true, Some("0.1.4"), false, false);
+    server_behind(state);
+}
+
+/// After Update server: the page waits for the server to come back on the new version.
+fn setup_updates_server_behind_updating(state: &mut AppState) {
+    setup_updates_server_behind_managed(state);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.apply_requested = true;
+    }
+}
+
+fn server_behind(state: &mut AppState) {
+    if let ServerStatus::Ready(health) = &mut state.server_status {
+        health.api_level = None;
+        state.health = Some(health.clone());
+    }
+}
+
 fn setup_updates_installing(state: &mut AppState) {
     setup_home(state);
     updates_fixture(state, true, Some("0.1.4"), false, true);
@@ -6133,6 +6177,7 @@ fn apply_base_fixture(state: &mut AppState) {
         server_name: Some("Studio Mac".to_owned()),
         api_version: Some(2),
         min_client_api_version: Some(2),
+        api_level: Some(rushdino_desktop::client::backend::DESKTOP_API_LEVEL),
     };
     state.health = Some(health.clone());
     state.server_status = ServerStatus::Ready(health);

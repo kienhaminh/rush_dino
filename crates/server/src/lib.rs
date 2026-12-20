@@ -293,6 +293,8 @@ async fn run_server_with_state(
     tracing::info!("rushdino server listening on http://{bound_addr}");
 
     state.start_background_workers().await?;
+    // A host that restarts the server to update it lets running turns finish first.
+    let shutdown = shutdown.after_drain(state.clone());
     if let Some(remote) = remote {
         let remote_addr = remote.local_addr()?;
         tracing::info!(
@@ -432,5 +434,17 @@ impl ShutdownRequest {
 
     async fn requested(mut self) {
         let _ = self.0.wait_for(|requested| *requested).await;
+    }
+
+    /// The same stop, answered only once running work has drained
+    /// ([`update_maintenance::drain_before_shutdown`]); the listeners keep serving until then.
+    fn after_drain(self, state: AppState) -> Self {
+        let (drained, receiver) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            self.requested().await;
+            update_maintenance::drain_before_shutdown(&state).await;
+            let _ = drained.send(true);
+        });
+        Self(receiver)
     }
 }

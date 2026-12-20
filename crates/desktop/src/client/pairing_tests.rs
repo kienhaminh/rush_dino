@@ -63,3 +63,21 @@ fn a_server_must_speak_api_version_3() {
     .unwrap_err();
     assert!(newer.contains("newer RushDino Desktop"), "{newer}");
 }
+
+#[test]
+fn a_server_below_the_apps_api_level_is_behind_it() {
+    use crate::client::backend::{DESKTOP_API_LEVEL, server_behind_app};
+    let health = |value: serde_json::Value| -> HealthResponse {
+        serde_json::from_value(value).expect("health")
+    };
+    // A server from before API levels sends none.
+    assert!(server_behind_app(&health(
+        serde_json::json!({ "status": "ok", "api_version": 3 })
+    )));
+    assert!(!server_behind_app(&health(
+        serde_json::json!({ "status": "ok", "api_level": DESKTOP_API_LEVEL })
+    )));
+    assert!(!server_behind_app(&health(
+        serde_json::json!({ "status": "ok", "api_level": DESKTOP_API_LEVEL + 1 })
+    )));
+}

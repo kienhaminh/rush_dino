@@ -349,6 +349,81 @@ pub fn maintenance(state: &AppState) -> bool {
     state.runtime.safety().maintenance.maintenance()
 }
 
+/// How long a stop waits for running work, in seconds (`RUSHDINO_SHUTDOWN_DRAIN_SECS`). A host
+/// that restarts the server to update it, such as Railway (SIGTERM, then SIGKILL after its
+/// draining time), sets it a little under that time. Unset or 0: the server stops at once, as
+/// a desktop quitting its own server expects.
+pub const SHUTDOWN_DRAIN_ENV: &str = "RUSHDINO_SHUTDOWN_DRAIN_SECS";
+/// The longest drain the setting can ask for.
+const MAX_SHUTDOWN_DRAIN: Duration = Duration::from_secs(60 * 60);
+
+fn shutdown_drain() -> Duration {
+    std::env::var(SHUTDOWN_DRAIN_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or(Duration::ZERO, Duration::from_secs)
+        .min(MAX_SHUTDOWN_DRAIN)
+}
+
+/// Before the server stops: closes admission to new work and waits, for at most the configured
+/// drain, until running turns, Dreaming runs and background processes finish. The listeners keep
+/// answering meanwhile, so desktops see the server preparing for an update.
+pub async fn drain_before_shutdown(state: &AppState) {
+    drain_with(
+        &state.pool(),
+        state.runtime.background_processes(),
+        &state.runtime.safety().maintenance,
+        shutdown_drain(),
+        Duration::from_secs(1),
+    )
+    .await;
+}
+
+/// The work still running when the drain ended (empty once it all finished).
+async fn drain_with(
+    pool: &sqlx::SqlitePool,
+    background_processes: &rushdino_agent::background_processes::BackgroundProcesses,
+    admission: &rushdino_agent::safety::MaintenanceAdmission,
+    limit: Duration,
+    poll: Duration,
+) -> Vec<String> {
+    if limit.is_zero() {
+        return Vec::new();
+    }
+    // The process exits after this, so the admission never needs to reopen.
+    admission.begin_maintenance().await;
+    let deadline = tokio::time::Instant::now() + limit;
+    let mut announced = false;
+    loop {
+        let busy = match readiness_snapshot_with(pool, background_processes).await {
+            Ok(readiness) => readiness.busy,
+            Err(error) => {
+                tracing::warn!(%error, "could not check running work before stopping");
+                return Vec::new();
+            }
+        };
+        if busy.is_empty() {
+            if announced {
+                tracing::info!("running work finished; stopping");
+            }
+            return busy;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            tracing::warn!(?busy, "stopping with work still running after the drain");
+            return busy;
+        }
+        if !announced {
+            tracing::info!(
+                ?busy,
+                limit_secs = limit.as_secs(),
+                "stop requested: waiting for running work before stopping"
+            );
+            announced = true;
+        }
+        tokio::time::sleep(poll).await;
+    }
+}
+
 #[cfg(test)]
 #[path = "update_maintenance_tests.rs"]
 mod tests;
