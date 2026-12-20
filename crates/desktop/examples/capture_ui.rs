@@ -4851,7 +4851,9 @@ fn setup_settings_providers_installing(state: &mut AppState) {
 /// already reads it as signed out, and the row keeps saying Installing until the installer ends.
 fn setup_settings_providers_installing_found(state: &mut AppState) {
     setup_settings_providers(state);
-    state.subscriptions.retain(|sub| sub.provider != "antigravity");
+    state
+        .subscriptions
+        .retain(|sub| sub.provider != "antigravity");
     let clis = cli_providers_fixture()
         .into_iter()
         .map(|mut cli| {

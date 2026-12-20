@@ -11,8 +11,8 @@ use gpui::Context;
 use serde::Deserialize;
 use serde_json::json;
 
-pub(crate) use crate::models::CliSignInSession;
 use crate::models::CliProviderStatus;
+pub(crate) use crate::models::CliSignInSession;
 use crate::views::settings::SettingsView;
 use crate::views::settings::components::DotTone;
 
