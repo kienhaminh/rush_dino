@@ -982,3 +982,78 @@ fn the_sign_in_button_follows_the_run() {
         SignInStep::Retry
     );
 }
+
+#[test]
+fn an_install_keeps_its_row_while_it_runs_even_once_the_cli_shows_up() {
+    use super::cli_install::{CliInstall, row_install};
+    let install = |state: &str| CliInstall {
+        id: "setup-1".to_owned(),
+        cli: "antigravity".to_owned(),
+        state: state.to_owned(),
+        message: None,
+    };
+    let agy = |auth_state: &str| cli("antigravity", auth_state, None);
+    let running = install("running");
+    // The installer put the binary in place but has not ended: the row still says Installing.
+    assert_eq!(
+        row_install(Some(&running), &agy("needs_login")),
+        Some(&running)
+    );
+    assert_eq!(
+        row_install(Some(&running), &agy("not_installed")),
+        Some(&running)
+    );
+    let failed = install("failed");
+    assert_eq!(
+        row_install(Some(&failed), &agy("not_installed")),
+        Some(&failed)
+    );
+    // A failure is old news once the CLI is found.
+    assert_eq!(row_install(Some(&failed), &agy("needs_login")), None);
+    let other = cli("opencode", "not_installed", None);
+    assert_eq!(row_install(Some(&running), &other), None);
+}
+
+#[test]
+fn an_item_row_keeps_one_height_whether_its_status_shows_or_not() {
+    use gpui::{IntoElement as _, Styled as _, px};
+
+    use super::components::{
+        ROW_MIN_HEIGHT, item_row_min_height, settings_row, settings_row_with_leading, status_line,
+    };
+    use crate::theme::RushTheme;
+
+    fn min_height(style: &gpui::StyleRefinement) -> Option<gpui::Pixels> {
+        match style.min_size.height {
+            Some(gpui::Length::Definite(gpui::DefiniteLength::Absolute(
+                gpui::AbsoluteLength::Pixels(px),
+            ))) => Some(px),
+            _ => None,
+        }
+    }
+
+    let rush = RushTheme::dark();
+    let logo = || Some(gpui::div().into_any_element());
+    let mut set_up = settings_row_with_leading(logo(), "Google Antigravity", None, None, [], &rush);
+    let mut installing = settings_row_with_leading(
+        logo(),
+        "Google Antigravity",
+        Some(status_line(
+            DotTone::Live,
+            "Installing",
+            Some("Running the installer"),
+            false,
+            &rush,
+        )),
+        None,
+        [],
+        &rush,
+    );
+    // The label's line, the gap, the status line's and the padding above and below.
+    assert_eq!(item_row_min_height(), px(18.0 + 4.0 + 16.0 + 2.0 * 12.0));
+    assert_eq!(min_height(set_up.style()), Some(item_row_min_height()));
+    assert_eq!(min_height(installing.style()), Some(item_row_min_height()));
+    // Plain setting rows without a logo stay one line tall.
+    let mut plain = settings_row("Launch at login", None, None, [], &rush);
+    assert_eq!(min_height(plain.style()), Some(ROW_MIN_HEIGHT));
+}
