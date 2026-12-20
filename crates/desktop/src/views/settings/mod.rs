@@ -20,7 +20,7 @@ mod sandbox_tests;
 mod settings_tests;
 
 use providers::{cli_install, subscription_oauth};
-use server::{devices, move_data};
+use server::{devices, export_chats, move_data};
 use std::collections::HashMap;
 
 use gpui::{
@@ -134,6 +134,8 @@ pub struct SettingsView {
 
     // Server -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
+    /// The Export chats dialog, while it is open.
+    pub(crate) export_chats: Option<export_chats::ExportChats>,
 
     // Server -> Version lives in `AppState.updates`, shared with the footer's update button.
 
@@ -270,6 +272,7 @@ impl SettingsView {
             sandbox: Default::default(),
             evals: Default::default(),
             move_data: None,
+            export_chats: None,
             cli_providers: None,
             cli_providers_loading: false,
             cli_providers_again: false,
@@ -412,6 +415,7 @@ impl SettingsView {
             }
             view.sandbox.confirm_undo = fixture.checkpoint_undoing;
             view.move_data = fixture.move_data.map(move_data::from_fixture);
+            view.export_chats = fixture.export_chats.map(export_chats::from_fixture);
             view.notify_background_move(window.window_handle(), cx);
             view.devices.new_code = fixture.connect_code.map(|code| devices::NewConnectCode {
                 code,

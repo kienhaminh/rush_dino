@@ -141,6 +141,24 @@ impl ApiClient {
         self.parse_response(response).await
     }
 
+    /// Opens a GET whose body the caller reads as it arrives, allowing `timeout` for all of
+    /// it; a failure status is an error with the server's message.
+    pub async fn download(&self, path: &str, timeout: Duration) -> Result<reqwest::Response> {
+        let response = self
+            .signed(Method::GET, path, None, Some(timeout))
+            .send()
+            .await
+            .map_err(|e| AppError::Agent(format!("Request failed: {e}")))?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        Err(self
+            .parse_response(response)
+            .await
+            .err()
+            .unwrap_or_else(|| AppError::Agent("Server refused the download".into())))
+    }
+
     /// Sends `body` without failing on non-2xx HTTP status; returns `(status, text)`.
     pub async fn send(
         &self,

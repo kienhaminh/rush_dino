@@ -51,6 +51,8 @@ pub enum SettingsDialog {
     Edit(String),
     /// Move data between servers, while it is in front.
     MoveData,
+    /// Save chats as JSON Lines.
+    ExportChats,
     /// Confirm removing the connector or server of this name.
     Remove(String),
     /// Confirm undoing the bot run of this checkpoint.
@@ -166,6 +168,11 @@ impl SettingsView {
         let wanted = moving
             .then_some(SettingsDialog::MoveData)
             .or_else(|| {
+                self.export_chats
+                    .as_ref()
+                    .map(|_| SettingsDialog::ExportChats)
+            })
+            .or_else(|| {
                 self.connectors
                     .confirm_remove
                     .clone()
@@ -261,9 +268,10 @@ impl SettingsView {
     }
 
     /// × , Escape or the backdrop closed the dialog: forget what it was for and what was typed.
-    fn dialog_closed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dialog_closed(&mut self, cx: &mut Context<Self>) {
         self.dialog_open = false;
         self.add_subscription = None;
+        self.export_chats = None;
         match &self.connectors.panel {
             Some(Panel::Key(field)) => self
                 .pending_clear_credential_inputs
@@ -310,6 +318,9 @@ impl SettingsView {
                 self.evals.busy
             }
             Some(SettingsDialog::MoveData) => self.move_data.as_ref().is_some_and(|d| d.running()),
+            Some(SettingsDialog::ExportChats) => {
+                self.export_chats.as_ref().is_some_and(|e| e.saving())
+            }
             Some(SettingsDialog::CliInstall(_) | SettingsDialog::CliSignIn(_)) => false,
             Some(_) => self.connectors.busy,
             None => false,
@@ -333,6 +344,18 @@ impl SettingsView {
             Some(SettingsDialog::Edit(name)) => self.save_server_edit(name, false, cx),
             Some(SettingsDialog::Client { .. }) => self.save_client_and_sign_in(window, cx),
             Some(SettingsDialog::CliInstall(id)) => self.confirm_cli_install(id, cx),
+            Some(SettingsDialog::ExportChats) => {
+                if self
+                    .export_chats
+                    .as_ref()
+                    .is_some_and(|e| matches!(e.phase, super::export_chats::Phase::Saved { .. }))
+                {
+                    self.dialog_closed(cx);
+                    window.close_dialog(cx);
+                } else {
+                    self.start_export_chats(cx);
+                }
+            }
             Some(SettingsDialog::CliSignIn(id)) => {
                 if self.signs_in_from_app(&id) {
                     self.cli_sign_in_main(id, window, cx);
@@ -402,6 +425,18 @@ impl SettingsView {
                     body,
                     footer,
                     busy: running,
+                }
+            }
+            SettingsDialog::ExportChats => {
+                let (body, footer, busy) =
+                    super::export_chats::export_dialog_content(self, &rush, cx)?;
+                Parts {
+                    title: crate::theme::dialog_title("Export chats")
+                        .mr_6()
+                        .into_any_element(),
+                    body,
+                    footer,
+                    busy,
                 }
             }
             SettingsDialog::Client {

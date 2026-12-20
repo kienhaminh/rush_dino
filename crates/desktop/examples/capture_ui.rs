@@ -41,8 +41,8 @@ use rushdino_desktop::state::{
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
 use rushdino_desktop::views::settings::snapshot::{
-    self as settings_snapshot, ConnectorPanel, MoveDataFixture, MoveDataShown, ServerAuth,
-    SettingsFixture,
+    self as settings_snapshot, ConnectorPanel, ExportChatsShown, MoveDataFixture, MoveDataShown,
+    ServerAuth, SettingsFixture,
 };
 use rushdino_desktop::views::{
     board::pull_request_snapshot, channels::snapshot as channels_snapshot,
@@ -1153,6 +1153,20 @@ fn scenes() -> Vec<Scene> {
         scene("settings_app", setup_settings_app, true),
         scene("settings_hosted_server", setup_hosted_server, true),
         scene("settings_hosted_providers", setup_hosted_providers, true),
+        // Settings › Server › ⋯ › Export chats…: choosing, one bot, writing, saved, none.
+        scene("settings_export_chats", setup_export_chats, false),
+        scene("settings_export_chats_bot", setup_export_chats_bot, false),
+        scene(
+            "settings_export_chats_saving",
+            setup_export_chats_saving,
+            false,
+        ),
+        scene(
+            "settings_export_chats_saved",
+            setup_export_chats_saved,
+            false,
+        ),
+        scene("settings_export_chats_none", setup_export_chats_none, false),
         scene("settings_move_data", setup_settings_move_data, false),
         scene(
             "settings_move_data_merge",
@@ -3617,6 +3631,58 @@ fn move_fixture(state: &mut AppState, hand_over: bool, merge: bool, shown: MoveD
         }),
         ..Default::default()
     }));
+}
+
+fn export_fixture(state: &mut AppState, shown: ExportChatsShown) {
+    setup_settings_server(state);
+    settings_snapshot::set(Some(SettingsFixture {
+        export_chats: Some(shown),
+        ..Default::default()
+    }));
+}
+
+fn setup_export_chats(state: &mut AppState) {
+    export_fixture(
+        state,
+        ExportChatsShown::Choosing {
+            bot: None,
+            error: None,
+        },
+    );
+}
+
+fn setup_export_chats_bot(state: &mut AppState) {
+    export_fixture(
+        state,
+        ExportChatsShown::Choosing {
+            bot: Some("linh-nguyen".into()),
+            error: Some("Server unreachable. Check that it is running, then try again.".into()),
+        },
+    );
+}
+
+fn setup_export_chats_saving(state: &mut AppState) {
+    export_fixture(state, ExportChatsShown::Saving(18_874_368));
+}
+
+fn setup_export_chats_saved(state: &mut AppState) {
+    export_fixture(
+        state,
+        ExportChatsShown::Saved {
+            chats: 214,
+            file: Some("rushdino-chats-2026-12-20.jsonl".into()),
+        },
+    );
+}
+
+fn setup_export_chats_none(state: &mut AppState) {
+    export_fixture(
+        state,
+        ExportChatsShown::Saved {
+            chats: 0,
+            file: None,
+        },
+    );
 }
 
 fn setup_settings_move_data(state: &mut AppState) {
