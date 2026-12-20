@@ -10,7 +10,9 @@ use super::{AppState, ServerKind, ServerStatus};
 use crate::client::backend::CompatIssue;
 use crate::models::UpdateMode;
 use crate::models::agents::AgentMood;
-use crate::updates::decide::{Action, Inputs, UpdateView, placement_for, present};
+use crate::updates::decide::{
+    Action, Inputs, ServerPlacement, UpdateView, placement_for, present, server_offer,
+};
 use crate::updates::{AppPhase, REFRESH_EVERY, app_version};
 
 /// Wait for the host to serve a different deployment, tolerating the restart outage.
@@ -213,29 +215,17 @@ impl AppState {
                 if ask_server {
                     state.updates.checking = false;
                 }
+                // First, so the note below knows the latest release.
+                match latest {
+                    Ok(latest) => state.updates.latest_server = latest,
+                    Err(err) => log::debug!("release lookup failed: {err}"),
+                }
                 if state.connection_generation == generation {
+                    let mut checked = false;
                     match status {
                         Some(Ok(status)) => {
-                            if ask_server {
-                                state.note_update_feedback(
-                                    match status
-                                        .staged
-                                        .as_ref()
-                                        .filter(|_| status.hosted_update.is_none())
-                                    {
-                                        Some(staged) => {
-                                            format!("Update v{} staged and ready.", staged.version)
-                                        }
-                                        None if status.hosted_update.is_some() => {
-                                            "Server update status checked.".to_owned()
-                                        }
-                                        None => "No newer stable release is available.".to_owned(),
-                                    },
-                                    false,
-                                    cx,
-                                );
-                            }
                             state.updates.server_status = Some(status);
+                            checked = ask_server;
                         }
                         Some(Err(err)) if ask_server => {
                             state.note_update_feedback(err.message, true, cx);
@@ -245,13 +235,30 @@ impl AppState {
                     if host.is_some() {
                         state.updates.server_host = host;
                     }
-                }
-                match latest {
-                    Ok(latest) => state.updates.latest_server = latest,
-                    Err(err) => log::debug!("release lookup failed: {err}"),
+                    if checked && let Some(note) = state.check_note() {
+                        state.note_update_feedback(note, false, cx);
+                    }
                 }
             },
         );
+    }
+
+    /// The note after Check for updates: what the check found, unless the version row already
+    /// says it (a newer version and how to install it).
+    fn check_note(&self) -> Option<String> {
+        let inputs = self.update_inputs();
+        let hosted = inputs
+            .server_status
+            .as_ref()
+            .is_some_and(|s| s.hosted_update.is_some());
+        match server_offer(&inputs) {
+            Some(offer) if inputs.placement == Some(ServerPlacement::Managed) => {
+                Some(format!("Update v{} staged and ready.", offer.to))
+            }
+            Some(_) => None,
+            None if hosted => Some("Server update status checked.".to_owned()),
+            None => Some("No newer stable release is available.".to_owned()),
+        }
     }
 
     /// Shows a note under Settings › Server's version row; a success note fades after a while.
@@ -586,8 +593,9 @@ impl AppState {
             Action::RetryServer => self.retry_server_update(cx),
             Action::UpdateBoth => self.install_server_update(true, cx),
             Action::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 self.set_updates_open(false, cx);
+                self.note_update_feedback(format!("Copied {text}"), false, cx);
             }
         }
     }
