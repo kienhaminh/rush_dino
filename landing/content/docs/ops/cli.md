@@ -32,7 +32,7 @@ The `rushdino` CLI manages the background server that powers RushDino Desktop an
 - **A release started by hand** (`rushdino start`, not the service): run `rushdino upgrade`, then restart the server.
 - **A build from source:** rebuild it; no release replaces it.
 
-When a newer release is out, Desktop's **Settings › Server** shows the one way to install it on that server: **Install update** for a service, **Update app** for the server inside the app, **Update now** for a Railway server with a deploy token, **Copy image tag** for Railway or Docker without one, and **Copy command** for a release started by hand. It says **Update ready** only when the server already holds the update.
+When a newer release is out, Desktop's **Settings › Server** shows **Update now** wherever Desktop can install it: a service, the server inside the app, and a Railway server with a deploy token. A Railway or Docker server without one only shows that the release is out; it runs it once its host deploys the image. A release started by hand offers **Copy command**. Once the server runs the release, the row reads **Up to date**.
 
 ## When Desktop is newer than the server
 

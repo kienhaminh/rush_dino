@@ -1251,6 +1251,11 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene(
+            "settings_server_update_railway_done",
+            setup_settings_server_update_railway_done,
+            false,
+        ),
+        scene(
             "settings_server_update_hosted_deploy",
             setup_settings_server_update_hosted_deploy,
             false,
@@ -4655,6 +4660,18 @@ fn setup_settings_server_update_unmanaged(
 /// Railway without a deploy token: the image tag to deploy.
 fn setup_settings_server_update_railway(state: &mut AppState) {
     setup_settings_server_update_unmanaged(state, Some("Railway"), true);
+}
+
+/// Railway after it deployed 0.1.4: the release the server had downloaded is no update.
+fn setup_settings_server_update_railway_done(state: &mut AppState) {
+    setup_settings_server_update_railway(state);
+    let mut status = update_status_fixture();
+    status.managed_service = false;
+    status.current_version = "0.1.4".to_owned();
+    settings_snapshot::set(Some(SettingsFixture {
+        update_status: Some(status),
+        ..Default::default()
+    }));
 }
 
 /// Railway with a deploy token and a newer release: Update now.

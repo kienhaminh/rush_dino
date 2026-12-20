@@ -401,7 +401,7 @@ fn render_update_rows(
         } else if offer.is_some() && !s.apply_requested {
             actions.push(
                 secondary_button("settings-updates-install")
-                    .label("Install update")
+                    .label("Update now")
                     .disabled(update_busy || !has_api)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state
