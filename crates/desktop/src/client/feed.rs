@@ -28,6 +28,8 @@ pub struct FeedSnapshot {
     pub connected: bool,
     pub error: Option<String>,
     pub failed_runs: Vec<ConversationRun>,
+    /// The history has been read once, so an empty `messages` is an empty chat.
+    pub loaded: bool,
 }
 
 struct FeedInner {
@@ -61,6 +63,7 @@ impl FeedInner {
             connected: self.connected,
             error: self.error.clone(),
             failed_runs,
+            loaded: self.cursor.is_some(),
         }
     }
 

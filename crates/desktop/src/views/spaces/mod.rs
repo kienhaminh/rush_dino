@@ -621,6 +621,31 @@ fn file_icon(icon: KitIcon, folder: bool, rush: RushTheme) -> AnyElement {
         .into_any_element()
 }
 
+/// Rows the file list shows as skeletons before the folder's first answer.
+const SKELETON_FILE_ROWS: usize = 5;
+
+/// The file list before the folder's first answer: one-line rows shaped like the files'
+/// (the icon and the name), so the listing lands in their places.
+fn skeleton_files(rush: &RushTheme, cx: &gpui::App) -> AnyElement {
+    v_flex()
+        .w_full()
+        .children((0..SKELETON_FILE_ROWS).map(|n| {
+            crate::theme::skeleton_row(
+                "spaces-file-skeleton",
+                n,
+                Some(px(16.0)),
+                TYPE_BODY,
+                None,
+                rush,
+                cx,
+            )
+            .h(crate::theme::LIST_ROW_HEIGHT)
+            .px(px(folder_browser::ROW_PAD_X + 2.0))
+            .gap_3()
+        }))
+        .into_any_element()
+}
+
 /// What a bot at work in a file is doing, by the file's kind: "Designer is drawing".
 fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
     use crate::models::spaces::FileKind;
@@ -656,6 +681,20 @@ impl Render for SpacesView {
                 None if state.spaces.loaded => self
                     .unavailable("The server didn't return your personal folder.", &rush, cx)
                     .p(padding)
+                    .into_any_element(),
+                // The personal folder's shape while the server is on its way.
+                None if state.awaiting_first_answer(state.spaces.loaded) => v_flex()
+                    .px(padding)
+                    .pt_2()
+                    .gap(px(SECTION_GAP))
+                    .child(
+                        h_flex()
+                            .min_h(px(28.0))
+                            .items_center()
+                            .px(px(2.0))
+                            .child(crate::theme::section_label("Files", &rush)),
+                    )
+                    .child(skeleton_files(&rush, cx))
                     .into_any_element(),
                 None => crate::theme::loading_line("Opening My Space…", &rush)
                     .size_full()

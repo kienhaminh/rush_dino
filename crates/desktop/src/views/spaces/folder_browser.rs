@@ -602,6 +602,9 @@ impl SpacesView {
                 )
                 .py_8()
                 .into_any_element(),
+            _ if self.app_state.read(cx).awaiting_first_answer(false) => {
+                super::skeleton_files(&rush, cx)
+            }
             _ => crate::theme::loading_line("Reading the folder…", &rush)
                 .py_2()
                 .into_any_element(),

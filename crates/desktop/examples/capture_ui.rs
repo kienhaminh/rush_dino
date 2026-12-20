@@ -297,6 +297,9 @@ fn scenes() -> Vec<Scene> {
             (w - 170.0, 133.0)
         }),
         scene("home_starting", setup_home_starting, false),
+        // Right after connecting to a server: nothing of it has loaded yet.
+        scene("home_connecting_fresh", setup_home_connecting_fresh, false),
+        scene("home_loading", setup_home_loading, false),
         scene("home_server_error", setup_home_server_error, false),
         scene("home_api_error", setup_home_api_error, false),
         // Chat can't start: the server's own error, as the card shows it.
@@ -384,6 +387,49 @@ fn scenes() -> Vec<Scene> {
             true,
         ),
         scene("server_connect_from_settings", setup_switch_server, false),
+        // Connect on a saved server: the row connects while the server in use keeps running,
+        // and a failure stays on the row.
+        scene(
+            "server_connect_connecting",
+            |state| {
+                setup_server_connect_switching(state);
+                state.fixture_connect(Some("remote-1"), false, None);
+            },
+            false,
+        ),
+        scene(
+            "server_connect_connect_failed",
+            |state| {
+                setup_server_connect_switching(state);
+                state.fixture_connect(
+                    None,
+                    false,
+                    Some((
+                        "remote-1",
+                        "error sending request for url (https://rushdino-cloud.tailnet.ts.net/healthz)",
+                    )),
+                );
+            },
+            false,
+        ),
+        scene(
+            "server_connect_reconnecting",
+            |state| {
+                setup_server_connect(state);
+                state.saved_servers.active_profile_id = Some("remote-1".into());
+                state.active_server = Some(ActiveServerInfo {
+                    profile_id: Some("remote-1".to_owned()),
+                    name: "Railway Studio".to_owned(),
+                    kind: ServerKind::Remote,
+                    api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                    from_env: false,
+                });
+                state.server_status = ServerStatus::Starting;
+                state.show_server_connect = true;
+                state.fixture_connect(None, true, None);
+            },
+            false,
+        ),
         steps_scene(
             "server_connect_switch_escape",
             setup_switch_server,
@@ -885,6 +931,7 @@ fn scenes() -> Vec<Scene> {
         scene("spaces_empty_folder", setup_spaces_empty_folder, false),
         scene("spaces_empty", setup_spaces_empty, false),
         scene("spaces_loading", setup_spaces_loading, false),
+        scene("spaces_folder_loading", setup_spaces_folder_loading, false),
         Scene {
             small: true,
             ..click_scene("spaces_home_new", setup_spaces, |w, _| (w - 356.0, 68.0))
@@ -1071,6 +1118,7 @@ fn scenes() -> Vec<Scene> {
             false,
         ),
         scene("channels_empty", setup_channels_empty, false),
+        scene("channels_loading", setup_channels_loading, false),
         scene("channels_error", setup_channels_error, false),
         click_scene("channels_state_menu", setup_channels, CHANNEL_STATE_MENU),
         steps_scene(
@@ -1717,6 +1765,10 @@ fn capture_scene(
         app_state.update(app, |s, cx| {
             apply_base_fixture(s);
             (scene.setup)(s);
+            // Fixtures arrive as if the server had answered; loading scenes clear the flags.
+            if s.messages_loaded {
+                s.direct_messages_loaded_for = s.active_bot_id.clone();
+            }
             // The Groups button is in the sidebar, which starts hidden on narrow windows.
             if scene.name.starts_with("groups_") && side_width(width) == 0.0 {
                 s.sidebar.set_window_width(px(width));
@@ -2973,6 +3025,37 @@ fn setup_home_starting(state: &mut AppState) {
     state.feed_connected = false;
 }
 
+/// What a server switch leaves before the new server's data arrives: the old server's data is
+/// gone and the new server answers nothing yet.
+fn clear_server_data(state: &mut AppState) {
+    state.conversations.clear();
+    state.agents.clear();
+    state.agents_loaded = false;
+    state.messages_loaded = false;
+    state.messages = Arc::new(Vec::new());
+    state.conversation_state = None;
+    state.team_activity.clear();
+    state.direct_bot_messages.clear();
+    state.bot_tasks.clear();
+    state.work_loaded = false;
+    state.subscriptions.clear();
+    state.capabilities = None;
+    state.provider_profiles.clear();
+    state.telegram_status.clear();
+    state.spaces = Default::default();
+}
+
+fn setup_home_connecting_fresh(state: &mut AppState) {
+    clear_server_data(state);
+    state.server_status = ServerStatus::Starting;
+    state.feed_connected = false;
+}
+
+fn setup_home_loading(state: &mut AppState) {
+    clear_server_data(state);
+    state.feed_connected = false;
+}
+
 fn setup_home_server_error(state: &mut AppState) {
     state.server_status = ServerStatus::Error(
         "Local server exited: address 127.0.0.1:4100 already in use".to_owned(),
@@ -3037,6 +3120,17 @@ fn setup_server_connect(state: &mut AppState) {
             },
         ],
     };
+}
+
+/// The app on this computer's server with the dialog open over it, about to switch.
+fn setup_server_connect_switching(state: &mut AppState) {
+    let status = state.server_status.clone();
+    let active = state.active_server.clone();
+    setup_server_connect(state);
+    state.server_status = status;
+    state.active_server = active;
+    state.saved_servers.active_profile_id = Some("local".into());
+    state.show_server_connect = true;
 }
 
 fn setup_first_connect(state: &mut AppState) {
@@ -3368,6 +3462,17 @@ fn setup_spaces(state: &mut AppState) {
         .spaces
         .presence
         .insert(PERSONAL_ID.to_owned(), presence);
+}
+
+/// The personal folder is known; its files are on their way.
+fn setup_spaces_folder_loading(state: &mut AppState) {
+    use rushdino_desktop::models::spaces::Load;
+
+    setup_spaces(state);
+    state
+        .spaces
+        .trees
+        .insert(PERSONAL_ID.to_owned(), Load::Loading);
 }
 
 fn setup_spaces_missing_folder(state: &mut AppState) {
@@ -4072,6 +4177,12 @@ fn setup_channels_detail_loading(state: &mut AppState) {
 fn setup_channels_empty(state: &mut AppState) {
     state.active_section = NavSection::Channels;
     channels_snapshot::set(Some(json!({ "channels": [] })));
+}
+
+/// The list's first load, before the server answers.
+fn setup_channels_loading(state: &mut AppState) {
+    state.active_section = NavSection::Channels;
+    channels_snapshot::set(Some(json!({ "loading": true })));
 }
 
 fn setup_channels_error(state: &mut AppState) {
@@ -5935,6 +6046,9 @@ fn apply_base_fixture(state: &mut AppState) {
     state.developer_mode = false;
     state.team_activity.clear();
     state.direct_bot_messages.clear();
+    state.agents_loaded = true;
+    state.messages_loaded = true;
+    state.direct_messages_loaded_for = None;
     state.needs_you.clear();
     state.needs_you_open = false;
     state.feed_error = None;

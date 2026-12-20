@@ -83,14 +83,16 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                 .into_any_element()
         })
         .collect();
-    let work_status = if !work_rows.is_empty() {
+    // Until the server's first answers, rows hold their shapes (`loading`).
+    let loading = app_state.awaiting_first_answer(app_state.agents_loaded);
+    let work_loading =
+        work_rows.is_empty() && app_state.awaiting_first_answer(app_state.work_loaded);
+    let work_status = if !work_rows.is_empty() || work_loading {
         None
     } else if let Some(err) = app_state.work_error.clone() {
         Some(err)
-    } else if app_state.work_loaded {
-        Some("No tasks assigned.".to_owned())
     } else {
-        Some("Loading work…".to_owned())
+        Some("No tasks assigned.".to_owned())
     };
     let telegram = app_state.telegram_status.get(&active_bot_id);
     let telegram_line = telegram_summary(telegram);
@@ -151,7 +153,11 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                 .into_any_element(),
         );
     }
-    if !needs_provider {
+    if loading {
+        settings = (0..3)
+            .map(|n| skeleton_property_row("inspector-setting-skeleton", n, rush, cx))
+            .collect();
+    } else if !needs_provider {
         settings.extend(setup_rows(
             view.app_state().clone(),
             view.model_picker().clone(),
@@ -195,18 +201,36 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                             .gap_1()
                             .pt(px(72.0))
                             .pb(px(56.0))
-                            .child(avatar_picker(
-                                view.app_state().clone(),
-                                agent.as_ref(),
-                                &active_bot_id,
-                                INSPECTOR_AVATAR_SIZE,
-                                cx,
-                            ))
+                            .when(loading, |column| {
+                                column
+                                    .child(crate::theme::skeleton_circle(
+                                        "inspector-avatar-skeleton",
+                                        px(INSPECTOR_AVATAR_SIZE),
+                                        &rush,
+                                        cx,
+                                    ))
+                                    .child(div().pt_1().child(crate::theme::skeleton_text(
+                                        "inspector-name-skeleton",
+                                        px(96.0),
+                                        crate::theme::TYPE_TITLE,
+                                        &rush,
+                                        cx,
+                                    )))
+                            })
+                            .when(!loading, |column| {
+                                column.child(avatar_picker(
+                                    view.app_state().clone(),
+                                    agent.as_ref(),
+                                    &active_bot_id,
+                                    INSPECTOR_AVATAR_SIZE,
+                                    cx,
+                                ))
+                            })
                             .when_some(agent.as_ref(), |column, agent| {
                                 column
                                     .child(super::main_name::identity_field(view, agent, rush, cx))
                             })
-                            .when(agent.is_none(), |column| {
+                            .when(agent.is_none() && !loading, |column| {
                                 column.child(
                                     crate::theme::page_title(div())
                                         .text_color(rush.text)
@@ -219,6 +243,9 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
                         v_flex().w_full().children(
                             work_rows
                                 .into_iter()
+                                .chain(work_loading.then(|| {
+                                    skeleton_property_row("inspector-work-skeleton", 0, rush, cx)
+                                }))
                                 .chain(work_status.map(|text| {
                                     h_flex()
                                         .h(px(INSPECTOR_ROW_HEIGHT))
@@ -491,6 +518,19 @@ fn property_row(label: &'static str, hint: impl Into<gpui::SharedString>, rush: 
                         .child(hint.into()),
                 ),
         )
+}
+
+/// A [`property_row`] before its data arrives: its label and hint as skeleton lines.
+fn skeleton_property_row(
+    id: &'static str,
+    n: usize,
+    rush: RushTheme,
+    cx: &gpui::App,
+) -> AnyElement {
+    crate::theme::skeleton_row(id, n, None, TYPE_SECONDARY, Some(TYPE_MICRO), &rush, cx)
+        .px(px(INSPECTOR_ROW_PAD_X))
+        .py_3()
+        .into_any_element()
 }
 
 /// Task status, title and metadata beside the Open button.

@@ -42,6 +42,8 @@ use crate::views::chat::view::ChatView;
 const ROW_AVATAR_SIZE: f32 = 34.0;
 /// A bot row: the avatar with 6px above and below.
 const BOT_ROW_HEIGHT: f32 = ROW_AVATAR_SIZE + 12.0;
+/// Skeleton rows the roster shows before the bot list arrives.
+const ROSTER_SKELETON_ROWS: usize = 3;
 /// The exhausted-provider clock on a bot's avatar: its own diameter, and the ring in the
 /// sidebar's colour that separates it from the portrait. The presence badges (question,
 /// alert) sit at the avatar's top-right, so the clock never meets them.
@@ -317,7 +319,12 @@ fn quota_clock_badge(
 // Bots and conversation hits share one scroll owner. The list creates
 // elements only for the visible range.
 enum RosterRow {
-    Bot { id: String, presence: BotPresence },
+    Bot {
+        id: String,
+        presence: BotPresence,
+    },
+    /// A bot row before the server's bot list arrives.
+    Skeleton(usize),
     Message(&'static str),
     Heading,
     Conversation(ConversationSummary),
@@ -326,7 +333,7 @@ enum RosterRow {
 impl RosterRow {
     fn height(&self) -> f32 {
         match self {
-            Self::Bot { .. } => BOT_ROW_HEIGHT,
+            Self::Bot { .. } | Self::Skeleton(_) => BOT_ROW_HEIGHT,
             Self::Message(_) => 46.,
             Self::Heading | Self::Conversation(_) => 38.,
         }
@@ -348,7 +355,9 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
             .to_owned()
     });
     let active_conv_id = app_state.active_conversation_id.clone();
-    let waiting_for_roster = app_state.agents.is_empty() && !app_state.server_status.is_ready();
+    // Until the server's bot list arrives, the roster holds skeleton rows: Main and the team
+    // land in their places instead of Main alone with "No messages yet".
+    let waiting_for_roster = app_state.awaiting_first_answer(app_state.agents_loaded);
 
     let search_query = view.search_input().read(cx).value().to_string();
     let query_lower = search_query.trim().to_ascii_lowercase();
@@ -382,12 +391,15 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
 
     // Only waiting and blocked states affect a roster row.
     let mut rows = Vec::with_capacity(ordered.len() + 1);
+    if waiting_for_roster {
+        rows.extend((0..ROSTER_SKELETON_ROWS).map(RosterRow::Skeleton));
+    }
     // Main is the first row (it shows when it matches a search).
     let main_listed = match main_agent {
         Some(agent) => matches_query(agent),
         None => query_lower.is_empty(),
     };
-    if main_listed {
+    if main_listed && !waiting_for_roster {
         rows.push(RosterRow::Bot {
             id: "main".to_owned(),
             presence: BotPresence::of_main(app_state, main_agent),
@@ -400,11 +412,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
         });
     }
     if rows.is_empty() {
-        rows.push(RosterRow::Message(if waiting_for_roster {
-            "Waiting for the bot list…"
-        } else {
-            "No matching bots"
-        }));
+        rows.push(RosterRow::Message("No matching bots"));
     }
     if view.search_open() && !query_lower.is_empty() {
         let matches = filter_conversations(&app_state.conversations, &search_query);
@@ -431,6 +439,18 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                 .and_then(|c| c.effective_profile_id.as_deref());
             range
                 .map(|ix| match &rows[ix] {
+                    RosterRow::Skeleton(n) => crate::theme::skeleton_row(
+                        "roster-skeleton",
+                        *n,
+                        Some(px(ROW_AVATAR_SIZE)),
+                        TYPE_BODY,
+                        Some(TYPE_MICRO),
+                        &rush,
+                        cx,
+                    )
+                    .h(px(BOT_ROW_HEIGHT))
+                    .px(px(6.0))
+                    .into_any_element(),
                     RosterRow::Message(label) => div()
                         .px_2()
                         .py_3()
