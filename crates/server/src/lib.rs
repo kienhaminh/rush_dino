@@ -14,6 +14,7 @@ mod broker;
 mod browser;
 mod capabilities_service;
 mod channels;
+mod chat_export;
 mod cli_providers;
 mod cli_setup;
 pub mod client_gateway;

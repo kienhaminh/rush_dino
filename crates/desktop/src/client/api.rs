@@ -278,27 +278,44 @@ impl ApiClient {
         timeout: Duration,
         progress: &(dyn Fn(u64) + Send + Sync),
     ) -> Result<u64, ApiError> {
-        use tokio::io::AsyncWriteExt as _;
+        let response = self.download_response(path, timeout).await?;
+        save_response(response, dest, progress).await
+    }
 
-        let mut response = self.download_response(path, timeout).await?;
-        let local =
-            |e: std::io::Error| ApiError::new(format!("{}: {e}", dest.display()), None, None);
-        let mut options = tokio::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.open(dest).await.map_err(local)?;
-        let mut written = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(|e| {
-            ApiError::new(format!("Download interrupted: {e}"), None, None).with_retryable(true)
-        })? {
-            file.write_all(&chunk).await.map_err(local)?;
-            written += chunk.len() as u64;
-            progress(written);
+    /// Saves the chats `GET /api/sessions/export` sends for `query` (its `?…` part, or empty)
+    /// as JSON Lines at `dest`, replacing a file the person chose to replace, and returns how
+    /// many chats it holds. With none, nothing is written. A failed or cut-off download leaves
+    /// `dest` as it was.
+    pub async fn export_chats(
+        &self,
+        query: &str,
+        dest: &std::path::Path,
+        progress: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<u64, ApiError> {
+        const EXPORT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+        let response = self
+            .download_response(&format!("/api/sessions/export{query}"), EXPORT_TIMEOUT)
+            .await?;
+        let chats = response
+            .headers()
+            .get("x-rushdino-chats")
+            .and_then(|value| value.to_str().ok()?.parse().ok())
+            .unwrap_or_default();
+        if chats == 0 {
+            return Ok(0);
         }
-        file.flush().await.map_err(local)?;
-        file.sync_all().await.map_err(local)?;
-        Ok(written)
+        let mut part = dest.as_os_str().to_owned();
+        part.push(".part");
+        let part = std::path::PathBuf::from(part);
+        let _ = tokio::fs::remove_file(&part).await;
+        if let Err(error) = save_response(response, &part, progress).await {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(error);
+        }
+        tokio::fs::rename(&part, dest)
+            .await
+            .map_err(|e| ApiError::new(format!("{}: {e}", dest.display()), None, None))?;
+        Ok(chats)
     }
 
     async fn request_with(
@@ -1054,6 +1071,34 @@ impl ApiClient {
         request.headers_mut().insert("authorization", value);
         Ok(request)
     }
+}
+
+/// Streams `response` into the new file `dest` (owner-only on Unix), calling `progress` with
+/// the bytes written so far, and returns how many were written.
+async fn save_response(
+    mut response: reqwest::Response,
+    dest: &std::path::Path,
+    progress: &(dyn Fn(u64) + Send + Sync),
+) -> Result<u64, ApiError> {
+    use tokio::io::AsyncWriteExt as _;
+
+    let local = |e: std::io::Error| ApiError::new(format!("{}: {e}", dest.display()), None, None);
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(dest).await.map_err(local)?;
+    let mut written = 0u64;
+    while let Some(chunk) = response.chunk().await.map_err(|e| {
+        ApiError::new(format!("Download interrupted: {e}"), None, None).with_retryable(true)
+    })? {
+        file.write_all(&chunk).await.map_err(local)?;
+        written += chunk.len() as u64;
+        progress(written);
+    }
+    file.flush().await.map_err(local)?;
+    file.sync_all().await.map_err(local)?;
+    Ok(written)
 }
 
 fn agent_update_request(agent_id: &str, mut fields: Value) -> (Method, String, Value) {

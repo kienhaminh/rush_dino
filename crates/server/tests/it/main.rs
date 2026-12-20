@@ -13,6 +13,7 @@ mod background_model_choice;
 mod basic_harness;
 mod bundled_skills;
 mod capabilities;
+mod chat_export;
 mod cli_providers;
 mod cli_setup;
 #[cfg(target_os = "macos")]

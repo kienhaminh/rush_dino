@@ -16,6 +16,7 @@ The `rushdino` CLI manages the background server that powers RushDino Desktop an
 | `rushdino stop` | Gracefully stop the background server. |
 | `rushdino connect-code` | Generate a one-time pairing code to connect a Desktop client. |
 | `rushdino configure --help` | View options for configuring providers and server settings. |
+| `rushdino sessions export --out chats.jsonl` | Save chats as JSON Lines for evaluation. Narrow it with `--bot <slug>`, `--since 2026-12-01` and `--until 2026-12-15` (days in local time, `--until` included). |
 
 ## Environment variables
 
