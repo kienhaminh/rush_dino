@@ -1,4 +1,6 @@
 use super::*;
+use crate::support::responses_mock::{has_user_pdf, has_user_png};
+use rushdino_agent::media::documents::minimal_pdf;
 
 #[tokio::test]
 async fn paired_dm_does_not_confirm_an_uncommitted_memory() {
@@ -387,45 +389,6 @@ async fn paired_dm_cannot_discover_or_call_management_tools() {
     }
 }
 
-fn minimal_pdf_bytes(text: &str) -> Vec<u8> {
-    let escaped = text
-        .replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)");
-    let stream = format!("BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET");
-    let objects = [
-        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_owned(),
-        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_owned(),
-        "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /MediaBox [0 0 612 792] /Contents 5 0 R >>\nendobj\n".to_owned(),
-        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_owned(),
-        format!(
-            "5 0 obj\n<< /Length {} >>\nstream\n{stream}\nendstream\nendobj\n",
-            stream.len()
-        ),
-    ];
-    let mut pdf = b"%PDF-1.4\n".to_vec();
-    let mut offsets = vec![0usize];
-    for obj in &objects {
-        offsets.push(pdf.len());
-        pdf.extend_from_slice(obj.as_bytes());
-    }
-    let xref_pos = pdf.len();
-    pdf.extend_from_slice(
-        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
-    );
-    for offset in &offsets[1..] {
-        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-    }
-    pdf.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    pdf
-}
-
 #[tokio::test]
 async fn telegram_dm_photo_and_pdf_reach_model_without_polluting_context_hub() {
     let home = tempfile::tempdir().unwrap();
@@ -457,19 +420,8 @@ async fn telegram_dm_photo_and_pdf_reach_model_without_polluting_context_hub() {
         }
     }));
     let req = provider_request(&tg, "Describe this photo", false).await;
-    let has_user_image = req["messages"].as_array().unwrap().iter().any(|m| {
-        m["role"] == "user"
-            && m["content"].as_array().is_some_and(|parts| {
-                parts.iter().any(|p| {
-                    p["type"] == "image_url"
-                        && p["image_url"]["url"]
-                            .as_str()
-                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
-                })
-            })
-    });
     assert!(
-        has_user_image,
+        has_user_png(&req),
         "expected direct Role::User image_url in Telegram DM turn 1: {req}"
     );
     let sent = support::eventually(
@@ -492,7 +444,7 @@ async fn telegram_dm_photo_and_pdf_reach_model_without_polluting_context_hub() {
     );
 
     // 2. Native PDF attachment arrives directly on Role::User on turn 1 with ZERO tool calls.
-    let pdf = minimal_pdf_bytes("Telegram PDF Value 88");
+    let pdf = minimal_pdf("Telegram PDF Value 88");
     tg.files.lock().unwrap().insert(
         "pdf-1".into(),
         ("documents/report.pdf".into(), axum::body::Bytes::from(pdf)),
@@ -507,19 +459,8 @@ async fn telegram_dm_photo_and_pdf_reach_model_without_polluting_context_hub() {
         }
     }));
     let pdf_req = provider_request(&tg, "Read this PDF", false).await;
-    let has_user_pdf = pdf_req["messages"].as_array().unwrap().iter().any(|m| {
-        m["role"] == "user"
-            && m["content"].as_array().is_some_and(|parts| {
-                parts.iter().any(|p| {
-                    p["type"] == "file"
-                        && p["file"]["file_data"]
-                            .as_str()
-                            .is_some_and(|u| u.starts_with("data:application/pdf;base64,"))
-                })
-            })
-    });
     assert!(
-        has_user_pdf,
+        has_user_pdf(&pdf_req),
         "expected direct Role::User native PDF in Telegram DM turn 1: {pdf_req}"
     );
     let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
@@ -581,19 +522,8 @@ async fn telegram_active_group_photo_is_readable_only_by_that_channel() {
     tg.updates.lock().unwrap().push(photo_msg);
 
     let req = provider_request(&tg, "Check group photo", false).await;
-    let has_user_image = req["messages"].as_array().unwrap().iter().any(|m| {
-        m["role"] == "user"
-            && m["content"].as_array().is_some_and(|parts| {
-                parts.iter().any(|p| {
-                    p["type"] == "image_url"
-                        && p["image_url"]["url"]
-                            .as_str()
-                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
-                })
-            })
-    });
     assert!(
-        has_user_image,
+        has_user_png(&req),
         "expected direct Role::User image_url in active group turn 1: {req}"
     );
     let user_text = req["messages"]

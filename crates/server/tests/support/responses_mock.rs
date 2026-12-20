@@ -406,3 +406,31 @@ fn convert_stream(bytes: &[u8]) -> Result<String, String> {
     );
     Ok(output)
 }
+
+fn user_parts(request: &Value) -> impl Iterator<Item = &Value> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+}
+
+pub fn has_user_png(request: &Value) -> bool {
+    user_parts(request).any(|part| {
+        part["type"] == "image_url"
+            && part["image_url"]["url"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("data:image/png;base64,"))
+    })
+}
+
+pub fn has_user_pdf(request: &Value) -> bool {
+    user_parts(request).any(|part| {
+        part["type"] == "file"
+            && part["file"]["file_data"]
+                .as_str()
+                .is_some_and(|data| data.starts_with("data:application/pdf;base64,"))
+    })
+}
