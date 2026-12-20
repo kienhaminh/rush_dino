@@ -2990,7 +2990,6 @@ dependencies = [
  "rcgen",
  "reqwest",
  "ring",
- "roxmltree",
  "rushdino-agent",
  "rushdino-auth",
  "rushdino-client-rpc",
