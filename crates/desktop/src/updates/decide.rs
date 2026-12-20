@@ -583,7 +583,17 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
         .server_status
         .as_ref()
         .is_some_and(|s| s.hosted_update.is_some());
+    let hosted = matches!(inputs.placement, Some(ServerPlacement::Hosted { .. }));
+    let updating = inputs.server_installing
+        || inputs.server_status.as_ref().is_some_and(|s| {
+            (!hosted && s.apply_requested) || s.hosted_update.as_ref().is_some_and(|h| h.pending)
+        });
     let (to, hint, primary) = match inputs.placement.as_ref() {
+        _ if updating => (
+            latest,
+            Some("Updating. The server restarts, then this page closes.".to_owned()),
+            None,
+        ),
         Some(ServerPlacement::AppBound) => (
             None,
             Some("Reinstall RushDino to update its built-in server.".to_owned()),
@@ -643,7 +653,16 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
         popover: PopoverSpec {
             tone: Tone::Danger,
             title: "Server needs an update".to_owned(),
-            rows: vec![server_row(inputs, to, hint, RowStatus::Failed)],
+            rows: vec![server_row(
+                inputs,
+                to,
+                hint,
+                if updating {
+                    RowStatus::Installing
+                } else {
+                    RowStatus::Failed
+                },
+            )],
             note: Some(format!(
                 "App {} needs a newer server to show its data.",
                 inputs.app_version
@@ -1112,6 +1131,25 @@ mod tests {
         // The server inside the app updates with the app.
         i.placement = Some(ServerPlacement::AppBound);
         assert_eq!(labels(&decide(&i).unwrap()), ["Later"]);
+    }
+
+    #[test]
+    fn a_server_behind_the_app_shows_its_update_running_without_a_second_button() {
+        let mut i = base();
+        i.server_behind = true;
+        i.server_status = Some(status(true, Some("0.2.1")));
+        if let Some(s) = i.server_status.as_mut() {
+            s.apply_requested = true;
+        }
+        let view = decide(&i).unwrap();
+        assert_eq!(view.popover.rows[0].status, RowStatus::Installing);
+        assert_eq!(labels(&view), ["Later"]);
+        i.server_status = Some(status(true, None));
+        i.server_installing = true;
+        assert_eq!(
+            decide(&i).unwrap().popover.rows[0].status,
+            RowStatus::Installing
+        );
     }
 
     #[test]

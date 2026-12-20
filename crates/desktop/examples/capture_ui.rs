@@ -256,6 +256,11 @@ fn scenes() -> Vec<Scene> {
             setup_updates_server_behind_managed,
             false,
         ),
+        scene(
+            "updates_server_behind_updating",
+            setup_updates_server_behind_updating,
+            false,
+        ),
         scene("updates_installing", setup_updates_installing, false),
         scene("updates_failed", setup_updates_failed, false),
         scene("updates_uptodate", setup_updates_uptodate, false),
@@ -4487,6 +4492,14 @@ fn setup_updates_server_behind_managed(state: &mut AppState) {
     state.updates.server_host = Some(host_fixture("vps-1", None));
     updates_fixture(state, true, Some("0.1.4"), false, false);
     server_behind(state);
+}
+
+/// After Update server: the page waits for the server to come back on the new version.
+fn setup_updates_server_behind_updating(state: &mut AppState) {
+    setup_updates_server_behind_managed(state);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.apply_requested = true;
+    }
 }
 
 fn server_behind(state: &mut AppState) {

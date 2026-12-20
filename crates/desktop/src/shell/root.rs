@@ -206,7 +206,7 @@ impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let now = std::time::Instant::now();
-        let (active_section, active_space, server_status, show_connect, shown, sliding) = {
+        let (active_section, active_space, server_status, show_connect, shown, sliding, gated) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
@@ -215,6 +215,9 @@ impl Render for RootShell {
                 s.connection_chooser_visible(),
                 s.sidebar.shown(now),
                 s.sidebar.sliding(now),
+                // A server behind the app: one page covers the window, and nothing else of
+                // the app (sidebar, pages, shortcuts) answers until it updates.
+                s.server_gated(),
             )
         };
         if sliding {
@@ -227,7 +230,7 @@ impl Render for RootShell {
             window.set_window_title(&window_title);
         }
 
-        let status_banner = if show_connect {
+        let status_banner = if show_connect || gated {
             None
         } else {
             status::render_status_banner(&self.app_state, cx)
@@ -241,7 +244,7 @@ impl Render for RootShell {
             .then(|| self.ensure_settings_view(window, cx));
         // While it slides, the sidebar keeps its full layout and the edge clips it, so its
         // header row (lights, Hide sidebar) stays put as the page follows the edge.
-        let sidebar_el = (!is_unconfigured && shown > 0.0).then(|| {
+        let sidebar_el = (!is_unconfigured && !gated && shown > 0.0).then(|| {
             div()
                 .flex_none()
                 .h_full()
@@ -257,6 +260,7 @@ impl Render for RootShell {
                 ))
         });
         let notch_el = (!is_unconfigured
+            && !gated
             && super::notch_shows(shown, super::traffic_lights_hidden(window)))
         .then(|| notch::show_sidebar_notch(window));
         // The connection state owns this dialog. A successful connection, a
@@ -274,11 +278,10 @@ impl Render for RootShell {
         }
         let active_view = if is_unconfigured && show_connect {
             div().size_full().bg(rush.sunken).into_any_element()
-        } else if let Some(gate) = (active_section != NavSection::Settings)
+        } else if let Some(gate) = gated
             .then(|| super::updates::render_server_gate(&self.app_state, cx))
             .flatten()
         {
-            // A server behind the app would show its pages with data missing.
             gate
         } else {
             self.active_view(active_section, window, cx)
@@ -287,34 +290,39 @@ impl Render for RootShell {
         v_flex()
             .size_full()
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.app_state.update(cx, |s, cx| {
-                    s.show_server_connect = false;
-                    s.navigate(NavSection::Settings, cx);
-                    cx.notify();
-                });
-            }))
-            .on_action(cx.listener(|this, _: &NewConversation, window, cx| {
-                this.app_state
-                    .update(cx, |s, cx| s.navigate(NavSection::Chat, cx));
-                this.ensure_chat_view(window, cx)
-                    .update(cx, |chat, cx| chat.create_new_chat(cx));
-            }))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
-            }))
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {
                 this.app_state
                     .update(cx, |s, cx| s.check_for_updates(true, cx));
             }))
-            .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(NavSection::Chat, cx)))
-            .on_action(cx.listener(|this, _: &GoBrain, _, cx| this.go(NavSection::Brain, cx)))
-            .on_action(cx.listener(|this, _: &GoBoard, _, cx| this.go(NavSection::Board, cx)))
-            .on_action(cx.listener(|this, _: &GoChannels, _, cx| this.go(NavSection::Channels, cx)))
-            .on_action(cx.listener(|this, _: &GoSpaces, _, cx| this.go(NavSection::Spaces, cx)))
+            // Menu items and shortcuts that open the app's pages, none while the gate is up.
+            .when(!gated, |root| {
+                root.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                    this.app_state.update(cx, |s, cx| {
+                        s.show_server_connect = false;
+                        s.navigate(NavSection::Settings, cx);
+                        cx.notify();
+                    });
+                }))
+                .on_action(cx.listener(|this, _: &NewConversation, window, cx| {
+                    this.app_state
+                        .update(cx, |s, cx| s.navigate(NavSection::Chat, cx));
+                    this.ensure_chat_view(window, cx)
+                        .update(cx, |chat, cx| chat.create_new_chat(cx));
+                }))
+                .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                    this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
+                }))
+                .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(NavSection::Chat, cx)))
+                .on_action(cx.listener(|this, _: &GoBrain, _, cx| this.go(NavSection::Brain, cx)))
+                .on_action(cx.listener(|this, _: &GoBoard, _, cx| this.go(NavSection::Board, cx)))
+                .on_action(
+                    cx.listener(|this, _: &GoChannels, _, cx| this.go(NavSection::Channels, cx)),
+                )
+                .on_action(cx.listener(|this, _: &GoSpaces, _, cx| this.go(NavSection::Spaces, cx)))
+            })
             // The one `chrome` layer: the app sidebar and page sidebars show it through, so a
             // vibrant tint is never stacked twice.
             .bg(rush.chrome_frame())
@@ -341,9 +349,9 @@ impl Render for RootShell {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .when(is_unconfigured, |page| page.bg(rush.canvas))
+                            .when(is_unconfigured || gated, |page| page.bg(rush.canvas))
                             .when(
-                                !is_unconfigured && !paints_own_panel(active_section),
+                                !is_unconfigured && !gated && !paints_own_panel(active_section),
                                 |page| rush.work_panel(page),
                             )
                             .child(
@@ -362,7 +370,9 @@ impl Render for RootShell {
             .relative()
             .children(status_banner)
             // Needs you floats at the right, over every page.
-            .children(super::needs_you::render_sheet(&self.app_state, cx))
+            .when(!gated, |root| {
+                root.children(super::needs_you::render_sheet(&self.app_state, cx))
+            })
             .when_some(
                 cx.try_global::<TrafficLightsGuide>()
                     .filter(|_| !window.is_fullscreen()),
