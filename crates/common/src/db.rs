@@ -211,9 +211,18 @@ async fn open_and_migrate_with(db_path: &Path, backup_pending: bool) -> Result<S
     Ok(pool)
 }
 
-/// Copies the database to `<db>.pre-migrate-<timestamp>` when a migration is about to run on it,
-/// and keeps only the newest [`MIGRATION_BACKUPS_KEPT`] such copies. A new database has nothing
-/// to keep.
+/// Folder beside `db_path` holding pre-migration database backups (`<db_dir>/backups/db`).
+pub fn migration_backups_dir(db_path: &Path) -> Option<PathBuf> {
+    db_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join("backups").join("db"))
+}
+
+/// Copies the database to `<db_dir>/backups/db/<db_name>.pre-migrate-<timestamp>` when a
+/// migration is about to run on it, and keeps only the newest [`MIGRATION_BACKUPS_KEPT`] copies
+/// across both `backups/db/` and legacy root-level copies beside `db_path`. A new database has
+/// nothing to keep.
 async fn backup_before_pending_migrations(
     pool: &SqlitePool,
     db_path: &Path,
@@ -233,7 +242,23 @@ async fn backup_before_pending_migrations(
         return Ok(None);
     }
     let stamp = chrono::Utc::now().format("%Y%m%d%H%M%S");
-    let backup = suffixed(db_path, &format!(".pre-migrate-{stamp}"));
+    let backup = match (migration_backups_dir(db_path), db_path.file_name()) {
+        (Some(backups_dir), Some(db_name)) => {
+            std::fs::create_dir_all(&backups_dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Some(parent) = backups_dir.parent() {
+                    let _ =
+                        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                }
+                let _ =
+                    std::fs::set_permissions(&backups_dir, std::fs::Permissions::from_mode(0o700));
+            }
+            backups_dir.join(format!("{}.pre-migrate-{stamp}", db_name.to_string_lossy()))
+        }
+        _ => suffixed(db_path, &format!(".pre-migrate-{stamp}")),
+    };
     if !backup.exists() {
         sqlx::query("VACUUM INTO ?1")
             .bind(backup.to_string_lossy().into_owned())
@@ -250,23 +275,33 @@ fn prune_migration_backups(db_path: &Path) -> Result<()> {
         return Ok(());
     };
     let prefix = format!("{}.pre-migrate-", name.to_string_lossy());
-    let mut backups: Vec<PathBuf> = std::fs::read_dir(folder)?
+    let mut backups: Vec<(String, PathBuf)> = Vec::new();
+    for dir in [migration_backups_dir(db_path), Some(folder.to_path_buf())]
+        .into_iter()
         .flatten()
-        .filter(|entry| {
+    {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
             // Only the copies themselves, not a `-wal` or `-shm` left by someone opening one.
-            entry
-                .file_name()
-                .to_string_lossy()
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(stamp) = file_name
                 .strip_prefix(&prefix)
-                .is_some_and(|stamp| !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()))
-        })
-        .map(|entry| entry.path())
-        .collect();
+                .filter(|stamp| !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()))
+            {
+                backups.push((stamp.to_owned(), entry.path()));
+            }
+        }
+    }
     // The timestamp in the name sorts oldest first.
-    backups.sort();
+    backups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let excess = backups.len().saturating_sub(MIGRATION_BACKUPS_KEPT);
-    for old in &backups[..excess] {
-        std::fs::remove_file(old)?;
+    for (_, old) in &backups[..excess] {
+        let _ = std::fs::remove_file(old);
+        for sidecar in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(suffixed(old, sidecar));
+        }
     }
     Ok(())
 }

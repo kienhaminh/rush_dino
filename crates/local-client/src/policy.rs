@@ -10,7 +10,7 @@ pub const DEFAULT_MAX_SHELL_OUTPUT_BYTES: usize = 64 * 1024;
 pub const DEFAULT_SHELL_TIMEOUT_SECS: u64 = 120;
 pub const MAX_SHELL_TIMEOUT_SECS: u64 = 3600;
 
-const RUNTIME_PRIVATE: [&str; 12] = [
+const RUNTIME_PRIVATE: [&str; 14] = [
     "credentials.toml",
     "config.toml",
     "config.tmp",
@@ -23,6 +23,8 @@ const RUNTIME_PRIVATE: [&str; 12] = [
     "updates",
     "state-transfer",
     "tls",
+    "tmp",
+    "backups",
 ];
 
 const USER_CREDENTIAL_STORES: [&str; 29] = [
@@ -318,6 +320,8 @@ mod tests {
         assert!(policy.is_sensitive_path(&project.join(".env.local")));
         assert!(!policy.is_sensitive_path(&project.join(".env.example")));
         assert!(policy.is_sensitive_path(&rd_home.join("data.db")));
+        assert!(policy.is_sensitive_path(&rd_home.join("tmp/uploads/part.bin")));
+        assert!(policy.is_sensitive_path(&rd_home.join("backups/db/data.db.pre-migrate-1")));
         assert!(policy.is_sensitive_path(&home.join(".ssh/id_rsa")));
         assert!(policy.is_sensitive_path(&home.join(".aws/credentials")));
         assert!(policy.is_sensitive_path(Path::new("/etc/shadow")));

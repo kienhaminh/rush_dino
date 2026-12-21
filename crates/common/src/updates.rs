@@ -271,16 +271,28 @@ pub fn install_location_supported(exe: &Path, home: Option<&Path>) -> bool {
         || home.is_some_and(|home| parent == home.join(".local/bin"))
 }
 
-/// The recorded staged update, accepted only when it names the launcher's own staged file for
-/// its version. A record pointing anywhere else is ignored rather than executed.
+pub const PENDING_FILE: &str = "updates/pending.json";
+const LEGACY_STAGED_FILE: &str = "updates/staged.json";
+
+/// Removes the pending update metadata file (and any legacy `staged.json` record).
+pub fn remove_pending(home: &Path) {
+    let _ = std::fs::remove_file(home.join(PENDING_FILE));
+    let _ = std::fs::remove_file(home.join(LEGACY_STAGED_FILE));
+}
+
+/// The recorded pending update, accepted only when it names the launcher's own file for its
+/// version. Reads `updates/pending.json` first and falls back to legacy `updates/staged.json`.
+/// A record pointing anywhere else is ignored rather than executed.
 pub fn staged_update(home: &Path) -> Option<StagedUpdate> {
-    let bytes = std::fs::read(home.join("updates/staged.json")).ok()?;
+    let bytes = std::fs::read(home.join(PENDING_FILE))
+        .or_else(|_| std::fs::read(home.join(LEGACY_STAGED_FILE)))
+        .ok()?;
     let staged: StagedUpdate = serde_json::from_slice(&bytes).ok()?;
     let version = semver::Version::parse(&staged.version).ok()?;
     if staged.path != staged_binary_path(home, &version.to_string()) {
         tracing::warn!(
             path = %staged.path.display(),
-            "ignoring a staged update outside the launcher's staging location"
+            "ignoring a pending update outside the launcher's updates directory"
         );
         return None;
     }
@@ -291,7 +303,9 @@ pub fn staged_update(home: &Path) -> Option<StagedUpdate> {
 
 pub fn persist_staged(home: &Path, staged: &StagedUpdate) -> Result<()> {
     directory(home)?;
-    write_json_atomic(&home.join("updates/staged.json"), staged)
+    write_json_atomic(&home.join(PENDING_FILE), staged)?;
+    let _ = std::fs::remove_file(home.join(LEGACY_STAGED_FILE));
+    Ok(())
 }
 
 fn read_optional_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
@@ -420,14 +434,17 @@ pub fn ensure_version_direction(
     }
 }
 
+pub const SKIPPED_VERSIONS_FILE: &str = "updates/skipped-versions.json";
+const LEGACY_SKIPPED_VERSIONS_FILE: &str = "skipped_versions.json";
+
 pub fn skipped_versions_path(home: &Path) -> PathBuf {
-    home.join("skipped_versions.json")
+    home.join(SKIPPED_VERSIONS_FILE)
 }
 
 pub fn load_skipped_versions(home: &Path) -> Vec<String> {
-    let path = skipped_versions_path(home);
-    std::fs::read_to_string(&path)
-        .ok()
+    let text = std::fs::read_to_string(skipped_versions_path(home))
+        .or_else(|_| std::fs::read_to_string(home.join(LEGACY_SKIPPED_VERSIONS_FILE)));
+    text.ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
@@ -519,7 +536,7 @@ async fn stage_release(
     let expected_hash = expected_asset_hash(client, release, binary).await?;
 
     let updates_dir = directory(home)?;
-    let staging_path = updates_dir.join(format!(".staging-{:032x}", rand::random::<u128>()));
+    let staging_path = updates_dir.join(format!(".download-{:032x}.tmp", rand::random::<u128>()));
     let result = download_and_stage(
         client,
         &binary_url,

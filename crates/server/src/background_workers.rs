@@ -222,6 +222,34 @@ impl AppState {
                     )
                     .await;
 
+                {
+                    let uploads = Arc::clone(&self.uploads);
+                    let transfers = Arc::clone(&self.transfers);
+                    self.workers
+                        .spawn_periodic(
+                            Arc::downgrade(&self.runtime),
+                            crate::housekeeping::EVERY,
+                            false,
+                            move |runtime| {
+                                let uploads = Arc::clone(&uploads);
+                                let transfers = Arc::clone(&transfers);
+                                async move {
+                                    let config = runtime.config();
+                                    let home = config.data_dir.clone();
+                                    let db_path = config.db_path.clone();
+                                    crate::housekeeping::run_once(
+                                        &home,
+                                        &db_path,
+                                        &uploads,
+                                        &transfers,
+                                    )
+                                    .await;
+                                }
+                            },
+                        )
+                        .await;
+                }
+
                 self.catalogs()
                     .schedule_sync(&self.workers, &self.runtime, &self.mcp_manager)
                     .await;

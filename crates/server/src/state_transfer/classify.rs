@@ -221,6 +221,7 @@ pub(crate) const SERVER_ONLY_ENTRIES: &[&str] = &[
     "background-processes",
     "model-catalogs",
     "tmp",
+    "backups",
     super::DIR,
 ];
 

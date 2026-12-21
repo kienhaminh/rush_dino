@@ -413,9 +413,17 @@ async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
         .unwrap()
         .is_none());
 
-    for stamp in ["20200101000000", "20200102000000", "20200103000000"] {
+    let backups_dir = migration_backups_dir(&path).unwrap();
+    std::fs::create_dir_all(&backups_dir).unwrap();
+    // Mix of a legacy root copy and copies inside backups/db/.
+    std::fs::write(
+        home.path().join("data.db.pre-migrate-20200101000000"),
+        b"old",
+    )
+    .unwrap();
+    for stamp in ["20200102000000", "20200103000000"] {
         std::fs::write(
-            home.path().join(format!("data.db.pre-migrate-{stamp}")),
+            backups_dir.join(format!("data.db.pre-migrate-{stamp}")),
             b"old",
         )
         .unwrap();
@@ -430,6 +438,7 @@ async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
         .await
         .unwrap()
         .expect("a pending migration takes a copy");
+    assert_eq!(backup.parent(), Some(backups_dir.as_path()));
 
     let copy = init_pool(&backup).await.unwrap();
     let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")
@@ -438,7 +447,14 @@ async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
         .unwrap();
     assert!(tables > 0, "the copy holds the schema");
 
-    let mut left: Vec<String> = std::fs::read_dir(home.path())
+    assert!(
+        !home
+            .path()
+            .join("data.db.pre-migrate-20200101000000")
+            .exists(),
+        "oldest legacy root copy must be pruned"
+    );
+    let mut left: Vec<String> = std::fs::read_dir(&backups_dir)
         .unwrap()
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -450,7 +466,6 @@ async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
         .collect();
     left.sort();
     assert_eq!(left.len(), 3, "{left:?}");
-    assert!(!left.contains(&"data.db.pre-migrate-20200101000000".to_owned()));
     assert_eq!(backup.file_name().unwrap().to_string_lossy(), left[2]);
 }
 

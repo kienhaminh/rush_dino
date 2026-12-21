@@ -59,7 +59,7 @@ pub(super) async fn maybe_stage(home: &Path, should_check: bool) -> Result<()> {
             .await
             .is_some_and(|active| version_at_least(&active, &staged.version))
         {
-            let _ = std::fs::remove_file(home.join("updates/staged.json"));
+            updates::remove_pending(home);
             return Ok(());
         }
         persist_staged(home, &staged)?;

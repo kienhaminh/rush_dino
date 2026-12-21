@@ -189,22 +189,54 @@ impl TransferJobs {
         });
         Ok(job)
     }
+
+    pub(crate) fn has_running_kind(&self, kind: &str) -> bool {
+        self.lock()
+            .values()
+            .any(|job| job.kind == kind && job.status == JobStatus::Running)
+    }
+
+    /// Drops expired export bundles (and `.partial` remnants) when no export is currently running,
+    /// and evicts `Ready` export jobs whose file was removed.
+    pub(crate) fn sweep_stale_exports(&self, home: &Path) -> usize {
+        if self.has_running_kind("export") {
+            return 0;
+        }
+        let dir = home.join(super::DIR).join("exports");
+        let removed = sweep_exports(&dir);
+        if removed > 0 {
+            self.lock().retain(|id, job| {
+                !(job.kind == "export"
+                    && job.status == JobStatus::Ready
+                    && !dir.join(format!("{id}.rdstate")).exists())
+            });
+        }
+        removed
+    }
 }
 
 /// Drops exports nobody downloaded within a day.
-fn sweep_exports(dir: &Path) {
+fn sweep_exports(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return 0;
     };
+    let mut removed = 0usize;
     for entry in entries.flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let old = meta
+            .modified()
             .ok()
             .and_then(|modified| modified.elapsed().ok())
             .is_some_and(|age| age > EXPORT_TTL);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
+        if old && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
         }
     }
+    removed
 }
