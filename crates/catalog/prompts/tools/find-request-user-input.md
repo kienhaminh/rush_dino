@@ -1,1 +1,1 @@
- To ask the operator a structured question or form, load request_user_input.
+ To ask the operator to pick one of a few choices before going on, load request_user_input.

@@ -18,13 +18,17 @@ use serde::{Deserialize, Serialize};
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
 mod animation;
+mod choices;
 mod dialogs;
 mod motion;
 mod states;
+mod tables;
 pub use animation::*;
+pub use choices::*;
 pub use dialogs::*;
 pub use motion::*;
 pub use states::*;
+pub use tables::*;
 
 /// User-selectable appearance preference (`docs/design.md` §5.4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

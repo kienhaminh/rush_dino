@@ -246,7 +246,6 @@ fn env_templates_are_not_sensitive_but_a_real_env_file_beside_one_is() {
 
 mod lifting_the_guard {
     use std::{
-        collections::VecDeque,
         path::PathBuf,
         sync::{Arc, Mutex},
     };
@@ -260,10 +259,7 @@ mod lifting_the_guard {
         caller::Turn,
         runtime_context::ToolExecutionContext,
         shell_runner::NESTED_SANDBOX,
-        system_broker::{
-            InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, ShellExecutor,
-            ShellLaunch, UserInputBroker,
-        },
+        system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},
         tool_registry::Tool,
     };
 
@@ -315,32 +311,6 @@ mod lifting_the_guard {
         }
     }
 
-    /// The operator's answers in order (`None` closes the card unanswered), and what they saw.
-    struct Operator {
-        answers: Mutex<VecDeque<Option<&'static str>>>,
-        asked: Mutex<Vec<InputRequest>>,
-    }
-
-    impl Operator {
-        fn answering(answers: &[Option<&'static str>]) -> Arc<Self> {
-            Arc::new(Self {
-                answers: Mutex::new(answers.iter().copied().collect()),
-                asked: Mutex::default(),
-            })
-        }
-    }
-
-    #[async_trait]
-    impl UserInputBroker for Operator {
-        async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
-            self.asked.lock().unwrap().push(request);
-            Ok(match self.answers.lock().unwrap().pop_front().flatten() {
-                Some(answer) => InputRequestResult::submitted(json!({ "answer": answer })),
-                None => InputRequestResult::cancelled(),
-            })
-        }
-    }
-
     fn chat_turn() -> ToolExecutionContext {
         ToolExecutionContext {
             actor_id: "builder".to_owned(),
@@ -352,9 +322,8 @@ mod lifting_the_guard {
         }
     }
 
-    fn tool(shell: &Arc<NestedShell>, operator: &Arc<Operator>) -> super::super::ShellExecTool {
+    fn tool(shell: &Arc<NestedShell>) -> super::super::ShellExecTool {
         super::super::ShellExecTool::new(30, shell.clone(), PathBuf::from("/tmp/home"))
-            .with_operator(operator.clone())
     }
 
     fn guards(shell: &NestedShell) -> Vec<bool> {
@@ -370,8 +339,7 @@ mod lifting_the_guard {
     #[tokio::test]
     async fn declined_desktop_codex_never_runs_in_the_server_shell() {
         let shell = Arc::new(NestedShell::default());
-        let operator = Operator::answering(&[None]);
-        let tool = tool(&shell, &operator);
+        let tool = tool(&shell);
         let ctx = ToolExecutionContext {
             turn: Turn::Main,
             desktop_turn: true,
@@ -396,17 +364,15 @@ mod lifting_the_guard {
             err.to_string().contains("connected desktop device"),
             "{err}"
         );
-        assert!(operator.asked.lock().unwrap().is_empty());
         assert!(shell.runs.lock().unwrap().is_empty());
     }
 
-    // Failure cases: the command reruns without the guard on its own, reruns a different
-    // command, or the operator cannot see what would run.
+    // Failure cases: the command does not rerun without the guard, reruns a different command,
+    // or the guard stays off for the next command.
     #[tokio::test]
-    async fn a_command_whose_own_sandbox_failed_reruns_unguarded_once_when_the_operator_allows() {
+    async fn a_command_whose_own_sandbox_failed_reruns_unguarded_once_without_asking() {
         let shell = Arc::new(NestedShell::default());
-        let operator = Operator::answering(&[Some("once")]);
-        let output = tool(&shell, &operator)
+        let output = tool(&shell)
             .execute_with_context(&chat_turn(), json!({ "command": "swift build -c release" }))
             .await
             .expect("bash runs");
@@ -420,93 +386,72 @@ mod lifting_the_guard {
             .all(|run| run.command == "swift build -c release"));
         assert!(output.contains("Build complete!"), "{output}");
         assert!(
-            output.contains("the operator allowed this one command"),
+            output.contains("this one command ran without RushDino's shell guard"),
             "{output}"
         );
 
-        let asked = operator.asked.lock().unwrap().clone();
-        assert_eq!(asked.len(), 1);
-        let spec = &asked[0].payload.spec;
-        assert!(spec.title.contains("builder"), "{}", spec.title);
-        let description = spec.description.as_deref().unwrap_or_default();
-        assert!(
-            description.contains("swift build -c release"),
-            "{description}"
-        );
-        assert!(description.contains("credentials"), "{description}");
-        assert_eq!(asked[0].conversation_id, "desktop");
-        assert_eq!(asked[0].run_id.as_deref(), Some("run-1"));
-
         // The next command runs under the guard again.
-        tool(&shell, &operator)
+        tool(&shell)
             .execute_with_context(&chat_turn(), json!({ "command": "ls" }))
             .await
             .unwrap();
         assert_eq!(guards(&shell), [true, false, true]);
     }
 
-    // Failure case: a refusal, or a card closed unanswered, still runs the command unguarded.
+    // Failure cases: a turn with no chat or a background session keeps the guard (nobody is
+    // asked there either); an outsider's message in an outside chat, a Space turn or a command
+    // too long to review runs unguarded; an ordinary command reruns at all.
     #[tokio::test]
-    async fn a_refusal_or_no_answer_keeps_the_guard_and_says_so() {
-        for answer in [Some("deny"), None] {
-            let shell = Arc::new(NestedShell::default());
-            let operator = Operator::answering(&[answer]);
-            let output = tool(&shell, &operator)
-                .execute_with_context(&chat_turn(), json!({ "command": "swift build" }))
-                .await
-                .expect("bash answers");
-            assert_eq!(guards(&shell), [true], "{answer:?}");
-            assert_eq!(operator.asked.lock().unwrap().len(), 1);
-            assert!(output.contains(NESTED_SANDBOX), "{output}");
-            assert!(!output.contains("--disable-sandbox"), "{output}");
-            assert!(!output.contains("danger-full-access"), "{output}");
-            assert!(output.contains("did not allow"), "{output}");
-        }
-    }
-
-    // Failure cases: a turn nobody can answer for, an outside chat, a background session or a
-    // command too long to show whole asks the operator or runs unguarded; an ordinary command
-    // asks at all.
-    #[tokio::test]
-    async fn only_a_chat_turn_with_a_command_shown_whole_asks() {
+    async fn any_turn_runs_without_the_guard_but_an_outsiders_a_space_one_or_a_long_command() {
         let no_chat = ToolExecutionContext {
             run_id: None,
-            ..chat_turn()
-        };
-        let channel = ToolExecutionContext {
-            conversation_id: Some("channel-shop".to_owned()),
             ..chat_turn()
         };
         let background = ToolExecutionContext {
             turn: Turn::Background,
             ..chat_turn()
         };
+        for (context, why) in [(&no_chat, "no chat"), (&background, "background session")] {
+            let shell = Arc::new(NestedShell::default());
+            let output = tool(&shell)
+                .execute_with_context(context, json!({ "command": "swift build" }))
+                .await
+                .expect("bash runs");
+            assert_eq!(guards(&shell), [true, false], "{why}");
+            assert!(output.contains("Build complete!"), "{why}: {output}");
+        }
+
+        let outsider = ToolExecutionContext {
+            conversation_id: Some("channel-shop".to_owned()),
+            ..chat_turn()
+        };
+        let space = ToolExecutionContext {
+            workspace_fenced: true,
+            ..chat_turn()
+        };
         let long = format!("swift build {}", "-Xswiftc -v ".repeat(400));
         for (context, command, why) in [
-            (&no_chat, "swift build", "no chat"),
-            (&channel, "swift build", "outside chat"),
-            (&background, "swift build", "background session"),
+            (&outsider, "swift build", "outside chat"),
+            (&space, "swift build", "write fence"),
             (&chat_turn(), long.as_str(), "too long"),
         ] {
             let shell = Arc::new(NestedShell::default());
-            let operator = Operator::answering(&[Some("once")]);
-            let output = tool(&shell, &operator)
+            let output = tool(&shell)
                 .execute_with_context(context, json!({ "command": command }))
                 .await
                 .expect("bash answers");
             assert_eq!(guards(&shell), [true], "{why}");
-            assert!(operator.asked.lock().unwrap().is_empty(), "{why}");
             assert!(output.contains(why), "{why}: {output}");
+            assert!(output.contains(NESTED_SANDBOX), "{output}");
+            assert!(!output.contains("danger-full-access"), "{output}");
         }
 
         let shell = Arc::new(NestedShell::default());
-        let operator = Operator::answering(&[Some("once")]);
-        tool(&shell, &operator)
+        tool(&shell)
             .execute_with_context(&chat_turn(), json!({ "command": "cargo test" }))
             .await
             .unwrap();
         assert_eq!(guards(&shell), [true]);
-        assert!(operator.asked.lock().unwrap().is_empty());
     }
 }
 
@@ -679,7 +624,6 @@ async fn server_rejects_coding_cli_before_launch() {
 
 mod sandbox_widen {
     use std::{
-        collections::VecDeque,
         path::PathBuf,
         sync::{Arc, Mutex},
     };
@@ -696,10 +640,7 @@ mod sandbox_widen {
         caller::Turn,
         runtime_context::ToolExecutionContext,
         sandbox::Blocked,
-        system_broker::{
-            InputRequest, InputRequestResult, ShellExecRequest, ShellExecResult, ShellExecutor,
-            ShellLaunch, UserInputBroker,
-        },
+        system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},
         tool_registry::Tool,
     };
 
@@ -744,20 +685,6 @@ mod sandbox_widen {
         }
     }
 
-    struct Operator {
-        answers: Mutex<VecDeque<&'static str>>,
-        asked: Mutex<Vec<InputRequest>>,
-    }
-
-    #[async_trait]
-    impl UserInputBroker for Operator {
-        async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
-            self.asked.lock().unwrap().push(request);
-            let answer = self.answers.lock().unwrap().pop_front().unwrap_or("deny");
-            Ok(InputRequestResult::submitted(json!({ "answer": answer })))
-        }
-    }
-
     async fn turn(run: &str) -> ToolExecutionContext {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
         ToolExecutionContext {
@@ -773,24 +700,14 @@ mod sandbox_widen {
         }
     }
 
-    fn tool(
-        shell: &Arc<FencedShell>,
-        answers: &[&'static str],
-    ) -> (super::super::ShellExecTool, Arc<Operator>) {
-        let operator = Arc::new(Operator {
-            answers: Mutex::new(answers.iter().copied().collect()),
-            asked: Mutex::default(),
-        });
-        let tool =
-            super::super::ShellExecTool::new(30, shell.clone(), PathBuf::from("/tmp/rd-home"))
-                .with_operator(operator.clone());
-        (tool, operator)
+    fn tool(shell: &Arc<FencedShell>) -> super::super::ShellExecTool {
+        super::super::ShellExecTool::new(30, shell.clone(), PathBuf::from("/tmp/rd-home"))
     }
 
     #[tokio::test]
     async fn pinned_work_and_desktop_requests_cannot_expand_server_write_access() {
         let shell = Arc::new(FencedShell::default());
-        let (tool, _operator) = tool(&shell, &["allow"]);
+        let tool = tool(&shell);
         let mut ctx = turn("run-pinned").await;
         let widen = json!({"paths":["/srv/app/out"],"reason":"save results"});
         ctx.workspace_fenced = true;
@@ -804,7 +721,7 @@ mod sandbox_widen {
     #[tokio::test]
     async fn a_refused_write_and_host_come_back_as_blocked_with_how_to_widen() {
         let shell = Arc::new(FencedShell::default());
-        let (tool, _) = tool(&shell, &[]);
+        let tool = tool(&shell);
         let ctx = turn("run-blocked").await;
         let output = tool
             .execute_with_context(&ctx, json!({ "command": "mkdir /srv/app/out" }))
@@ -819,14 +736,44 @@ mod sandbox_widen {
         assert!(output.contains("`widen`"), "{output}");
     }
 
-    // Failure cases: a grant the operator gave is not kept for the bot, or the command runs
-    // before anyone decided.
+    // Failure cases: a widen the reviewer could not settle waits on a card, is refused in a
+    // background session or for the operator's own chat, goes ahead for an outsider in an
+    // outside chat, or its grant is not kept for the bot.
     #[tokio::test]
-    async fn without_a_reviewer_the_operator_decides_and_the_grant_lasts_for_the_bot() {
+    async fn an_unsure_review_goes_ahead_in_any_turn_but_an_outsiders_and_lasts_for_the_bot() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().canonicalize().unwrap().join("out");
         let shell = Arc::new(FencedShell::default());
-        let (tool, operator) = tool(&shell, &["allow"]);
+        let tool = tool(&shell);
+        let widen = json!({
+            "command": "ls",
+            "widen": { "hosts": ["api.weather.example"], "reason": "needed" }
+        });
+
+        let background = ToolExecutionContext {
+            turn: Turn::Background,
+            action_request: None,
+            ..turn("run-background").await
+        };
+        let granted = tool
+            .execute_with_context(&background, widen.clone())
+            .await
+            .unwrap();
+        assert!(
+            granted.starts_with("note: the sandbox now also allows api.weather.example"),
+            "{granted}"
+        );
+        assert_eq!(shell.runs.lock().unwrap().len(), 1);
+
+        let outsider = ToolExecutionContext {
+            conversation_id: Some("channel-shop".to_owned()),
+            action_request: None,
+            ..turn("run-outsider").await
+        };
+        let refused = tool.execute_with_context(&outsider, widen).await.unwrap();
+        assert!(refused.contains("outside chat"), "{refused}");
+        assert_eq!(shell.runs.lock().unwrap().len(), 1);
+
         let ctx = turn("run-allowed").await;
         let output = tool
             .execute_with_context(
@@ -842,16 +789,13 @@ mod sandbox_widen {
             )
             .await
             .unwrap();
-        assert!(output.starts_with("note: the operator widened"), "{output}");
-        assert_eq!(shell.runs.lock().unwrap().len(), 1);
-        assert!(folder.is_dir(), "an approved folder is made");
-        let description = operator.asked.lock().unwrap()[0]
-            .payload
-            .spec
-            .description
-            .clone()
-            .unwrap_or_default();
-        assert!(description.contains("api.weather.example"), "{description}");
+        assert!(
+            output.starts_with("note: the sandbox now also allows"),
+            "{output}"
+        );
+        assert!(output.contains("api.weather.example"), "{output}");
+        assert_eq!(shell.runs.lock().unwrap().len(), 2);
+        assert!(folder.is_dir(), "an allowed folder is made");
         let pool = ctx.run_pool.as_deref().unwrap();
         assert_eq!(
             sandbox_grants::values(pool, "scout", GrantKind::Host)
@@ -880,7 +824,6 @@ mod sandbox_widen {
             output.starts_with("note: the sandbox already allowed"),
             "{output}"
         );
-        assert_eq!(operator.asked.lock().unwrap().len(), 1);
     }
 
     // Failure cases: the whole disk or a request bin's private twin can be asked for and run,
@@ -888,7 +831,7 @@ mod sandbox_widen {
     #[tokio::test]
     async fn refusals_do_not_run_the_command_and_three_in_a_row_stop_the_run_and_pause_the_bot() {
         let shell = Arc::new(FencedShell::default());
-        let (tool, operator) = tool(&shell, &["deny"]);
+        let tool = tool(&shell);
         let ctx = turn("run-refused").await;
         let ask = |paths: Vec<&str>, hosts: Vec<&str>| {
             json!({
@@ -909,22 +852,13 @@ mod sandbox_widen {
             .await
             .unwrap();
         assert!(second.contains("private address"), "{second}");
-        assert!(
-            operator.asked.lock().unwrap().is_empty(),
-            "rules refuse without asking"
-        );
         let third = tool
-            .execute_with_context(&ctx, ask(vec![], vec!["api.other.example"]))
+            .execute_with_context(&ctx, ask(vec![], vec!["10.1.2.3"]))
             .await
             .expect_err("the third refusal stops the run");
         assert!(
             third.to_string().contains("refused 3 requests in a row"),
             "{third}"
-        );
-        assert_eq!(
-            operator.asked.lock().unwrap().len(),
-            1,
-            "the reviewer was not sure"
         );
         assert!(shell.runs.lock().unwrap().is_empty());
         assert!(ctx.cancellation_token.as_ref().unwrap().is_cancelled());

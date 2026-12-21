@@ -38,6 +38,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 - **In place first**: Prefer inline edits, disclosure rows, or a side panel; use dialogs for short focused tasks or confirmations.
 - **Fields**: Sit on the page or dialog surface, never inside an item fill; multi-field row edits replace the list.
 - **Errors and confirmations**: Mark invalid values at the field; reserve footer errors for whole-form failures. Route hard-to-undo changes through a confirmation dialog with a specific verb.
+- **Asking in a chat**: Whatever waits on the person in a chat (a bot's question, a paused run, a connector's question, a request for this computer) is one choice card: the question and a few choices. Anything they would type goes through the chat box, never a form. Permissions are not asked: the boundary reviewer decides.
 
 ## States and worst-case data
 
@@ -48,7 +49,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 ## Desktop (`crates/desktop/`)
 
 - **Theme**: List exports (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read doc comments, and add new components to `crates/desktop/src/theme/` with a test and `crates/desktop/examples/gallery/` entry.
-- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`.
+- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`.
 - **Animation**: Define all durations, easings, and springs in `crates/desktop/src/theme/animation.rs`.
-- **Desktop specifics**: Chat inspector puts the click target and visible verb on the trailing control. Server switching connects in the dialog first (showing attempt and error) and switches the window only once the new server answers.
+- **Desktop specifics**: A chat message acts like a Slack message: on hover, one toolbar across its top-right edge (Copy, then More when the message has tables, code, data, images or widgets); right-click opens the same menu. Parts of a message show no buttons of their own: their actions open on right-click and from More. Links read as links (link colour, underline on hover), never a filled row. Chat inspector puts the click target and visible verb on the trailing control. Server switching connects in the dialog first (showing attempt and error) and switches the window only once the new server answers.
 - **Automated gates**: `crates/desktop/clippy.toml` and `crates/desktop/src/design_rules_tests.rs`.

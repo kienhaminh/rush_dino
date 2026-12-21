@@ -51,7 +51,7 @@ async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
             };
             tool.execute_with_context(
                 &ctx,
-                json!({"kind": "question", "prompt": "Continue?", "type": "boolean", "required": true}),
+                json!({"prompt": "Continue?", "choices": ["Yes", "No"]}),
             )
             .await
             .unwrap()
@@ -72,17 +72,16 @@ async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
     assert_eq!(b[0].agent_id.as_deref(), Some("reviewer"));
     gate.resolve(
         &a[0].request_id,
-        InputRequestResult::submitted(json!({"answer": true})),
+        InputRequestResult::submitted(json!({"answer": "Yes"})),
     )
     .unwrap();
     let first_result: serde_json::Value = serde_json::from_str(&first.await.unwrap()).unwrap();
-    assert_eq!(first_result["values"]["answer"], true);
+    assert_eq!(first_result, json!({"status": "answered", "choice": "Yes"}));
     assert!(gate.has_pending(&b[0].request_id));
     gate.resolve(&b[0].request_id, InputRequestResult::cancelled())
         .unwrap();
     let second_result: serde_json::Value = serde_json::from_str(&second.await.unwrap()).unwrap();
-    assert_eq!(second_result["status"], "cancelled");
-    assert!(second_result.get("values").is_none());
+    assert_eq!(second_result, json!({"status": "skipped"}));
 }
 
 fn request(
@@ -309,7 +308,6 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
                     run_id: Some("run-x".into()),
                     payload: InputRequestPayload { spec },
                     computer: None,
-                    approval: None,
                     paused: None,
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
@@ -328,7 +326,6 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
                     run_id: Some("run-x".into()),
                     payload: InputRequestPayload { spec },
                     computer: None,
-                    approval: None,
                     paused: None,
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
@@ -351,10 +348,10 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
 }
 
 // Failure cases: a bot's command reaches the runtime secrets under the OS guard, or a command
-// the operator allowed to run without it is still guarded.
+// let run once without it (after the reviewer's check) is still guarded.
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn bot_shells_run_under_the_os_guard_unless_the_operator_lifted_it_for_one_command() {
+async fn bot_shells_run_under_the_os_guard_unless_it_was_lifted_for_one_command() {
     let home = tempfile::tempdir().unwrap();
     let home_path = home.path().canonicalize().unwrap();
     let (_, broker) = broker(&home_path).await;

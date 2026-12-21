@@ -286,20 +286,23 @@ fn scenes() -> Vec<Scene> {
             ..click_scene("composer_long", setup_home, COMPOSER)
         },
         scene("home_table", setup_home_table, false),
+        // A research reply: a two-column table, then sources as links on lines of their own.
+        scene("home_sources", setup_home_sources, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
         scene("home_web_image", setup_home_web_image, false),
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
-        scene("home_approval", setup_home_approval, false),
         // A routine run at its step limit asks whether to keep going.
         scene("home_paused_run", setup_home_paused_run, false),
         scene("home_paused_found", setup_home_paused_found, false),
         // Needs you: everything waiting, from every chat, in one sheet.
         scene("home_needs_you", setup_home_needs_you, false),
-        scene("home_form", setup_home_form, false),
-        // A single choice too long for a segmented control falls back to radio rows.
-        scene("home_form_long_choice", setup_home_form_long_choice, false),
+        // Pick several: tick the choices, then Send.
+        scene("home_question_multi", setup_home_question_multi, false),
+        // A question with nothing to pick (a connector asking for a name) is answered in chat.
+        scene("home_question_reply", setup_home_question_reply, false),
+        scene("home_computer", setup_home_computer, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
             (w - 30.0, 475.0)
@@ -2455,6 +2458,36 @@ Các bot đang chạy:\n\n\
     ]);
 }
 
+fn setup_home_sources(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "s1",
+            ChatRole::User,
+            "VAI-1.3 có gì đặc biệt?",
+            "2026-12-21T08:30:00Z",
+        ),
+        message(
+            "s2",
+            ChatRole::Assistant,
+            "**1. VAI-1.3 có gì đặc biệt?**\n\n\
+| Thông số | VAI-1.3 |\n\
+| --- | --- |\n\
+| Nhà phát triển | Viettel AI phối hợp NVIDIA |\n\
+| Mô hình nền | Nemotron 3 Super 120B-A12B Base |\n\
+| Tổng tham số | 120 tỷ |\n\
+| Tham số kích hoạt mỗi token | 12 tỷ |\n\
+| Ngữ cảnh trong giai đoạn huấn luyện | 128K |\n\n\
+Điểm đáng ghi nhận là họ lấy mô hình Base rồi xây lại quy trình huấn luyện tiếp theo.\n\n\
+**Nguồn tham khảo:**\n\n\
+[Viettel AI & NVIDIA – VAI-1.3: Sovereign Vietnamese LLMs](https://arxiv.org/abs/2612.05507)\n\n\
+[NVIDIA Nemotron 3 Super – Model Card](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16)\n\n\
+[So sánh sáu benchmark với các mô hình quốc tế](https://asiadaily.org/news/22305)\n\n\
+[Đánh giá VAI-1.3 trên dữ liệu pháp luật Việt Nam](https://asiadaily.org/news/23183)",
+            "2026-12-21T08:30:20Z",
+        ),
+    ]);
+}
+
 fn setup_home_web_image(state: &mut AppState) {
     state.messages = Arc::new(vec![
         message(
@@ -2724,15 +2757,18 @@ fn setup_home_question(state: &mut AppState) {
                     "kind": "question",
                     "version": 1,
                     "title": "Which session should I clean up first?",
+                    "description": "Both have stopped bots and old worktrees.",
                     "fields": [{
-                        "name": "session",
-                        "label": "Session",
+                        "name": "answer",
+                        "label": "Answer",
                         "type": "select",
                         "required": true,
                         "options": [
-                            { "label": "RushDino-bots (3e8379)", "value": "3e8379" },
-                            { "label": "RushDino-selfdev (de84b4)", "value": "de84b4" },
-                            { "label": "Both", "value": "both" }
+                            { "label": "RushDino-bots", "value": "RushDino-bots",
+                              "description": "3 stopped bots, 1.2 GB of worktrees", "recommended": true },
+                            { "label": "RushDino-selfdev", "value": "RushDino-selfdev",
+                              "description": "1 stopped bot" },
+                            { "label": "Both", "value": "Both" }
                         ]
                     }]
                 }
@@ -2834,27 +2870,6 @@ fn setup_home_needs_you(state: &mut AppState) {
         Some("Clicking Export in the billing dashboard, which returns to the same page."),
     );
     paused["createdAt"] = json!(at(2));
-    let approval = json!({
-        "requestId": "req-approval",
-        "agentId": "ethan",
-        "conversationId": "desktop",
-        "runId": "run-1",
-        "approval": {
-            "kind": "connector",
-            "botName": "Ethan",
-            "summary": "Send an email to maria@acme.example from your Gmail",
-            "reason": "Reply to Maria with the signed contract she asked for.",
-            "fieldName": "answer",
-            "allowValue": "allow",
-            "allowLabel": "Allow",
-            "denyValue": "deny",
-            "denyLabel": "Deny"
-        },
-        "payload": { "spec": { "kind": "question", "version": 1, "title": "Let Ethan send this email?",
-            "fields": [{ "name": "answer", "label": "Answer", "type": "select", "required": true,
-                "options": [{ "label": "Allow", "value": "allow" }, { "label": "Deny", "value": "deny" }] }] } },
-        "createdAt": at(14)
-    });
     let question = json!({
         "requestId": "req-question",
         "conversationId": "desktop",
@@ -2865,57 +2880,37 @@ fn setup_home_needs_you(state: &mut AppState) {
                 "options": [{ "label": "RushDino-bots", "value": "a" }, { "label": "Both", "value": "both" }] }] } },
         "createdAt": at(70)
     });
-    state.needs_you = [paused, approval, question]
+    state.needs_you = [paused, question]
         .into_iter()
         .map(|request| serde_json::from_value(request).expect("valid needs-you fixture"))
         .collect();
     state.needs_you_open = true;
 }
 
-fn setup_home_approval(state: &mut AppState) {
+fn setup_home_question_multi(state: &mut AppState) {
     short_transcript(state);
     set_run(state, run("awaiting_input", None, None));
     set_requests(
         state,
         json!({
-            "requestId": "req-approval",
-            "agentId": "ethan",
+            "requestId": "req-multi",
             "conversationId": "desktop",
             "runId": "run-1",
-            "approval": {
-                "kind": "sandbox_widen",
-                "botName": "Ethan",
-                "summary": "Write 6 paths outside the sandbox",
-                "reason": "Allow editing the six assigned Rust files after sandbox write denial.",
-                "paths": [
-                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/task_manager.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/executor.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/connection.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync_tests.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/desktop/src/state.rs"
-                ],
-                "command": "cd /Users/kien.ha/Code/RushDino; python3 -c 'open(\"crates/local-client/src/task_manager.rs\",\"r+\").close()'",
-                "scopeNote": "Saved for Ethan until revoked in Settings → Security.",
-                "fieldName": "answer",
-                "allowValue": "allow",
-                "allowLabel": "Allow",
-                "denyValue": "deny",
-                "denyLabel": "Deny"
-            },
             "payload": {
                 "spec": {
                     "kind": "question",
                     "version": 1,
-                    "title": "Let Ethan widen its sandbox?",
+                    "title": "Which checks should run before I merge?",
                     "fields": [{
                         "name": "answer",
                         "label": "Answer",
-                        "type": "select",
+                        "type": "multiselect",
                         "required": true,
                         "options": [
-                            { "label": "Allow", "value": "allow" },
-                            { "label": "Deny", "value": "deny" }
+                            { "label": "Unit tests", "value": "Unit tests", "recommended": true },
+                            { "label": "Clippy", "value": "Clippy" },
+                            { "label": "Desktop screenshots", "value": "Desktop screenshots",
+                              "description": "Takes about 11 minutes" }
                         ]
                     }]
                 }
@@ -2925,54 +2920,28 @@ fn setup_home_approval(state: &mut AppState) {
     );
 }
 
-fn setup_home_form(state: &mut AppState) {
+fn setup_home_question_reply(state: &mut AppState) {
     short_transcript(state);
     set_run(state, run("awaiting_input", None, None));
     set_requests(
         state,
         json!({
-            "requestId": "req-form",
+            "requestId": "req-reply",
             "conversationId": "desktop",
             "runId": "run-1",
             "payload": {
                 "spec": {
-                    "kind": "form",
+                    "kind": "question",
                     "version": 1,
-                    "title": "Archive details",
-                    "description": "Dino needs a few details before archiving the sessions.",
-                    "submitLabel": "Archive sessions",
-                    "cancelLabel": "Skip",
-                    "fields": [
-                        {
-                            "name": "note",
-                            "label": "Archive note",
-                            "type": "text",
-                            "required": true,
-                            "placeholder": "Why are these sessions stopping?"
-                        },
-                        {
-                            "name": "details",
-                            "label": "Details",
-                            "type": "textarea",
-                            "placeholder": "Anything the team should know"
-                        },
-                        {
-                            "name": "status",
-                            "label": "Mark as",
-                            "type": "select",
-                            "options": [
-                                { "label": "Blocked", "value": "blocked" },
-                                { "label": "Done", "value": "done" }
-                            ],
-                            "defaultValue": "blocked"
-                        },
-                        {
-                            "name": "keep_branch",
-                            "label": "Keep the branch",
-                            "type": "boolean",
-                            "defaultValue": true
-                        }
-                    ]
+                    "title": "Project name",
+                    "description": "The name Linear shows for the new project. Linear asks this for Dino.",
+                    "cancelLabel": "Decline",
+                    "fields": [{
+                        "name": "name",
+                        "label": "Project name",
+                        "type": "text",
+                        "required": true
+                    }]
                 }
             },
             "createdAt": "2026-11-29T18:02:00Z"
@@ -2980,46 +2949,22 @@ fn setup_home_form(state: &mut AppState) {
     );
 }
 
-fn setup_home_form_long_choice(state: &mut AppState) {
+fn setup_home_computer(state: &mut AppState) {
     short_transcript(state);
     set_run(state, run("awaiting_input", None, None));
     set_requests(
         state,
         json!({
-            "requestId": "req-form-long",
+            "requestId": "req-computer",
             "conversationId": "desktop",
             "runId": "run-1",
+            "computer": { "kind": "read", "path": "~/Downloads/invoice-1182.pdf", "offset": 0, "limit": 200 },
             "payload": {
                 "spec": {
-                    "kind": "form",
+                    "kind": "question",
                     "version": 1,
-                    "title": "Release plan",
-                    "submitLabel": "Start release",
-                    "fields": [
-                        {
-                            "name": "channel",
-                            "label": "Channel",
-                            "type": "radio",
-                            "required": true,
-                            "options": [
-                                { "label": "Beta testers only", "value": "beta" },
-                                { "label": "Everyone on the stable channel", "value": "stable" },
-                                { "label": "Hold until Reviewer signs off", "value": "hold" }
-                            ],
-                            "defaultValue": "beta"
-                        },
-                        {
-                            "name": "notes",
-                            "label": "Release notes",
-                            "type": "select",
-                            "options": [
-                                { "label": "Short", "value": "short" },
-                                { "label": "Full", "value": "full" },
-                                { "label": "None", "value": "none" }
-                            ],
-                            "defaultValue": "short"
-                        }
-                    ]
+                    "title": "Share a file",
+                    "fields": []
                 }
             },
             "createdAt": "2026-11-29T18:02:00Z"

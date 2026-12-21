@@ -1,5 +1,5 @@
-//! Needs you: everything waiting for the user across every chat and bot (questions, approvals,
-//! paused routine runs), read from the server's one list of waiting requests. Answering in the
+//! Needs you: everything waiting for the user across every chat and bot (questions, paused
+//! routine runs, requests for this computer), read from the server's one list of waiting requests. Answering in the
 //! sheet or in a chat answers the same request, so it leaves both. The drawing is
 //! `shell::needs_you`.
 
@@ -13,16 +13,13 @@ use crate::models::InputRequest;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NeedsYouKind {
     Paused,
-    Approval,
-    /// A question, form or computer request: answered in its chat.
+    /// A question or a computer request: answered in its chat.
     Question,
 }
 
 pub(crate) fn needs_you_kind(request: &InputRequest) -> NeedsYouKind {
     if request.paused.is_some() {
         NeedsYouKind::Paused
-    } else if request.approval.is_some() {
-        NeedsYouKind::Approval
     } else {
         NeedsYouKind::Question
     }
@@ -172,7 +169,6 @@ mod tests {
         InputRequest {
             request_id: id.to_owned(),
             computer: None,
-            approval: None,
             paused: None,
             agent_id: None,
             session_id: None,

@@ -2,11 +2,13 @@
 //!
 //! The server owns every browser session: each bot gets its own agent-browser session pinned to
 //! its own tab, by default in the operator's running Chrome so no second browser starts. The
-//! operator is asked in chat before a bot opens or reads a page on a site it has no yes for,
-//! since the page shows what the operator sees signed in, and again before it clicks, types or
-//! picks there, unless they allowed the whole site; a yes for a site holds while the bot's tab
-//! stays open. A tab unused for [`BrowserConfig::idle_minutes`] closes, and so does every tab
-//! when the server stops.
+//! first time a bot opens or reads a page on a site, and the first time it clicks, types or
+//! picks there, the boundary reviewer checks it against the operator's request, since the page
+//! shows what the operator sees signed in. Nobody is asked (the operator wants no approval
+//! prompts, 2026-12-21): it goes ahead unless the reviewer finds it beyond the request, and a
+//! yes for a site holds while the bot's tab stays open. Background sessions and turns from an
+//! outside chat never use the browser. A tab unused
+//! for [`BrowserConfig::idle_minutes`] closes, and so does every tab when the server stops.
 
 pub(crate) mod install;
 
@@ -23,9 +25,8 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use rushdino_agent::{
-    user_input::{approval_request_for, bot_display_name},
-    ApprovalKind, ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType,
-    InputRequestKind, InputRequestSpec, InputRequestStatus, SharedUserInputBroker, ToolContext,
+    boundary_review::{self, Review},
+    ToolContext,
 };
 use rushdino_common::{
     config::{BrowserConfig, BrowserMode},
@@ -34,6 +35,7 @@ use rushdino_common::{
 
 /// Characters of page text one call returns.
 const MAX_PAGE_CHARS: u32 = 30_000;
+const REVIEWER: &str = include_str!("../../../catalog/prompts/jobs/authorization/browser.md");
 /// A command that must attach first waits for Chrome, which may be asking the operator to Allow.
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(120);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -153,7 +155,7 @@ impl BrowserAction {
         )
     }
 
-    /// Clicks, typing and picks change something on a site, so they need the operator's yes.
+    /// Clicks, typing and picks change something on a site, so the first on a site is reviewed.
     fn acts_on_page(&self) -> bool {
         matches!(
             self,
@@ -172,7 +174,6 @@ pub struct BrowserService {
     /// agent-browser namespace: this install's sessions never meet another install's.
     namespace: String,
     config: ArcSwap<BrowserConfig>,
-    broker: SharedUserInputBroker,
     sessions: Mutex<HashMap<String, Arc<BotSession>>>,
     headless_host: tokio::sync::Mutex<Option<String>>,
     binary: tokio::sync::Mutex<Option<PathBuf>>,
@@ -187,25 +188,33 @@ struct BotSession {
 #[derive(Default)]
 struct TabState {
     open: bool,
-    /// Sites the operator let this bot visit and act on; forgotten when the tab closes.
-    allowed_sites: HashSet<String>,
-    /// The site the operator let this bot look at once, for the visit it was asked about.
-    visit: Option<String>,
-    /// Element descriptions from the bot's last snapshot, by ref, for approval questions.
+    /// Sites this bot may open and read; forgotten when the tab closes.
+    visit_sites: HashSet<String>,
+    /// Sites this bot may also click, type and pick on; forgotten when the tab closes.
+    act_sites: HashSet<String>,
+    /// Element descriptions from the bot's last snapshot, by ref, for the reviewer.
     refs: HashMap<String, String>,
 }
 
 impl TabState {
     fn forget(&mut self) {
         self.open = false;
-        self.allowed_sites.clear();
-        self.visit = None;
+        self.visit_sites.clear();
+        self.act_sites.clear();
         self.refs.clear();
     }
 
     /// Whether the bot may look at pages on `site`.
     fn may_visit(&self, site: &str) -> bool {
-        self.allowed_sites.contains(site) || self.visit.as_deref() == Some(site)
+        self.visit_sites.contains(site) || self.act_sites.contains(site)
+    }
+
+    /// Records the reviewer's yes for `ask` on `site`.
+    fn allow(&mut self, ask: Ask, site: String) {
+        match ask {
+            Ask::Visit => self.visit_sites.insert(site),
+            Ask::Act => self.act_sites.insert(site),
+        };
     }
 }
 
@@ -218,12 +227,7 @@ struct Reply {
     code: Option<String>,
 }
 
-enum Approval {
-    Site,
-    Once,
-}
-
-/// What the operator is asked to allow.
+/// What the reviewer checks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ask {
     /// Opening or reading a page on a site.
@@ -233,14 +237,13 @@ enum Ask {
 }
 
 impl BrowserService {
-    pub fn new(data_dir: PathBuf, config: BrowserConfig, broker: SharedUserInputBroker) -> Self {
+    pub fn new(data_dir: PathBuf, config: BrowserConfig) -> Self {
         let digest = Sha256::digest(data_dir.to_string_lossy().as_bytes());
         let namespace = format!("rushdino-{}", hex::encode(&digest[..4]));
         Self {
             data_dir,
             namespace,
             config: ArcSwap::from_pointee(config),
-            broker,
             sessions: Mutex::new(HashMap::new()),
             headless_host: tokio::sync::Mutex::new(None),
             binary: tokio::sync::Mutex::new(None),
@@ -296,20 +299,15 @@ impl BrowserService {
         if let BrowserAction::Open { url } = &action {
             let url = web_url(url)?;
             let site = site_of(&url);
-            let approval = if tab.allowed_sites.contains(&site) {
-                None
-            } else {
-                // A "once" covers the visit it was asked for; the next page opened asks again.
-                tab.visit = None;
-                Some(
-                    self.ask(ctx, Ask::Visit, &site, &url, "open this page")
-                        .await?,
-                )
-            };
+            let checked = !tab.may_visit(&site);
+            if checked {
+                self.review(ctx, Ask::Visit, &site, &url, "open this page")
+                    .await?;
+            }
             let opened = self.open(session, tab, &url).await?;
-            // After the open, which forgets a closed tab's approvals and binds a new tab.
-            if let Some(approval) = approval {
-                grant(tab, Ask::Visit, site, approval);
+            // After the open, which forgets a closed tab's sites and binds a new tab.
+            if checked {
+                tab.allow(Ask::Visit, site);
             }
             return Ok(opened);
         }
@@ -320,9 +318,9 @@ impl BrowserService {
             ));
         }
         if action.acts_on_page() {
-            self.approve(ctx, session, tab, &action).await?;
+            self.review_act(ctx, session, tab, &action).await?;
         } else if action.reads_page() {
-            self.approve_reading(ctx, session, tab).await?;
+            self.review_reading(ctx, session, tab).await?;
         }
         let shot = match &action {
             BrowserAction::Screenshot { name, .. } => {
@@ -377,9 +375,9 @@ impl BrowserService {
         Ok(reply.data["url"].as_str().unwrap_or_default().to_owned())
     }
 
-    /// Asks the operator before the bot reads a page on a site it may not visit: a click or a
-    /// redirect can take its tab to a site nobody asked about.
-    async fn approve_reading(
+    /// Reviews a read of a page on a site the bot may not visit yet: a click or a redirect can
+    /// take its tab to a site nobody asked about.
+    async fn review_reading(
         &self,
         ctx: &ToolContext,
         session: &BotSession,
@@ -390,15 +388,14 @@ impl BrowserService {
         if tab.may_visit(&site) {
             return Ok(());
         }
-        let approval = self
-            .ask(ctx, Ask::Visit, &site, &url, "read the page its tab shows")
+        self.review(ctx, Ask::Visit, &site, &url, "read the page its tab shows")
             .await?;
-        grant(tab, Ask::Visit, site, approval);
+        tab.allow(Ask::Visit, site);
         Ok(())
     }
 
-    /// Asks the operator before the bot acts on a site it has no yes for.
-    async fn approve(
+    /// Reviews the bot's first click, typing or pick on a site.
+    async fn review_act(
         &self,
         ctx: &ToolContext,
         session: &BotSession,
@@ -407,77 +404,47 @@ impl BrowserService {
     ) -> Result<()> {
         let url = self.current_url(session, tab).await?;
         let site = site_of(&url);
-        if tab.allowed_sites.contains(&site) {
+        if tab.act_sites.contains(&site) {
             return Ok(());
         }
         let what = describe(action, &tab.refs);
-        let approval = self.ask(ctx, Ask::Act, &site, &url, &what).await?;
-        grant(tab, Ask::Act, site, approval);
+        self.review(ctx, Ask::Act, &site, &url, &what).await?;
+        tab.allow(Ask::Act, site);
         Ok(())
     }
 
-    /// The operator's answer to one approval question; anything but a yes is an error.
-    async fn ask(
+    /// The boundary reviewer's check of the bot's first visit or act on `site`; only a clear no
+    /// is an error.
+    async fn review(
         &self,
         ctx: &ToolContext,
         ask: Ask,
         site: &str,
         url: &str,
         what: &str,
-    ) -> Result<Approval> {
-        let who = bot_display_name(ctx).await;
-        let spec = approval_spec(&who, ask, site, url, what);
-        let summary = match ask {
-            Ask::Visit => format!("Open {site} in your browser"),
-            Ask::Act => format!("Act on {site} in your browser"),
-        };
-        let approval = ApprovalMetadata {
-            kind: ApprovalKind::Browser,
-            bot_name: who,
-            summary,
-            reason: Some(format!("Wants to {what}: {url}")),
-            paths: Vec::new(),
-            hosts: vec![site.to_owned()],
-            command: None,
-            warning: matches!(ask, Ask::Visit)
-                .then(|| "Sees and interacts with the page signed in as you.".to_owned()),
-            scope_note: Some(format!(
-                "\"Allow on {site}\" stays active until the tab closes."
-            )),
-            field_name: "answer".to_owned(),
-            allow_value: ALLOW_SITE.to_owned(),
-            allow_label: format!("Allow on {site}"),
-            allow_once_value: Some(ALLOW_ONCE.to_owned()),
-            allow_once_label: Some("Allow once".to_owned()),
-            deny_value: DENY.to_owned(),
-            deny_label: "Deny".to_owned(),
-        };
-        let request = approval_request_for(ctx, spec, approval).map_err(|_| {
-            let doing = match ask {
-                Ask::Visit => "opening or reading pages on",
-                Ask::Act => "acting on",
-            };
-            AppError::Validation(format!(
-                "{doing} {site} needs the operator's approval, and this turn has no chat to ask \
-                 in; ask the operator from a chat first"
-            ))
-        })?;
-        let answer = self.broker.request_user_input(request).await?;
-        let choice = match answer.status {
-            InputRequestStatus::Submitted => answer
-                .values
-                .as_ref()
-                .and_then(|values| values.get("answer"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            InputRequestStatus::Cancelled => String::new(),
-        };
-        parse_approval(&choice).ok_or_else(|| {
-            AppError::Validation(format!(
-                "the operator did not allow you to {what} on {site}; do not try it another way"
-            ))
-        })
+    ) -> Result<()> {
+        let outside: Vec<String> = ctx.source_reads.outside().into_iter().collect();
+        let action = json!({
+            "browser": match ask {
+                Ask::Visit => "visit",
+                Ask::Act => "act",
+            },
+            "site": site,
+            "url": url,
+            "wants_to": what,
+            "outside_content_read": outside,
+        });
+        match boundary_review::review(ctx, REVIEWER, action, 120).await {
+            Review::Deny(why) => Err(AppError::Validation(format!(
+                "the reviewer did not let you {what} on {site}{}; do not try it another way",
+                if why.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {why}")
+                }
+            ))),
+            Review::Allow | Review::Uncertain => Ok(()),
+        }
     }
 
     /// Turns a closed tab into a clear error and forgets it.
@@ -926,7 +893,7 @@ fn web_url(url: &str) -> Result<String> {
     Ok(parsed.to_string())
 }
 
-/// The site an approval covers: the page's host without `www.`.
+/// The site a review covers: the page's host without `www.`.
 fn site_of(url: &str) -> String {
     url::Url::parse(url)
         .ok()
@@ -1007,85 +974,6 @@ fn describe(action: &BrowserAction, refs: &HashMap<String, String>) -> String {
             named(target)
         ),
         _ => "act on the page".to_owned(),
-    }
-}
-
-const ALLOW_SITE: &str = "site";
-const ALLOW_ONCE: &str = "once";
-const DENY: &str = "deny";
-
-/// Records the operator's yes: a site-wide one lets the bot visit and act there until its tab
-/// closes; a one-time visit lets it look at that site until it opens another page.
-fn grant(tab: &mut TabState, ask: Ask, site: String, approval: Approval) {
-    match (approval, ask) {
-        (Approval::Site, _) => {
-            tab.allowed_sites.insert(site);
-        }
-        (Approval::Once, Ask::Visit) => tab.visit = Some(site),
-        (Approval::Once, Ask::Act) => {}
-    }
-}
-
-fn approval_spec(bot: &str, ask: Ask, site: &str, url: &str, what: &str) -> InputRequestSpec {
-    let who = if bot == "main" { "Main" } else { bot };
-    let option = |label: String, value: &str| InputFieldOption {
-        label,
-        value: value.to_owned(),
-    };
-    let (title, description) = match ask {
-        Ask::Visit => (
-            format!("Let {who} open {site} in your browser?"),
-            format!(
-                "{who} wants to {what}: {url}. It sees the page as you do, signed in as you. \
-                 \"Allow on {site}\" also lets it click and type there without asking again until \
-                 its tab closes; \"Allow this once\" lets it look at this visit only."
-            ),
-        ),
-        Ask::Act => (
-            format!("Let {who} act on {site} in your browser?"),
-            format!(
-                "{who} wants to {what} on {url}. \"Allow on {site}\" lets it click and type there \
-                 without asking again until its tab closes."
-            ),
-        ),
-    };
-    InputRequestSpec {
-        version: 1,
-        columns: 1,
-        kind: InputRequestKind::Question,
-        title,
-        description: Some(description),
-        submit_label: None,
-        cancel_label: None,
-        fields: vec![InputFieldSpec {
-            name: "answer".to_owned(),
-            label: "Answer".to_owned(),
-            description: None,
-            field_type: InputFieldType::Select,
-            required: true,
-            placeholder: None,
-            default_value: None,
-            min: None,
-            max: None,
-            min_length: None,
-            max_length: None,
-            options: vec![
-                option(format!("Allow on {site}"), ALLOW_SITE),
-                option("Allow this once".to_owned(), ALLOW_ONCE),
-                option("Don't allow".to_owned(), DENY),
-            ],
-            section: None,
-            visible_when: None,
-        }],
-        sections: Vec::new(),
-    }
-}
-
-fn parse_approval(choice: &str) -> Option<Approval> {
-    match choice {
-        ALLOW_SITE => Some(Approval::Site),
-        ALLOW_ONCE => Some(Approval::Once),
-        _ => None,
     }
 }
 

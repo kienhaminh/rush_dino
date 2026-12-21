@@ -6,7 +6,6 @@ pub mod antigravity_images;
 #[cfg(not(feature = "test-support"))]
 mod antigravity_images;
 pub mod api_routes;
-mod approval_reply;
 mod attachment_hydrator;
 mod attention_service;
 #[cfg(feature = "test-support")]
@@ -71,6 +70,7 @@ pub(crate) use provider_catalog::{
 };
 mod provider_profiles;
 mod provider_runtime;
+mod question_reply;
 mod remote;
 mod request_auth;
 mod routes;

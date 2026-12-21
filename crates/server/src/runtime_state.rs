@@ -121,7 +121,6 @@ impl RuntimeState {
         let browser = Arc::new(crate::browser::BrowserService::new(
             initial_config.data_dir.clone(),
             initial_config.browser.clone(),
-            system_broker.clone(),
         ));
         let initial_thinking = initial_config
             .agent

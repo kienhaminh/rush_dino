@@ -131,9 +131,10 @@ pub(crate) fn pause_spec(card: &RunPausedMetadata) -> InputRequestSpec {
         description.push_str("\n\n");
         description.push_str(detail);
     }
+    let pick = recommended(card.verdict);
     let option = |label: &str, value: &str| InputFieldOption {
-        label: label.to_owned(),
-        value: value.to_owned(),
+        recommended: value == pick,
+        ..InputFieldOption::new(label, value)
     };
     InputRequestSpec {
         version: 1,

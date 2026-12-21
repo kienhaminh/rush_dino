@@ -46,10 +46,12 @@ fn request_spec() -> InputRequestSpec {
                     InputFieldOption {
                         label: "Simple".to_owned(),
                         value: "simple".to_owned(),
+                        ..Default::default()
                     },
                     InputFieldOption {
                         label: "Advanced".to_owned(),
                         value: "advanced".to_owned(),
+                        ..Default::default()
                     },
                 ],
                 section: None,
@@ -171,10 +173,12 @@ fn sample_spec() -> InputRequestSpec {
                 InputFieldOption {
                     label: "RushDino".to_owned(),
                     value: "rushdino".to_owned(),
+                    ..Default::default()
                 },
                 InputFieldOption {
                     label: "Gateway".to_owned(),
                     value: "gateway".to_owned(),
+                    ..Default::default()
                 },
             ],
             section: None,
@@ -372,7 +376,6 @@ fn computer_request(id: &str) -> InputRequest {
             spec: request_spec(),
         },
         computer: Some(serde_json::from_value(json!({"kind": "capabilities"})).unwrap()),
-        approval: None,
         paused: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     }

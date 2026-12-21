@@ -58,6 +58,6 @@ Jump straight into the mechanism or platform guide you need.
     Run RushDino Desktop and the native x64 CLI on Windows.
   </Card>
   <Card title="Safety & CLI" icon="shield" href="/ops/safety">
-    Approval gates, host sandboxing, and terminal commands for the server.
+    Automatic review, host sandboxing, and terminal commands for the server.
   </Card>
 </CardGroup>

@@ -1591,6 +1591,11 @@ field NearCollision.new_record
 route /api/dreams/collisions
 route /api/dreams/collisions/{}/resolve
 
+[level 6]
+# Choices carry a line under them and a suggested pick; questions take chat replies.
+field InputFieldOption.description
+field InputFieldOption.recommended
+
 [renamed]
 # None yet.
 

@@ -9,6 +9,7 @@ use crate::{
         InputFieldType, InputRequest, InputRequestKind, InputRequestResult, UserInputBroker,
     },
     tool_contract::Tool,
+    user_input::prepare_spec,
 };
 
 struct MockBroker {
@@ -56,11 +57,8 @@ async fn question_mode_normalizes_and_forwards_request() {
         .execute_with_context(
             &context(),
             json!({
-                "kind": "question",
                 "prompt": "Which project should I target?",
-                "type": "select",
-                "choices": ["rushdino", {"label": "Mobile Gateway", "value": "mobile-gateway"}],
-                "required": true
+                "choices": ["rushdino", {"label": "Mobile Gateway"}]
             }),
         )
         .await
@@ -85,8 +83,7 @@ async fn question_mode_normalizes_and_forwards_request() {
     assert_eq!(request.payload.spec.fields[0].options.len(), 2);
 
     let parsed: Value = serde_json::from_str(&output).expect("output should be valid JSON");
-    assert_eq!(parsed["status"], "submitted");
-    assert_eq!(parsed["values"]["answer"], "rushdino");
+    assert_eq!(parsed, json!({"status": "answered", "choice": "rushdino"}));
 }
 
 #[tokio::test]
@@ -102,9 +99,7 @@ async fn a_long_question_keeps_its_first_line_as_title_and_all_of_it_as_descript
     tool.execute_with_context(
         &context(),
         json!({
-            "kind": "question",
             "prompt": prompt,
-            "type": "radio",
             "choices": ["yes", "no"],
             "description": "final.md does not exist yet."
         }),
@@ -126,37 +121,46 @@ async fn a_long_question_keeps_its_first_line_as_title_and_all_of_it_as_descript
     assert!(description.ends_with("final.md does not exist yet."));
 }
 
-#[tokio::test]
-async fn execute_validates_form_defaults_against_their_choices() {
-    let broker = Arc::new(MockBroker {
-        last_request: Mutex::new(None),
-        response: InputRequestResult::cancelled(),
-    });
-    let tool = RequestUserInputTool::new(broker);
+fn spec(multiple: bool) -> crate::system_broker::InputRequestSpec {
+    prepare_spec(
+        serde_json::from_value(json!({
+            "prompt": "Which?", "choices": ["Web", "Mobile"], "multiple": multiple
+        }))
+        .unwrap(),
+    )
+    .unwrap()
+}
 
-    let error = tool
-        .execute_with_context(
-            &context(),
-            json!({
-                "kind": "form",
-                "title": "Pick a target",
-                "fields": [
-                    {
-                        "name": "target",
-                        "label": "Target",
-                        "type": "select",
-                        "choices": ["web", "mobile-gateway"],
-                        "default_value": "expo"
-                    }
-                ]
-            }),
+#[test]
+fn the_bot_reads_the_choice_the_words_typed_in_chat_or_a_skip() {
+    let single = spec(false);
+    let read = |spec: &crate::system_broker::InputRequestSpec, answer: Value| {
+        answer_for_bot(
+            spec,
+            &InputRequestResult::submitted(json!({ "answer": answer })),
         )
-        .await
-        .expect_err("invalid default value should fail");
-
-    assert!(error
-        .to_string()
-        .contains("must match one of the provided choices"));
+    };
+    assert_eq!(
+        read(&single, json!("Web")),
+        json!({"status": "answered", "choice": "Web"})
+    );
+    assert_eq!(
+        read(&single, json!("the staging one")),
+        json!({"status": "answered", "reply": "the staging one"})
+    );
+    let multi = spec(true);
+    assert_eq!(
+        read(&multi, json!(["Web", "Mobile"])),
+        json!({"status": "answered", "choices": ["Web", "Mobile"]})
+    );
+    assert_eq!(
+        read(&multi, json!(["both, but web first"])),
+        json!({"status": "answered", "choices": [], "reply": "both, but web first"})
+    );
+    assert_eq!(
+        answer_for_bot(&single, &InputRequestResult::cancelled()),
+        json!({"status": "skipped"})
+    );
 }
 
 #[tokio::test]
@@ -173,11 +177,7 @@ async fn missing_run_context_is_rejected() {
                 run_id: None,
                 ..context()
             },
-            json!({
-                "kind": "question",
-                "prompt": "Continue?",
-                "type": "boolean"
-            }),
+            json!({"prompt": "Continue?", "choices": ["Yes", "No"]}),
         )
         .await
         .expect_err("missing run context should fail");
@@ -187,11 +187,7 @@ async fn missing_run_context_is_rejected() {
 
 #[tokio::test]
 async fn offered_and_execute_allow_desktop_and_deny_non_desktop_conversations() {
-    let question = json!({
-        "kind": "question",
-        "prompt": "Continue?",
-        "type": "boolean"
-    });
+    let question = json!({"prompt": "Continue?", "choices": ["Yes", "No"]});
 
     for (conv_id, desktop_turn, actor_id, operator_chat_id) in [
         ("desktop", false, "main", None),
@@ -200,7 +196,7 @@ async fn offered_and_execute_allow_desktop_and_deny_non_desktop_conversations() 
     ] {
         let broker = Arc::new(MockBroker {
             last_request: Mutex::new(None),
-            response: InputRequestResult::submitted(json!({"answer": true})),
+            response: InputRequestResult::submitted(json!({"answer": "Yes"})),
         });
         let tool = RequestUserInputTool::new(broker);
         let ctx = ToolExecutionContext {

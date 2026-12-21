@@ -5,8 +5,8 @@ use gpui::SharedString;
 use serde_json::Value;
 
 use crate::models::{
-    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldSpec, InputFieldType,
-    InputRequest, InputRequestSpec, OUTSIDE_CHAT_PREFIX, TeamMessage,
+    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldSpec, InputRequestSpec,
+    OUTSIDE_CHAT_PREFIX, TeamMessage,
 };
 
 pub const INITIAL_VISIBLE_TURNS: usize = 60;
@@ -332,131 +332,26 @@ pub fn format_day_label_with_today(timestamp: Option<&str>, today: NaiveDate) ->
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum InputRequestCategory<'a> {
-    Question(&'a InputFieldSpec),
-    Form,
-}
-
-pub fn choice_field_for_request(spec: &InputRequestSpec) -> Option<&InputFieldSpec> {
-    if spec.kind != "question" || spec.version != 1 || !spec.sections.is_empty() {
-        return None;
-    }
-    if spec.fields.len() != 1 {
-        return None;
-    }
-    let field = &spec.fields[0];
-    if field.visible_when.is_some()
-        || !matches!(
-            field.field_type,
-            InputFieldType::Select | InputFieldType::Radio | InputFieldType::Multiselect
-        )
-        || field.options.len() < 2
-    {
-        return None;
-    }
-    Some(field)
-}
-
-pub fn classify_input_request(request: &InputRequest) -> InputRequestCategory<'_> {
-    if let Some(field) = choice_field_for_request(&request.payload.spec) {
-        InputRequestCategory::Question(field)
-    } else {
-        InputRequestCategory::Form
+/// The one field a question asks: its choices, or none when the person answers in the chat.
+/// `None` for a spec of several fields, which only an older server sends.
+pub fn question_field(spec: &InputRequestSpec) -> Option<&InputFieldSpec> {
+    match spec.fields.as_slice() {
+        [field] => Some(field),
+        _ => None,
     }
 }
 
-pub fn question_answer_value(
-    field: &InputFieldSpec,
-    selected: &HashSet<String>,
-    other_text: Option<&str>,
-) -> Value {
-    let chosen: Vec<Value> = field
-        .options
-        .iter()
-        .filter(|opt| selected.contains(&opt.value))
-        .map(|opt| Value::String(opt.value.clone()))
-        .collect();
-    if field.field_type == InputFieldType::Multiselect {
-        let mut all = chosen;
-        if let Some(other) = other_text.map(str::trim).filter(|s| !s.is_empty()) {
-            all.push(Value::String(other.to_owned()));
-        }
-        Value::Array(all)
-    } else if let Some(other) = other_text.map(str::trim).filter(|s| !s.is_empty()) {
-        Value::String(other.to_owned())
-    } else {
-        chosen
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| Value::String(String::new()))
-    }
-}
-
-pub fn visible_form_fields<'a>(
-    spec: &'a InputRequestSpec,
-    raw_values: &HashMap<String, Value>,
-) -> Vec<&'a InputFieldSpec> {
-    let mut active: HashMap<&str, &Value> = HashMap::new();
-    let mut visible = Vec::new();
-    for field in &spec.fields {
-        if let Some(cond) = &field.visible_when
-            && active.get(cond.field.as_str()).copied() != Some(&cond.equals)
-        {
-            continue;
-        }
-        visible.push(field);
-        if let Some(val) = raw_values.get(&field.name) {
-            active.insert(&field.name, val);
-        }
-    }
-    visible
-}
-
-pub fn validate_form_values(spec: &InputRequestSpec, raw_values: &HashMap<String, Value>) -> bool {
-    if spec.version != 1 {
-        return false;
-    }
-    visible_form_fields(spec, raw_values)
-        .into_iter()
-        .all(|field| {
-            let val = raw_values.get(&field.name);
-            let missing = match val {
-                None => true,
-                Some(Value::Null) => true,
-                Some(Value::String(s)) => s.trim().is_empty(),
-                Some(Value::Array(arr)) => arr.is_empty(),
-                Some(Value::Bool(false)) if field.field_type == InputFieldType::Checkbox => true,
-                _ => false,
-            };
-            if field.required && missing {
-                return false;
-            }
-            let Some(val) = val else {
-                return true;
-            };
-            match field.field_type {
-                InputFieldType::Number => {
-                    let Some(num) = val.as_f64() else {
-                        return false;
-                    };
-                    if !num.is_finite() {
-                        return false;
-                    }
-                    field.min.is_none_or(|m| num >= m as f64)
-                        && field.max.is_none_or(|m| num <= m as f64)
-                }
-                InputFieldType::Date => val
-                    .as_str()
-                    .is_some_and(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").is_ok()),
-                InputFieldType::Text | InputFieldType::Textarea => {
-                    let len = val.as_str().map_or(0, |s| s.chars().count());
-                    field.min_length.is_none_or(|min| len >= min)
-                        && field.max_length.is_none_or(|max| len <= max)
-                }
-                _ => true,
-            }
-        })
+/// The answer for the choices ticked on a pick-any question, in the order the question lists
+/// them.
+pub fn ticked_answer(field: &InputFieldSpec, ticked: &HashSet<String>) -> Value {
+    Value::Array(
+        field
+            .options
+            .iter()
+            .filter(|option| ticked.contains(&option.value))
+            .map(|option| Value::String(option.value.clone()))
+            .collect(),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -680,62 +575,61 @@ pub fn group_agent_notes_by_turn_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{InputFieldOption, InputRequestPayload};
+    use crate::models::{InputFieldOption, InputFieldType};
+
+    fn spec(fields: Vec<InputFieldSpec>) -> InputRequestSpec {
+        InputRequestSpec {
+            kind: "question".to_owned(),
+            version: 1,
+            columns: 1,
+            sections: Vec::new(),
+            title: "Pick one".to_owned(),
+            description: None,
+            submit_label: None,
+            cancel_label: None,
+            fields,
+        }
+    }
+
+    fn field(name: &str, field_type: InputFieldType) -> InputFieldSpec {
+        InputFieldSpec {
+            name: name.to_owned(),
+            label: "Mode".to_owned(),
+            description: None,
+            field_type,
+            required: true,
+            placeholder: None,
+            default_value: None,
+            options: ["fast", "safe", "slow"]
+                .into_iter()
+                .map(|value| InputFieldOption {
+                    label: value.to_uppercase(),
+                    value: value.to_owned(),
+                    ..Default::default()
+                })
+                .collect(),
+            section: None,
+            visible_when: None,
+            min: None,
+            max: None,
+            min_length: None,
+            max_length: None,
+        }
+    }
 
     #[test]
-    fn choice_field_for_request_classifies_radio_as_question() {
-        let req = InputRequest {
-            request_id: "req-radio".to_owned(),
-            computer: None,
-            approval: None,
-            paused: None,
-            agent_id: None,
-            session_id: None,
-            conversation_id: Some("desktop".to_owned()),
-            run_id: None,
-            payload: InputRequestPayload {
-                spec: InputRequestSpec {
-                    kind: "question".to_owned(),
-                    version: 1,
-                    columns: 1,
-                    sections: Vec::new(),
-                    title: "Pick one".to_owned(),
-                    description: None,
-                    submit_label: None,
-                    cancel_label: None,
-                    fields: vec![InputFieldSpec {
-                        name: "mode".to_owned(),
-                        label: "Mode".to_owned(),
-                        description: None,
-                        field_type: InputFieldType::Radio,
-                        required: true,
-                        placeholder: None,
-                        default_value: None,
-                        options: vec![
-                            InputFieldOption {
-                                label: "Fast".to_owned(),
-                                value: "fast".to_owned(),
-                            },
-                            InputFieldOption {
-                                label: "Safe".to_owned(),
-                                value: "safe".to_owned(),
-                            },
-                        ],
-                        section: None,
-                        visible_when: None,
-                        min: None,
-                        max: None,
-                        min_length: None,
-                        max_length: None,
-                    }],
-                },
-            },
-            created_at: None,
-        };
-
-        assert!(matches!(
-            classify_input_request(&req),
-            InputRequestCategory::Question(field) if field.field_type == InputFieldType::Radio
-        ));
+    fn a_question_asks_one_field_and_ticks_answer_in_list_order() {
+        let pick = field("mode", InputFieldType::Multiselect);
+        let one = spec(vec![pick.clone()]);
+        assert_eq!(question_field(&one), Some(&pick));
+        assert_eq!(
+            question_field(&spec(vec![pick.clone(), field("b", InputFieldType::Text)])),
+            None
+        );
+        let ticked = HashSet::from(["slow".to_owned(), "fast".to_owned()]);
+        assert_eq!(
+            ticked_answer(&pick, &ticked),
+            serde_json::json!(["fast", "slow"])
+        );
     }
 }

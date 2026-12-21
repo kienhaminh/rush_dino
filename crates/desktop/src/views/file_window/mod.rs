@@ -1024,12 +1024,7 @@ impl FileWindow {
             .into_any_element()
     }
 
-    fn render_team(
-        &mut self,
-        rush: RushTheme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_team(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let agents = self.agents(cx);
         let team = self.detail.as_ref().map(file_team).unwrap_or_default();
         let chat = self.thread.chat();
@@ -1083,7 +1078,7 @@ impl FileWindow {
                 )
             },
         };
-        let feed = render_feed(self, data, rush, window, cx);
+        let feed = render_feed(self, data, rush, cx);
         let avatars = team.iter().take(4).map(|id| {
             div()
                 .ml(px(-6.0))
@@ -1278,7 +1273,7 @@ impl Render for FileWindow {
                     .child(self.render_canvas_inspector(rush, window, cx))
                     .into_any_element()
             } else {
-                self.render_team(rush, window, cx)
+                self.render_team(rush, cx)
             }
         });
         v_flex()

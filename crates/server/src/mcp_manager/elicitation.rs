@@ -1,6 +1,7 @@
 //! What a 2026-07-28 server asks before it finishes a call (multi round-trip requests): an
-//! `input_required` result, the form elicitation in it shown to the operator as a card, and
-//! the operator's answer sent back as the server's `ElicitResult` on the retry.
+//! `input_required` result, the form elicitation in it put to the operator as questions one at
+//! a time (choices on the card, anything typed through the chat), and the answers sent back as
+//! the server's `ElicitResult` on the retry.
 //!
 //! RushDino declares form elicitation only. Every question goes to the operator: nothing is
 //! answered for them and no answer is kept for a later call, as hosts such as Gmail require.
@@ -14,6 +15,9 @@ use rushdino_agent::{
 
 /// How many times one call may come back asking for input before RushDino gives up.
 pub(super) const MAX_ROUNDS: usize = 3;
+
+/// How many times a question is asked when the reply is not a value its field takes.
+pub(super) const MAX_ASKS_PER_QUESTION: usize = 3;
 
 const MAX_TITLE: usize = 240;
 const MAX_DESCRIPTION: usize = 1024;
@@ -98,11 +102,30 @@ pub(super) struct Asker<'a> {
     pub(super) tool: &'a str,
 }
 
-/// One elicitation as a card, and how to read the operator's answer back.
+/// One elicitation as questions put to the operator one at a time, and how to read their
+/// answers back.
 #[derive(Debug)]
 pub(super) struct Form {
+    questions: Vec<Question>,
+}
+
+/// One field of an elicitation as a card: its choices, or none when the operator answers in
+/// the chat.
+#[derive(Debug)]
+pub(super) struct Question {
     pub(super) spec: InputRequestSpec,
-    fields: Vec<(String, Kind)>,
+    name: String,
+    kind: Kind,
+    limits: Limits,
+}
+
+/// What the server's schema allows for a typed answer, checked before it is sent.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Limits {
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    minimum: Option<i64>,
+    maximum: Option<i64>,
 }
 
 /// How an answer to a field becomes the value the server's schema asks for.
@@ -116,6 +139,28 @@ enum Kind {
     Boolean,
 }
 
+/// The operator's reply to one question.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Reading {
+    /// The value to send for the field.
+    Value(Value),
+    /// They dismissed the question: nothing more is asked.
+    Dismissed,
+    /// What they wrote is not a value the field takes; the reason is asked with it again.
+    Unreadable(String),
+}
+
+/// How the questions of a form ended.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Outcome {
+    /// Every question asked has its value, by field name.
+    Answered(Map<String, Value>),
+    /// The operator dismissed a question.
+    Dismissed,
+    /// A reply still could not be read after it was asked again.
+    Unreadable,
+}
+
 /// The operator's answer, ready to send.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Answer {
@@ -124,7 +169,7 @@ pub(super) struct Answer {
     pub(super) refused: bool,
 }
 
-/// Turns the request with id `key` into a card. `Err` says, for the bot, why it cannot be
+/// Turns the request with id `key` into questions. `Err` says, for the bot, why it cannot be
 /// shown.
 pub(super) fn form_for(asker: &Asker<'_>, key: &str, request: &Value) -> Result<Form, String> {
     let server = asker.server;
@@ -174,114 +219,103 @@ pub(super) fn form_for(asker: &Asker<'_>, key: &str, request: &Value) -> Result<
     };
     let context = format!("{who} is calling {} on {server}.", asker.tool);
     let mut fields = Vec::new();
-    let mut specs = Vec::new();
     for (name, property) in &properties {
-        let (spec, kind) = field_for(name, property, required.contains(&name.as_str()))
-            .ok_or_else(|| {
+        let field =
+            field_for(name, property, required.contains(&name.as_str())).ok_or_else(|| {
                 format!("{server} asked for '{name}' in a form RushDino cannot show ({key})")
             })?;
-        specs.push(spec);
-        fields.push((name.clone(), kind));
+        fields.push(field);
     }
-    let single_choice = specs.len() == 1 && matches!(fields[0].1, Kind::Choice(_));
-    let spec = if single_choice {
-        // One choice, such as Gmail's approval: a question with one button per choice.
-        let field = &specs[0];
-        let title = if field.label != field.name {
-            field.label.clone()
-        } else if !message.is_empty() {
-            first_line(&message)
-        } else {
-            format!("{server} asks {who} a question")
-        };
-        InputRequestSpec {
-            version: 1,
-            columns: 1,
-            kind: InputRequestKind::Question,
-            title: clip(&title, MAX_TITLE),
-            description: Some(describe(&message, &context)),
-            submit_label: None,
-            cancel_label: None,
-            fields: specs,
-            sections: Vec::new(),
-        }
-    } else {
-        InputRequestSpec {
-            version: 1,
-            columns: 1,
-            kind: InputRequestKind::Form,
-            title: clip(&format!("{server} asks {who} for details"), MAX_TITLE),
-            description: Some(describe(&message, &context)),
-            submit_label: Some(clip(&format!("Send to {server}"), MAX_LABEL)),
-            cancel_label: Some("Decline".to_owned()),
-            fields: specs,
-            sections: Vec::new(),
-        }
-    };
-    Ok(Form { spec, fields })
+    // Only what the server needs is asked; it fills in the rest itself. A form that needs
+    // nothing is asked in full, so nothing is accepted for the operator unseen.
+    if fields.iter().any(|(spec, ..)| spec.required) {
+        fields.retain(|(spec, ..)| spec.required);
+    }
+    let count = fields.len();
+    let questions = fields
+        .into_iter()
+        .enumerate()
+        .map(|(index, (field, kind, limits))| {
+            let title = question_title(&field, count, &message, server, who);
+            let mut description = Vec::new();
+            if let Some(detail) = field.description.clone().filter(|d| *d != title) {
+                description.push(detail);
+            }
+            if count > 1 {
+                description.push(format!("Question {} of {count}.", index + 1));
+            }
+            description.push(describe(&message, &context));
+            let name = field.name.clone();
+            Question {
+                spec: InputRequestSpec {
+                    version: 1,
+                    columns: 1,
+                    kind: InputRequestKind::Question,
+                    title: clip(&title, MAX_TITLE),
+                    description: Some(clip(&description.join("\n\n"), MAX_DESCRIPTION)),
+                    submit_label: None,
+                    cancel_label: Some("Decline".to_owned()),
+                    fields: vec![InputFieldSpec {
+                        description: None,
+                        default_value: None,
+                        ..field
+                    }],
+                    sections: Vec::new(),
+                },
+                name,
+                kind,
+                limits,
+            }
+        })
+        .collect();
+    Ok(Form { questions })
+}
+
+/// A question's heading: the field's own title, else the server's message.
+fn question_title(
+    field: &InputFieldSpec,
+    count: usize,
+    message: &str,
+    server: &str,
+    who: &str,
+) -> String {
+    if field.label != field.name {
+        return field.label.clone();
+    }
+    if count == 1 && !message.is_empty() {
+        return first_line(message);
+    }
+    match &field.description {
+        Some(description) => first_line(description),
+        None if count > 1 => field.label.clone(),
+        None => format!("{server} asks {who} a question"),
+    }
 }
 
 impl Form {
-    /// The `ElicitResult` for the operator's answer.
-    pub(super) fn answer(&self, answer: &InputRequestResult) -> Answer {
+    /// The questions, in the order they are asked.
+    pub(super) fn questions(&self) -> &[Question] {
+        &self.questions
+    }
+
+    /// The `ElicitResult` for how the questions ended.
+    pub(super) fn answer(&self, outcome: Outcome) -> Answer {
         let refused = |action: &str| Answer {
             result: json!({ "action": action }),
             refused: true,
         };
-        if answer.status == InputRequestStatus::Cancelled {
-            return refused("cancel");
-        }
-        let values = answer.values.as_ref().and_then(Value::as_object);
-        let mut content = Map::new();
-        let mut denied = false;
-        for (name, kind) in &self.fields {
-            let Some(value) = values.and_then(|values| values.get(name)) else {
-                continue;
-            };
-            if value.is_null() || value.as_str() == Some("") {
-                continue;
-            }
-            let converted = match kind {
-                Kind::Choice(allowed) => {
-                    let choice = value.as_str().unwrap_or_default();
-                    if !allowed.iter().any(|a| a == choice) {
-                        // An answer typed in instead of a choice: not a yes.
-                        return refused("decline");
-                    }
-                    denied |= choice.to_ascii_uppercase().starts_with("DENY");
-                    Some(Value::String(choice.to_owned()))
-                }
-                Kind::Choices(allowed) => value.as_array().map(|items| {
-                    Value::Array(
-                        items
-                            .iter()
-                            .filter(|item| {
-                                item.as_str()
-                                    .is_some_and(|item| allowed.iter().any(|a| a == item))
-                            })
-                            .cloned()
-                            .collect(),
-                    )
-                }),
-                Kind::Text => value.as_str().map(|text| Value::String(text.to_owned())),
-                Kind::Integer => value
-                    .as_i64()
-                    .or_else(|| value.as_str().and_then(|t| t.trim().parse().ok()))
-                    .map(Value::from),
-                Kind::Number => value
-                    .as_f64()
-                    .or_else(|| value.as_str().and_then(|t| t.trim().parse().ok()))
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Value::Number),
-                Kind::Boolean => value.as_bool().map(Value::Bool),
-            };
-            match converted {
-                Some(converted) => {
-                    content.insert(name.clone(), converted);
-                }
-                None => return refused("decline"),
-            }
-        }
+        let content = match outcome {
+            Outcome::Answered(content) => content,
+            Outcome::Dismissed => return refused("cancel"),
+            Outcome::Unreadable => return refused("decline"),
+        };
+        let denied = self.questions.iter().any(|question| {
+            matches!(question.kind, Kind::Choice(_))
+                && content
+                    .get(&question.name)
+                    .and_then(Value::as_str)
+                    .is_some_and(|choice| choice.to_ascii_uppercase().starts_with("DENY"))
+        });
         Answer {
             result: json!({ "action": "accept", "content": content }),
             refused: denied,
@@ -289,9 +323,108 @@ impl Form {
     }
 }
 
-/// One schema property as a card field. `None` for what the card cannot show (objects,
-/// arrays of free values).
-fn field_for(name: &str, property: &Value, required: bool) -> Option<(InputFieldSpec, Kind)> {
+impl Question {
+    /// The field this question fills.
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The card again, saying first why the last reply could not be sent.
+    pub(super) fn again(&self, why: &str) -> InputRequestSpec {
+        let mut spec = self.spec.clone();
+        let rest = spec.description.take().unwrap_or_default();
+        spec.description = Some(clip(&format!("{why}\n\n{rest}"), MAX_DESCRIPTION));
+        spec
+    }
+
+    /// The value the operator's reply gives the field.
+    pub(super) fn read(&self, reply: &InputRequestResult) -> Reading {
+        if reply.status == InputRequestStatus::Cancelled {
+            return Reading::Dismissed;
+        }
+        let value = reply
+            .values
+            .as_ref()
+            .and_then(|values| values.get(&self.name))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let text = value.as_str().map(str::trim);
+        let limits = &self.limits;
+        match &self.kind {
+            Kind::Choice(allowed) => match text {
+                Some(choice) if allowed.iter().any(|a| a == choice) => {
+                    Reading::Value(Value::String(choice.to_owned()))
+                }
+                _ => Reading::Unreadable("Pick one of the choices.".to_owned()),
+            },
+            Kind::Choices(allowed) => {
+                let picked: Vec<Value> = value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| {
+                        item.as_str()
+                            .is_some_and(|i| allowed.iter().any(|a| a == i))
+                    })
+                    .cloned()
+                    .collect();
+                if picked.is_empty() {
+                    Reading::Unreadable("Pick at least one of the choices.".to_owned())
+                } else {
+                    Reading::Value(Value::Array(picked))
+                }
+            }
+            Kind::Boolean => match text {
+                Some("true") => Reading::Value(Value::Bool(true)),
+                Some("false") => Reading::Value(Value::Bool(false)),
+                _ => Reading::Unreadable("Pick Yes or No.".to_owned()),
+            },
+            Kind::Text => {
+                let text = text.unwrap_or_default();
+                let length = text.chars().count();
+                if limits.min_length.is_some_and(|min| length < min) || text.is_empty() {
+                    let min = limits.min_length.unwrap_or(1);
+                    return Reading::Unreadable(format!("Write at least {min} characters."));
+                }
+                if let Some(max) = limits.max_length.filter(|max| length > *max) {
+                    return Reading::Unreadable(format!("Keep it to {max} characters."));
+                }
+                Reading::Value(Value::String(text.to_owned()))
+            }
+            Kind::Integer => match text.and_then(|t| t.parse::<i64>().ok()) {
+                Some(n)
+                    if limits.minimum.is_none_or(|min| n >= min)
+                        && limits.maximum.is_none_or(|max| n <= max) =>
+                {
+                    Reading::Value(Value::from(n))
+                }
+                _ => Reading::Unreadable(match (limits.minimum, limits.maximum) {
+                    (Some(min), Some(max)) => {
+                        format!("Reply with a whole number from {min} to {max}.")
+                    }
+                    (Some(min), None) => format!("Reply with a whole number of at least {min}."),
+                    (None, Some(max)) => format!("Reply with a whole number up to {max}."),
+                    (None, None) => "Reply with a whole number.".to_owned(),
+                }),
+            },
+            Kind::Number => match text
+                .and_then(|t| t.parse::<f64>().ok())
+                .and_then(serde_json::Number::from_f64)
+            {
+                Some(n) => Reading::Value(Value::Number(n)),
+                None => Reading::Unreadable("Reply with a number.".to_owned()),
+            },
+        }
+    }
+}
+
+/// One schema property as a question: choices for an enum or a yes or no, none for what the
+/// operator types in the chat. `None` for what cannot be asked (objects, arrays of free values).
+fn field_for(
+    name: &str,
+    property: &Value,
+    required: bool,
+) -> Option<(InputFieldSpec, Kind, Limits)> {
     let label = property
         .get("title")
         .and_then(Value::as_str)
@@ -323,6 +456,8 @@ fn field_for(name: &str, property: &Value, required: bool) -> Option<(InputField
     if field.name != name {
         return None;
     }
+    let mut limits = Limits::default();
+    let default = property.get("default");
     let kind = match kind_name {
         "string" => match choices(property) {
             Some(options) => {
@@ -332,36 +467,29 @@ fn field_for(name: &str, property: &Value, required: bool) -> Option<(InputField
                 Kind::Choice(values)
             }
             None => {
-                field.field_type = match property.get("format").and_then(Value::as_str) {
-                    Some("date") => InputFieldType::Date,
-                    _ => InputFieldType::Text,
-                };
-                if field.field_type == InputFieldType::Text {
-                    field.min_length = property
-                        .get("minLength")
-                        .and_then(Value::as_u64)
-                        .map(|n| n.min(4096) as usize);
-                    field.max_length = property
-                        .get("maxLength")
-                        .and_then(Value::as_u64)
-                        .map(|n| n.min(4096) as usize);
-                }
+                limits.min_length = property
+                    .get("minLength")
+                    .and_then(Value::as_u64)
+                    .map(|n| n.min(4096) as usize);
+                limits.max_length = property
+                    .get("maxLength")
+                    .and_then(Value::as_u64)
+                    .map(|n| n.min(4096) as usize);
                 Kind::Text
             }
         },
         "integer" => {
-            field.field_type = InputFieldType::Number;
-            field.min = property.get("minimum").and_then(Value::as_i64);
-            field.max = property.get("maximum").and_then(Value::as_i64);
+            limits.minimum = property.get("minimum").and_then(Value::as_i64);
+            limits.maximum = property.get("maximum").and_then(Value::as_i64);
             Kind::Integer
         }
-        "number" => {
-            field.placeholder = Some("A number".to_owned());
-            Kind::Number
-        }
+        "number" => Kind::Number,
         "boolean" => {
-            field.field_type = InputFieldType::Boolean;
-            field.required = false;
+            field.field_type = InputFieldType::Select;
+            field.options = vec![
+                InputFieldOption::new("Yes", "true"),
+                InputFieldOption::new("No", "false"),
+            ];
             Kind::Boolean
         }
         "array" => {
@@ -373,17 +501,16 @@ fn field_for(name: &str, property: &Value, required: bool) -> Option<(InputField
         }
         _ => return None,
     };
-    if let Some(default) = property.get("default") {
-        field.default_value = match (&kind, default) {
-            (Kind::Choice(values), Value::String(d)) if values.contains(d) => Some(default.clone()),
-            (Kind::Text, Value::String(_)) => Some(default.clone()),
-            (Kind::Boolean, Value::Bool(_)) => Some(default.clone()),
-            (Kind::Integer, Value::Number(n)) if n.as_i64().is_some() => Some(default.clone()),
-            (Kind::Number, Value::Number(n)) => Some(Value::String(n.to_string())),
-            _ => None,
-        };
+    // The server's default is the suggested choice.
+    let suggested = match default {
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(Value::Bool(value)) => Some(value.to_string()),
+        _ => None,
+    };
+    for option in &mut field.options {
+        option.recommended = suggested.as_deref() == Some(option.value.as_str());
     }
-    Some((field, kind))
+    Some((field, kind, limits))
 }
 
 /// A string schema's choices: `enum` (with Gmail's parallel `enumNames`), or `oneOf`/`anyOf`
@@ -421,10 +548,10 @@ fn choices(schema: &Value) -> Option<Vec<InputFieldOption>> {
 
 fn option(label: &str, value: &str) -> InputFieldOption {
     let label = plain_text(label);
-    InputFieldOption {
-        label: clip(if label.is_empty() { value } else { &label }, MAX_LABEL),
-        value: value.to_owned(),
-    }
+    InputFieldOption::new(
+        clip(if label.is_empty() { value } else { &label }, MAX_LABEL),
+        value,
+    )
 }
 
 /// The server's message, then who is asking, within the card's length.

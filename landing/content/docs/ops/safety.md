@@ -1,14 +1,20 @@
 ---
 title: "Safety & Guardrails"
-description: "How RushDino protects your host with scoped permissions, sandboxing, and approval gates."
+description: "How RushDino protects your host with scoped permissions, sandboxing, and an automatic reviewer."
 ---
 
 Because RushDino bots can read files, run commands, and use tools on your host, the runtime enforces clear boundaries around what they can do autonomously.
 
-## Approval gates
+## Automatic review instead of approval prompts
 
-- Bots work autonomously within their configured tools and permissions for routine tasks.
-- When a bot requests elevated access or an action outside its normal boundary, the runtime pauses and surfaces an **approval request** in Desktop chat. You can approve or deny with the request buttons or by replying directly in that Desktop chat (for example, `"allow"` or `"đồng ý cho chạy"`); external channels cannot grant host approvals via chat text.
+RushDino never stops to ask you for permission. When a bot needs more than its sandbox gives (writing a folder outside its workspace, reaching a new host, opening or acting on a site in your browser, or running one command without the shell guard), a separate reviewer with no tools compares the step with what you asked for:
+
+- It refuses the step only when it clearly does not match your request, and the bot is told why.
+- When it cannot tell, for example on a routine with no message from you or on a bot that runs on a coding agent CLI, the step goes ahead, the same as for connector actions.
+- In an outside chat such as a Telegram group, only a message you sent yourself can widen the sandbox or run a command without the shell guard. Background sessions and outside chats never use your browser.
+- Rules that never change still refuse some steps outright, such as writing the whole disk or reaching a private address.
+
+Folders and hosts a bot gains this way stay listed under **Allowed beyond the turn** in **Settings → Sandbox**, where **Remove** takes one away. A site in your browser stays allowed until the bot's tab closes.
 
 ## Undo a bot's run
 
@@ -20,7 +26,7 @@ Before a bot posts into a shared Telegram chat or runs a connector action that c
 
 ## Connector actions
 
-Connector actions run without asking you first, whether they read (searching mail, listing files) or change something (sending an email, creating an event). Before an action that changes something, a separate reviewer with no tools compares it with what you asked for and refuses it only when it clearly does not match. When the reviewer cannot tell, for example on a routine with no message from you or on a bot that runs on a coding agent CLI, the action runs. An action with a field such as a password, token or API key in it is always refused. The connected service may still ask its own question, such as Gmail confirming a send, and that question appears in your Desktop chat.
+Connector actions run without asking you first, whether they read (searching mail, listing files) or change something (sending an email, creating an event). Before an action that changes something, a separate reviewer with no tools compares it with what you asked for and refuses it only when it clearly does not match. When the reviewer cannot tell, for example on a routine with no message from you or on a bot that runs on a coding agent CLI, the action runs. An action with a field such as a password, token or API key in it is always refused. The connected service may still ask its own question, such as Gmail confirming a send, and that question appears in your Desktop chat. A service that needs several details asks them one at a time: pick a choice, or reply in the chat when it needs something typed.
 
 ## Scoped access
 

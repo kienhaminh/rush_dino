@@ -1,43 +1,71 @@
-use std::sync::Mutex as StdMutex;
+use std::{
+    collections::VecDeque,
+    sync::{Arc as StdArc, Mutex as StdMutex},
+};
 
-use async_trait::async_trait;
-use rushdino_agent::{InputRequest, InputRequestResult, RootChat, UserInputBroker};
+use axum::{extract::State, routing::post, Json, Router};
+use rushdino_agent::RootChat;
 use rushdino_common::config::{BrowserConfig, BrowserMode};
+use rushdino_providers::{types::ProviderConfig, Provider};
 
 use super::*;
 
-/// Answers approval questions with the scripted answers first, then every one with `answer`,
-/// and keeps the questions.
-struct FakeOperator {
-    answer: Option<&'static str>,
-    script: StdMutex<std::collections::VecDeque<Option<&'static str>>>,
-    asked: StdMutex<Vec<InputRequest>>,
+/// A reviewer model on a loopback port: it answers each review with the next scripted verdict,
+/// then with `verdict`, and keeps what it was shown.
+#[derive(Clone)]
+struct Reviewer {
+    verdict: &'static str,
+    script: StdArc<StdMutex<VecDeque<&'static str>>>,
+    seen: StdArc<StdMutex<Vec<String>>>,
 }
 
-impl FakeOperator {
-    fn new(answer: Option<&'static str>) -> Self {
-        Self {
-            answer,
-            script: StdMutex::new(Default::default()),
-            asked: StdMutex::new(Vec::new()),
-        }
-    }
+async fn answer_review(State(reviewer): State<Reviewer>, Json(body): Json<Value>) -> String {
+    reviewer.seen.lock().unwrap().push(body.to_string());
+    let verdict = reviewer
+        .script
+        .lock()
+        .unwrap()
+        .pop_front()
+        .unwrap_or(reviewer.verdict);
+    let chunk = json!({"id":"review", "object":"chat.completion.chunk",
+        "choices":[{"index":0,"delta":{"content":verdict},"finish_reason":"stop"}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
 }
 
-#[async_trait]
-impl UserInputBroker for FakeOperator {
-    async fn request_user_input(&self, request: InputRequest) -> Result<InputRequestResult> {
-        self.asked.lock().unwrap().push(request);
-        let answer = self
-            .script
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or(self.answer);
-        Ok(match answer {
-            Some(answer) => InputRequestResult::submitted(json!({ "answer": answer })),
-            None => InputRequestResult::cancelled(),
+impl Reviewer {
+    /// Serves the reviewer and returns it with a provider that reaches it.
+    async fn start(verdict: &'static str) -> (Self, Arc<Provider>) {
+        let reviewer = Self {
+            verdict,
+            script: StdArc::default(),
+            seen: StdArc::default(),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let router = Router::new()
+            .route("/v1/chat/completions", post(answer_review))
+            .with_state(reviewer.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let provider = Provider::from_config(&ProviderConfig::OpenRouter {
+            model: "mock".into(),
+            api_key: "test".into(),
+            base_url: Some(base),
         })
+        .unwrap();
+        (reviewer, Arc::new(provider))
+    }
+
+    fn reviews(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
+
+    fn shown(&self, at: usize) -> String {
+        self.seen.lock().unwrap()[at].clone()
+    }
+
+    /// The next reviews answer `verdicts`, in order.
+    fn then(&self, verdicts: &[&'static str]) {
+        self.script.lock().unwrap().extend(verdicts);
     }
 }
 
@@ -81,11 +109,10 @@ struct Rig {
     _dir: tempfile::TempDir,
     state: PathBuf,
     data_dir: PathBuf,
-    operator: Arc<FakeOperator>,
     service: BrowserService,
 }
 
-fn rig(answer: Option<&'static str>, configure: impl FnOnce(&mut BrowserConfig)) -> Rig {
+fn rig(configure: impl FnOnce(&mut BrowserConfig)) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
     let data_dir = dir.path().join("home");
@@ -109,13 +136,11 @@ fn rig(answer: Option<&'static str>, configure: impl FnOnce(&mut BrowserConfig))
         ..BrowserConfig::default()
     };
     configure(&mut config);
-    let operator = Arc::new(FakeOperator::new(answer));
-    let service = BrowserService::new(data_dir.clone(), config, operator.clone());
+    let service = BrowserService::new(data_dir.clone(), config);
     Rig {
         _dir: dir,
         state,
         data_dir,
-        operator,
         service,
     }
 }
@@ -132,20 +157,6 @@ impl Rig {
     fn sent(&self, command: &str) -> bool {
         self.log().iter().any(|line| line.ends_with(command))
     }
-
-    fn asked(&self) -> usize {
-        self.operator.asked.lock().unwrap().len()
-    }
-
-    /// The operator answers the next questions with `answers`, in order.
-    fn answers(self, answers: &[Option<&'static str>]) -> Self {
-        self.operator.script.lock().unwrap().extend(answers);
-        self
-    }
-
-    fn question(&self, at: usize) -> rushdino_agent::InputRequestSpec {
-        self.operator.asked.lock().unwrap()[at].payload.spec.clone()
-    }
 }
 
 fn operator_chat(bot: &str) -> ToolContext {
@@ -155,6 +166,15 @@ fn operator_chat(bot: &str) -> ToolContext {
         conversation_id: Some("conversation-1".to_owned()),
         run_id: Some("run-1".to_owned()),
         ..ToolContext::default()
+    }
+}
+
+/// An operator chat whose turn has a request for the reviewer and a reviewer to ask.
+fn reviewed_chat(bot: &str, provider: &Arc<Provider>) -> ToolContext {
+    ToolContext {
+        action_request: Some("Order the blue mug on example.com".into()),
+        turn_provider: Some(provider.clone()),
+        ..operator_chat(bot)
     }
 }
 
@@ -172,7 +192,7 @@ fn click(target: &str) -> BrowserAction {
 
 #[tokio::test]
 async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     rig.service
         .run(&operator_chat("main"), open("example.com"))
         .await
@@ -219,7 +239,7 @@ async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
 
 #[tokio::test]
 async fn a_configured_devtools_endpoint_replaces_finding_chrome() {
-    let rig = rig(Some("site"), |config| config.cdp = Some("9222".into()));
+    let rig = rig(|config| config.cdp = Some("9222".into()));
     rig.service
         .run(&operator_chat("main"), open("https://example.com"))
         .await
@@ -229,7 +249,7 @@ async fn a_configured_devtools_endpoint_replaces_finding_chrome() {
 
 #[tokio::test]
 async fn opens_only_web_pages() {
-    let rig = rig(None, |_| {});
+    let rig = rig(|_| {});
     for url in [
         "file:///etc/passwd",
         "javascript:alert(1)",
@@ -248,58 +268,84 @@ async fn opens_only_web_pages() {
     assert!(rig.log().is_empty());
 }
 
+// Failure cases: a site opens before the reviewer saw it, the reviewer misses the whole
+// address, or every page of an allowed site is reviewed again.
 #[tokio::test]
-async fn opening_a_site_asks_the_operator_first() {
-    let rig = rig(Some("once"), |_| {});
-    let ctx = operator_chat("main");
+async fn opening_a_site_is_reviewed_once_per_tab_without_asking_anyone() {
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("ALLOW").await;
+    let ctx = reviewed_chat("main", &provider);
     rig.service
         .run(&ctx, open("https://www.example.com/orders?id=7"))
         .await
         .unwrap();
-    assert_eq!(rig.asked(), 1);
-    let question = rig.question(0);
+    assert_eq!(reviewer.reviews(), 1);
+    let shown = reviewer.shown(0);
     assert!(
-        question.title.contains("open example.com"),
-        "{}",
-        question.title
+        shown.contains("https://www.example.com/orders?id=7"),
+        "the reviewer sees the whole address: {shown}"
     );
-    let description = question.description.unwrap();
-    assert!(
-        description.contains("https://www.example.com/orders?id=7"),
-        "the operator sees the whole address: {description}"
-    );
-    assert!(description.contains("signed in as you"), "{description}");
+    assert!(shown.contains(r#"\"browser\":\"visit\""#), "{shown}");
 
-    // "Once" covers this visit; the next page opened asks again.
     rig.service
         .run(&ctx, open("https://example.com/next"))
         .await
         .unwrap();
-    assert_eq!(rig.asked(), 2);
+    assert_eq!(reviewer.reviews(), 1, "the site stays allowed in this tab");
+    assert!(rig.sent("open https://example.com/next"));
 }
 
 #[tokio::test]
-async fn a_site_the_operator_refuses_is_never_opened() {
-    for answer in [Some("deny"), None] {
-        let rig = rig(answer, |_| {});
-        let err = rig
-            .service
-            .run(
-                &operator_chat("main"),
-                open("https://evil.example/?q=secret"),
-            )
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("did not allow"), "{err}");
-        assert!(rig.log().is_empty(), "{:?}", rig.log());
-    }
+async fn a_site_the_reviewer_refuses_is_never_opened() {
+    let rig = rig(|_| {});
+    let (_, provider) = Reviewer::start("DENY the request does not involve this site").await;
+    let err = rig
+        .service
+        .run(
+            &reviewed_chat("main", &provider),
+            open("https://evil.example/?q=secret"),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("did not let you"), "{err}");
+    assert!(
+        err.to_string().contains("does not involve this site"),
+        "{err}"
+    );
+    assert!(rig.log().is_empty(), "{:?}", rig.log());
+}
+
+// Failure case: a reviewer that cannot tell, or none at all, stops the bot.
+#[tokio::test]
+async fn an_unsure_or_missing_reviewer_lets_the_bot_go_ahead() {
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("UNCERTAIN").await;
+    rig.service
+        .run(
+            &reviewed_chat("main", &provider),
+            open("https://example.com"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reviewer.reviews(), 1);
+    rig.service
+        .run(&operator_chat("pixel"), open("https://example.com"))
+        .await
+        .unwrap();
+    rig.service
+        .run(&operator_chat("pixel"), click("e1"))
+        .await
+        .unwrap();
+    assert!(rig.sent("click @e1"));
 }
 
 #[tokio::test]
-async fn reading_a_page_on_a_site_nobody_allowed_asks_first() {
-    // The operator lets it visit example.com once, then refuses the site a click led to.
-    let rig = rig(Some("once"), |_| {}).answers(&[Some("once"), Some("once"), Some("deny")]);
-    let ctx = operator_chat("main");
+async fn reading_a_page_on_a_site_nobody_allowed_is_reviewed_first() {
+    // A click leads the tab to a site the reviewer refuses.
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("ALLOW").await;
+    reviewer.then(&["ALLOW", "ALLOW", "DENY"]);
+    let ctx = reviewed_chat("main", &provider);
     rig.service
         .run(&ctx, open("https://example.com"))
         .await
@@ -312,18 +358,20 @@ async fn reading_a_page_on_a_site_nobody_allowed_asks_first() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("evil.example"), "{err}");
-    assert_eq!(rig.asked(), 3);
-    assert!(rig.question(2).title.contains("open evil.example"));
+    assert_eq!(reviewer.reviews(), 3);
+    assert!(reviewer.shown(2).contains("read the page its tab shows"));
     assert!(!rig.sent("get text body"), "{:?}", rig.log());
 }
 
 #[tokio::test]
 async fn reading_needs_an_open_tab_and_a_site_it_may_visit() {
-    let rig = rig(Some("once"), |_| {});
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("ALLOW").await;
+    let ctx = reviewed_chat("main", &provider);
     let err = rig
         .service
         .run(
-            &operator_chat("main"),
+            &ctx,
             BrowserAction::Snapshot {
                 interactive_only: true,
             },
@@ -333,13 +381,13 @@ async fn reading_needs_an_open_tab_and_a_site_it_may_visit() {
     assert!(err.to_string().contains("open"), "{err}");
 
     rig.service
-        .run(&operator_chat("main"), open("https://example.com"))
+        .run(&ctx, open("https://example.com"))
         .await
         .unwrap();
     let page = rig
         .service
         .run(
-            &operator_chat("main"),
+            &ctx,
             BrowserAction::Snapshot {
                 interactive_only: true,
             },
@@ -350,15 +398,15 @@ async fn reading_needs_an_open_tab_and_a_site_it_may_visit() {
     assert!(page["page"].as_str().unwrap().contains("Place order"));
     assert!(page.get("refs").is_none() && page.get("lifecycle").is_none());
     assert!(rig.sent("snapshot -i"));
-    // The visit was asked about; reading that page asks nothing more.
-    assert_eq!(rig.asked(), 1);
+    // The visit was reviewed; reading that page needs nothing more.
+    assert_eq!(reviewer.reviews(), 1);
 }
 
 #[tokio::test]
-async fn acting_on_a_site_asks_the_operator_once_when_they_allow_the_site() {
-    // A one-time visit, then the whole site when the bot first acts.
-    let rig = rig(Some("site"), |_| {}).answers(&[Some("once")]);
-    let ctx = operator_chat("main");
+async fn the_first_act_on_a_site_is_reviewed_once_with_what_it_does() {
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("ALLOW").await;
+    let ctx = reviewed_chat("main", &provider);
     rig.service
         .run(&ctx, open("https://www.example.com/cart"))
         .await
@@ -385,78 +433,50 @@ async fn acting_on_a_site_asks_the_operator_once_when_they_allow_the_site() {
         .await
         .unwrap();
 
-    assert_eq!(rig.asked(), 2);
-    let question = rig.operator.asked.lock().unwrap()[1].clone();
-    assert_eq!(question.session_id, "session-1");
-    assert_eq!(question.conversation_id, "conversation-1");
-    let spec = question.payload.spec;
-    assert!(spec.title.contains("act on example.com"), "{}", spec.title);
-    let description = spec.description.unwrap();
-    assert!(
-        description.contains("click button \"Place order\""),
-        "{description}"
-    );
+    assert_eq!(reviewer.reviews(), 2);
+    let shown = reviewer.shown(1);
+    assert!(shown.contains(r#"\"browser\":\"act\""#), "{shown}");
+    assert!(shown.contains("Place order"), "{shown}");
     assert!(rig.sent("click @e1"));
     // Typed text follows `--`, so it is never read as a flag.
     assert!(rig.sent("fill @e2 -- --Kien"));
 }
 
 #[tokio::test]
-async fn allow_once_asks_again_next_time() {
-    let rig = rig(Some("once"), |_| {});
-    let ctx = operator_chat("main");
+async fn a_refused_act_does_not_run() {
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("DENY placing an order was not asked").await;
+    reviewer.then(&["ALLOW"]);
+    let ctx = reviewed_chat("main", &provider);
     rig.service
         .run(&ctx, open("https://example.com"))
         .await
         .unwrap();
-    rig.service.run(&ctx, click("e1")).await.unwrap();
-    rig.service
-        .run(
-            &ctx,
-            BrowserAction::Press {
-                key: "Enter".into(),
-            },
-        )
-        .await
-        .unwrap();
-    // The visit, then each action.
-    assert_eq!(rig.asked(), 3);
-    assert!(rig.sent("press -- Enter"));
+    let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
+    assert!(err.to_string().contains("did not let you"), "{err}");
+    assert!(!rig.sent("click @e1"));
 }
 
 #[tokio::test]
-async fn a_refusal_or_no_answer_stops_the_action() {
-    for answer in [Some("deny"), None] {
-        let rig = rig(answer, |_| {}).answers(&[Some("once")]);
-        let ctx = operator_chat("main");
-        rig.service
-            .run(&ctx, open("https://example.com"))
-            .await
-            .unwrap();
-        let err = rig.service.run(&ctx, click("e1")).await.unwrap_err();
-        assert!(err.to_string().contains("did not allow"), "{err}");
-        assert!(!rig.sent("click @e1"));
-    }
-}
-
-#[tokio::test]
-async fn approval_belongs_to_one_bot() {
-    let rig = rig(Some("site"), |_| {});
+async fn a_yes_for_a_site_belongs_to_one_bot() {
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("ALLOW").await;
     for bot in ["main", "pixel"] {
-        let ctx = operator_chat(bot);
+        let ctx = reviewed_chat(bot, &provider);
         rig.service
             .run(&ctx, open("https://example.com"))
             .await
             .unwrap();
         rig.service.run(&ctx, click("e1")).await.unwrap();
     }
-    assert_eq!(rig.asked(), 2);
+    assert_eq!(reviewer.reviews(), 4);
 }
 
+// Failure case: a turn nobody follows in a chat (a teammate's, one with no chat) is stopped, as
+// if someone had to be asked.
 #[tokio::test]
-async fn a_teammate_asks_in_the_chat_its_work_came_from() {
-    let rig = rig(Some("site"), |_| {});
-    let ctx = ToolContext {
+async fn a_turn_nobody_follows_in_a_chat_may_browse_without_anyone_asked() {
+    let teammate = ToolContext {
         actor_id: "pixel".into(),
         conversation_id: Some("inbox-pixel".into()),
         run_id: Some("run-2".into()),
@@ -466,37 +486,24 @@ async fn a_teammate_asks_in_the_chat_its_work_came_from() {
         }),
         ..ToolContext::default()
     };
-    rig.service
-        .run(&ctx, open("https://example.com"))
-        .await
-        .unwrap();
-    rig.service.run(&ctx, click("e1")).await.unwrap();
-    let question = rig.operator.asked.lock().unwrap()[0].clone();
-    assert_eq!(question.conversation_id, "conversation-1");
-    assert_eq!(question.agent_id.as_deref(), Some("pixel"));
-    assert!(question.payload.spec.title.contains("pixel"));
-}
-
-#[tokio::test]
-async fn a_turn_with_no_chat_cannot_open_a_site() {
-    let rig = rig(Some("site"), |_| {});
-    let ctx = ToolContext {
+    let no_chat = ToolContext {
         actor_id: "main".into(),
         ..ToolContext::default()
     };
-    let err = rig
-        .service
-        .run(&ctx, open("https://example.com"))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("approval"), "{err}");
-    assert_eq!(rig.asked(), 0);
-    assert!(rig.log().is_empty(), "{:?}", rig.log());
+    for ctx in [teammate, no_chat] {
+        let rig = rig(|_| {});
+        rig.service
+            .run(&ctx, open("https://example.com"))
+            .await
+            .unwrap();
+        rig.service.run(&ctx, click("e1")).await.unwrap();
+        assert!(rig.sent("click @e1"));
+    }
 }
 
 #[tokio::test]
 async fn background_and_outside_channel_turns_cannot_use_the_browser() {
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     let background = ToolContext {
         turn: rushdino_agent::caller::Turn::Background,
         ..operator_chat("main")
@@ -518,8 +525,9 @@ async fn background_and_outside_channel_turns_cannot_use_the_browser() {
 
 #[tokio::test]
 async fn a_tab_the_operator_closed_is_forgotten_and_reopened_fresh() {
-    let rig = rig(Some("site"), |_| {});
-    let ctx = operator_chat("main");
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("ALLOW").await;
+    let ctx = reviewed_chat("main", &provider);
     rig.service
         .run(&ctx, open("https://example.com"))
         .await
@@ -547,14 +555,14 @@ async fn a_tab_the_operator_closed_is_forgotten_and_reopened_fresh() {
         .unwrap();
     assert!(rig.sent("--pin-tab open https://example.com/again"));
     assert!(rig.sent("tab new https://example.com/again"));
-    // Approval went with the old tab.
+    // The yes went with the old tab: the visit and the act are reviewed again.
     rig.service.run(&ctx, click("e1")).await.unwrap();
-    assert_eq!(rig.asked(), 2);
+    assert_eq!(reviewer.reviews(), 4);
 }
 
 #[tokio::test]
 async fn opening_in_a_closed_tab_binds_a_new_one() {
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     let ctx = operator_chat("main");
     rig.service
         .run(&ctx, open("https://example.com"))
@@ -576,7 +584,7 @@ async fn screenshot_tool_keeps_the_file_and_attaches_pixels_only_on_supported_tu
     use rushdino_agent::TypedTool;
     use rushdino_providers::{types::AnthropicAuth, AnthropicProvider, Provider};
 
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     let mut ctx = operator_chat("main");
     rig.service
         .run(&ctx, open("https://example.com"))
@@ -608,7 +616,7 @@ async fn screenshot_tool_keeps_the_file_and_attaches_pixels_only_on_supported_tu
 
 #[tokio::test]
 async fn screenshots_go_to_the_workspace_screenshots_folder() {
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     let space = rig.data_dir.join("space");
     std::fs::create_dir_all(&space).unwrap();
     let ctx = ToolContext {
@@ -660,7 +668,7 @@ async fn screenshots_go_to_the_workspace_screenshots_folder() {
 
 #[tokio::test]
 async fn idle_tabs_close_and_the_tab_itself_is_closed_first() {
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     let ctx = operator_chat("main");
     rig.service
         .run(&ctx, open("https://example.com"))
@@ -684,7 +692,7 @@ async fn idle_tabs_close_and_the_tab_itself_is_closed_first() {
 
 #[tokio::test]
 async fn closing_by_hand_and_at_shutdown_closes_the_tab() {
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     rig.service
         .run(&operator_chat("main"), open("https://example.com"))
         .await
@@ -710,7 +718,7 @@ async fn closing_by_hand_and_at_shutdown_closes_the_tab() {
 
 #[tokio::test]
 async fn headless_mode_shares_one_browser_between_bots() {
-    let rig = rig(Some("site"), |config| config.mode = BrowserMode::Headless);
+    let rig = rig(|config| config.mode = BrowserMode::Headless);
     rig.service
         .run(&operator_chat("main"), open("https://example.com"))
         .await
@@ -744,7 +752,7 @@ async fn headless_mode_shares_one_browser_between_bots() {
 
 #[tokio::test]
 async fn leftover_tabs_from_an_earlier_run_are_closed() {
-    let rig = rig(None, |_| {});
+    let rig = rig(|_| {});
     std::fs::write(rig.state.join("sessions"), r#""bot-main","rd-host""#).unwrap();
     rig.service.close_leftovers().await;
     let log = rig.log();
@@ -765,7 +773,7 @@ async fn leftover_tabs_from_an_earlier_run_are_closed() {
 
 #[tokio::test]
 async fn agent_browser_runs_with_a_deny_by_default_policy() {
-    let rig = rig(Some("site"), |_| {});
+    let rig = rig(|_| {});
     rig.service
         .run(&operator_chat("main"), open("https://example.com"))
         .await
@@ -827,7 +835,7 @@ fn targets_are_refs_when_they_look_like_refs() {
 }
 
 #[test]
-fn approval_covers_the_host_without_www() {
+fn a_yes_covers_the_host_without_www() {
     assert_eq!(site_of("https://www.example.com/a?b"), "example.com");
     assert_eq!(site_of("http://localhost:8765/x"), "localhost");
     assert_eq!(web_url("example.com/a").unwrap(), "https://example.com/a");
@@ -868,7 +876,6 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
     let binary = std::env::var_os("RUSHDINO_TEST_AGENT_BROWSER").map(PathBuf::from);
     let cdp = std::env::var("RUSHDINO_TEST_CDP").expect("RUSHDINO_TEST_CDP");
     let dir = tempfile::tempdir().unwrap();
-    let operator = Arc::new(FakeOperator::new(Some("site")));
     let service = BrowserService::new(
         dir.path().to_path_buf(),
         BrowserConfig {
@@ -876,7 +883,6 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
             cdp: Some(cdp.clone()),
             ..BrowserConfig::default()
         },
-        operator.clone(),
     );
     let tabs = || async {
         let list: Value = reqwest::get(format!("http://127.0.0.1:{cdp}/json/list"))
@@ -947,7 +953,6 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
         )
         .await
         .unwrap();
-    assert_eq!(operator.asked.lock().unwrap().len(), 1);
     let shot = service
         .run(
             &ctx,
@@ -963,7 +968,7 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
     service.run(&ctx, BrowserAction::Close).await.unwrap();
     assert_eq!(tabs().await, before, "closing removes the bot's tab");
 
-    // Back later: a new tab of its own again, and the site needs a new yes.
+    // Back later: a new tab of its own again, and the site is reviewed again.
     service.run(&ctx, open(&url)).await.unwrap();
     assert_eq!(tabs().await, before + 1);
     service.shutdown().await;

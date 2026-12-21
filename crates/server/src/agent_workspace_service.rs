@@ -1150,7 +1150,7 @@ pub(crate) async fn assign_agent_work(
         .resolve(&rushdino_agent::team_ops::normalize_agent_name(&id))
     {
         let peer_conv_id = rushdino_agent::operator_chat::home_id(&resolved_id);
-        if crate::approval_reply::try_resolve_conversation_approval(state, &peer_conv_id, &message)
+        if crate::question_reply::answer_waiting_request(state, &peer_conv_id, &message)
             .await?
             .is_some()
         {
