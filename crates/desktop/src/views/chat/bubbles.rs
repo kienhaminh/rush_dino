@@ -22,8 +22,9 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_LG, ICON_SM, RADIUS_LG, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, data_table, table_columns, transition_f32,
+    CONTROL_HEIGHT, ICON_LG, ICON_SM, RADIUS_LG, RADIUS_MD, RushTheme, SmoothHoverExt as _,
+    TABLE_CELL_INSET, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon, data_table,
+    table_columns, transition_f32,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -634,7 +635,11 @@ type BubbleMenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMen
 #[derive(Clone, Copy, Default)]
 struct HoverMenuState {
     hovered: bool,
+    /// The pointer is on the ⋯ button, which can sit outside the part (above a wide table).
+    button_hovered: bool,
     menu_open: bool,
+    /// No room beside the part: the button sits just above its top-right corner.
+    above: bool,
 }
 
 #[derive(IntoElement)]
@@ -643,6 +648,10 @@ struct HoverMenuBubble {
     menu_id: SharedString,
     rush: RushTheme,
     full_width: bool,
+    /// The ⋯ button sits right of the part, or above its top-right corner when the part fills
+    /// the width, never over it. Open parts (tables) need this: their corner holds text, not a
+    /// card's padding.
+    beside: bool,
     content: AnyElement,
     menu_builder: BubbleMenuBuilder,
 }
@@ -661,9 +670,16 @@ impl HoverMenuBubble {
             menu_id,
             rush,
             full_width,
+            beside: false,
             content,
             menu_builder: Rc::new(menu_builder),
         }
+    }
+
+    /// Show the ⋯ button beside the part, never over it.
+    fn beside(mut self) -> Self {
+        self.beside = true;
+        self
     }
 }
 
@@ -675,7 +691,7 @@ impl RenderOnce for HoverMenuBubble {
             |_, _| HoverMenuState::default(),
         );
         let state = *menu_state.read(cx);
-        let visible = state.hovered || state.menu_open;
+        let visible = state.hovered || state.button_hovered || state.menu_open;
         let progress = transition_f32(
             (self.id.clone(), "hover-menu-opacity"),
             if visible { 1.0 } else { 0.0 },
@@ -684,7 +700,8 @@ impl RenderOnce for HoverMenuBubble {
         );
         let builder = self.menu_builder;
         let open_state = menu_state.clone();
-        let hover_state = menu_state;
+        let hover_state = menu_state.clone();
+        let button_state = menu_state.clone();
         let trigger = action_icon(self.menu_id, KitIcon::Ellipsis, "Actions")
             .bg(self.rush.raised.opacity(0.92))
             .border_1()
@@ -703,7 +720,35 @@ impl RenderOnce for HoverMenuBubble {
                 });
             });
 
-        div()
+        let menu = div()
+            .id((gpui::ElementId::from(self.id.clone()), "hover-menu-button"))
+            .opacity(progress)
+            .when(progress <= 0.01 && !visible, |d| d.invisible())
+            .on_hover(move |entered, _, cx| {
+                let hovered = *entered;
+                button_state.update(cx, |s, cx| {
+                    if s.button_hovered != hovered {
+                        s.button_hovered = hovered;
+                        cx.notify();
+                    }
+                });
+            })
+            .child(trigger);
+        let measure = menu_state;
+        let part = div()
+            .when(self.beside, |d| {
+                // The second child is the room left beside the part.
+                d.on_children_prepainted(move |bounds, _, cx| {
+                    let room = bounds.get(1).map_or(px(0.0), |b| b.size.width);
+                    let above = room < CONTROL_HEIGHT + px(4.0);
+                    measure.update(cx, |s, cx| {
+                        if s.above != above {
+                            s.above = above;
+                            cx.notify();
+                        }
+                    });
+                })
+            })
             .id(self.id)
             .relative()
             .when(self.full_width, |d| d.w_full())
@@ -716,17 +761,26 @@ impl RenderOnce for HoverMenuBubble {
                         cx.notify();
                     }
                 });
-            })
-            .child(self.content)
-            .child(
-                div()
-                    .absolute()
-                    .top_2()
-                    .right_2()
-                    .opacity(progress)
-                    .when(progress <= 0.01 && !visible, |d| d.invisible())
-                    .child(trigger),
-            )
+            });
+        if self.beside {
+            // The part keeps its width; the room right of it holds the button, hidden or not,
+            // so showing it moves nothing.
+            let room = div().flex_1().min_w_0().relative();
+            let room = if state.above {
+                // Down to the header text's top, so it clears the reply's own buttons above.
+                room.child(
+                    menu.absolute()
+                        .right_0()
+                        .top(TABLE_CELL_INSET - CONTROL_HEIGHT),
+                )
+            } else {
+                room.pl_1().child(menu)
+            };
+            part.flex().items_start().child(self.content).child(room)
+        } else {
+            part.child(self.content)
+                .child(menu.absolute().top_2().right_2())
+        }
     }
 }
 
@@ -945,6 +999,7 @@ fn render_data_table_bubble(
             }),
         )
     })
+    .beside()
     .into_any_element()
 }
 

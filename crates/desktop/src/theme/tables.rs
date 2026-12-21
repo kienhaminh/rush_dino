@@ -24,6 +24,8 @@ pub struct TableColumn {
 
 /// Space between two columns' text, split over the two cells.
 const CELL_GAP: f32 = 16.0;
+/// Space above and below a cell's text.
+pub const TABLE_CELL_INSET: Pixels = px(6.0);
 /// The widest a column grows before its cells wrap.
 const MAX_COLUMN: f32 = 360.0;
 /// A glyph's average advance as a share of the font size, to size columns before layout.
@@ -100,7 +102,7 @@ pub fn data_table(
             .flex_basis(col.max)
             .flex_grow_0()
             .min_w(col.min)
-            .py_1p5()
+            .py(TABLE_CELL_INSET)
             .when(ix > 0, |d| d.pl(px(CELL_GAP / 2.0)))
             .when(ix + 1 < count, |d| d.pr(px(CELL_GAP / 2.0)))
             .when(col.numeric, |d| d.text_right());
@@ -133,9 +135,11 @@ pub fn data_table(
                     .map(|(ix, content)| cell(ix).child(content)),
             )
     });
+    // The box is as wide as its text, so whatever sits beside the table sits next to it.
     div()
         .id(id)
-        .w_full()
+        .w(px(most))
+        .max_w_full()
         .min_w_0()
         .overflow_x_scroll()
         .restrict_scroll_to_axis()

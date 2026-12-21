@@ -879,5 +879,12 @@ fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
         assert!(style.background.is_none(), "the table sits on the page");
         assert!(style.border_color.is_none(), "the table has no frame");
         assert_eq!(style.overflow.x, Some(gpui::Overflow::Scroll));
+        assert!(
+            matches!(
+                style.size.width,
+                Some(gpui::Length::Definite(gpui::DefiniteLength::Absolute(_)))
+            ),
+            "the table is as wide as its text, so what sits beside it sits next to it"
+        );
     }
 }
