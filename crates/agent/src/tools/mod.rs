@@ -87,6 +87,7 @@ pub struct BuiltinToolContributor {
     pub agent_manager: Arc<AgentManager>,
     pub message_store: Arc<AgentMessageStore>,
     pub skills: Arc<SkillManager>,
+    pub safety: Option<Arc<crate::safety::Safety>>,
     pub file_states: Arc<FileStateStore>,
     pub images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<ProcessLauncher>,
@@ -201,10 +202,15 @@ impl ToolContributor for BuiltinToolContributor {
                 )
                 .with_pin_budget(self.pinned_instructions_max_chars),
             ),
-            Arc::new(
-                RoutinesTool::new(self.pool.clone(), self.agent_manager.clone())
-                    .with_skills(self.skills.clone()),
-            ),
+            Arc::new({
+                let tool = RoutinesTool::new(self.pool.clone(), self.agent_manager.clone())
+                    .with_skills(self.skills.clone());
+                if let Some(safety) = &self.safety {
+                    tool.with_safety(safety.clone())
+                } else {
+                    tool
+                }
+            }),
             Arc::new(follow_up::FollowUpTool(self.pool.as_ref().clone())),
             Arc::new(BackgroundProcessTool::new(self.process_launcher.clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),

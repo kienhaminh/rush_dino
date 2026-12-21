@@ -19,8 +19,7 @@ use super::{
         format_utc, normalize_timezone, stored_schedule, validate_once_run_at,
         validate_playbook_settings, validate_schedule, CHANNEL_MAX_ACTIVE_ONE_SHOTS,
         CHANNEL_MAX_REARMS, CHANNEL_ONCE_MAX_DELAY_SECS, CHANNEL_ONCE_MIN_DELAY_SECS,
-        MAX_ACTIVE_ONE_SHOTS, MAX_ACTIVE_ONE_SHOTS_PER_CHAT, MAX_ENABLED_ROUTINES,
-        MAX_ONCE_DELAY_SECS, MAX_REARMS_LIMIT, MIN_ONCE_DELAY_SECS,
+        MAX_ACTIVE_ONE_SHOTS_PER_CHAT, MAX_ONCE_DELAY_SECS, MAX_REARMS_LIMIT, MIN_ONCE_DELAY_SECS,
     },
     AgentLoop, AgentLoopRun, AgentLoopStore, AgentLoopUsage, CreateAgentLoopInput,
     UpdateAgentLoopInput, DELIVERY_MODE_NEW_THREAD, DELIVERY_MODE_SAME_THREAD, SCHEDULE_KIND_ONCE,
@@ -599,16 +598,17 @@ impl AgentLoopStore {
             .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))
     }
 
-    /// Refuses to turn on one more recurring routine once [`MAX_ENABLED_ROUTINES`] are on.
+    /// Refuses to turn on one more recurring routine once the configured limit is reached.
     async fn ensure_room_for_enabled(&self) -> Result<()> {
+        let max_routines = self.max_enabled_routines();
         let enabled: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'recurring'",
         )
         .fetch_one(self.pool.as_ref())
         .await?;
-        if enabled >= MAX_ENABLED_ROUTINES {
+        if enabled >= max_routines {
             return Err(AppError::Validation(format!(
-                "{enabled} routines are already on, and at most {MAX_ENABLED_ROUTINES} can be; \
+                "{enabled} routines are already on, and at most {max_routines} can be; \
                  turn one off or delete one first"
             )));
         }
@@ -621,14 +621,15 @@ impl AgentLoopStore {
         per_chat_cap: i64,
         scoped_agent_id: Option<&str>,
     ) -> Result<()> {
+        let max_one_shots = self.max_active_one_shots();
         let total: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'once'",
         )
         .fetch_one(self.pool.as_ref())
         .await?;
-        if total >= MAX_ACTIVE_ONE_SHOTS {
+        if total >= max_one_shots {
             return Err(AppError::Validation(format!(
-                "{total} one-shot check-ins are already pending, and at most {MAX_ACTIVE_ONE_SHOTS} can be"
+                "{total} one-shot check-ins are already pending, and at most {max_one_shots} can be"
             )));
         }
         if let Some(chat_id) = origin_chat_id {

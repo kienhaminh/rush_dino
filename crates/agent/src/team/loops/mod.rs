@@ -203,11 +203,31 @@ pub struct UpdateAgentLoopInput {
 
 pub struct AgentLoopStore {
     pub(super) pool: Arc<SqlitePool>,
+    pub(super) safety: Option<Arc<crate::safety::Safety>>,
 }
 
 impl AgentLoopStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self { pool, safety: None }
+    }
+
+    pub fn with_safety(mut self, safety: Arc<crate::safety::Safety>) -> Self {
+        self.safety = Some(safety);
+        self
+    }
+
+    pub(super) fn max_enabled_routines(&self) -> i64 {
+        self.safety
+            .as_ref()
+            .map(|s| s.limits().max_active_routines as i64)
+            .unwrap_or(schedule::MAX_ENABLED_ROUTINES)
+    }
+
+    pub(super) fn max_active_one_shots(&self) -> i64 {
+        self.safety
+            .as_ref()
+            .map(|s| s.limits().max_active_one_shots as i64)
+            .unwrap_or(schedule::MAX_ACTIVE_ONE_SHOTS)
     }
 
     pub(super) fn map_row(row: sqlx::sqlite::SqliteRow) -> Result<AgentLoop> {

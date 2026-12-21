@@ -660,6 +660,7 @@ impl HeartbeatStore {
         Ok(())
     }
     /// Commits the evidence, terminal state and optional visible outcome in one transaction.
+    #[cfg(test)]
     pub(crate) async fn finish(
         &self,
         conversations: &crate::conversation::ConversationManager,
@@ -668,6 +669,30 @@ impl HeartbeatStore {
         text: Option<&str>,
         observed_at: DateTime<Utc>,
         completed: bool,
+    ) -> Result<bool> {
+        let default_policy = rushdino_common::config::NotificationPolicyConfig::default();
+        self.finish_with_policy(
+            conversations,
+            id,
+            evidence,
+            text,
+            observed_at,
+            completed,
+            &default_policy,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn finish_with_policy(
+        &self,
+        conversations: &crate::conversation::ConversationManager,
+        id: &str,
+        evidence: &str,
+        text: Option<&str>,
+        observed_at: DateTime<Utc>,
+        completed: bool,
+        notification_policy: &rushdino_common::config::NotificationPolicyConfig,
     ) -> Result<bool> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let enabled: bool = sqlx::query_scalar("SELECT enabled FROM heartbeat_settings WHERE id=1")
@@ -780,39 +805,60 @@ impl HeartbeatStore {
             .await?;
         let mut notified = false;
         if let Some(body) = text.filter(|s| !s.trim().is_empty() && !previously_notified) {
-            let msg_id = format!("heartbeat:{}:{}", goal.id, goal.generation);
-            if let Some(peer) = goal.chat_id.strip_prefix("desktop-peer:") {
-                let source = peer_source.expect("peer source validated before completion");
-                insert_structured(
-                    &mut tx,
-                    SendMessageOptions {
-                        id: Some(msg_id.clone()),
-                        from: peer.to_owned(),
-                        to: "operator".into(),
-                        content: body.to_owned(),
-                        kind: Some("deliverable".into()),
-                        reply_to_message_id: Some(source),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-            } else {
-                let message = rushdino_common::models::Message::new(
-                    msg_id.clone(),
-                    rushdino_common::models::Role::Assistant,
-                    body,
-                );
-                conversations
-                    .insert_message(&mut tx, &goal.chat_id, &message, false)
+            let bot_id = match goal.chat_id.strip_prefix("desktop-peer:") {
+                Some(peer) => peer.to_owned(),
+                None => {
+                    sqlx::query_scalar::<_, String>("SELECT id FROM bots WHERE is_main=1")
+                        .fetch_one(&mut *tx)
+                        .await?
+                }
+            };
+            let decision = crate::safety::evaluate_proactive_in(
+                &mut tx,
+                notification_policy,
+                &goal.chat_id,
+                "follow_up",
+                &goal.id,
+                &bot_id,
+                body,
+                observed_at,
+            )
+            .await?;
+            if matches!(decision, crate::safety::DeliveryDecision::DeliverNow { .. }) {
+                let msg_id = format!("heartbeat:{}:{}", goal.id, goal.generation);
+                if let Some(peer) = goal.chat_id.strip_prefix("desktop-peer:") {
+                    let source = peer_source.expect("peer source validated before completion");
+                    insert_structured(
+                        &mut tx,
+                        SendMessageOptions {
+                            id: Some(msg_id.clone()),
+                            from: peer.to_owned(),
+                            to: "operator".into(),
+                            content: body.to_owned(),
+                            kind: Some("deliverable".into()),
+                            reply_to_message_id: Some(source),
+                            ..Default::default()
+                        },
+                    )
                     .await?;
-                rushdino_common::user_notifications::record_outcome(&mut tx, &msg_id).await?;
+                } else {
+                    let message = rushdino_common::models::Message::new(
+                        msg_id.clone(),
+                        rushdino_common::models::Role::Assistant,
+                        body,
+                    );
+                    conversations
+                        .insert_message(&mut tx, &goal.chat_id, &message, false)
+                        .await?;
+                    rushdino_common::user_notifications::record_outcome(&mut tx, &msg_id).await?;
+                }
+                sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
+                    .bind(&stamp)
+                    .bind(&goal.chat_id)
+                    .execute(&mut *tx)
+                    .await?;
+                notified = true;
             }
-            sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
-                .bind(&stamp)
-                .bind(&goal.chat_id)
-                .execute(&mut *tx)
-                .await?;
-            notified = true;
         }
         tx.commit().await?;
         if notified {

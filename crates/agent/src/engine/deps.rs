@@ -151,7 +151,7 @@ pub fn build_engine_deps(
         processes: background_processes,
         broker: system_broker.clone(),
         home: home_dir.clone(),
-        safety,
+        safety: safety.clone(),
         tracer: Some(tracer.clone()),
     });
 
@@ -169,6 +169,7 @@ pub fn build_engine_deps(
         agent_manager: agent_manager.clone(),
         message_store: message_store.clone(),
         skills: skills.clone(),
+        safety: Some(safety.clone()),
         file_states,
         images: images.clone(),
         process_launcher: process_launcher.clone(),

@@ -124,6 +124,7 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("heartbeat_settings", TableClass::Carry),
     ("heartbeat_goals", TableClass::Carry),
     ("heartbeat_checks", TableClass::Carry),
+    ("proactive_deliveries", TableClass::RuntimeOnly),
     ("task_stall_nudges", TableClass::RuntimeOnly),
     ("process_wakes", TableClass::RuntimeOnly),
     ("process_launches", TableClass::RuntimeOnly),
@@ -219,7 +220,7 @@ pub(crate) const SERVER_ONLY_ENTRIES: &[&str] = &[
     "browser",
     "background-processes",
     "model-catalogs",
-    "upload-staging",
+    "tmp",
     super::DIR,
 ];
 

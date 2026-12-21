@@ -1543,6 +1543,30 @@ route /api/heartbeat/goals/{}
 route /api/heartbeat/settings
 route /api/skills/catalog
 
+[level 3]
+field ActiveBackgroundRunEntry.id
+field ActiveBackgroundRunEntry.source
+field ActiveBackgroundRunEntry.started_at
+field ActiveBackgroundRunEntry.state
+field ActiveBackgroundRunEntry.title
+field ActiveBackgroundRunEntry.updated_at
+field BackgroundStatusEntry.active_runs
+field BackgroundStatusEntry.deferred_count
+field BackgroundStatusEntry.follow_ups_active
+field BackgroundStatusEntry.follow_ups_limit
+field BackgroundStatusEntry.inbox_workers_active
+field BackgroundStatusEntry.inbox_workers_limit
+field BackgroundStatusEntry.recent_deliveries
+field BackgroundStatusEntry.suppressed_24h_count
+field ProactiveDeliveryEntry.bot_id
+field ProactiveDeliveryEntry.created_at
+field ProactiveDeliveryEntry.delivered_at
+field ProactiveDeliveryEntry.id
+field ProactiveDeliveryEntry.source_kind
+field ProactiveDeliveryEntry.state
+route /api/background/flush-deferred
+route /api/background/status
+
 [renamed]
 # None yet.
 

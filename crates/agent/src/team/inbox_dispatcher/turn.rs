@@ -751,6 +751,7 @@ impl InboxDispatcher {
                     self.publish_routine_result(
                         destination,
                         &message.id,
+                        Some(loop_id),
                         agent_name,
                         (!quiet).then_some(response.content.as_str()),
                     )
@@ -981,6 +982,7 @@ impl InboxDispatcher {
                     .publish_routine_result(
                         destination,
                         &message.id,
+                        Some(loop_id),
                         &self.turn.agent_manager.get_main().id,
                         (!quiet).then_some(reply.as_str()),
                     )
@@ -1030,7 +1032,13 @@ impl InboxDispatcher {
             return Ok(false);
         };
         if self
-            .publish_routine_result(destination, &message.id, &message.to_agent, None)
+            .publish_routine_result(
+                destination,
+                &message.id,
+                message.loop_id.as_deref(),
+                &message.to_agent,
+                None,
+            )
             .await?
         {
             return Ok(false);
@@ -1053,11 +1061,26 @@ impl InboxDispatcher {
         &self,
         destination: &str,
         receipt: &str,
+        loop_id: Option<&str>,
         bot_id: &str,
         text: Option<&str>,
     ) -> Result<bool> {
         let pool = self.turn.conversation.pool();
+        let policy = self.safety.notifications();
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let is_goal = match loop_id {
+            Some(id) => {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM agent_loop_goals WHERE loop_id = ?1)",
+                )
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+            None => false,
+        };
+        let source_kind = if is_goal { "goal" } else { "routine" };
+        let source_id = loop_id.unwrap_or(receipt);
         if let Some(channel_id) = crate::channel_turn::channel_of_conversation(destination) {
             let allowed: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM channels WHERE id=?1 AND state='active')",
@@ -1067,22 +1090,35 @@ impl InboxDispatcher {
             .await?;
             let mut inserted = false;
             if let Some(text) = text.filter(|t| allowed && !t.trim().is_empty()) {
-                let source_ref = format!("routine-result:{receipt}");
-                let now = chrono::Utc::now().to_rfc3339();
-                let res = sqlx::query(
-                    "INSERT OR IGNORE INTO channel_messages \
-                     (id, channel_id, direction, bot_id, text, state, source_ref, created_at, updated_at) \
-                     VALUES (?1, ?2, 'out', ?3, ?4, 'pending', ?5, ?6, ?6)",
+                let decision = crate::safety::evaluate_proactive_in(
+                    &mut tx,
+                    &policy,
+                    destination,
+                    source_kind,
+                    source_id,
+                    bot_id,
+                    text,
+                    chrono::Utc::now(),
                 )
-                .bind(Uuid::new_v4().to_string())
-                .bind(channel_id)
-                .bind(bot_id)
-                .bind(text)
-                .bind(&source_ref)
-                .bind(&now)
-                .execute(&mut *tx)
                 .await?;
-                inserted = res.rows_affected() > 0;
+                if matches!(decision, crate::safety::DeliveryDecision::DeliverNow { .. }) {
+                    let source_ref = format!("routine-result:{receipt}");
+                    let now = chrono::Utc::now().to_rfc3339();
+                    let res = sqlx::query(
+                        "INSERT OR IGNORE INTO channel_messages \
+                         (id, channel_id, direction, bot_id, text, state, source_ref, created_at, updated_at) \
+                         VALUES (?1, ?2, 'out', ?3, ?4, 'pending', ?5, ?6, ?6)",
+                    )
+                    .bind(Uuid::new_v4().to_string())
+                    .bind(channel_id)
+                    .bind(bot_id)
+                    .bind(text)
+                    .bind(&source_ref)
+                    .bind(&now)
+                    .execute(&mut *tx)
+                    .await?;
+                    inserted = res.rows_affected() > 0;
+                }
             }
             tx.commit().await?;
             if inserted {
@@ -1098,35 +1134,48 @@ impl InboxDispatcher {
         .fetch_one(&mut *tx)
         .await?;
         let mut inserted = false;
-        if let Some(text) = text.filter(|_| allowed) {
-            let message = Message::new(
-                format!("routine-result:{receipt}"),
-                Role::Assistant,
-                text.to_owned(),
-            );
-            inserted = self
-                .turn
-                .conversation
-                .insert_message(&mut tx, destination, &message, true)
-                .await?;
-            if inserted {
-                let run_id: Option<String> = sqlx::query_scalar("SELECT id FROM runtime_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
-                    .bind(format!("routine:{receipt}"))
-                    .fetch_optional(&mut *tx).await?;
-                if let Some(run_id) = run_id {
-                    rushdino_common::user_notifications::link_progress_final(
-                        &mut tx,
-                        destination,
-                        &run_id,
-                        &message,
-                    )
+        if let Some(text) = text.filter(|t| allowed && !t.trim().is_empty()) {
+            let decision = crate::safety::evaluate_proactive_in(
+                &mut tx,
+                &policy,
+                destination,
+                source_kind,
+                source_id,
+                bot_id,
+                text,
+                chrono::Utc::now(),
+            )
+            .await?;
+            if matches!(decision, crate::safety::DeliveryDecision::DeliverNow { .. }) {
+                let message = Message::new(
+                    format!("routine-result:{receipt}"),
+                    Role::Assistant,
+                    text.to_owned(),
+                );
+                inserted = self
+                    .turn
+                    .conversation
+                    .insert_message(&mut tx, destination, &message, true)
                     .await?;
+                if inserted {
+                    let run_id: Option<String> = sqlx::query_scalar("SELECT id FROM runtime_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
+                        .bind(format!("routine:{receipt}"))
+                        .fetch_optional(&mut *tx).await?;
+                    if let Some(run_id) = run_id {
+                        rushdino_common::user_notifications::link_progress_final(
+                            &mut tx,
+                            destination,
+                            &run_id,
+                            &message,
+                        )
+                        .await?;
+                    }
+                    sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
+                        .bind(chrono::Utc::now().to_rfc3339())
+                        .bind(destination)
+                        .execute(&mut *tx)
+                        .await?;
                 }
-                sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
-                    .bind(chrono::Utc::now().to_rfc3339())
-                    .bind(destination)
-                    .execute(&mut *tx)
-                    .await?;
             }
         }
         tx.commit().await?;

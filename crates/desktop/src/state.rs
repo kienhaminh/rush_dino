@@ -302,6 +302,8 @@ pub struct AppState {
     pub needs_you: Vec<crate::models::InputRequest>,
     pub needs_you_open: bool,
     needs_you_request: u64,
+    /// Count of active background/routine/inbox runs polled from `/api/background/status`.
+    pub active_background_runs: usize,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -768,6 +770,7 @@ impl AppState {
             needs_you: Vec::new(),
             needs_you_open: false,
             needs_you_request: 0,
+            active_background_runs: 0,
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),

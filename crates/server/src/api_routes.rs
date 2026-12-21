@@ -259,6 +259,12 @@ api_routes! {
     "/api/agent-loops/:id/runs" {
         GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
     }
+    "/api/background/status" {
+        GET routes::background::get_status => "Read live background worker concurrency, active runs, and proactive delivery counters",
+    }
+    "/api/background/flush-deferred" {
+        POST routes::background::flush_deferred => "Deliver queued quiet-hours digest notices immediately",
+    }
     "/api/heartbeat/goals" {
         GET routes::heartbeat::list_goals => "List Board assignment follow-ups",
     }

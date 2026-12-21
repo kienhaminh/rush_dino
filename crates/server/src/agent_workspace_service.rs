@@ -1028,6 +1028,7 @@ pub(crate) async fn create_loop(
         None => {
             let manager = offline_agent_manager(&state.runtime).await?;
             AgentLoopStore::new(state.pool())
+                .with_safety(state.runtime.safety().clone())
                 .create(&manager, input, chrono::Utc::now())
                 .await
         }
@@ -1046,6 +1047,7 @@ pub(crate) async fn update_loop(
         Some(engine) => engine.update_agent_loop(id, input).await,
         None => {
             AgentLoopStore::new(state.pool())
+                .with_safety(state.runtime.safety().clone())
                 .update(id, input, chrono::Utc::now())
                 .await
         }

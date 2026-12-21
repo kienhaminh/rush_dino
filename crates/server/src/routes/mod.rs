@@ -1,5 +1,6 @@
 pub mod agent_loops;
 pub mod agents;
+pub mod background;
 pub mod background_processes;
 pub mod bot_tasks;
 pub mod channels;

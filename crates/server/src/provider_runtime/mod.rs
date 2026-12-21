@@ -237,6 +237,9 @@ pub async fn refresh_runtime_from_disk(
             runtime.update_redactor(&latest_credentials);
             runtime.sync_thinking_level(&latest_config);
             runtime.safety().set_limits(latest_config.limits.clone());
+            runtime
+                .safety()
+                .set_notifications(latest_config.notifications.clone());
             runtime.update_available(latest_config, engine, status);
             drop(publish_guard);
             runtime.agent_runtime().commit_notifier().notify_all();
@@ -253,6 +256,9 @@ pub async fn refresh_runtime_from_disk(
             runtime.update_redactor(&latest_credentials);
             runtime.sync_thinking_level(&latest_config);
             runtime.safety().set_limits(latest_config.limits.clone());
+            runtime
+                .safety()
+                .set_notifications(latest_config.notifications.clone());
             runtime.update_unavailable(latest_config, status);
             drop(publish_guard);
             runtime.agent_runtime().commit_notifier().notify_all();

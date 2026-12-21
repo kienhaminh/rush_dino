@@ -191,6 +191,11 @@ impl RoutinesTool {
         self.skills = Some(skills);
         self
     }
+
+    pub fn with_safety(mut self, safety: Arc<crate::safety::Safety>) -> Self {
+        self.store = self.store.with_safety(safety);
+        self
+    }
 }
 
 #[async_trait]

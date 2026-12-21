@@ -1,6 +1,6 @@
-//! Settings › Background: global heartbeat and deterministic self-healing watchdog controls,
-//! unified long-horizon goals (from `/api/agent-loops`), and Board assignment follow-ups
-//! (from `/api/heartbeat/goals`).
+//! Settings › Background: live runtime status, dynamic concurrency limits, quiet hours &
+//! attention guard policy, heartbeat watchdog controls, unified long-horizon goals (from
+//! `/api/agent-loops`), and Board assignment follow-ups (from `/api/heartbeat/goals`).
 
 use std::collections::BTreeSet;
 
@@ -17,14 +17,15 @@ use serde_json::{Value, json};
 use crate::client::ApiClient;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TagTone, action_icon, disclosure_row, loading_line, segmented, tag,
+    RushTheme, TYPE_MICRO, TagTone, action_icon, disclosure_row, loading_line, secondary_button,
+    segmented, tag,
 };
 use crate::views::chat::routines::model::{RoutineLoop, list_after_read};
 
-use super::SettingsView;
 use super::components::{
     DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, status_line,
 };
+use super::{SettingsView, count_noun};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +33,59 @@ pub struct HeartbeatSettingsEntry {
     pub enabled: bool,
     pub self_heal_enabled: bool,
     pub reconcile_interval_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveBackgroundRunEntry {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub source: String,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProactiveDeliveryEntry {
+    pub id: String,
+    pub source_kind: String,
+    pub bot_id: String,
+    pub state: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub delivered_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundStatusEntry {
+    pub inbox_workers_active: usize,
+    pub inbox_workers_limit: usize,
+    pub follow_ups_active: usize,
+    pub follow_ups_limit: usize,
+    #[serde(default)]
+    pub active_runs: Vec<ActiveBackgroundRunEntry>,
+    pub deferred_count: i64,
+    pub suppressed_24h_count: i64,
+    #[serde(default)]
+    pub recent_deliveries: Vec<ProactiveDeliveryEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimePolicyConfig {
+    pub max_concurrent_inbox_workers: usize,
+    pub max_concurrent_follow_ups: usize,
+    pub max_active_routines: usize,
+    pub max_active_one_shots: usize,
+    pub quiet_hours_start: Option<String>,
+    pub quiet_hours_end: Option<String>,
+    pub timezone: Option<String>,
+    pub max_proactive_per_hour: u32,
+    pub dedup_window_secs: u64,
+    pub batch_digest_during_quiet_hours: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -83,6 +137,8 @@ pub enum ConfirmDeleteTarget {
 
 #[derive(Default)]
 pub struct BackgroundState {
+    pub status: Option<Result<BackgroundStatusEntry, String>>,
+    pub policy: Option<Result<RuntimePolicyConfig, String>>,
     pub settings: Option<Result<HeartbeatSettingsEntry, String>>,
     pub goal_loops: Option<Result<Vec<RoutineLoop>, String>>,
     pub follow_ups: Option<Result<Vec<BoardFollowUpEntry>, String>>,
@@ -96,6 +152,56 @@ pub struct BackgroundState {
 pub fn parse_settings(value: &Value) -> Result<HeartbeatSettingsEntry, String> {
     serde_json::from_value(value.clone())
         .map_err(|_| "The server sent unexpected heartbeat settings.".to_owned())
+}
+
+pub fn parse_status(value: &Value) -> Result<BackgroundStatusEntry, String> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| "The server sent unexpected background status.".to_owned())
+}
+
+pub fn parse_runtime_policy(value: &Value) -> Result<RuntimePolicyConfig, String> {
+    let limits = value.get("limits").unwrap_or(&Value::Null);
+    let notifications = value.get("notifications").unwrap_or(&Value::Null);
+    let opt_str = |obj: &Value, key: &str| {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    Ok(RuntimePolicyConfig {
+        max_concurrent_inbox_workers: limits
+            .get("max_concurrent_inbox_workers")
+            .and_then(Value::as_u64)
+            .unwrap_or(4) as usize,
+        max_concurrent_follow_ups: limits
+            .get("max_concurrent_follow_ups")
+            .and_then(Value::as_u64)
+            .unwrap_or(2) as usize,
+        max_active_routines: limits
+            .get("max_active_routines")
+            .and_then(Value::as_u64)
+            .unwrap_or(20) as usize,
+        max_active_one_shots: limits
+            .get("max_active_one_shots")
+            .and_then(Value::as_u64)
+            .unwrap_or(10) as usize,
+        quiet_hours_start: opt_str(notifications, "quiet_hours_start"),
+        quiet_hours_end: opt_str(notifications, "quiet_hours_end"),
+        timezone: opt_str(notifications, "timezone"),
+        max_proactive_per_hour: notifications
+            .get("max_proactive_per_hour")
+            .and_then(Value::as_u64)
+            .unwrap_or(6) as u32,
+        dedup_window_secs: notifications
+            .get("dedup_window_secs")
+            .and_then(Value::as_u64)
+            .unwrap_or(3600),
+        batch_digest_during_quiet_hours: notifications
+            .get("batch_digest_during_quiet_hours")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    })
 }
 
 pub fn parse_goal_loops(value: &Value) -> Result<Vec<RoutineLoop>, String> {
@@ -128,8 +234,8 @@ fn keep_loaded<T>(
 
 pub fn status_tone(status: &str) -> DotTone {
     match status {
-        "active" => DotTone::Ok,
-        "waiting_input" | "blocked" | "expired" => DotTone::Attention,
+        "active" | "running" => DotTone::Ok,
+        "waiting_input" | "blocked" | "expired" | "queued" => DotTone::Attention,
         _ => DotTone::Idle,
     }
 }
@@ -137,6 +243,8 @@ pub fn status_tone(status: &str) -> DotTone {
 pub fn status_label(status: &str) -> &'static str {
     match status {
         "active" => "Active",
+        "running" => "Running",
+        "queued" => "Queued",
         "paused" => "Paused",
         "waiting_input" => "Needs input",
         "blocked" => "Blocked",
@@ -148,11 +256,85 @@ pub fn status_label(status: &str) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuietHoursPreset {
+    Off,
+    Late10To7,
+    Late10To8,
+    Late11To7,
+    Custom,
+}
+
+impl QuietHoursPreset {
+    fn from_pair(start: Option<&str>, end: Option<&str>) -> Self {
+        match (start, end) {
+            (None, None) => Self::Off,
+            (Some("22:00"), Some("07:00")) => Self::Late10To7,
+            (Some("22:00"), Some("08:00")) => Self::Late10To8,
+            (Some("23:00"), Some("07:00")) => Self::Late11To7,
+            _ => Self::Custom,
+        }
+    }
+
+    fn patch_with_timezone(self, current_timezone: Option<&str>) -> Value {
+        let tz = current_timezone
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("local");
+        match self {
+            Self::Off | Self::Custom => json!({
+                "notifications": {
+                    "quiet_hours_start": null,
+                    "quiet_hours_end": null
+                }
+            }),
+            Self::Late10To7 => json!({
+                "notifications": {
+                    "quiet_hours_start": "22:00",
+                    "quiet_hours_end": "07:00",
+                    "timezone": tz
+                }
+            }),
+            Self::Late10To8 => json!({
+                "notifications": {
+                    "quiet_hours_start": "22:00",
+                    "quiet_hours_end": "08:00",
+                    "timezone": tz
+                }
+            }),
+            Self::Late11To7 => json!({
+                "notifications": {
+                    "quiet_hours_start": "23:00",
+                    "quiet_hours_end": "07:00",
+                    "timezone": tz
+                }
+            }),
+        }
+    }
+}
+
 const RECONCILE_INTERVAL_OPTIONS: [(i64, &str); 4] = [
     (300, "5 min"),
     (900, "15 min"),
     (1800, "30 min"),
     (3600, "1 h"),
+];
+const INBOX_WORKER_OPTIONS: [(usize, &str); 4] = [(2, "2"), (4, "4"), (8, "8"), (12, "12")];
+const FOLLOW_UP_WORKER_OPTIONS: [(usize, &str); 4] = [(1, "1"), (2, "2"), (4, "4"), (6, "6")];
+const ROUTINE_CAP_OPTIONS: [(usize, &str); 4] = [(10, "10"), (20, "20"), (50, "50"), (100, "100")];
+const ONE_SHOT_CAP_OPTIONS: [(usize, &str); 4] = [(5, "5"), (10, "10"), (25, "25"), (50, "50")];
+const QUIET_PRESET_OPTIONS: [(QuietHoursPreset, &str); 4] = [
+    (QuietHoursPreset::Off, "Off"),
+    (QuietHoursPreset::Late10To7, "22:00–07:00"),
+    (QuietHoursPreset::Late10To8, "22:00–08:00"),
+    (QuietHoursPreset::Late11To7, "23:00–07:00"),
+];
+const HOURLY_CAP_OPTIONS: [(u32, &str); 4] = [(3, "3"), (6, "6"), (12, "12"), (24, "24")];
+const DEDUP_WINDOW_OPTIONS: [(u64, &str); 4] = [
+    (900, "15 min"),
+    (3600, "1 h"),
+    (21_600, "6 h"),
+    (86_400, "24 h"),
 ];
 
 impl SettingsView {
@@ -168,13 +350,30 @@ impl SettingsView {
             cx,
             async move {
                 tokio::join!(
+                    api.get_json("/api/background/status"),
+                    api.get_json("/api/config"),
                     api.get_json("/api/heartbeat/settings"),
                     api.get_json("/api/agent-loops"),
                     api.get_json("/api/heartbeat/goals")
                 )
             },
-            |view, (settings, loops, follow_ups), _| {
+            |view, (status, config, settings, loops, follow_ups), cx| {
                 view.background.loading = false;
+                let next_status = status
+                    .map_err(|err| err.message)
+                    .and_then(|value| parse_status(&value));
+                if let Ok(ref s) = next_status {
+                    let count = s.active_runs.len();
+                    view.app_state.update(cx, |state, cx| {
+                        if state.active_background_runs != count {
+                            state.active_background_runs = count;
+                            cx.notify();
+                        }
+                    });
+                }
+                let next_policy = config
+                    .map_err(|err| err.message)
+                    .and_then(|value| parse_runtime_policy(&value));
                 let next_settings = settings
                     .map_err(|err| err.message)
                     .and_then(|value| parse_settings(&value));
@@ -184,12 +383,118 @@ impl SettingsView {
                 let next_follow_ups = follow_ups
                     .map_err(|err| err.message)
                     .and_then(|value| parse_follow_ups(&value));
+
+                view.background.status = keep_loaded(view.background.status.take(), next_status);
+                view.background.policy = keep_loaded(view.background.policy.take(), next_policy);
                 view.background.settings =
                     keep_loaded(view.background.settings.take(), next_settings);
                 view.background.goal_loops =
                     list_after_read(view.background.goal_loops.take(), next_loops);
                 view.background.follow_ups =
                     list_after_read(view.background.follow_ups.take(), next_follow_ups);
+            },
+        );
+    }
+
+    pub(super) fn patch_runtime_config(&mut self, payload: Value, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.background.busy {
+            return;
+        }
+        self.background.busy = true;
+        self.background.feedback = None;
+        self.spawn_api(
+            cx,
+            async move {
+                api.send_json::<Value>(Method::PATCH, "/api/config", Some(&payload))
+                    .await
+            },
+            |view, result, cx| {
+                view.background.busy = false;
+                match result {
+                    Ok(value) => {
+                        let parsed = parse_runtime_policy(&value);
+                        view.background.policy = keep_loaded(view.background.policy.take(), parsed);
+                        view.background.feedback =
+                            Some(("Background policy saved.".to_owned(), false));
+                    }
+                    Err(err) => {
+                        view.background.feedback = Some((err.message, true));
+                    }
+                }
+                view.hide_note_later(|v| Some(&mut v.background.feedback), cx);
+                view.refresh_background(cx);
+            },
+        );
+    }
+
+    pub(super) fn abort_background_run(&mut self, run_id: String, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.background.busy {
+            return;
+        }
+        self.background.busy = true;
+        self.background.feedback = None;
+        let path = format!("/api/runs/{}/abort", ApiClient::path_segment(&run_id));
+        self.spawn_api(
+            cx,
+            async move {
+                api.send_json::<Value>(Method::POST, &path, None::<&Value>)
+                    .await
+            },
+            |view, result, cx| {
+                view.background.busy = false;
+                view.background.feedback = Some(match result {
+                    Ok(_) => ("Stop requested for running task.".to_owned(), false),
+                    Err(err) => (err.message, true),
+                });
+                view.hide_note_later(|v| Some(&mut v.background.feedback), cx);
+                view.refresh_background(cx);
+            },
+        );
+    }
+
+    pub(super) fn flush_deferred_deliveries(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.background.busy {
+            return;
+        }
+        self.background.busy = true;
+        self.background.feedback = None;
+        self.spawn_api(
+            cx,
+            async move {
+                api.send_json::<Value>(
+                    Method::POST,
+                    "/api/background/flush-deferred",
+                    None::<&Value>,
+                )
+                .await
+            },
+            |view, result, cx| {
+                view.background.busy = false;
+                view.background.feedback = Some(match result {
+                    Ok(v) => {
+                        let flushed =
+                            v.get("flushed").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        (
+                            format!(
+                                "Delivered {}.",
+                                count_noun(flushed, "deferred notice", "deferred notices")
+                            ),
+                            false,
+                        )
+                    }
+                    Err(err) => (err.message, true),
+                });
+                view.hide_note_later(|v| Some(&mut v.background.feedback), cx);
+                view.refresh_background(cx);
             },
         );
     }
@@ -354,7 +659,10 @@ pub fn render_background_section(
     if let Some((message, is_error)) = view.background.feedback.as_ref() {
         root = root.child(inline_feedback(message, *is_error, rush));
     }
-    root.child(render_heartbeat_controls(view, rush, cx))
+    root.child(render_running_now_group(view, rush, cx))
+        .child(render_limits_group(view, rush, cx))
+        .child(render_attention_guard_group(view, rush, cx))
+        .child(render_heartbeat_controls(view, rush, cx))
         .child(render_goal_loops_group(view, rush, cx))
         .child(render_follow_ups_group(view, rush, cx))
         .into_any_element()
@@ -381,6 +689,402 @@ fn load_error(err: &str, rush: &RushTheme) -> AnyElement {
             rush,
         ))
         .into_any_element()
+}
+
+fn render_running_now_group(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let busy = view.background.busy;
+    let rows: Vec<AnyElement> = match view.background.status.as_ref() {
+        None => vec![loading_row("Loading live status", rush)],
+        Some(Err(err)) => vec![load_error(err, rush)],
+        Some(Ok(status)) => {
+            let mut items = vec![
+                settings_row(
+                    "Inbox workers",
+                    None,
+                    Some("Teammate inbox tasks executing right now.".to_owned()),
+                    [tag(
+                        format!(
+                            "{} / {}",
+                            status.inbox_workers_active, status.inbox_workers_limit
+                        ),
+                        if status.inbox_workers_active > 0 {
+                            TagTone::Accent
+                        } else {
+                            TagTone::Neutral
+                        },
+                        rush,
+                    )
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "Follow-up checks",
+                    None,
+                    Some("Isolated Board assignment checks executing right now.".to_owned()),
+                    [tag(
+                        format!("{} / {}", status.follow_ups_active, status.follow_ups_limit),
+                        if status.follow_ups_active > 0 {
+                            TagTone::Accent
+                        } else {
+                            TagTone::Neutral
+                        },
+                        rush,
+                    )
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+            ];
+            for (idx, run) in status.active_runs.iter().enumerate() {
+                let run_id = run.id.clone();
+                let label = if run.title.trim().is_empty() {
+                    "Background task".to_owned()
+                } else {
+                    run.title.clone()
+                };
+                items.push(
+                    settings_row(
+                        label,
+                        Some(status_line(
+                            status_tone(&run.state),
+                            status_label(&run.state),
+                            None,
+                            run.state == "running",
+                            rush,
+                        )),
+                        None,
+                        [secondary_button(("bg-run-stop", idx))
+                            .label("Stop")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.abort_background_run(run_id.clone(), cx);
+                            }))
+                            .into_any_element()],
+                        rush,
+                    )
+                    .into_any_element(),
+                );
+            }
+            items
+        }
+    };
+    settings_group(
+        Some("Running now"),
+        None,
+        Some("Live worker utilization and active background tasks."),
+        rows,
+        rush,
+    )
+    .into_any_element()
+}
+
+fn render_limits_group(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let busy = view.background.busy;
+    let rows: Vec<AnyElement> = match view.background.policy.as_ref() {
+        None => vec![loading_row("Loading runtime limits", rush)],
+        Some(Err(err)) => vec![load_error(err, rush)],
+        Some(Ok(policy)) => {
+            let e1 = cx.entity();
+            let e2 = cx.entity();
+            let e3 = cx.entity();
+            let e4 = cx.entity();
+            vec![
+                settings_row(
+                    "Inbox workers",
+                    None,
+                    Some("Maximum concurrent teammate inbox workers.".to_owned()),
+                    [segmented(
+                        "limit-inbox-workers",
+                        &INBOX_WORKER_OPTIONS,
+                        policy.max_concurrent_inbox_workers,
+                        rush,
+                        move |limit, _, cx| {
+                            e1.update(cx, |this, cx| {
+                                this.patch_runtime_config(
+                                    json!({ "limits": { "max_concurrent_inbox_workers": limit } }),
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "Follow-up checks",
+                    None,
+                    Some("Maximum concurrent Board follow-up checks.".to_owned()),
+                    [segmented(
+                        "limit-follow-up-workers",
+                        &FOLLOW_UP_WORKER_OPTIONS,
+                        policy.max_concurrent_follow_ups,
+                        rush,
+                        move |limit, _, cx| {
+                            e2.update(cx, |this, cx| {
+                                this.patch_runtime_config(
+                                    json!({ "limits": { "max_concurrent_follow_ups": limit } }),
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "Recurring routines",
+                    None,
+                    Some("Maximum enabled routines and goals across all bots.".to_owned()),
+                    [segmented(
+                        "limit-active-routines",
+                        &ROUTINE_CAP_OPTIONS,
+                        policy.max_active_routines,
+                        rush,
+                        move |limit, _, cx| {
+                            e3.update(cx, |this, cx| {
+                                this.patch_runtime_config(
+                                    json!({ "limits": { "max_active_routines": limit } }),
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "One-shot check-ins",
+                    None,
+                    Some("Maximum pending one-shot check-ins across all bots.".to_owned()),
+                    [segmented(
+                        "limit-active-one-shots",
+                        &ONE_SHOT_CAP_OPTIONS,
+                        policy.max_active_one_shots,
+                        rush,
+                        move |limit, _, cx| {
+                            e4.update(cx, |this, cx| {
+                                this.patch_runtime_config(
+                                    json!({ "limits": { "max_active_one_shots": limit } }),
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+            ]
+        }
+    };
+    settings_group(
+        Some("Runtime limits"),
+        None,
+        Some("Lowering a concurrency limit lets in-flight tasks finish before shrinking."),
+        rows,
+        rush,
+    )
+    .into_any_element()
+}
+
+fn render_attention_guard_group(
+    view: &SettingsView,
+    rush: &RushTheme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let busy = view.background.busy;
+    let deferred_count = view
+        .background
+        .status
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .map(|s| s.deferred_count.max(0) as usize)
+        .unwrap_or(0);
+    let suppressed_24h = view
+        .background
+        .status
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .map(|s| s.suppressed_24h_count.max(0) as usize)
+        .unwrap_or(0);
+
+    let rows: Vec<AnyElement> = match view.background.policy.as_ref() {
+        None => vec![loading_row("Loading notification policy", rush)],
+        Some(Err(err)) => vec![load_error(err, rush)],
+        Some(Ok(policy)) => {
+            let preset = QuietHoursPreset::from_pair(
+                policy.quiet_hours_start.as_deref(),
+                policy.quiet_hours_end.as_deref(),
+            );
+            let current_tz = policy.timezone.clone();
+            let quiet_note = match (
+                preset,
+                policy.quiet_hours_start.as_deref(),
+                policy.quiet_hours_end.as_deref(),
+                policy.timezone.as_deref(),
+            ) {
+                (QuietHoursPreset::Custom, Some(s), Some(e), Some(tz)) => {
+                    format!("Active custom window: {s}–{e} ({tz}).")
+                }
+                (QuietHoursPreset::Custom, Some(s), Some(e), None) => {
+                    format!("Active custom window: {s}–{e} (UTC).")
+                }
+                (_, Some(_), Some(_), Some("local")) => {
+                    "Hold proactive routine, goal, and follow-up notices in local time.".to_owned()
+                }
+                (_, Some(_), Some(_), Some(tz)) => {
+                    format!("Hold proactive routine, goal, and follow-up notices ({tz}).")
+                }
+                (_, Some(_), Some(_), None) => {
+                    "Hold proactive routine, goal, and follow-up notices (UTC).".to_owned()
+                }
+                _ => "Hold proactive routine, goal, and follow-up notices during this window."
+                    .to_owned(),
+            };
+            let e1 = cx.entity();
+            let e2 = cx.entity();
+            let e3 = cx.entity();
+            let mut items = vec![
+                settings_row(
+                    "Quiet hours",
+                    None,
+                    Some(quiet_note),
+                    [segmented(
+                        "quiet-hours-preset",
+                        &QUIET_PRESET_OPTIONS,
+                        preset,
+                        rush,
+                        move |chosen, _, cx| {
+                            let patch = chosen.patch_with_timezone(current_tz.as_deref());
+                            e1.update(cx, |this, cx| {
+                                this.patch_runtime_config(patch, cx);
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "Batch into digest",
+                    None,
+                    Some("Deliver quiet-hours notices together when the window ends.".to_owned()),
+                    [Switch::new("settings-batch-digest")
+                        .checked(policy.batch_digest_during_quiet_hours)
+                        .small()
+                        .disabled(busy)
+                        .color(rush.accent)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.patch_runtime_config(
+                                json!({ "notifications": { "batch_digest_during_quiet_hours": *checked } }),
+                                cx,
+                            );
+                        }))
+                        .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "Hourly proactive limit",
+                    None,
+                    Some(format!(
+                        "Per-chat cap per rolling hour. {} suppressed in the last 24 hours.",
+                        count_noun(suppressed_24h, "notice", "notices")
+                    )),
+                    [segmented(
+                        "notif-hourly-cap",
+                        &HOURLY_CAP_OPTIONS,
+                        policy.max_proactive_per_hour,
+                        rush,
+                        move |cap, _, cx| {
+                            e2.update(cx, |this, cx| {
+                                this.patch_runtime_config(
+                                    json!({ "notifications": { "max_proactive_per_hour": cap } }),
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "Duplicate window",
+                    None,
+                    Some("Suppress repeated identical proactive messages during this window.".to_owned()),
+                    [segmented(
+                        "notif-dedup-window",
+                        &DEDUP_WINDOW_OPTIONS,
+                        policy.dedup_window_secs,
+                        rush,
+                        move |secs, _, cx| {
+                            e3.update(cx, |this, cx| {
+                                this.patch_runtime_config(
+                                    json!({ "notifications": { "dedup_window_secs": secs } }),
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+            ];
+            if deferred_count > 0 {
+                items.push(
+                    settings_row(
+                        "Deferred notices",
+                        None,
+                        Some(format!(
+                            "{} queued for the next digest.",
+                            count_noun(deferred_count, "notice is", "notices are")
+                        )),
+                        [secondary_button("bg-flush-deferred")
+                            .label("Deliver now")
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.flush_deferred_deliveries(cx);
+                            }))
+                            .into_any_element()],
+                        rush,
+                    )
+                    .into_any_element(),
+                );
+            }
+            items
+        }
+    };
+    settings_group(
+        Some("Quiet hours & attention guard"),
+        None,
+        Some(
+            "Applies only to proactive background notices. Direct replies and input requests are never delayed.",
+        ),
+        rows,
+        rush,
+    )
+    .into_any_element()
 }
 
 fn render_heartbeat_controls(
@@ -736,7 +1440,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_settings_goal_loops_and_follow_ups() {
+    fn parses_settings_status_policy_goals_and_follow_ups() {
+        let st = parse_status(&json!({
+            "inboxWorkersActive": 2,
+            "inboxWorkersLimit": 4,
+            "followUpsActive": 1,
+            "followUpsLimit": 2,
+            "activeRuns": [{
+                "id": "r1",
+                "title": "Morning check",
+                "state": "running",
+                "source": "routine",
+                "updatedAt": "2026-12-21T00:00:00Z"
+            }],
+            "deferredCount": 3,
+            "suppressed24hCount": 5,
+            "recentDeliveries": []
+        }))
+        .unwrap();
+        assert_eq!(st.inbox_workers_active, 2);
+        assert_eq!(st.active_runs.len(), 1);
+        assert_eq!(st.deferred_count, 3);
+
+        let pol = parse_runtime_policy(&json!({
+            "limits": {
+                "max_concurrent_inbox_workers": 8,
+                "max_concurrent_follow_ups": 4,
+                "max_active_routines": 50,
+                "max_active_one_shots": 25
+            },
+            "notifications": {
+                "quiet_hours_start": "22:00",
+                "quiet_hours_end": "08:00",
+                "max_proactive_per_hour": 12,
+                "dedup_window_secs": 21600,
+                "batch_digest_during_quiet_hours": false
+            }
+        }))
+        .unwrap();
+        assert_eq!(pol.max_concurrent_inbox_workers, 8);
+        assert_eq!(
+            QuietHoursPreset::from_pair(
+                pol.quiet_hours_start.as_deref(),
+                pol.quiet_hours_end.as_deref()
+            ),
+            QuietHoursPreset::Late10To8
+        );
+        assert_eq!(
+            QuietHoursPreset::from_pair(Some("21:30"), Some("06:30")),
+            QuietHoursPreset::Custom
+        );
+        assert_eq!(
+            QuietHoursPreset::from_pair(None, None),
+            QuietHoursPreset::Off
+        );
+        assert_eq!(
+            QuietHoursPreset::Late10To7.patch_with_timezone(None)["notifications"]["timezone"],
+            "local"
+        );
+        assert_eq!(
+            QuietHoursPreset::Late10To7.patch_with_timezone(Some("America/New_York"))["notifications"]
+                ["timezone"],
+            "America/New_York"
+        );
+        assert!(!pol.batch_digest_during_quiet_hours);
+
         let s = parse_settings(&json!({
             "enabled": true,
             "selfHealEnabled": false,
@@ -771,7 +1539,6 @@ mod tests {
         .unwrap();
         assert_eq!(goals.len(), 1);
         assert_eq!(goals[0].id, "g1");
-        assert_eq!(status_label("active"), "Active");
 
         let fus = parse_follow_ups(&json!({
             "goals": [{

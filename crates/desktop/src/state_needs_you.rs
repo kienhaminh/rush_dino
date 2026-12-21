@@ -52,23 +52,42 @@ impl AppState {
         self.needs_you_request = self.needs_you_request.wrapping_add(1);
         let request = self.needs_you_request;
         let generation = self.connection_generation;
+        let bg_api = api.clone();
         self.spawn_tokio(
             cx,
-            async move { api.list_input_requests().await },
-            move |state, result, cx| {
+            async move {
+                tokio::join!(
+                    api.list_input_requests(),
+                    bg_api.get_json("/api/background/status")
+                )
+            },
+            move |state, (result, bg_result), cx| {
                 if generation != state.connection_generation || request != state.needs_you_request {
                     return;
                 }
+                let mut changed = false;
                 // One failed read keeps the last list instead of emptying it.
-                let Ok(items) = result else {
-                    return;
-                };
-                let items = sorted_needs_you(items);
-                if state.needs_you != items {
-                    state.needs_you = items;
-                    if state.needs_you.is_empty() {
-                        state.needs_you_open = false;
+                if let Ok(items) = result {
+                    let items = sorted_needs_you(items);
+                    if state.needs_you != items {
+                        state.needs_you = items;
+                        if state.needs_you.is_empty() {
+                            state.needs_you_open = false;
+                        }
+                        changed = true;
                     }
+                }
+                if let Ok(status) = bg_result
+                    && let Some(count) = status
+                        .get("activeRuns")
+                        .and_then(|v| v.as_array())
+                        .map(Vec::len)
+                    && state.active_background_runs != count
+                {
+                    state.active_background_runs = count;
+                    changed = true;
+                }
+                if changed {
                     cx.notify();
                 }
             },
