@@ -513,16 +513,15 @@ fn is_standalone_json_block(trimmed: &str) -> bool {
     }
 }
 
-/// `on_send` is what a ```` ```ui ```` fence's send buttons do; without one they copy.
-pub(crate) fn render_segmented_message_bubbles(
+/// Renders pre-segmented bubbles without re-parsing the message markdown on every frame.
+pub(crate) fn render_presegmented_message_bubbles(
     element_id: SharedString,
     copy_prefix: SharedString,
-    markdown: SharedString,
+    bubbles: &[MessageBubble],
     rush: RushTheme,
     md_style: TextViewStyle,
     on_send: Option<ActionHandler>,
 ) -> AnyElement {
-    let bubbles = segment_message_bubbles(markdown.as_ref());
     if bubbles.is_empty() {
         return div().into_any_element();
     }
@@ -542,19 +541,32 @@ pub(crate) fn render_segmented_message_bubbles(
         .w_full()
         .items_start()
         .gap_1p5()
-        .children(bubbles.into_iter().enumerate().map(|(ix, bubble)| {
+        .children(bubbles.iter().enumerate().map(|(ix, bubble)| {
             let bubble_id = SharedString::from(format!("{element_id}-seg-{ix}"));
             let bubble_copy = SharedString::from(format!("{copy_prefix}-seg-{ix}"));
             render_single_bubble(
                 bubble_id,
                 bubble_copy,
-                bubble,
+                bubble.clone(),
                 rush,
                 md_style.clone(),
                 on_send.clone(),
             )
         }))
         .into_any_element()
+}
+
+/// `on_send` is what a ```` ```ui ```` fence's send buttons do; without one they copy.
+pub(crate) fn render_segmented_message_bubbles(
+    element_id: SharedString,
+    copy_prefix: SharedString,
+    markdown: SharedString,
+    rush: RushTheme,
+    md_style: TextViewStyle,
+    on_send: Option<ActionHandler>,
+) -> AnyElement {
+    let bubbles = segment_message_bubbles(markdown.as_ref());
+    render_presegmented_message_bubbles(element_id, copy_prefix, &bubbles, rush, md_style, on_send)
 }
 
 fn render_single_bubble(

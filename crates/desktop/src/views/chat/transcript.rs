@@ -26,6 +26,7 @@ use crate::theme::{
     ghost_button, hover_scope,
 };
 use crate::views::chat::avatar::bot_accent;
+use crate::views::chat::bubbles::{MessageBubble, segment_message_bubbles};
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
     group_agent_notes_by_turn_index, group_messages_into_turns, is_human, is_main_actor,
@@ -66,6 +67,7 @@ pub(crate) struct RenderedReply {
     pub element_id: SharedString,
     pub copy_prefix: SharedString,
     pub markdown: SharedString,
+    pub bubbles: Arc<Vec<MessageBubble>>,
     pub ui_widgets: Vec<UiWidgetData>,
 }
 
@@ -141,6 +143,7 @@ pub(crate) enum TranscriptRow {
         element_id: SharedString,
         copy_prefix: SharedString,
         content: SharedString,
+        bubbles: Arc<Vec<MessageBubble>>,
         content_len: usize,
         created_at: Option<String>,
         compact: bool,
@@ -556,6 +559,7 @@ pub(crate) fn build_transcript_plan_with_older(
                                 RenderedReply {
                                     element_id: SharedString::from(format!("md-{msg_key}")),
                                     copy_prefix: SharedString::from(format!("copy-code-{msg_key}")),
+                                    bubbles: Arc::new(segment_message_bubbles(markdown.as_ref())),
                                     markdown: markdown.clone(),
                                     ui_widgets,
                                 }
@@ -690,6 +694,7 @@ pub(crate) fn build_transcript_plan_with_older(
                     element_id: SharedString::from(format!("md-{}", item.id)),
                     copy_prefix: SharedString::from(format!("copy-code-{}", item.id)),
                     content_len: peer_markdown.len(),
+                    bubbles: Arc::new(segment_message_bubbles(&peer_markdown)),
                     content: SharedString::from(peer_markdown),
                     created_at: Some(item.created_at.clone()),
                     compact,
@@ -1166,6 +1171,7 @@ fn render_transcript_row(
             element_id,
             copy_prefix,
             content,
+            bubbles,
             created_at,
             compact,
             ui_widgets,
@@ -1190,7 +1196,7 @@ fn render_transcript_row(
             let body = render_peer_bot_reply(
                 element_id.clone(),
                 copy_prefix.clone(),
-                content.clone(),
+                bubbles,
                 ui_widgets,
                 &view.widget_code_views,
                 rush,
@@ -1323,6 +1329,41 @@ pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyEle
                 .child(label),
         )
         .into_any_element()
+}
+
+/// Matches the empty-state provider onboarding condition in [`render_transcript_area`] without
+/// invoking transcript layout.
+pub(crate) fn is_provider_in_center(app_state: &crate::state::AppState) -> bool {
+    if !app_state.needs_model_provider()
+        || app_state.awaiting_first_answer(app_state.chat_history_loaded())
+    {
+        return false;
+    }
+    let bot_options = build_bot_options(&app_state.agents);
+    let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref());
+    let pending_requests = app_state.selected_input_requests();
+    if active_bot.is_main {
+        let active_run = app_state
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref());
+        let is_live = active_run.is_some_and(ConversationRun::is_active);
+        let has_live_draft = app_state
+            .live_draft
+            .as_ref()
+            .is_some_and(|d| !d.text.is_empty() || !d.thinking.is_empty());
+        app_state.messages.is_empty() && pending_requests.is_empty() && !is_live && !has_live_draft
+    } else {
+        let active_agent = app_state
+            .agents
+            .iter()
+            .find(|a| a.matches_id(&active_bot.id));
+        let bot_is_working =
+            is_peer_working(&active_bot.id, active_agent, &app_state.direct_bot_messages);
+        visible_peer_chat_messages(&app_state.direct_bot_messages).is_empty()
+            && pending_requests.is_empty()
+            && !bot_is_working
+    }
 }
 
 /// Returns the transcript and whether it already contains the provider action.
@@ -1467,9 +1508,7 @@ pub fn render_transcript_area(
         }
         return (
             v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
+                .size_full()
                 .pb(composer_inset)
                 .child(header)
                 .child(render_history_skeleton(padding, rush, cx))
@@ -1489,9 +1528,7 @@ pub fn render_transcript_area(
         let needs_provider = view.app_state().read(cx).needs_model_provider();
         return (
             v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
+                .size_full()
                 .pb(if needs_provider {
                     padding
                 } else {
@@ -1616,9 +1653,7 @@ pub fn render_transcript_area(
     let view_entity = cx.entity();
 
     let transcript = v_flex()
-        .flex_1()
-        .min_h_0()
-        .w_full()
+        .size_full()
         .relative()
         .child(
             div()

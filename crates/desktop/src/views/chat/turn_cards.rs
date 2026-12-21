@@ -419,14 +419,14 @@ pub fn render_direct_bot_reply(
 pub(crate) fn render_peer_bot_reply(
     element_id: SharedString,
     copy_prefix: SharedString,
-    content: SharedString,
+    bubbles: &[crate::views::chat::bubbles::MessageBubble],
     ui_widgets: &[UiWidgetData],
     widget_code_views: &HashSet<String>,
     rush: RushTheme,
     md_style: TextViewStyle,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let has_text = !content.trim().is_empty();
+    let has_text = !bubbles.is_empty();
     let on_send = super::bubbles::chat_send_handler(cx);
     let widgets: Vec<AnyElement> = ui_widgets
         .iter()
@@ -448,14 +448,16 @@ pub(crate) fn render_peer_bot_reply(
         .items_start()
         .gap_1p5()
         .when(has_text, |this| {
-            this.child(render_assistant_markdown_bubble(
-                element_id,
-                copy_prefix,
-                content,
-                rush,
-                md_style,
-                Some(on_send),
-            ))
+            this.child(
+                crate::views::chat::bubbles::render_presegmented_message_bubbles(
+                    element_id,
+                    copy_prefix,
+                    bubbles,
+                    rush,
+                    md_style,
+                    Some(on_send),
+                ),
+            )
         })
         .children(widgets)
         .into_any_element()
@@ -479,15 +481,17 @@ pub(crate) fn render_agent_turn(
     let mut reply_elements: Vec<AnyElement> = Vec::new();
     let on_send = super::bubbles::chat_send_handler(cx);
     for reply in replies {
-        if !reply.markdown.trim().is_empty() {
-            reply_elements.push(render_assistant_markdown_bubble(
-                reply.element_id.clone(),
-                reply.copy_prefix.clone(),
-                reply.markdown.clone(),
-                rush,
-                md_style.clone(),
-                Some(on_send.clone()),
-            ));
+        if !reply.bubbles.is_empty() {
+            reply_elements.push(
+                crate::views::chat::bubbles::render_presegmented_message_bubbles(
+                    reply.element_id.clone(),
+                    reply.copy_prefix.clone(),
+                    &reply.bubbles,
+                    rush,
+                    md_style.clone(),
+                    Some(on_send.clone()),
+                ),
+            );
         }
         for (ix, widget) in reply.ui_widgets.iter().enumerate() {
             reply_elements.push(super::bubbles::render_ui_widget_bubble(

@@ -363,12 +363,61 @@ struct Mention {
     highlighted: usize,
 }
 
+const DRAFT_SAVE_ERROR: &str = "Could not save this draft. Check storage and try again.";
+
 #[derive(Default)]
 struct DraftState {
     drafts: HashMap<String, ComposerDraft>,
     pending: HashMap<String, Vec<(String, PathBuf, Option<PathBuf>)>>,
     ordered: HashMap<String, Vec<Attachment>>,
     errors: HashMap<String, String>,
+    dirty_scopes: HashMap<String, u64>,
+    next_revision: u64,
+    writer_active: bool,
+    save_errors: HashMap<String, String>,
+}
+
+/// Persists one dirty scope while holding `io_lock` strictly outside `state`.
+/// Callers must always acquire `io_lock` before `state` to prevent deadlocks.
+fn save_one_dirty_draft(
+    state: &Mutex<DraftState>,
+    io_lock: &Mutex<()>,
+) -> Option<(String, anyhow::Result<()>)> {
+    let _io = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (scope, rev, draft) = {
+        let locked = state.lock().unwrap_or_else(|e| e.into_inner());
+        let (scope, &rev) = locked.dirty_scopes.iter().next()?;
+        let scope = scope.clone();
+        let draft = locked
+            .drafts
+            .get(&scope)
+            .cloned()
+            .unwrap_or_else(Composer::empty_draft);
+        (scope, rev, draft)
+    };
+    let result = ComposerDraftStore::default().save(&scope, &draft);
+    {
+        let mut locked = state.lock().unwrap_or_else(|e| e.into_inner());
+        if locked.dirty_scopes.get(&scope) == Some(&rev) {
+            locked.dirty_scopes.remove(&scope);
+        }
+        match &result {
+            Ok(()) => {
+                locked.save_errors.remove(&scope);
+            }
+            Err(err) => {
+                log::error!("Could not save composer draft: {err:#}");
+                locked
+                    .save_errors
+                    .insert(scope.clone(), DRAFT_SAVE_ERROR.to_owned());
+            }
+        }
+    }
+    Some((scope, result))
+}
+
+fn flush_pending_drafts(state: &Mutex<DraftState>, io_lock: &Mutex<()>) {
+    while save_one_dirty_draft(state, io_lock).is_some() {}
 }
 
 type PendingFiles = Vec<(String, PathBuf, Option<PathBuf>)>;
@@ -459,6 +508,7 @@ pub struct Composer {
     retry_draft: Option<(String, Vec<Attachment>, String)>,
     draft_scope: Option<String>,
     draft_state: Arc<Mutex<DraftState>>,
+    draft_io_lock: Arc<Mutex<()>>,
     restoring_draft: bool,
     draft_error: Option<String>,
     legacy_note_draft: bool,
@@ -551,6 +601,7 @@ impl Composer {
             retry_draft: None,
             draft_scope: None,
             draft_state: Arc::new(Mutex::new(DraftState::default())),
+            draft_io_lock: Arc::new(Mutex::new(())),
             restoring_draft: false,
             draft_error: None,
             legacy_note_draft: false,
@@ -638,15 +689,15 @@ impl Composer {
                 "Could not load this draft. Check storage and reopen this conversation.".into(),
             );
         }
-        if let Some(scope) = &scope
-            && let Some(error) = self
-                .draft_state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .errors
-                .remove(scope)
-        {
-            self.draft_error = Some(error);
+        if let Some(scope) = &scope {
+            let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(error) = state.errors.remove(scope) {
+                self.draft_error = Some(error);
+            } else if !self.draft_load_failed
+                && let Some(error) = state.save_errors.get(scope).cloned()
+            {
+                self.draft_error = Some(error);
+            }
         }
         let (draft, ordered) = draft.unwrap_or_else(|| (Self::empty_draft(), None));
         self.legacy_note_draft = draft.group_note;
@@ -686,12 +737,12 @@ impl Composer {
         }
     }
 
-    fn persist_draft(&mut self, cx: &gpui::App) {
+    fn enqueue_draft(&mut self, text: &str, cx: &gpui::App) -> bool {
         if self.restoring_draft || self.draft_load_failed {
-            return;
+            return false;
         }
         let Some(scope) = &self.draft_scope else {
-            return;
+            return false;
         };
         let input = self.input.read(cx);
         let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -705,7 +756,7 @@ impl Composer {
             .cloned()
             .unwrap_or_else(Self::empty_draft);
         let mut draft = ComposerDraft {
-            text: input.value().to_string(),
+            text: text.to_owned(),
             attachments: durable_paths(&self.attachments, &pending),
             tokens: input
                 .tokens()
@@ -728,17 +779,97 @@ impl Composer {
         {
             draft.request_id = uuid::Uuid::new_v4().to_string();
         }
-        if draft == old && state.drafts.contains_key(scope) && self.draft_error.is_none() {
+        if draft == old
+            && state.drafts.contains_key(scope)
+            && !state.dirty_scopes.contains_key(scope)
+            && self.draft_error.is_none()
+        {
+            return false;
+        }
+        let rev = state.next_revision;
+        state.next_revision = state.next_revision.wrapping_add(1);
+        state.drafts.insert(scope.clone(), draft);
+        state.dirty_scopes.insert(scope.clone(), rev);
+        true
+    }
+
+    fn sync_draft_save_error_silent(&mut self) -> bool {
+        if self.draft_load_failed {
+            return false;
+        }
+        let state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+        let next = self
+            .draft_scope
+            .as_ref()
+            .and_then(|scope| state.save_errors.get(scope).cloned());
+        match next {
+            Some(err) if self.draft_error.as_deref() != Some(err.as_str()) => {
+                self.draft_error = Some(err);
+                true
+            }
+            None if self.draft_error.as_deref() == Some(DRAFT_SAVE_ERROR) => {
+                self.draft_error = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn sync_draft_save_error(&mut self, cx: &mut Context<Self>) {
+        if self.sync_draft_save_error_silent() {
+            cx.notify();
+        }
+    }
+
+    fn persist_draft_with_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !self.enqueue_draft(text, cx) {
             return;
         }
-        if let Err(err) = ComposerDraftStore::default().save(scope, &draft) {
-            log::error!("Could not save composer draft: {err:#}");
-            self.draft_error =
-                Some("Could not save this draft. Check storage and try again.".into());
-        } else {
-            self.draft_error = None;
+        let should_spawn = {
+            let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.writer_active {
+                false
+            } else {
+                state.writer_active = true;
+                true
+            }
+        };
+        if !should_spawn {
+            return;
         }
-        state.drafts.insert(scope.clone(), draft);
+        let state = self.draft_state.clone();
+        let io_lock = self.draft_io_lock.clone();
+        let guard = crate::client::staging::begin();
+        let task = cx.background_executor().spawn(async move {
+            loop {
+                while save_one_dirty_draft(&state, &io_lock).is_some() {}
+                let mut locked = state.lock().unwrap_or_else(|e| e.into_inner());
+                if locked.dirty_scopes.is_empty() {
+                    locked.writer_active = false;
+                    break;
+                }
+            }
+            drop(guard);
+        });
+        cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.sync_draft_save_error(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn persist_draft(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().to_string();
+        self.persist_draft_with_text(&text, cx);
+    }
+
+    fn persist_draft_sync(&mut self, cx: &gpui::App) {
+        let text = self.input.read(cx).value().to_string();
+        self.enqueue_draft(&text, cx);
+        flush_pending_drafts(&self.draft_state, &self.draft_io_lock);
+        self.sync_draft_save_error_silent();
     }
 
     pub fn finish_send_for(
@@ -773,26 +904,41 @@ impl Composer {
                 self.clear(window, cx);
             }
             if let Some((scope, expected)) = sent.draft {
+                let _io = self.draft_io_lock.lock().unwrap_or_else(|e| e.into_inner());
                 let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
                 if state.drafts.get(&scope) == Some(&expected) {
                     state.drafts.remove(&scope);
+                    state.dirty_scopes.remove(&scope);
+                    state.save_errors.remove(&scope);
                 } else if let Some(mut current) = state.drafts.get(&scope).cloned()
                     && current.request_id == request_id
                 {
                     // The accepted submission consumed this identity. Preserve edits made
                     // while it was pending, but give the remaining draft a fresh identity.
                     current.request_id = uuid::Uuid::new_v4().to_string();
-                    if let Err(err) = ComposerDraftStore::default().save(&scope, &current) {
-                        log::error!("Could not save remaining composer draft: {err:#}");
-                        let message =
-                            "Could not save this draft. Check storage and try again.".to_owned();
-                        if self.draft_scope.as_deref() == Some(scope.as_str()) {
-                            self.draft_error = Some(message);
-                        } else {
-                            state.errors.insert(scope.clone(), message);
+                    let rev = state.dirty_scopes.get(&scope).copied();
+                    state.drafts.insert(scope.clone(), current.clone());
+                    drop(state);
+                    let save_result = ComposerDraftStore::default().save(&scope, &current);
+                    let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
+                    match save_result {
+                        Ok(()) => {
+                            if rev.is_some() && state.dirty_scopes.get(&scope).copied() == rev {
+                                state.dirty_scopes.remove(&scope);
+                            }
+                            state.save_errors.remove(&scope);
+                        }
+                        Err(err) => {
+                            log::error!("Could not save remaining composer draft: {err:#}");
+                            let message = DRAFT_SAVE_ERROR.to_owned();
+                            state.save_errors.insert(scope.clone(), message.clone());
+                            if self.draft_scope.as_deref() == Some(scope.as_str()) {
+                                self.draft_error = Some(message);
+                            } else {
+                                state.errors.insert(scope, message);
+                            }
                         }
                     }
-                    state.drafts.insert(scope, current);
                 }
             }
         }
@@ -830,7 +976,7 @@ impl Composer {
                 .pending
                 .remove(scope);
         }
-        self.persist_draft(cx);
+        self.persist_draft_sync(cx);
         cx.notify();
     }
 
@@ -862,37 +1008,67 @@ impl Composer {
             }
             self.persist_draft(cx);
             let state = self.draft_state.clone();
+            let io_lock = self.draft_io_lock.clone();
             let guard = crate::client::staging::begin();
             let task = cx.background_executor().spawn(async move {
                 let mut result = ComposerDraftStore::default().snapshot(&path);
-                let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
-                let still_pending = state
-                    .pending
-                    .get(&scope)
-                    .is_some_and(|items| items.iter().any(|(item, _, _)| item == &id));
-                if still_pending {
-                    if let Ok(snapshot) = &result {
-                        record_snapshot(&mut state, &scope, &id, snapshot);
-                        let draft = state
-                            .drafts
-                            .get_mut(&scope)
-                            .expect("snapshot updated draft");
-                        if let Err(err) = ComposerDraftStore::default().save(&scope, draft) {
+                let _io = io_lock.lock().unwrap_or_else(|e| e.into_inner());
+                let (still_pending, save_payload) = {
+                    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                    let still_pending = state
+                        .pending
+                        .get(&scope)
+                        .is_some_and(|items| items.iter().any(|(item, _, _)| item == &id));
+                    let save_payload = if still_pending {
+                        if let Ok(snapshot) = &result {
+                            record_snapshot(&mut state, &scope, &id, snapshot);
+                            let rev = state.next_revision;
+                            state.next_revision = state.next_revision.wrapping_add(1);
+                            state.dirty_scopes.insert(scope.clone(), rev);
+                            let draft = state
+                                .drafts
+                                .get(&scope)
+                                .cloned()
+                                .expect("snapshot updated draft");
+                            Some((snapshot.clone(), draft, rev))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    (still_pending, save_payload)
+                };
+                if let Some((snapshot, draft, rev)) = save_payload {
+                    let save_result = ComposerDraftStore::default().save(&scope, &draft);
+                    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                    match save_result {
+                        Ok(()) => {
+                            if state.dirty_scopes.get(&scope) == Some(&rev) {
+                                state.dirty_scopes.remove(&scope);
+                            }
+                            state.save_errors.remove(&scope);
+                        }
+                        Err(err) => {
                             log::error!("Could not save attached file: {err:#}");
-                            draft.attachments.retain(|path| path != snapshot);
+                            if let Some(current) = state.drafts.get_mut(&scope) {
+                                current.attachments.retain(|path| path != &snapshot);
+                            }
                             result = Err(err);
                         }
                     }
-                    if result.is_err()
-                        && let Some((_, _, saved)) = state
-                            .pending
-                            .get_mut(&scope)
-                            .and_then(|items| items.iter_mut().find(|(item, _, _)| item == &id))
+                }
+                if still_pending && result.is_err() {
+                    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((_, _, saved)) = state
+                        .pending
+                        .get_mut(&scope)
+                        .and_then(|items| items.iter_mut().find(|(item, _, _)| item == &id))
                     {
                         *saved = None;
                     }
                 }
-                drop(state);
+                drop(_io);
                 drop(guard);
                 (scope, path, id, result, still_pending)
             });
@@ -943,7 +1119,8 @@ impl Composer {
                     {
                         match result {
                             Ok(snapshot) => {
-                                this.attachments[index] = Attachment::from_path(&snapshot)
+                                this.attachments[index] = Attachment::from_path(&snapshot);
+                                this.sync_draft_save_error_silent();
                             }
                             Err(err) => {
                                 this.attachments.remove(index);
@@ -964,10 +1141,23 @@ impl Composer {
     }
 
     fn on_change(&mut self, cx: &mut Context<Self>) {
-        self.has_text = !self.input.read(cx).value().trim().is_empty();
-        self.persist_draft(cx);
-        self.refresh_mention(cx);
-        cx.notify();
+        let prev_has_text = self.has_text;
+        let prev_had_mention = self.mention.is_some();
+        let prev_error = self.draft_error.is_some();
+        let (text, cursor) = {
+            let input = self.input.read(cx);
+            (input.value().to_string(), input.cursor())
+        };
+        self.has_text = !text.trim().is_empty();
+        self.persist_draft_with_text(&text, cx);
+        self.refresh_mention_with_text(&text, cursor, cx);
+        if self.has_text != prev_has_text
+            || prev_had_mention
+            || self.mention.is_some()
+            || self.draft_error.is_some() != prev_error
+        {
+            cx.notify();
+        }
     }
 
     /// Builds the @ menu for the text at the cursor; the first @ asks for Spaces.
@@ -976,7 +1166,19 @@ impl Composer {
             let input = self.input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let query = mention_query(&text, cursor);
+        self.refresh_mention_with_text(&text, cursor, cx);
+    }
+
+    fn refresh_mention_with_text(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
+        let query = if self.mention.is_none()
+            && !text
+                .get(..cursor)
+                .is_some_and(|before| before.contains('@'))
+        {
+            None
+        } else {
+            mention_query(text, cursor)
+        };
         if query.is_some() {
             self.app_state
                 .update(cx, |state, cx| state.ensure_spaces(cx));
@@ -1094,8 +1296,10 @@ impl Composer {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        flush_pending_drafts(&self.draft_state, &self.draft_io_lock);
+        self.sync_draft_save_error_silent();
         if self.draft_error.is_some() && !self.draft_load_failed {
-            self.persist_draft(cx);
+            self.persist_draft_sync(cx);
         }
         if self.draft_load_failed || self.draft_error.is_some() {
             cx.notify();
@@ -1803,6 +2007,12 @@ pub fn kind_icon(kind: FileKind) -> KitIcon {
         FileKind::Image => KitIcon::Image,
         FileKind::Audio => KitIcon::AudioLines,
         FileKind::Other => KitIcon::File,
+    }
+}
+
+impl Drop for Composer {
+    fn drop(&mut self) {
+        flush_pending_drafts(&self.draft_state, &self.draft_io_lock);
     }
 }
 

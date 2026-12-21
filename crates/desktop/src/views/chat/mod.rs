@@ -35,6 +35,8 @@ pub(crate) use helpers::{
 pub(crate) use transcript::render_day_divider;
 pub(crate) use turn_cards::{build_markdown_style, parse_operator_message};
 pub use view::ChatView;
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub use view::{inspector_render_count, reset_chat_render_counts, transcript_render_count};
 
 /// Render a persisted reply through the production transcript presentation in native fixtures.
 #[cfg(feature = "visual-snapshot")]

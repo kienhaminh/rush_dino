@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, StyleRefinement,
+    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_base::motion::Presence;
 use gpui_component::{
@@ -31,8 +31,8 @@ use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::motion::StackPushReveal;
 use crate::views::chat::presence::{BotPresence, Work, render_pinned_status_bar};
 use crate::views::chat::transcript::{
-    TranscriptCacheKey, TranscriptRow, is_peer_working, render_transcript_area, run_just_spoke,
-    should_show_active_run_bubble,
+    TranscriptCacheKey, TranscriptRow, is_peer_working, is_provider_in_center,
+    render_transcript_area, run_just_spoke, should_show_active_run_bubble,
 };
 use crate::views::chat::turn_cards::{build_markdown_style, trace_button};
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
@@ -64,10 +64,76 @@ pub(crate) struct PinnedStatusData {
     pub trace_id: Option<String>,
 }
 
+#[cfg(any(test, feature = "visual-snapshot"))]
+static TRANSCRIPT_RENDER_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(any(test, feature = "visual-snapshot"))]
+static INSPECTOR_RENDER_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn transcript_render_count() -> usize {
+    TRANSCRIPT_RENDER_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn inspector_render_count() -> usize {
+    INSPECTOR_RENDER_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn reset_chat_render_counts() {
+    TRANSCRIPT_RENDER_COUNT.store(0, std::sync::atomic::Ordering::Relaxed);
+    INSPECTOR_RENDER_COUNT.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Independent cached sibling view for the scrolling chat transcript so keystrokes in
+/// [`Composer`] and mascot animation frames in the inspector never re-render message rows.
+struct ChatTranscriptView {
+    chat: WeakEntity<ChatView>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Render for ChatTranscriptView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "visual-snapshot"))]
+        TRANSCRIPT_RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(chat) = self.chat.upgrade() else {
+            return div().size_full().into_any_element();
+        };
+        chat.update(cx, |view, view_cx| {
+            let (transcript, _) = render_transcript_area(view, window, view_cx);
+            transcript
+        })
+    }
+}
+
+/// Independent cached sibling view for the right-hand bot inspector so typing in [`Composer`]
+/// never re-renders the inspector column.
+struct ChatInspectorView {
+    chat: WeakEntity<ChatView>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Render for ChatInspectorView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "visual-snapshot"))]
+        INSPECTOR_RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(chat) = self.chat.upgrade() else {
+            return div().size_full().into_any_element();
+        };
+        chat.update(cx, |view, view_cx| {
+            render_inspector(view, view_cx).unwrap_or_else(|| div().size_full().into_any_element())
+        })
+    }
+}
+
 pub struct ChatView {
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,
     composer: Entity<Composer>,
+    transcript_view: Entity<ChatTranscriptView>,
+    inspector_view: Entity<ChatInspectorView>,
     window_handle: gpui::AnyWindowHandle,
     pub(crate) composer_height: Pixels,
     pub(crate) pinned_status_height: Pixels,
@@ -180,10 +246,31 @@ impl ChatView {
             }
         });
 
+        let chat_entity = cx.entity();
+        let chat_weak = cx.weak_entity();
+        let transcript_view = cx.new(|cx| {
+            let chat_sub = cx.observe(&chat_entity, |_, _, cx| cx.notify());
+            let theme_sub = cx.observe_global::<RushTheme>(|_, cx| cx.notify());
+            ChatTranscriptView {
+                chat: chat_weak.clone(),
+                _subscriptions: vec![chat_sub, theme_sub],
+            }
+        });
+        let inspector_view = cx.new(|cx| {
+            let chat_sub = cx.observe(&chat_entity, |_, _, cx| cx.notify());
+            let theme_sub = cx.observe_global::<RushTheme>(|_, cx| cx.notify());
+            ChatInspectorView {
+                chat: chat_weak,
+                _subscriptions: vec![chat_sub, theme_sub],
+            }
+        });
+
         Self {
             app_state,
             search_input,
             composer,
+            transcript_view,
+            inspector_view,
             window_handle: window.window_handle(),
             composer_height: px(0.0),
             pinned_status_height: px(0.0),
@@ -231,6 +318,11 @@ impl ChatView {
 
     pub(crate) fn search_input(&self) -> &Entity<InputState> {
         &self.search_input
+    }
+
+    #[cfg(feature = "visual-snapshot")]
+    pub(crate) fn composer_text(&self, cx: &gpui::App) -> String {
+        self.composer.read(cx).input.read(cx).value().to_string()
     }
 
     pub(crate) fn markdown_style(&mut self, rush: &RushTheme) -> TextViewStyle {
@@ -1021,7 +1113,11 @@ impl Render for ChatView {
             px(0.0)
         };
 
-        let (transcript, provider_in_center) = render_transcript_area(self, window, cx);
+        let provider_in_center = is_provider_in_center(self.app_state.read(cx));
+        let transcript = self
+            .transcript_view
+            .clone()
+            .cached(StyleRefinement::default().flex_1().min_h_0().w_full());
         let pinned_status: Option<AnyElement> = status_presence
             .should_render()
             .then(|| {
@@ -1113,7 +1209,16 @@ impl Render for ChatView {
                         )),
                 )
         });
-        let inspector = render_inspector(self, cx);
+        let inspector = self.inspector_open.then(|| {
+            self.inspector_view.clone().cached(
+                StyleRefinement::default()
+                    .w(relative(0.34))
+                    .min_w(px(340.0))
+                    .max_w(px(400.0))
+                    .h_full()
+                    .flex_shrink_0(),
+            )
+        });
         self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
         if self.drag_over && !cx.has_active_drag() {

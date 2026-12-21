@@ -93,6 +93,12 @@ path = "tests/local_consent.rs"
 required-features = ["visual-snapshot"]
 harness = false
 
+[[test]]
+name = "chat_render_isolation"
+path = "tests/chat_render_isolation.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
 [[example]]
 name = "frame_sandbox_check"
 path = "examples/frame_sandbox_check.rs"
