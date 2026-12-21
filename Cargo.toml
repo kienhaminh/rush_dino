@@ -64,7 +64,6 @@ walkdir = "2"
 
 [profile.dev.package."*"]
 # Compile all external crates (crates.io deps) without debug info.
-# Cuts deps/ directory size by ~60-70% (e.g. serenity drops from 74 MB to ~15 MB).
 # Workspace crates still get full debug info from [profile.dev].
 debug = false
 opt-level = 1

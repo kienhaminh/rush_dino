@@ -87,20 +87,6 @@ pub(crate) async fn write(state: &AppState, request: HandoffRequest) -> Result<V
     Ok(json!({"handoff_id":id,"revision":revision}))
 }
 
-pub(crate) async fn history(state: &AppState, id: String) -> Result<Value> {
-    let pool = state.pool();
-    let rows = sqlx::query("SELECT h.recipient,h.scope_kind,h.scope_id,h.head_revision,r.id,r.parent_revision,r.author,r.content,r.source_ids,r.created_at FROM context_handoffs h JOIN context_handoff_revisions r ON r.handoff_id=h.id WHERE h.id=? ORDER BY r.rowid")
-        .bind(&id).fetch_all(pool.as_ref()).await?;
-    if rows.is_empty() {
-        return Err(AppError::NotFound("handoff".into()));
-    }
-    let history: Vec<Value> = rows.iter().map(|row| json!({"revision":row.get::<String,_>("id"),"parent_revision":row.get::<Option<String>,_>("parent_revision"),"author":row.get::<String,_>("author"),"content":row.get::<String,_>("content"),"source_ids":serde_json::from_str::<Value>(&row.get::<String,_>("source_ids")).unwrap_or_default(),"created_at":row.get::<String,_>("created_at")})).collect();
-    let first = &rows[0];
-    Ok(
-        json!({"handoff_id":id,"recipient":first.get::<String,_>("recipient"),"scope_kind":first.get::<String,_>("scope_kind"),"scope_id":first.get::<String,_>("scope_id"),"head_revision":first.get::<String,_>("head_revision"),"history":history}),
-    )
-}
-
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListHandoffsQuery {

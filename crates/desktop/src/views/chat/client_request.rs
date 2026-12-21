@@ -10,9 +10,7 @@ use gpui::{
 };
 use gpui_component::{Disableable as _, h_flex, v_flex};
 
-#[path = "../../../../agent/src/tools/cli_intent.rs"]
-mod cli_intent;
-use cli_intent::{CliIntent, cli_intent};
+use super::cli_intent::{CliIntent, cli_intent};
 
 use crate::client::computer::{self, ClientTask};
 use crate::models::InputRequest;

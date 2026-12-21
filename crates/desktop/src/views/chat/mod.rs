@@ -3,6 +3,7 @@ mod avatar_picker;
 mod bot_editor;
 mod bot_form;
 mod bubbles;
+mod cli_intent;
 pub(crate) mod client_request;
 pub mod dev;
 mod form_card;

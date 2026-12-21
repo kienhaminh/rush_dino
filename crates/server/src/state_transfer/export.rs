@@ -406,7 +406,6 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("memory", "derived_records"),
     ("tasks", "bot_tasks"),
     ("spaces", "spaces"),
-    ("teamRooms", "team_rooms"),
     ("channels", "channels"),
     ("routines", "agent_loops"),
     ("contextSources", "context_hub_sources"),

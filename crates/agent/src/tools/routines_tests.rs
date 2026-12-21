@@ -34,7 +34,6 @@ async fn setup_routines_tool() -> (
                 system_prompt: format!("Work as {name}."),
                 rules: None,
                 icon: None,
-                tools: None,
                 skills: None,
                 color: None,
                 avatar: None,

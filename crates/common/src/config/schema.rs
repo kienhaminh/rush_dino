@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AutoCompactionConfig, ProviderModelConfig, ProviderProfile};
+use super::{AutoCompactionConfig, ProviderProfile};
 use crate::init;
 
 pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6.3-astra";
@@ -352,50 +352,23 @@ impl Default for CompactionConfig {
     }
 }
 
-/// Prompt Epoch settings.
+/// Prompt settings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptConfig {
-    #[serde(default, deserialize_with = "deserialize_epoch_retention_days")]
-    pub epoch_retention_days: u32,
     /// Characters of pinned-instruction text one context receives; whole pins, newest first.
     #[serde(
         default = "default_pinned_instructions_max_chars",
         deserialize_with = "deserialize_pinned_instructions_max_chars"
     )]
     pub pinned_instructions_max_chars: usize,
-    /// Minutes without operator conversation activity before idle maintenance may rebind pending
-    /// Epochs (ADR context: pending boundaries).
-    #[serde(
-        default = "default_pending_epoch_idle_minutes",
-        deserialize_with = "deserialize_pending_epoch_idle_minutes"
-    )]
-    pub pending_epoch_idle_minutes: u32,
 }
 
 impl Default for PromptConfig {
     fn default() -> Self {
         Self {
-            epoch_retention_days: 0,
             pinned_instructions_max_chars: default_pinned_instructions_max_chars(),
-            pending_epoch_idle_minutes: default_pending_epoch_idle_minutes(),
         }
     }
-}
-
-fn default_pending_epoch_idle_minutes() -> u32 {
-    5
-}
-
-fn deserialize_pending_epoch_idle_minutes<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<u32, D::Error> {
-    let minutes = u32::deserialize(deserializer)?;
-    if !(0..=10_080).contains(&minutes) {
-        return Err(serde::de::Error::custom(
-            "pending_epoch_idle_minutes must be between 0 and 10080",
-        ));
-    }
-    Ok(minutes)
 }
 
 fn default_pinned_instructions_max_chars() -> usize {
@@ -412,18 +385,6 @@ fn deserialize_pinned_instructions_max_chars<'de, D: serde::Deserializer<'de>>(
         ));
     }
     Ok(chars)
-}
-
-fn deserialize_epoch_retention_days<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<u32, D::Error> {
-    let days = u32::deserialize(deserializer)?;
-    if days > 36_500 {
-        return Err(serde::de::Error::custom(
-            "epoch_retention_days must be between 0 and 36500",
-        ));
-    }
-    Ok(days)
 }
 
 /// When dreams run and how much one may do (ADR 0035). Dreams run once a day: in the local
@@ -542,7 +503,6 @@ pub struct AppConfig {
     pub profiles: Vec<ProviderProfile>,
     #[serde(default, deserialize_with = "complete_chat_model_choice")]
     pub chat_model_choice: Option<ChatModelChoice>,
-    pub fallback_profile_ids: Vec<String>,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     #[serde(default = "default_tinyfish_search_endpoint")]
@@ -550,8 +510,6 @@ pub struct AppConfig {
     /// models.dev catalog that says which wire API each OpenCode model speaks.
     #[serde(default = "default_opencode_metadata_url")]
     pub opencode_metadata_url: String,
-    pub openai: ProviderModelConfig,
-    pub anthropic: ProviderModelConfig,
     pub security: SecurityConfig,
     #[serde(default)]
     pub remote: RemoteConfig,
@@ -599,17 +557,10 @@ impl Default for AppConfig {
             log_level: "info".to_owned(),
             profiles: Vec::new(),
             chat_model_choice: None,
-            fallback_profile_ids: Vec::new(),
             db_path: home.join("data.db"),
             data_dir: home,
             tinyfish_search_endpoint: default_tinyfish_search_endpoint(),
             opencode_metadata_url: default_opencode_metadata_url(),
-            openai: ProviderModelConfig {
-                model: DEFAULT_OPENAI_MODEL.to_owned(),
-            },
-            anthropic: ProviderModelConfig {
-                model: "claude-opus-5-5".to_owned(),
-            },
             security: SecurityConfig::default(),
             remote: RemoteConfig::default(),
             agent: AgentSection::default(),

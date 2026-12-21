@@ -13,7 +13,6 @@ pub struct CodexOAuthSource {
     credentials_path: PathBuf,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct CodexOAuthAuth {
     pub access_token: String,
     pub account_id: String,
@@ -59,9 +58,10 @@ impl CodexOAuthSource {
         let (profile, mut credentials) = self
             .selected(feature)?
             .ok_or_else(|| reconnect(feature, "no connected OpenAI OAuth profile"))?;
-        let token = crate::valid_access_token(&profile, &mut credentials, &self.credentials_path)
-            .await
-            .map_err(|_| reconnect(feature, "OAuth has expired"))?;
+        let token =
+            crate::sign_in::valid_access_token(&profile, &mut credentials, &self.credentials_path)
+                .await
+                .map_err(|_| reconnect(feature, "OAuth has expired"))?;
         if token.len() > 64 * 1024 {
             return Err(reconnect(feature, "OAuth token is invalid"));
         }

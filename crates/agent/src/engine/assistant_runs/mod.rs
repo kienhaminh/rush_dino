@@ -185,6 +185,7 @@ pub(crate) fn selected_skills_prompt(
     Some(prompt)
 }
 
+#[cfg(test)]
 pub(crate) async fn forward_runtime_events(
     runtime: Arc<AgentRuntime>,
     run_id: String,

@@ -3138,7 +3138,7 @@ impl AppState {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     fn apply_feed_snapshot(&mut self, snapshot: FeedSnapshot) -> bool {
         self.apply_feed_snapshot_outcome(snapshot).refresh != SnapshotMetadataRefresh::None
     }

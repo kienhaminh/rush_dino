@@ -4,7 +4,7 @@ use chrono::{Duration, Utc};
 use serde::Serialize;
 use sqlx::Row;
 
-use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppConfig, Result};
+use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, Result};
 use rushdino_providers::types::ThinkingLevel;
 
 use crate::{provider_runtime::provider_kind_label, runtime_state::RuntimeStatus, state::AppState};
@@ -29,7 +29,6 @@ pub struct SystemSummaryResponse {
     pub effective_profile_id: Option<String>,
     pub runtime_unavailable_error: Option<String>,
     pub profiles_count: usize,
-    pub fallback_profile_ids: Vec<String>,
     pub runs: RunSummaryView,
     pub conversations: ConversationSummaryView,
     pub incidents: Vec<IncidentView>,
@@ -251,7 +250,6 @@ pub(crate) async fn system_summary(state: &AppState) -> Result<SystemSummaryResp
         effective_profile_id: runtime.effective_profile_id.clone(),
         runtime_unavailable_error: runtime.unavailable_error.clone(),
         profiles_count: config.profiles.len(),
-        fallback_profile_ids: config.fallback_profile_ids.clone(),
         runs: runs_summary,
         conversations: conversations_summary,
         incidents,
@@ -268,8 +266,7 @@ pub(crate) async fn system_summary(state: &AppState) -> Result<SystemSummaryResp
 }
 
 pub(crate) fn doctor_report(state: &AppState) -> DoctorReportResponse {
-    let config = state.config();
-    let findings = build_doctor_findings(config.as_ref(), &state.runtime_status());
+    let findings = build_doctor_findings(&state.runtime_status());
 
     let error_count = findings
         .iter()
@@ -302,10 +299,7 @@ pub(crate) fn doctor_report(state: &AppState) -> DoctorReportResponse {
     }
 }
 
-fn build_doctor_findings(
-    config: &AppConfig,
-    runtime_status: &RuntimeStatus,
-) -> Vec<DoctorFindingView> {
+fn build_doctor_findings(runtime_status: &RuntimeStatus) -> Vec<DoctorFindingView> {
     let mut findings = Vec::new();
 
     if !runtime_status.chat_ready {
@@ -317,25 +311,6 @@ fn build_doctor_findings(
             action: "Connect a provider in Settings → Providers".into(),
             fixable: true,
         });
-    }
-
-    for fallback_profile_id in &config.fallback_profile_ids {
-        if !config
-            .profiles
-            .iter()
-            .any(|profile| profile.id == *fallback_profile_id)
-        {
-            findings.push(DoctorFindingView {
-                code: format!("fallback_profile_missing:{fallback_profile_id}"),
-                severity: "error".to_owned(),
-                title: "Fallback profile reference is invalid".to_owned(),
-                detail: format!(
-                    "fallback_profile_ids contains '{fallback_profile_id}', but that profile does not exist."
-                ),
-                action: "Remove the missing fallback profile id or recreate the profile.".to_owned(),
-                fixable: true,
-            });
-        }
     }
 
     if let Some(error) = runtime_status.unavailable_error.as_ref() {

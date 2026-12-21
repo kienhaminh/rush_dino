@@ -1,7 +1,10 @@
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Notify};
 
 const CHANNEL_CAPACITY: usize = 512;
 
@@ -51,6 +54,7 @@ impl ConversationStreamState {
 #[derive(Debug, Default)]
 pub struct LiveStreamBus {
     channels: Mutex<HashMap<String, ConversationStreamState>>,
+    writing_started: Arc<Notify>,
 }
 
 impl LiveStreamBus {
@@ -58,26 +62,51 @@ impl LiveStreamBus {
         Self::default()
     }
 
+    pub fn writing_notify(&self) -> Arc<Notify> {
+        Arc::clone(&self.writing_started)
+    }
+
+    pub fn is_writing_text(&self, conversation_id: &str) -> bool {
+        let channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
+        channels
+            .get(conversation_id)
+            .is_some_and(|state| state.run_id.is_some() && !state.text.is_empty())
+    }
+
+    pub fn has_writing_text(&self) -> bool {
+        let channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
+        channels
+            .values()
+            .any(|state| state.run_id.is_some() && !state.text.is_empty())
+    }
+
     pub fn publish_text(&self, conversation_id: &str, run_id: &str, text: &str) {
         if text.is_empty() {
             return;
         }
-        let mut channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
-        let state = channels
-            .entry(conversation_id.to_owned())
-            .or_insert_with(ConversationStreamState::new);
-        if state.run_id.as_deref() != Some(run_id) {
-            state.clear_draft();
-            state.run_id = Some(run_id.to_owned());
+        let started_writing = {
+            let mut channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
+            let state = channels
+                .entry(conversation_id.to_owned())
+                .or_insert_with(ConversationStreamState::new);
+            if state.run_id.as_deref() != Some(run_id) {
+                state.clear_draft();
+                state.run_id = Some(run_id.to_owned());
+            }
+            let was_empty = state.text.is_empty();
+            state.text.push_str(text);
+            let _ = state.sender.send(LiveStreamDelta {
+                conversation_id: conversation_id.to_owned(),
+                run_id: run_id.to_owned(),
+                text_delta: text.to_owned(),
+                thinking_delta: String::new(),
+                reset: false,
+            });
+            was_empty
+        };
+        if started_writing {
+            self.writing_started.notify_waiters();
         }
-        state.text.push_str(text);
-        let _ = state.sender.send(LiveStreamDelta {
-            conversation_id: conversation_id.to_owned(),
-            run_id: run_id.to_owned(),
-            text_delta: text.to_owned(),
-            thinking_delta: String::new(),
-            reset: false,
-        });
     }
 
     pub fn publish_thinking(&self, conversation_id: &str, run_id: &str, thinking: &str) {
@@ -263,5 +292,36 @@ mod tests {
         drop(_rx2);
         bus.prune_if_unused("c1");
         assert!(bus.channels.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn writing_text_state_ignores_thinking_and_clears_on_reset_and_completion() {
+        let bus = LiveStreamBus::new();
+        let notify = bus.writing_notify();
+        assert!(!bus.has_writing_text());
+        assert!(!bus.is_writing_text("c1"));
+
+        bus.publish_thinking("c1", "r1", "searching");
+        assert!(!bus.has_writing_text());
+        assert!(!bus.is_writing_text("c1"));
+
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        bus.publish_text("c1", "r1", "Hello");
+        assert!(bus.has_writing_text());
+        assert!(bus.is_writing_text("c1"));
+        tokio::time::timeout(std::time::Duration::from_millis(100), notified)
+            .await
+            .expect("writing_notify fires when text starts");
+
+        bus.reset("c1", "r1");
+        assert!(!bus.has_writing_text());
+        assert!(!bus.is_writing_text("c1"));
+
+        bus.publish_text("c1", "r1", "Final");
+        assert!(bus.is_writing_text("c1"));
+        bus.clear_completed("c1", "r1");
+        assert!(!bus.has_writing_text());
+        assert!(!bus.is_writing_text("c1"));
     }
 }

@@ -31,13 +31,3 @@ pub async fn apply(
         crate::context_admin::promotions::apply(&state, id).await?,
     ))
 }
-
-pub async fn undo(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<RejectRequest>,
-) -> Result<Json<Promotion>> {
-    Ok(Json(
-        crate::context_admin::promotions::undo(&state, id, request).await?,
-    ))
-}

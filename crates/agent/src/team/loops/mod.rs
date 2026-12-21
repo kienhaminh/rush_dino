@@ -15,8 +15,9 @@ use rushdino_common::Result;
 
 pub(crate) use bot_access::{BotRoutines, NewRoutine};
 pub(crate) use dispatch::routine_input;
-#[allow(unused_imports)]
-pub use schedule::{is_quiet_reply, CronSchedule};
+pub use schedule::is_quiet_reply;
+#[cfg(test)]
+use schedule::CronSchedule;
 
 /// A quiet routine keeps all provisional work rooted in its private execution conversation.
 pub(crate) fn is_provisional_context(ctx: &crate::runtime_context::ToolExecutionContext) -> bool {

@@ -306,7 +306,6 @@ fn build_teammate_template(
         icon: input
             .icon
             .or_else(|| existing.as_ref().and_then(|t| t.icon.clone())),
-        tools: None,
         skills: input
             .skills
             .or_else(|| existing.as_ref().and_then(|t| t.skills.clone())),

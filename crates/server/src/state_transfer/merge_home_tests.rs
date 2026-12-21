@@ -5,7 +5,8 @@ fn settings_keep_what_this_server_has_and_take_what_it_lacks() {
     let live = r#"
 host = "0.0.0.0"
 port = 2222
-fallback_profile_ids = ["here"]
+[security]
+trusted_proxies = ["10.0.0.1/32"]
 
 [[profiles]]
 id = "here"
@@ -22,7 +23,8 @@ thinking_level = "low"
 "#;
     let incoming = r#"
 host = "127.0.0.1"
-fallback_profile_ids = ["there"]
+[security]
+trusted_proxies = ["10.0.0.2/32"]
 
 [[profiles]]
 id = "here"
@@ -52,7 +54,10 @@ scheduled = false
     assert_eq!(merged["host"].as_str(), Some("0.0.0.0"));
     assert_eq!(merged["port"].as_integer(), Some(2222));
     assert_eq!(
-        merged["fallback_profile_ids"].as_array().unwrap().len(),
+        merged["security"]["trusted_proxies"]
+            .as_array()
+            .unwrap()
+            .len(),
         1,
         "a list stays this server's"
     );
@@ -84,14 +89,17 @@ scheduled = false
 fn settings_the_bundle_only_writes_out_as_defaults_are_not_filled_in() {
     let defaults = rushdino_common::AppConfig::default();
     let incoming = format!(
-        "[openai]\nmodel = \"{}\"\n\n[anthropic]\nmodel = \"claude-other\"\n\n[dreaming]\nscheduled = {}\n",
-        defaults.openai.model, defaults.dreaming.scheduled
+        "[compaction]\ntarget_tokens = 12345\n\n[dreaming]\nscheduled = {}\n",
+        defaults.dreaming.scheduled
     );
     let (merged, filled) = merge_config("port = 2222\n", &incoming).unwrap();
     let merged: toml::Table = merged.parse().unwrap();
-    assert_eq!(filled, vec!["anthropic.model"]);
-    assert!(merged.get("openai").is_none() && merged.get("dreaming").is_none());
-    assert_eq!(merged["anthropic"]["model"].as_str(), Some("claude-other"));
+    assert_eq!(filled, vec!["compaction.target_tokens"]);
+    assert!(merged.get("dreaming").is_none());
+    assert_eq!(
+        merged["compaction"]["target_tokens"].as_integer(),
+        Some(12345)
+    );
 }
 
 #[test]

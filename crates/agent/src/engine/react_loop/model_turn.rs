@@ -74,10 +74,23 @@ fn closing_text_is_silent(sent: Option<&SentMessage>, text: &str) -> bool {
     text.is_empty() || sent.is_some_and(|sent| sent.is_final || sent.text == text)
 }
 
+/// Whether `text` is a prefix of `[NO_REPLY]` (case-insensitive), so it is held back until it
+/// diverges.
+fn is_no_reply_prefix(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= crate::channel_turn::NO_REPLY.len()
+        && crate::channel_turn::NO_REPLY
+            .as_bytes()
+            .starts_with(trimmed.to_ascii_uppercase().as_bytes())
+}
+
 /// Whether streamed `text` may still turn out silent, so it is held back for now.
 fn may_be_silent(sent: Option<&SentMessage>, text: &str) -> bool {
     let text = text.trim_start();
-    text.trim().is_empty() || sent.is_some_and(|sent| sent.is_final || sent.text.starts_with(text))
+    text.trim().is_empty()
+        || is_no_reply_prefix(text)
+        || sent.is_some_and(|sent| sent.is_final || sent.text.starts_with(text))
 }
 
 fn current_sent_reply(sent: &SentReply) -> Option<SentMessage> {

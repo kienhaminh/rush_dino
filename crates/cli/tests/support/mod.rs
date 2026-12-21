@@ -184,7 +184,6 @@ async fn build_server(
         system_prompt: "Offline agent.".to_owned(),
         rules: None,
         icon: None,
-        tools: None,
         skills: None,
         color: None,
         avatar: None,

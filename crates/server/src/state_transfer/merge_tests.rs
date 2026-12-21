@@ -108,8 +108,6 @@ async fn every_column_naming_a_matched_row_follows_the_match() {
             Some("conversation")
         } else if column == "space_id" {
             Some("space")
-        } else if column == "epoch_id" {
-            Some("epoch")
         } else if column == "record_id" {
             Some("record")
         } else if column == "channel_id" || column.ends_with("_channel_id") {
@@ -167,8 +165,6 @@ const TARGET: &[&str] = &[
     "INSERT INTO derived_record_versions (record_id, version, text, qualifiers_json, \
      evidence_json, change_id, created_at) VALUES ('r-target', 1, 'Likes tea', '[]', '[]', \
      'chg-t', '2026-12-01')",
-    "INSERT INTO prompt_epochs (id, digest, layers_json, agents_json, tool_digest, created_at) \
-     VALUES ('e-target', 'digest-1', '[]', '[]', 'tools', '2026-12-01')",
     "INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id) VALUES \
      ('ch-target', 'telegram', '100', 'dm', 'tg-target')",
     "INSERT INTO bot_task_log (bot_id, task, outcome, created_at) VALUES \
@@ -213,10 +209,6 @@ const SOURCE: &[&str] = &[
      evidence_json, change_id, created_at) VALUES \
      ('r-source', 1, 'Likes tea', '[]', '[]', 'chg-s', '2026-12-02'), \
      ('r-source', 2, 'Likes green tea', '[]', '[]', 'chg-s2', '2026-12-03')",
-    "INSERT INTO prompt_epochs (id, digest, layers_json, agents_json, tool_digest, created_at) \
-     VALUES ('e-source', 'digest-1', '[]', '[]', 'tools', '2026-12-02')",
-    "INSERT INTO conversation_epochs (conversation_id, epoch_id, bound_at) VALUES \
-     ('c-source', 'e-source', '2026-12-02')",
     "INSERT INTO channels (id, platform, external_chat_id, kind, conversation_id) VALUES \
      ('ch-source', 'telegram', '100', 'dm', 'tg-source')",
     "INSERT INTO channel_messages (id, channel_id, direction, text, state) VALUES \
@@ -389,16 +381,6 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
         )
         .await,
         "t-space"
-    );
-    // The same prompt is this server's epoch.
-    assert_eq!(number(&pool, "SELECT COUNT(*) FROM prompt_epochs").await, 1);
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT epoch_id FROM conversation_epochs WHERE conversation_id = 'c-source'"
-        )
-        .await,
-        "e-target"
     );
     // The same Telegram chat is this server's channel and conversation.
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM channels").await, 1);

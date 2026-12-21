@@ -45,9 +45,3 @@ pub async fn read_piece(
         context_hub::read_piece(&state.pool(), &id, offset).await?,
     ))
 }
-
-pub async fn status(
-    State(state): State<AppState>,
-) -> rushdino_common::Result<Json<serde_json::Value>> {
-    Ok(Json(crate::context_admin::status::status(&state).await?))
-}

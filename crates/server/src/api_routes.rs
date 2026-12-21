@@ -63,15 +63,6 @@ api_routes! {
     "/api/dictation/capabilities" {
         GET routes::dictation::capabilities => "Dictation engines available here",
     }
-    "/api/context-hub/status" {
-        GET routes::context_hub::status => "Inspect Context Hub storage and queues",
-    }
-    "/api/spaces/:id/knowledge/verify" {
-        POST routes::knowledge::verify [body crate::routes::knowledge::ReviewRequest] => "Record operator verification of an exact revision",
-    }
-    "/api/spaces/:id/knowledge/reindex" {
-        POST routes::knowledge::reindex => "Capture the next batch of legacy Knowledge pages",
-    }
     "/api/context-hub/sources" {
         POST routes::context_hub::start [body crate::context_hub::StartRequest] => "Start or resume a Context Hub source",
     }
@@ -299,9 +290,6 @@ api_routes! {
     "/api/agents/:id/runtime" {
         GET routes::agents::get_agent_runtime => "Agent runtime state",
     }
-    "/api/agents/:id/team" {
-        PUT routes::agents::set_agent_team [body crate::routes::agents::SetAgentTeamRequest] => "Set whom a bot reports to and whether it pulls its next task by itself",
-    }
     "/api/tasks" {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
         POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
@@ -505,9 +493,6 @@ api_routes! {
         GET routes::skills::list_skills => "List installed skills",
         POST routes::skills::upsert_skill [body crate::routes::skills::UpsertSkillRequest] => "Install or update a skill",
     }
-    "/api/skills/sync" {
-        POST routes::skills::sync_skills => "Sync shipped skills from the remote catalog",
-    }
     "/api/skill-catalog" {
         GET routes::skills::skill_catalog => "Skills available to install",
     }
@@ -553,31 +538,14 @@ api_routes! {
         GET routes::context_handoffs::list => "List handoffs visible in a Space",
         POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",
     }
-    "/api/context-handoffs/:id" {
-        GET routes::context_handoffs::history => "Inspect handoff revisions",
-    }
     "/api/spaces/:id/knowledge/reference" {
         GET crate::knowledge_bundle::reader::reference => "Open a relative link from an exact Knowledge revision",
     }
     "/api/spaces/:id/knowledge/releases" {
         GET crate::knowledge_bundle::list => "List pinned Knowledge releases",
     }
-    "/api/spaces/:id/knowledge/releases/selection" {
-        POST crate::knowledge_bundle::selection::select [body crate::knowledge_bundle::selection::Change] => "Select a Knowledge release for new Space turns",
-    }
-    "/api/spaces/:id/knowledge/releases/:release/download" {
-        GET crate::knowledge_bundle::download => "Download a fixed OKF release",
-    }
-    "/api/knowledge/shared" {
-        GET routes::knowledge::list_shared => "Find shared Knowledge",
-        POST routes::knowledge::share [body crate::routes::knowledge::ShareRequest] => "Share a pinned Knowledge revision",
-        DELETE routes::knowledge::unshare => "Withdraw a Knowledge share",
-    }
     "/api/knowledge/promotions/:id/apply" {
         POST routes::knowledge_promotions::apply => "Apply a reviewed promotion",
-    }
-    "/api/knowledge/promotions/:id/undo" {
-        POST routes::knowledge_promotions::undo [body crate::routes::knowledge_promotions::RejectRequest] => "Undo a Memory promotion",
     }
     "/api/context-hub/policies" {
         GET routes::context_policies::list => "List approved policy bindings",
@@ -595,9 +563,6 @@ api_routes! {
     "/api/spaces/:id/knowledge" {
         GET routes::knowledge::list => "Find Knowledge pages in a Space",
     }
-    "/api/spaces/:id/knowledge/save" {
-        POST routes::knowledge::save [body crate::routes::knowledge::SaveRequest] => "Write a Knowledge page against its parent revision",
-    }
     "/api/spaces/:id/knowledge/open" {
         GET routes::knowledge::open => "Open a Knowledge page revision",
     }
@@ -611,7 +576,7 @@ api_routes! {
         GET routes::spaces::list_spaces => "List Spaces",
     }
     "/api/uploads" {
-        POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder, a Space or a state import",
+        POST routes::uploads::start [body crate::uploads::StartUploadRequest] => "Start sending files from a desktop to a chat's uploads folder or a state import",
     }
     "/api/state" {
         GET routes::state::status => "Whether an import waits for a restart, and what the last one did",

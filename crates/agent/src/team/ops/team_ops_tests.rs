@@ -364,42 +364,6 @@ async fn agent_caller_assign_propagates_mission_and_context() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn legacy_tool_assignments_are_ignored() {
-    let dir = temp_dir();
-    let manager = AgentManager::new(dir.clone());
-
-    let default_bot = persist_teammate(
-        &manager,
-        PersistTeammateInput {
-            name: "full-bot".to_owned(),
-            description: Some("Unrestricted bot".to_owned()),
-            system_prompt: Some("You do everything.".to_owned()),
-            ..PersistTeammateInput::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(default_bot.tools, None);
-    assert!(teammate_is_data_capable(&default_bot));
-
-    let mut legacy = default_bot;
-    legacy.tools = Some("__no_tools__".to_owned());
-    manager.save(&legacy).unwrap();
-    assert!(teammate_is_data_capable(&legacy));
-    let saved = persist_teammate(
-        &manager,
-        PersistTeammateInput {
-            name: "full-bot".to_owned(),
-            ..PersistTeammateInput::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(saved.tools, None);
-    assert!(teammate_is_data_capable(&saved));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 #[tokio::test]
 async fn loading_bots_saved_without_avatars_stores_distinct_ones_and_survives_reload() {
     let dir = temp_dir();

@@ -12,8 +12,8 @@ pub use mcp_oauth::{McpOAuthClient, McpOAuthGrant};
 #[cfg(feature = "test-support")]
 pub use provider::is_loopback_url;
 pub use provider::{
-    is_cli_profile_id, AuthMethod, NewProfile, ProfileSecrets, Provider, ProviderModelConfig,
-    ProviderProfile, CLI_PROFILE_PREFIX,
+    is_cli_profile_id, AuthMethod, NewProfile, ProfileSecrets, Provider, ProviderProfile,
+    CLI_PROFILE_PREFIX,
 };
 pub use schema::*;
 

@@ -92,7 +92,6 @@ async fn seed_agent(
             system_prompt: format!("You are {name}. Reply briefly."),
             rules: None,
             icon: None,
-            tools: Some("read, write".to_owned()),
             skills: None,
             color: None,
             avatar: None,

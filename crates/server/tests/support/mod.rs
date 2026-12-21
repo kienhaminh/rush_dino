@@ -158,7 +158,6 @@ pub fn bot_template(
         system_prompt: system_prompt.to_owned(),
         rules: None,
         icon: None,
-        tools: None,
         skills: None,
         color: None,
         avatar: None,

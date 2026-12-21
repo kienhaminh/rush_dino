@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use axum::extract::ws::{Message, WebSocket};
 use futures::{SinkExt, StreamExt};
 use rushdino_agent::{build_client_tools, ClientGateway, DeviceDescriptor, ToolRegistry};
-use rushdino_client_rpc::{ClientHello, RemoteToolSpec, RpcMessage, PROTOCOL_VERSION};
+use rushdino_client_rpc::{ClientHello, RpcMessage, PROTOCOL_VERSION};
 use rushdino_common::{time::unix_secs, AppError, Result};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
@@ -102,14 +102,6 @@ impl AxumClientGateway {
         let tools = build_client_tools(&device_id, descriptor.tools.clone(), self.clone());
         registry.runtimes().register_device(descriptor);
         registry.replace_client_tools(device_id, tools);
-    }
-
-    fn sync_client_tools(self: &Arc<Self>, device_id: &str, specs: Vec<RemoteToolSpec>) {
-        if let Some(registry) = self.registry() {
-            let tools = build_client_tools(device_id, specs.clone(), self.clone());
-            registry.runtimes().update_device_tools(device_id, specs);
-            registry.replace_client_tools(device_id, tools);
-        }
     }
 
     fn remove_client_tools(&self, device_id: &str) {
@@ -272,29 +264,8 @@ impl AxumClientGateway {
                             let Ok(msg) = serde_json::from_str::<RpcMessage>(&text) else {
                                 continue;
                             };
-                            match msg {
-                                RpcMessage::ToolResult { request_id, ok, output, error } => {
-                                    self.resolve_result(request_id, ok, output, error);
-                                }
-                                RpcMessage::ToolsUpdated { tools } => {
-                                    if let Some(client) = self
-                                        .clients
-                                        .write()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .get_mut(&effective_device_id)
-                                    {
-                                        client.descriptor.tools = tools.clone();
-                                    }
-                                    self.sync_client_tools(&effective_device_id, tools);
-                                }
-                                RpcMessage::Ping { ts } => {
-                                    if let Ok(encoded) = serde_json::to_string(&RpcMessage::Pong { ts }) {
-                                        if sink.send(Message::Text(encoded)).await.is_err() {
-                                            break;
-                                        }
-                                    }
-                                }
-                                _ => {}
+                            if let RpcMessage::ToolResult { request_id, ok, output, error } = msg {
+                                self.resolve_result(request_id, ok, output, error);
                             }
                         }
                         Some(Ok(Message::Ping(payload))) => {

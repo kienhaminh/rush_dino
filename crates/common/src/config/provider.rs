@@ -174,11 +174,6 @@ pub struct ProfileSecrets {
     pub token_expires_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProviderModelConfig {
-    pub model: String,
-}
-
 /// A provider profile to add, as the Settings form and `rushdino configure` submit it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewProfile {

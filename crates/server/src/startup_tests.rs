@@ -38,7 +38,6 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             system_prompt: "Reply briefly.".to_owned(),
             rules: None,
             icon: None,
-            tools: None,
             skills: None,
             color: None,
             avatar: None,

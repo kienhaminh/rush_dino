@@ -13,7 +13,7 @@ use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, SendMessageOptions},
     background_processes::{reason, BackgroundProcesses},
     engine::{
-        assistant_runs::forward_runtime_events,
+        assistant_runs::forward_runtime_events_with_live_stream,
         bootstrap::{title_from, Audience, TurnContext, TurnScope},
         turn_pipeline::{
             assemble_turn_messages, prepare_prior_history, run_and_complete_turn,
@@ -156,10 +156,6 @@ impl InboxDispatcher {
         queue_key: &str,
         message: AgentMessage,
     ) -> Result<()> {
-        if self.turn.agent_manager.is_main(agent_name) {
-            return self.process_main_message(message).await;
-        }
-
         if self.block_unavailable_routine(&message).await? {
             return Ok(());
         }
@@ -501,8 +497,17 @@ impl InboxDispatcher {
                 let (tx, rx) = tokio::sync::mpsc::channel(64);
                 let rt = runtime.clone();
                 let rid = run_id.clone();
+                let event_conv_id = conv_id.clone();
+                let live_stream = self.upgrade_engine().and_then(|e| e.live_stream_bus());
                 let handle = tokio::spawn(async move {
-                    forward_runtime_events(rt, rid, rx).await;
+                    forward_runtime_events_with_live_stream(
+                        rt,
+                        rid,
+                        Some(event_conv_id),
+                        live_stream,
+                        rx,
+                    )
+                    .await;
                 });
                 if message.loop_id.is_some() {
                     drop(tx);
@@ -659,8 +664,22 @@ impl InboxDispatcher {
         .await;
         process_guard.finish().await;
         let response = match result {
-            Ok(response) => response,
+            Ok(response) => {
+                if let (Some(bus), Some(rid)) = (
+                    self.upgrade_engine().and_then(|e| e.live_stream_bus()),
+                    tracked_run_id.as_deref(),
+                ) {
+                    bus.clear_completed(&conv_id, rid);
+                }
+                response
+            }
             Err(error) => {
+                if let (Some(bus), Some(rid)) = (
+                    self.upgrade_engine().and_then(|e| e.live_stream_bus()),
+                    tracked_run_id.as_deref(),
+                ) {
+                    bus.reset(&conv_id, rid);
+                }
                 if let (Some(runtime), Some(rid)) =
                     (self.runtime.as_ref(), tracked_run_id.as_deref())
                 {
@@ -834,7 +853,7 @@ impl InboxDispatcher {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(super) async fn process_main_message(&self, message: AgentMessage) -> Result<()> {
         self.process_main_messages(vec![message]).await
     }

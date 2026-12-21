@@ -1,7 +1,8 @@
 //! Mini Knowledge Graph and Context Map builder for bot wake-up reasoning.
 
 pub mod backfill;
-pub mod eval;
+#[cfg(test)]
+mod eval;
 pub mod extractor;
 pub mod map_builder;
 pub mod query;

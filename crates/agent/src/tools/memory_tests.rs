@@ -182,7 +182,6 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             system_prompt: "You are Builder.".to_owned(),
             rules: Some("Operator rule: be precise.".to_owned()),
             icon: None,
-            tools: None,
             skills: None,
             color: None,
             avatar: None,

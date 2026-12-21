@@ -1,5 +1,5 @@
-//! Shared by the agent and the desktop. Only a leading operator directive grants a
-//! single operation. Never infer permission from a reference in prose or a transcript.
+//! Only a leading operator directive grants a single operation.
+//! Never infer permission from a reference in prose or a transcript.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliIntent<'a> {
     Run(&'a str),

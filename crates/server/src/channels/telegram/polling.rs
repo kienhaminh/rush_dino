@@ -563,9 +563,16 @@ impl TelegramManager {
                                 Err(error) => format!("Failed to reach Dino: {error}"),
                             }
                         };
-                        super::typing::while_processing(
-                            telegram_weak.clone(), token.clone(), chat_id, None, turn,
-                        ).await
+                        super::typing::while_writing_reply(
+                            telegram_weak.clone(),
+                            token.clone(),
+                            chat_id,
+                            None,
+                            rt.live_stream_bus(),
+                            conversation_id.clone(),
+                            turn,
+                        )
+                        .await
                     } else {
                         match run_peer_turn(
                             &rt, &engine, &bot_id, &conversation_id, &text,
@@ -755,21 +762,35 @@ async fn run_peer_turn(
             conversation_id,
         )
         .await?;
-    wait_for_assignment(runtime, agent_id, &record.assignment_id, typing).await
+    let queue_key: String =
+        sqlx::query_scalar("SELECT queue_key FROM agent_messages WHERE id = ?1")
+            .bind(&record.assignment_id)
+            .fetch_optional(runtime.pool().as_ref())
+            .await?
+            .unwrap_or_default();
+    let peer_conv_id =
+        rushdino_agent::agent_message_store::inbox_conversation_id(agent_id, &queue_key);
+    let wait = wait_for_assignment(runtime, agent_id, &record.assignment_id);
+    super::typing::while_writing_reply(
+        typing.0,
+        typing.1,
+        typing.2,
+        None,
+        runtime.live_stream_bus(),
+        peer_conv_id,
+        wait,
+    )
+    .await
 }
 
 async fn wait_for_assignment(
     runtime: &RuntimeState,
     agent_id: &str,
     assignment_id: &str,
-    typing: (Weak<TelegramManager>, String, i64),
 ) -> Result<String> {
     let notify = runtime.agent_runtime().inbox_notify();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
-    let mut last_action = None::<tokio::time::Instant>;
-    let mut requests = tokio::task::JoinSet::new();
     loop {
-        while requests.try_join_next().is_some() {}
         let notified = notify.notified();
         tokio::pin!(notified);
         if let Some(content) = sqlx::query_scalar::<_, String>(
@@ -791,19 +812,6 @@ async fn wait_for_assignment(
         .fetch_optional(runtime.pool().as_ref())
         .await?
         {
-            if msg_state == "processing" {
-                if last_action.is_none_or(|sent| sent.elapsed() >= Duration::from_secs(4)) {
-                    last_action = Some(tokio::time::Instant::now());
-                    requests.spawn(super::typing::send_action(
-                        typing.0.clone(),
-                        typing.1.clone(),
-                        typing.2,
-                        None,
-                    ));
-                }
-            } else {
-                last_action = None;
-            }
             if msg_state == "failed" {
                 let reason = failure_reason.unwrap_or_else(|| "task failed".to_owned());
                 return Err(AppError::Agent(reason));

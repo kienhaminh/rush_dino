@@ -497,7 +497,6 @@ async fn ambient_group_ingest_routes_through_jev_and_bypasses_mentions() {
             system_prompt: "Help with UI.".to_owned(),
             rules: None,
             icon: None,
-            tools: None,
             skills: None,
             color: None,
             avatar: None,

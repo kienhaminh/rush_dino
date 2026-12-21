@@ -7,10 +7,7 @@ pub(crate) mod selection;
 
 use crate::{knowledge, AppState};
 use axum::{
-    body::Body,
     extract::{Path, State},
-    http::header,
-    response::Response,
     Json,
 };
 use rushdino_common::{digest::sha256_hex, AppError, Result};
@@ -87,34 +84,4 @@ pub async fn list(State(state): State<AppState>, Path(space): Path<String>) -> R
     }
     items.reverse();
     Ok(Json(json!({"items":items, "active":active})))
-}
-pub async fn download(
-    State(state): State<AppState>,
-    Path((space, id)): Path<(String, String)>,
-) -> Result<Response> {
-    let row =
-        sqlx::query("SELECT manifest,archive FROM knowledge_releases WHERE space_id=? AND id=?")
-            .bind(&space)
-            .bind(&id)
-            .fetch_optional(state.pool().as_ref())
-            .await?
-            .ok_or_else(|| AppError::NotFound("knowledge release".into()))?;
-    authorize(
-        &state,
-        &space,
-        &serde_json::from_str(row.get("manifest")).map_err(invalid)?,
-    )
-    .await?;
-    let bytes: Vec<u8> = row.get("archive");
-    if sha256_hex(&bytes) != id {
-        return Err(invalid("release checksum mismatch"));
-    }
-    Response::builder()
-        .header(header::CONTENT_TYPE, "application/zip")
-        .header(
-            header::CONTENT_DISPOSITION,
-            "attachment; filename=knowledge.zip",
-        )
-        .body(Body::from(bytes))
-        .map_err(invalid)
 }

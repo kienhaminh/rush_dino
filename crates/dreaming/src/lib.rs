@@ -208,7 +208,7 @@ impl Dreamer {
         let experience_ready =
             settings.max_operations > 0 && settings.token_budget / 2 >= experience::RESERVE;
         let chat_memory_pending = settings.max_operations > 0
-            && settings.token_budget / 4 >= chat_memory::RESERVE
+            && settings.token_budget / 2 >= chat_memory::RESERVE
             && chat_memory::has_pending(&self.pool).await?;
         let pending_judgments: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries)")
@@ -384,7 +384,7 @@ impl Dreamer {
                 budget: settings
                     .token_budget
                     .saturating_sub(spent)
-                    .min(settings.token_budget / 4),
+                    .min(settings.token_budget / 2),
                 max_operations: settings.max_operations,
             })
             .run()
