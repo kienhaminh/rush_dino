@@ -64,7 +64,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
         .map(|(index, item)| {
             let meta = if item.status == "todo" {
                 queued += 1;
-                format!("Queued · #{queued}")
+                format!("Queued (#{queued})")
             } else {
                 task_status_label(&item.status).to_owned()
             };

@@ -21,7 +21,7 @@ fn main() {
                     ..Default::default()
                 },
                 |window, cx| {
-                    window.set_window_title("RushDino · Component gallery");
+                    window.set_window_title("RushDino — Component gallery");
                     let page = cx.new(|cx| gallery::Gallery::new(0, window, cx));
                     cx.new(|cx| {
                         Root::new(page, window, cx)

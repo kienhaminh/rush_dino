@@ -141,7 +141,7 @@ impl FileWindow {
             .map(|value| format!(", id={value:?}"))
             .unwrap_or_default();
         Some(format!(
-            "{path} · {} ({}{}, outline {id}, opening tag at UTF-8 bytes {}..{})",
+            "{path}: {} ({}{}, outline {id}, opening tag at UTF-8 bytes {}..{})",
             layer.name, layer.tag, element_id, layer.span.start, layer.span.open_end
         ))
     }

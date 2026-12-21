@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui::App;
-use rushdino_ui_spec::data::{self, DataTable};
-use rushdino_ui_spec::links::{SpaceFile, data_file};
+use rushdino_widgets::data::{self, DataTable};
+use rushdino_widgets::links::{SpaceFile, data_file};
 
 #[derive(Clone)]
 pub enum SourceState {
@@ -52,7 +52,7 @@ fn state_of(file: &SpaceFile, text: Result<String, String>) -> SourceState {
 
 /// What a file's rows cannot give a node, as a sentence: `sales.csv has no column `x`.`
 pub fn content_error(link: &str, reason: &str) -> String {
-    let name = rushdino_ui_spec::links::space_file(link)
+    let name = rushdino_widgets::links::space_file(link)
         .map(|file| file.name().to_owned())
         .unwrap_or_else(|| "The file".to_owned());
     format!("{name} {reason}.")
@@ -81,7 +81,7 @@ fn fixture_text(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{SourceState, content_error, state_of};
-    use rushdino_ui_spec::links::space_file;
+    use rushdino_widgets::links::space_file;
 
     #[test]
     fn a_file_reads_as_rows_or_as_a_sentence_naming_it() {

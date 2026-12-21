@@ -346,7 +346,7 @@ fn source_note(link: &str, state: Option<&SourceState>, rush: RushTheme) -> AnyE
     match state {
         Some(SourceState::Failed(reason)) => muted_note(reason.clone(), rush),
         _ => {
-            let name = rushdino_ui_spec::links::space_file(link)
+            let name = rushdino_widgets::links::space_file(link)
                 .map(|file| file.name().to_owned())
                 .unwrap_or_default();
             muted_note(format!("Reading {name}…"), rush)

@@ -51,7 +51,7 @@ pub fn server_detail(server: &Connector, signing_in: bool) -> String {
         return "Finish signing in in your browser.".to_owned();
     }
     match &server.state {
-        ConnectorState::Connected => format!("{} · {host}", server.tools_label()),
+        ConnectorState::Connected => format!("{}, {host}", server.tools_label()),
         ConnectorState::Error(message) if !message.trim().is_empty() => message.clone(),
         _ => host,
     }

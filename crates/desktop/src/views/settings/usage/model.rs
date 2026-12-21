@@ -307,7 +307,7 @@ impl Overview {
                 name: "Tokens",
                 value: compact(t.total_tokens),
                 detail: Some(format!(
-                    "{} in · {} out",
+                    "{} in, {} out",
                     compact(t.prompt_tokens),
                     compact(t.completion_tokens)
                 )),
@@ -318,7 +318,7 @@ impl Overview {
                 name: "Est. cost",
                 value: money(t.estimated_cost_usd),
                 detail: Some(match unpriced_note {
-                    Some(note) => format!("LLM + tools · {note} tool requests"),
+                    Some(note) => format!("LLM + tools ({note} tool requests)"),
                     None => "LLM + tools".to_owned(),
                 }),
                 values: series(&|b| b.cost_usd),
@@ -393,7 +393,7 @@ impl Overview {
                 money(cost),
                 Some(
                     if incomplete && t.service_cost_usd.unwrap_or_default() > 0.0 {
-                        "Includes tools · partial"
+                        "Includes tools (partial)"
                     } else if incomplete {
                         "Partial pricing"
                     } else if t.service_cost_usd.unwrap_or_default() > 0.0 {

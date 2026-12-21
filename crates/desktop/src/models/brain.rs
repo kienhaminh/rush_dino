@@ -312,6 +312,7 @@ impl<T> BrainLoad<T> {
         }
     }
 
+    #[cfg(test)]
     pub fn is_loading(&self) -> bool {
         matches!(self, Self::Loading)
     }
@@ -866,8 +867,8 @@ pub fn group_by_scope<'a>(
 pub fn entry_source(entry: &MemoryEntry) -> String {
     let observations = plural(entry.evidence, "observation", "observations");
     match entry.kind {
-        EntryKind::Pinned => "Pinned · your words".to_owned(),
-        EntryKind::Guidance => format!("Guidance · {observations}"),
+        EntryKind::Pinned => "Pinned (your words)".to_owned(),
+        EntryKind::Guidance => format!("Guidance ({observations})"),
         EntryKind::Memory => observations,
     }
 }

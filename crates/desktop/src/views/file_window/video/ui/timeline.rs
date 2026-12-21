@@ -184,11 +184,13 @@ impl FileWindow {
                                     .child(file_name(&c.path).to_owned()),
                             )
                             .when(pixels > 160., |row| {
-                                row.child(div().text_color(rush.text_muted).child(format!(
-                                    "{}×   ·   {:.2} s",
-                                    c.speed,
-                                    c.frames as f64 / 30.
-                                )))
+                                row.child(
+                                    h_flex()
+                                        .gap_2()
+                                        .text_color(rush.text_muted)
+                                        .child(format!("{}×", c.speed))
+                                        .child(format!("{:.2} s", c.frames as f64 / 30.)),
+                                )
                             }),
                     );
                 if let Some(strip) = strip {
@@ -342,17 +344,28 @@ impl FileWindow {
                             })),
                     )
                     .child(div().mx_1().w(px(1.)).h(px(16.)).bg(rush.hair))
-                    .child(div().text_color(rush.text_muted).child(format!(
-                        "{} {}   ·   {} {}",
-                        p.clips.len(),
-                        if p.clips.len() == 1 { "clip" } else { "clips" },
-                        p.captions.len(),
-                        if p.captions.len() == 1 {
-                            "caption"
-                        } else {
-                            "captions"
-                        }
-                    ))),
+                    .when_some(
+                        crate::theme::meta_row(
+                            [
+                                format!(
+                                    "{} {}",
+                                    p.clips.len(),
+                                    if p.clips.len() == 1 { "clip" } else { "clips" }
+                                ),
+                                format!(
+                                    "{} {}",
+                                    p.captions.len(),
+                                    if p.captions.len() == 1 {
+                                        "caption"
+                                    } else {
+                                        "captions"
+                                    }
+                                ),
+                            ],
+                            &rush,
+                        ),
+                        |row, meta| row.child(meta),
+                    ),
             )
             .child(
                 div()

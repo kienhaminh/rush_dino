@@ -324,7 +324,7 @@ pub struct ServerHost {
 }
 
 impl ServerHost {
-    /// `vps-1 · Linux x86_64 · Railway`.
+    /// `vps-1, Linux x86_64, Railway`.
     pub fn describe(&self) -> String {
         let os = match self.os.as_str() {
             "linux" => "Linux",
@@ -334,7 +334,7 @@ impl ServerHost {
         };
         let mut parts = vec![self.name.clone(), format!("{os} {}", self.arch)];
         parts.extend(self.platform.clone());
-        parts.join(" · ")
+        parts.join(", ")
     }
 }
 

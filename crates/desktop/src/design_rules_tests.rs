@@ -23,6 +23,12 @@ const NATIVE_PROMPT_ALLOWLIST: &[&str] = &[
     "crates/desktop/src/views/spaces/folder_browser.rs",
 ];
 
+/// Files that may still parse legacy or server-supplied `" · "` labels via `.split_once(`.
+const LEGACY_DOT_PARSE_ALLOWLIST: &[&str] = &[
+    "crates/desktop/src/views/chat/roster.rs",
+    "crates/desktop/src/views/settings/usage/quota.rs",
+];
+
 /// Helpers only the theme defines; a copy elsewhere drifts (GĐ2 removed 11 such copies).
 const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loading_line("];
 
@@ -342,6 +348,61 @@ fn has_animation_timing(text: &str) -> bool {
         })
 }
 
+/// Double-quoted string literals on a source line, respecting backslash escapes.
+fn line_string_literals(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let start = i + 1;
+            i = start;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    out.push(&line[start..i]);
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Inline separator punctuation (`·`, ` • `, ` | `) joining UI fields inside a production string
+/// literal. Stops at `#[cfg(test)]` so test fixtures (such as Markdown tables) are ignored.
+fn has_inline_separator(text: &str, allow_split_once_dot: bool) -> bool {
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("#[cfg(test)]") {
+            break;
+        }
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        let split_once_allowed = allow_split_once_dot && line.contains(".split_once(");
+        for lit in line_string_literals(line) {
+            let lower = lit.to_ascii_lowercase();
+            let has_dot =
+                lit.contains('·') || lower.contains("\\u{00b7}") || lower.contains("\\u{b7}");
+            if has_dot && !split_once_allowed {
+                return true;
+            }
+            if lit.contains(" • ") || lit.contains(" | ") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
     let mut files = Vec::new();
@@ -482,6 +543,14 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         if chrome && has_filler_copy(&text) {
             errors.push(format!(
                 "{rel}: marketing filler in UI copy; say what it does with a specific verb"
+            ));
+        }
+        if !test_file
+            && !rel.ends_with("/tests.rs")
+            && has_inline_separator(&text, LEGACY_DOT_PARSE_ALLOWLIST.contains(&rel.as_str()))
+        {
+            errors.push(format!(
+                "{rel}: inline separator punctuation ('·', ' • ', ' | ') is disallowed; follow DESIGN_RULES.md (left/right layout, kv_row(), meta_row(), or natural punctuation)"
             ));
         }
 
@@ -829,4 +898,30 @@ fn rejects_animation_timing_outside_the_animation_file() {
         "// Animation::new( in a comment\n.with_animation(id, theme::popover_entrance(), f)"
     ));
     assert!(!has_animation_timing("crate::theme::ease_out_quart(t)"));
+}
+
+#[test]
+fn rejects_inline_dot_bullet_and_pipe_separators() {
+    assert!(has_inline_separator(
+        "div().child(\"P3 · Watching\")",
+        false
+    ));
+    assert!(has_inline_separator("div().child(\"·\")", false));
+    assert!(has_inline_separator(
+        "div().child(\"A \\u{00b7} B\")",
+        false
+    ));
+    assert!(has_inline_separator("div().child(\"A \\u{B7} B\")", false));
+    assert!(has_inline_separator("div().child(\"A • B\")", false));
+    assert!(has_inline_separator("div().child(\"A | B\")", false));
+    assert!(has_inline_separator("s.split_once(\" · \")", false));
+    assert!(!has_inline_separator("s.split_once(\" · \")", true));
+    assert!(!has_inline_separator(
+        "// A · B in a comment\nlet prefix = \"• \";\nlet bullet = \"•\";",
+        false
+    ));
+    assert!(!has_inline_separator(
+        "let ok = \"1 task, 2 occurrences\";\nlet kv = \"Suggested action: check logs\";\nlet sent = \"Can't reach the server. Attachments saved.\";\n#[cfg(test)]\nmod tests { const TABLE: &str = \"| a | b |\"; }",
+        false
+    ));
 }

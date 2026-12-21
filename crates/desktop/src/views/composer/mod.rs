@@ -302,7 +302,7 @@ impl Attachment {
     pub(crate) fn subtitle(&self) -> String {
         let badge = self.category().badge_label(&self.name);
         match self.size_bytes {
-            Some(bytes) => format!("{badge} · {}", format_file_size(bytes)),
+            Some(bytes) => format!("{badge}, {}", format_file_size(bytes)),
             None => badge,
         }
     }
@@ -1524,7 +1524,13 @@ impl Composer {
                     .child(space.clone())
                     .child("/")
                     .child(div().text_color(rush.text).child(folder.clone()))
-                    .child(div().ml_auto().child("↵ pick · → open folder"))
+                    .child(
+                        h_flex()
+                            .ml_auto()
+                            .gap_3()
+                            .child("↵ pick")
+                            .child("→ open folder"),
+                    )
                     .into_any_element(),
             );
         } else if !mention.list.items.is_empty() {
@@ -1539,7 +1545,7 @@ impl Composer {
                         if matches!(mention.list.items.first(), Some(MentionItem::Bot { .. })) {
                             "Group members"
                         } else {
-                            "Files · recent first"
+                            "Recent files"
                         },
                     )
                     .into_any_element(),
@@ -1557,7 +1563,7 @@ impl Composer {
                         .pb_1()
                         .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
-                        .child("Files · recent first")
+                        .child("Recent files")
                         .into_any_element(),
                 );
             }

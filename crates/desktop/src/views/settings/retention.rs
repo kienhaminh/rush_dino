@@ -63,7 +63,7 @@ fn schedule(policy: Policy) -> String {
         }
     };
     format!(
-        "Archive after {} · Trim comments after {} · Delete after {}",
+        "Archive after {}, trim comments after {}, delete after {}",
         days(policy.archive_days),
         days(policy.trim_days),
         days(policy.delete_days)

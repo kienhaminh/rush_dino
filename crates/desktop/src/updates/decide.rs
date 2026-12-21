@@ -73,7 +73,7 @@ pub struct Inputs {
     pub server_version: Option<String>,
     pub server_status: Option<UpdateStatusSnapshot>,
     pub placement: Option<ServerPlacement>,
-    /// Where the server runs, for "Server · Railway".
+    /// Where the server runs, for "Server (Railway)".
     pub server_label: String,
     /// The connection failed because the app and server cannot talk.
     pub compat: Option<CompatIssue>,
@@ -132,7 +132,7 @@ pub struct ButtonSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowSpec {
     pub part: Part,
-    /// "RushDino Desktop", "Server · Railway", "App and its built-in server".
+    /// "RushDino Desktop", "Server (Railway)", "App and its built-in server".
     pub title: String,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -267,7 +267,7 @@ fn server_title(inputs: &Inputs) -> String {
     if inputs.server_label.is_empty() {
         "Server".to_owned()
     } else {
-        format!("Server · {}", inputs.server_label)
+        format!("Server ({})", inputs.server_label)
     }
 }
 
@@ -961,7 +961,7 @@ mod tests {
         assert_eq!(view.popover.title, "2 updates");
         assert_eq!(view.popover.rows.len(), 2);
         assert_eq!(view.popover.rows[0].title, "RushDino Desktop");
-        assert_eq!(view.popover.rows[1].title, "Server · VPS");
+        assert_eq!(view.popover.rows[1].title, "Server (VPS)");
         assert_eq!(view.popover.rows[1].to.as_deref(), Some("0.2.1"));
         assert!(view.popover.rows.iter().all(|r| r.action.is_some()));
         assert_eq!(labels(&view), ["Later", "Update both"]);
@@ -1005,7 +1005,7 @@ mod tests {
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "2 updates");
         let server = &view.popover.rows[1];
-        assert_eq!(server.title, "Server · Railway");
+        assert_eq!(server.title, "Server (Railway)");
         assert_eq!(server.to.as_deref(), Some("0.2.1"));
         // Its host deploys the image (Railway follows `latest`): no tag to copy, no place.
         assert_eq!(server.hint, None);

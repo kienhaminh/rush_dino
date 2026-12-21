@@ -99,10 +99,10 @@ impl VideoState {
         let name = if clip.path.starts_with("@local/") {
             String::new()
         } else {
-            format!(" · {}", file_name(&clip.path))
+            format!(", {}", file_name(&clip.path))
         };
         Some(format!(
-            "Clip {}{} · frame {} · {:.2}×",
+            "Clip {}{}, frame {}, {:.2}×",
             index + 1,
             name,
             self.position,

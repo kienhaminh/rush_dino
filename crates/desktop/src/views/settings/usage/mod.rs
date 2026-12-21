@@ -130,7 +130,6 @@ impl UsagePanel {
                 this.ensure_tab(false, cx);
             }
         });
-        #[cfg_attr(not(feature = "visual-snapshot"), allow(unused_mut))]
         let mut panel = Self {
             app_state,
             range: MetricsRange::default(),
@@ -455,7 +454,7 @@ fn token_chart(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement
                     let tip = if developer {
                         token_tooltip(&label, bucket)
                     } else {
-                        format!("{label} · {} tokens", number(Some(total)))
+                        format!("{label}, {} tokens", number(Some(total)))
                     };
                     let stack = if developer { stack } else { [0., total, 0.] };
                     hover_column(format!("metrics-token-{i}"), tip)
@@ -667,20 +666,20 @@ fn bot_usage(
                         agent_display_name(id, agents)
                     };
                     let share = (total > 0.).then(|| (bot.total_tokens / total).clamp(0., 1.));
-                    let mut tip = format!("{name} · {} tokens", number(Some(bot.total_tokens)));
+                    let mut tip = format!("{name}, {} tokens", number(Some(bot.total_tokens)));
                     if share.is_some() {
                         tip.push_str(&format!(" ({})", percent(share)));
                     }
                     if let Some(turns) = bot.turns {
                         tip.push_str(&format!(
-                            " · {turns} {}",
+                            ", {turns} {}",
                             if turns == 1 { "turn" } else { "turns" }
                         ));
                     } else {
-                        tip.push_str(" · Turn count unavailable");
+                        tip.push_str(", turn count unavailable");
                     }
                     if bot.cost_usd.is_none() {
-                        tip.push_str(" · Incomplete pricing");
+                        tip.push_str(", incomplete pricing");
                     }
                     let selected = id.clone();
                     h_flex()
@@ -859,7 +858,7 @@ fn overview(
                                 .gap_2()
                                 .child(heading("Tokens by model", rush))
                                 .children(top.iter().enumerate().map(|(i, (m, share))| {
-                                    let card = format!("{} · {}", m.provider, m.model);
+                                    let card = format!("{}: {}", m.provider, m.model);
                                     h_flex()
                                         .id(SharedString::from(format!("metrics-model-{i}")))
                                         .pt_1()

@@ -49,11 +49,11 @@ pub(crate) fn paused_detail(paused: &RunPausedMetadata) -> Option<String> {
     }
 }
 
-/// "Morning digest · paused after 100 steps".
+/// "Morning digest — paused after 100 steps".
 pub(crate) fn paused_meta(paused: &RunPausedMetadata) -> String {
     let steps = format!("paused after {} steps", paused.steps);
     match paused.routine.as_deref().map(str::trim) {
-        Some(routine) if !routine.is_empty() => format!("{routine} · {steps}"),
+        Some(routine) if !routine.is_empty() => format!("{routine} — {steps}"),
         _ => format!("Routine {steps}"),
     }
 }
@@ -266,7 +266,7 @@ mod tests {
         );
         assert_eq!(
             paused_meta(&looping),
-            "Morning digest · paused after 100 steps"
+            "Morning digest — paused after 100 steps"
         );
     }
 

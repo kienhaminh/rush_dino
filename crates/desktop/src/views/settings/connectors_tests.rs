@@ -257,10 +257,10 @@ fn a_connector_whose_tools_changed_says_which() {
           "tools_changed": ["a", "b", "c", "d"] },
     ]))
     .expect("valid list");
-    assert_eq!(list[0].tools_label(), "12 tools · search changed");
-    assert_eq!(list[1].tools_label(), "9 tools · read and list changed");
-    assert_eq!(list[2].tools_label(), "40 tools · a and 3 more changed");
-    assert_eq!(row_detail(&list[0], false), "12 tools · search changed");
+    assert_eq!(list[0].tools_label(), "12 tools (search changed)");
+    assert_eq!(list[1].tools_label(), "9 tools (read and list changed)");
+    assert_eq!(list[2].tools_label(), "40 tools (a and 3 more changed)");
+    assert_eq!(row_detail(&list[0], false), "12 tools (search changed)");
 }
 
 #[test]
@@ -301,7 +301,7 @@ fn a_server_row_names_its_tools_and_host_or_what_went_wrong() {
     .expect("valid list");
     assert_eq!(
         server_detail(&list[0], false),
-        "3 tools · search changed · wiki.example.com"
+        "3 tools (search changed), wiki.example.com"
     );
     assert_eq!(server_detail(&list[1], false), "Connection refused");
     assert_eq!(server_detail(&list[2], false), "notes.example.com");

@@ -142,7 +142,7 @@ fn image_attachment_and_drop_overlay_copy_detect_file_kinds() {
         size_bytes: Some(2_048),
     };
     assert!(img_attachment.is_image());
-    assert_eq!(img_attachment.subtitle(), "JPG · 2 KB");
+    assert_eq!(img_attachment.subtitle(), "JPG, 2 KB");
 
     let dir_attachment = Attachment {
         path: "/tmp/images.png".into(),
@@ -256,7 +256,7 @@ fn attachment_category_size_and_badges_cover_rich_file_types() {
     let attachment = Attachment::from_path(&pdf);
     assert_eq!(attachment.category(), AttachmentCategory::Pdf);
     assert_eq!(attachment.size_bytes, Some(10));
-    assert_eq!(attachment.subtitle(), "PDF · 10 B");
+    assert_eq!(attachment.subtitle(), "PDF, 10 B");
     std::fs::remove_dir_all(base).unwrap();
 }
 

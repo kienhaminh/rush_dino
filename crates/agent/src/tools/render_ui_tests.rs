@@ -273,7 +273,7 @@ fn interactive_ui_skill_recipes_validate_and_contain_no_middots() {
         count += 1;
 
         // Exercise both the desktop YAML parser and the agent's stricter widget validation.
-        let parsed = rushdino_ui_spec::parse_yaml(yaml)
+        let parsed = rushdino_widgets::parse_yaml(yaml)
             .unwrap_or_else(|err| panic!("recipe #{idx} failed to read: {err}\n{yaml}"));
         assert!(
             parsed.issues.is_empty(),

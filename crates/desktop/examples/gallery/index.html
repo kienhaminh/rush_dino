@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RushDino · Component gallery</title>
+<title>RushDino — Component gallery</title>
 <style>
 *{box-sizing:border-box}
 :root{font:14px/1.48 system-ui,sans-serif;color-scheme:light dark;--ink:#20212a;--soft:#636473;--surface:#fff;--bg:#f5f5f8;--edge:#e1e1e9;--active:#ebebfd;--accent:#4941bf}
@@ -30,7 +30,7 @@ a:hover img{border-color:var(--accent)}
 @media(max-width:1000px){.pair{grid-auto-flow:row}}
 @media(max-width:710px){body{display:block}aside{position:static;height:auto;padding:12px}nav{display:flex;overflow:auto}nav button{white-space:nowrap;gap:8px}input{margin:8px 0}header{padding:12px 0}}
 </style>
-<aside><strong>RushDino</strong><br><small>Component gallery · GPUI</small>
+<aside><strong>RushDino</strong><br><small>Component gallery, GPUI</small>
 <input type="search" id="search" placeholder="Search all states" aria-label="Search all states">
 <nav aria-label="Component families"></nav></aside>
 <main><header><div><h1></h1><span id="count"></span></div>
@@ -84,7 +84,7 @@ function render(){
     visible.sort((a,b)=>rank(a)-rank(b));
   }
   $('h1').textContent=query?'Search results':label(group);
-  $('#count').textContent=visible.length+' / '+items.length+' states · Open an image at full size';
+  $('#count').textContent=visible.length+' / '+items.length+' states — Open an image at full size';
   modes.forEach((button,i)=>button.setAttribute('aria-pressed',i===mode));
   [...$('nav').children].forEach(button=>button.setAttribute('aria-pressed',!query&&button.dataset.group===group));
   const jump=$('#jump');
@@ -101,7 +101,7 @@ function render(){
       link.href=file.replace('_light','_'+theme);
       link.target='_blank';link.rel='noopener';
       link.textContent=title(theme);
-      picture.alt=heading.textContent+' · '+theme;
+      picture.alt=heading.textContent+' ('+theme+')';
       picture.loading='lazy';picture.src=link.href;
       link.append(picture);pair.append(link);
     }

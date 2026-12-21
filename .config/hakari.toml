@@ -14,5 +14,5 @@ workspace-members = [
     "rushdino-video",
     "rushdino-client-rpc",
     "rushdino-local-client",
-    "rushdino-ui-spec",
+    "rushdino-widgets",
 ]

@@ -388,11 +388,14 @@ impl TraceBrowser {
                         .on_click(cx.listener(move |b, _, _, cx| b.show_trace(id.clone(), cx)))
                         .child(
                             h_flex()
-                                .gap_1p5()
+                                .w_full()
+                                .min_w_0()
+                                .gap_2()
                                 .items_center()
-                                .child(pill(t.status.clone(), status_color(&t.status, rush)))
+                                .justify_between()
                                 .child(
                                     div()
+                                        .flex_1()
                                         .min_w_0()
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -401,7 +404,8 @@ impl TraceBrowser {
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rush.text)
                                         .child(t.name.clone()),
-                                ),
+                                )
+                                .child(pill(t.status.clone(), status_color(&t.status, rush))),
                         )
                         .when_some(t.failure_class.clone(), |this, f| {
                             this.child(div().type_size(TYPE_MICRO).text_color(rush.danger).child(f))
@@ -733,15 +737,21 @@ impl TraceBrowser {
             .overflow_y_scrollbar()
             .child(
                 h_flex()
-                    .gap_1()
+                    .gap_2()
+                    .items_center()
                     .child(mono(s.kind.clone(), rush))
                     .when(is_cause, |this| {
                         this.child(
-                            div()
-                                .font_family(MONO_FONT_FAMILY)
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.danger)
-                                .child("· root cause"),
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(crate::theme::status_dot(crate::theme::DotTone::Bad, rush))
+                                .child(
+                                    div()
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.danger)
+                                        .child("Root cause"),
+                                ),
                         )
                     }),
             )

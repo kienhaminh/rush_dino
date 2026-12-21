@@ -13,7 +13,7 @@ export function Hero() {
           className="inline-flex items-center gap-2 rounded-full border border-hair2 bg-canvas py-1 pr-3 pl-2.5 text-[13px] font-medium text-fg-muted transition-colors hover:text-fg"
         >
           <GitHubMark className="size-3.5" />
-          Open source · Self-hosted · MIT
+          Open source, self-hosted, MIT
           <Icon name="arrow-right" size={13} />
         </a>
         <h1 id="top-title" className="title-hero mx-auto mt-7">
@@ -77,7 +77,7 @@ function Topology() {
 
         <Wire />
 
-        <Node icon="server" title="Your server" sub="Mac · Linux VPS · Railway · Docker" featured>
+        <Node icon="server" title="Your server" sub="Mac, Linux VPS, Railway or Docker" featured>
           <ul className="grid grid-cols-5 gap-1">
             {TEAM.map((bot) => (
               <li key={bot} className="flex flex-col items-center gap-1 text-center">

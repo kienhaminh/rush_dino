@@ -144,7 +144,7 @@ impl FileWindow {
                             }))
                             .map(|c| c.symbol.clone())
                             .collect::<Vec<_>>()
-                            .join(" · ")
+                            .join(", ")
                     } else if is_drums
                         && (!track.extra.contains_key("steps")
                             || track.drum_steps().iter().flatten().any(|on| *on))
@@ -579,7 +579,7 @@ impl FileWindow {
                         div()
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
-                            .child(format!("{} · click a beat to add a note", section.name)),
+                            .child(format!("{} — click a beat to add a note", section.name)),
                     )
                     .child(div().flex_1())
                     .children([(1, "1"), (2, "½"), (4, "¼")].map(|(division, label)| {

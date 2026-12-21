@@ -337,7 +337,7 @@ fn subscriptions_and_clis_stay_apart() {
     // Only the sign-in RushDino holds is a subscription, named for the account.
     assert_eq!(
         names(&rows.subscriptions),
-        ["ChatGPT subscription · openai plan"]
+        ["ChatGPT subscription, openai plan"]
     );
     assert!(rows.subscriptions[0].cli.is_none());
     // Every supported CLI is its own row under its own name, with only its own reading,
@@ -385,8 +385,8 @@ fn paired_clis_never_replace_direct_sign_in_or_borrow_a_profiles_usage() {
     assert!(openai[0].subscription().is_none());
     let anthropic = list.take_provider(PROVIDERS[1]);
     assert_eq!(anthropic.len(), 3);
-    assert_eq!(anthropic[0].name, "Claude subscription · Work");
-    assert_eq!(anthropic[1].name, "Claude subscription · Personal");
+    assert_eq!(anthropic[0].name, "Claude subscription, Work");
+    assert_eq!(anthropic[1].name, "Claude subscription, Personal");
     assert_eq!(anthropic[1].subscription().unwrap().profile_id, "b");
     assert_eq!(anthropic[2].name, "Claude Code CLI");
     assert_eq!(anthropic[2].sub.unwrap().profile_id, "cli:claude");
@@ -408,7 +408,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     // The CLI's version is a Developer mode detail.
     assert_eq!(
         account_status(&rows.clis[0], true, false).2.as_deref(),
-        Some("Max (5x) · 1.0.0")
+        Some("Max (5x), 1.0.0")
     );
 
     let subs = [plan("codex", "openai", "stale")];
@@ -418,7 +418,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
         (
             DotTone::Ok,
             "Ready",
-            Some("Pro Lite · Usage out of date".to_owned())
+            Some("Pro Lite, Usage out of date".to_owned())
         )
     );
 
@@ -725,7 +725,7 @@ fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
         "platform": "Railway",
     }))
     .unwrap();
-    assert_eq!(host.describe(), "rushdino-test · Linux x86_64 · Railway");
+    assert_eq!(host.describe(), "rushdino-test, Linux x86_64, Railway");
 }
 
 #[test]

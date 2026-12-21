@@ -228,7 +228,7 @@ impl PendingCheck {
                 file_name(&self.path)
             )
         } else {
-            format!("Waiting for {} · {}", self.device, file_name(&self.path))
+            format!("Waiting for {} ({})", self.device, file_name(&self.path))
         }
     }
 }
@@ -582,7 +582,7 @@ pub fn entry_detail(entry: &TreeEntry) -> String {
     }
     match entry.size {
         Some(size) if !matches!(entry.kind, FileKind::Canvas) => {
-            format!("{} · {}", entry.kind.label(), human_size(size))
+            format!("{}, {}", entry.kind.label(), human_size(size))
         }
         _ => entry.kind.label().to_owned(),
     }
@@ -618,6 +618,7 @@ pub fn ago(rfc3339: &str, now: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// The right side of a tree row: who changed it last and when.
+#[cfg(test)]
 pub fn entry_meta(entry: &TreeEntry, now: chrono::DateTime<chrono::Utc>) -> String {
     let when = entry
         .modified_at
@@ -625,7 +626,7 @@ pub fn entry_meta(entry: &TreeEntry, now: chrono::DateTime<chrono::Utc>) -> Stri
         .map(|t| ago(t, now))
         .unwrap_or_default();
     match (entry.last_editor.as_deref(), when.is_empty()) {
-        (Some(who), false) => format!("{who} · {when}"),
+        (Some(who), false) => format!("{who}, {when}"),
         (Some(who), true) => who.to_owned(),
         (None, false) => when,
         (None, true) => String::new(),

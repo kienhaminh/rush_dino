@@ -35,7 +35,7 @@ fn reads_the_tree_route_shape() {
     .unwrap();
     assert_eq!(tree.entries[0].kind, FileKind::Folder);
     assert_eq!(entry_detail(&tree.entries[0]), "4 items");
-    assert_eq!(entry_detail(&tree.entries[1]), "Song · 2 KB");
+    assert_eq!(entry_detail(&tree.entries[1]), "Song, 2 KB");
     assert_eq!(tree.entries[2].kind, FileKind::Other);
 }
 
@@ -182,7 +182,7 @@ fn says_how_long_ago() {
         modified_at: Some("2026-12-04T10:00:00Z".into()),
         ..entry("a", FileKind::Doc)
     };
-    assert_eq!(entry_meta(&e, now), "Dino · 2d");
+    assert_eq!(entry_meta(&e, now), "Dino, 2d");
 }
 
 #[test]

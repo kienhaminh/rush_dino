@@ -459,7 +459,7 @@ fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -
 fn schedule_line(routine: &RoutineLoop) -> String {
     let schedule = schedule_label(routine);
     match routine.next_run_at.as_deref().filter(|_| routine.enabled) {
-        Some(next) => format!("{schedule} · Next {}", format_stamp(next)),
+        Some(next) => format!("{schedule}, next {}", format_stamp(next)),
         None => schedule,
     }
 }

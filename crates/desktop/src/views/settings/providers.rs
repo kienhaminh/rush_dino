@@ -253,7 +253,7 @@ pub(crate) fn accounts<'a>(
                     {
                         format!("{} subscription", p.subscription)
                     } else {
-                        format!("{} subscription · {name}", p.subscription)
+                        format!("{} subscription, {name}", p.subscription)
                     }
                 }
                 None => sub.profile_name.clone(),
@@ -388,7 +388,7 @@ pub(crate) fn account_status(
     {
         parts.push(version.to_owned());
     }
-    let detail = (!parts.is_empty()).then(|| parts.join(" · "));
+    let detail = (!parts.is_empty()).then(|| parts.join(", "));
     (DotTone::Ok, "Ready", detail)
 }
 
@@ -1002,7 +1002,7 @@ fn render_add(
                 logo: logo_or_blank(field, cx),
                 title: title.to_owned(),
                 tone: None,
-                detail: format!("{service} · needs an API key"),
+                detail: format!("{service}, needs an API key"),
                 actions: vec![add.into_any_element()],
                 selected: view.connectors.panel == Some(Panel::Key(field)),
             }

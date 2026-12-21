@@ -782,3 +782,13 @@ fn disclosure_rows_open_their_part_under_the_label() {
     // The opened part starts where the label does: past the chevron and the gap.
     assert_eq!(super::DISCLOSURE_INSET, ICON_MD + px(8.0));
 }
+
+#[test]
+fn meta_row_drops_blank_entries_and_uses_muted_text() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        assert!(super::meta_row(["", "   "], &rush).is_none());
+        let mut row = super::meta_row(["Dino", "", "1 task", "   ", "2 occurrences"], &rush)
+            .expect("non-empty meta row");
+        assert_eq!(row.style().text.color, Some(rush.text_muted));
+    }
+}

@@ -34,15 +34,15 @@ fn a_grant_says_who_has_it_and_why() {
     };
     assert_eq!(
         grant_detail(&grant("reviewer")),
-        "scout · host · allowed by the reviewer · weather report"
+        "scout, host, allowed by the reviewer: weather report"
     );
     assert_eq!(
         grant_detail(&grant("operator")),
-        "scout · host · allowed by you · weather report"
+        "scout, host, allowed by you: weather report"
     );
     assert_eq!(
         grant_detail(&grant("learned")),
-        "scout · host · reached before the sandbox blocked"
+        "scout, host, reached before the sandbox blocked"
     );
 }
 

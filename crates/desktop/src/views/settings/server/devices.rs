@@ -618,7 +618,7 @@ fn render_device_row(
     }
     let detail = {
         let current = if device.current {
-            "This computer · "
+            "This computer, "
         } else {
             ""
         };
@@ -629,7 +629,7 @@ fn render_device_row(
             let added = chrono::DateTime::from_timestamp(device.created_at, 0)
                 .map(|date| date.format("%b %-d, %Y").to_string())
                 .unwrap_or_else(|| "Unknown date".to_owned());
-            format!(" · Added {added} · ID {short_id}")
+            format!(", added {added}, ID {short_id}")
         } else {
             String::new()
         };

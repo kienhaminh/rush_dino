@@ -932,7 +932,7 @@ impl FileWindow {
         let status = if self.document.saving {
             "Saving…".to_owned()
         } else if dirty {
-            "Edited · ⌘S to save".to_owned()
+            "Edited (⌘S to save)".to_owned()
         } else if rich_mode && loaded {
             "Type / for commands".to_owned()
         } else {
@@ -940,7 +940,7 @@ impl FileWindow {
                 .modified_at
                 .as_deref()
                 .map_or_else(String::new, |at| {
-                    format!("Saved · {}", ago(at, chrono::Utc::now()))
+                    format!("Saved {}", ago(at, chrono::Utc::now()))
                 })
         };
         let raw_text = loaded.then(|| input.read(cx).value().to_string());
@@ -993,9 +993,9 @@ impl FileWindow {
                     )
                     .when(is_doc && loaded, |bar| {
                         let shortcuts_label = if cfg!(target_os = "macos") {
-                            "Shortcuts · ⌘/"
+                            "Shortcuts (⌘/)"
                         } else {
-                            "Shortcuts · Ctrl+/"
+                            "Shortcuts (Ctrl+/)"
                         };
                         bar.child(
                             div()

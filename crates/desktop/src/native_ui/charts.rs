@@ -131,7 +131,7 @@ impl RenderOnce for NativeChart {
                 self.unit.as_deref(),
             );
             Some(if self.series.len() > 1 {
-                format!("{label} · {}: {formatted}", series.name)
+                format!("{label} — {}: {formatted}", series.name)
             } else {
                 format!("{label}: {formatted}")
             })

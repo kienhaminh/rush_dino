@@ -83,7 +83,7 @@ pub(super) fn render(
     }
 }
 
-/// The list toolbar (mock `.br-filters`): the filter menu (kind · learned by · order · status)
+/// The list toolbar (mock `.br-filters`): the filter menu (kind, learned by, order, status)
 /// on the left, History on the right.
 fn render_header(
     view: &BrainView,
@@ -120,22 +120,14 @@ fn render_header(
         .collect();
     let brain = cx.entity();
 
-    let mut label: Vec<AnyElement> = Vec::new();
-    for (index, part) in summary.into_iter().enumerate() {
-        if index > 0 {
-            label.push(
-                div()
-                    .text_color(rush.text_subtle)
-                    .child("·")
-                    .into_any_element(),
-            );
-        }
-        label.push(div().child(part).into_any_element());
-    }
+    let label: Vec<AnyElement> = summary
+        .into_iter()
+        .map(|part| div().child(part).into_any_element())
+        .collect();
     let menu = ghost_button("brain-filter")
         .child(
             h_flex()
-                .gap_1p5()
+                .gap_2p5()
                 .items_center()
                 .text_color(rush.text)
                 .child(
@@ -428,7 +420,7 @@ fn memory_row(
         meta.push(
             div()
                 .text_color(rush.attention)
-                .child("Staged · waits for sleep")
+                .child("Staged (waits for sleep)")
                 .into_any_element(),
         );
     }
@@ -444,30 +436,13 @@ fn memory_row(
     .child(
         h_flex()
             .min_w_0()
-            .gap_1p5()
+            .gap_3()
             .overflow_hidden()
             .whitespace_nowrap()
             .type_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
-            .children(dotted(meta, rush)),
+            .children(meta),
     )
-}
-
-/// Joins meta parts with a subtle middle dot.
-fn dotted(parts: Vec<AnyElement>, rush: RushTheme) -> Vec<AnyElement> {
-    let mut out = Vec::with_capacity(parts.len() * 2);
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            out.push(
-                div()
-                    .text_color(rush.text_subtle)
-                    .child("·")
-                    .into_any_element(),
-            );
-        }
-        out.push(part);
-    }
-    out
 }
 
 fn render_history(
@@ -622,7 +597,7 @@ fn history_row(
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(format!(
-                    "{} · {}",
+                    "{}, {}",
                     change_kind_label(&change.kind),
                     actor_label(&change.actor)
                 )),
@@ -875,7 +850,7 @@ fn render_inspector(
 
         let mut body = vec![parts::quote(record.text.clone(), rush)];
         if !record.qualifiers.is_empty() {
-            body.push(parts::body_text(record.qualifiers.join(" · "), rush));
+            body.push(parts::body_text(record.qualifiers.join(", "), rush));
         }
         body.push(parts::stats(stats, rush));
         body.push(parts::section(
@@ -946,7 +921,7 @@ fn render_inspector(
     let shadow = cx.rush_theme().shadow_float();
     Some(parts::inspector(
         "brain-memory-inspector",
-        title.join(" · "),
+        title.join(", "),
         body,
         floating,
         cx.listener(|this, _, window, cx| this.select(None, window, cx)),

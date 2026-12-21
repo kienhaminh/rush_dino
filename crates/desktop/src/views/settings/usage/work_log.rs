@@ -94,7 +94,7 @@ fn channel_label(channel: Option<&Channel>) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        text.push_str(" · ");
+        text.push_str(", ");
         text.push_str(title);
     }
     if let Some(outcome) = match channel.outcome.as_deref() {
@@ -105,7 +105,7 @@ fn channel_label(channel: Option<&Channel>) -> Option<String> {
         Some("delivery_failed") => Some("Delivery failed"),
         _ => None,
     } {
-        text.push_str(" · ");
+        text.push_str(", ");
         text.push_str(outcome);
     }
     Some(text)
@@ -113,7 +113,7 @@ fn channel_label(channel: Option<&Channel>) -> Option<String> {
 
 fn request_title(title: &str, channel: Option<&Channel>) -> String {
     let title = display_title(title);
-    channel_label(channel).map_or_else(|| title.to_owned(), |label| format!("{label} · {title}"))
+    channel_label(channel).map_or_else(|| title.to_owned(), |label| format!("{label} — {title}"))
 }
 
 fn summary(tasks: &[Task]) -> String {
@@ -128,7 +128,7 @@ fn summary(tasks: &[Task]) -> String {
     let mut text = format!("Completed {done} of {} tasks", finished.len());
     if let Some(tokens) = finished.iter().map(|t| t.total_tokens).sum::<Option<f64>>() {
         text.push_str(&format!(
-            " · {} tokens / task",
+            ", {} tokens per task",
             compact(Some(tokens / finished.len() as f64))
         ));
     }
@@ -179,7 +179,7 @@ impl UsagePanel {
                     cx,
                 ))
                 .child(heading(
-                    format!("{} · Recent tasks", agent_display_name(id, agents)),
+                    format!("{} — Recent tasks", agent_display_name(id, agents)),
                     rush,
                 )),
         );
@@ -200,18 +200,54 @@ impl UsagePanel {
             .child(v_flex().children(tasks.iter().enumerate().map(|(i, task)| {
                 let key = task.traces.first().map(|t| t.trace_id.clone());
                 let expanded = key.is_some() && self.log.expanded == key;
-                let details = format!(
-                    "{} · {} · {}",
-                    local_time(&task.started_at),
-                    label(&task.status),
-                    elapsed(task.duration_ms)
-                );
+                let channel_source = task.channel.as_ref().and_then(|c| {
+                    let platform = match c.platform.as_str() {
+                        "telegram" => "Telegram",
+                        _ => return None,
+                    };
+                    let title = c.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    Some(match title {
+                        Some(t) => format!("{platform}: {t}"),
+                        None => platform.to_owned(),
+                    })
+                });
+                let channel_outcome = task.channel.as_ref().and_then(|c| {
+                    let (label, tone) = match c.outcome.as_deref() {
+                        Some("replied") => ("Replied", crate::theme::TagTone::Success),
+                        Some("reacted") => ("Reacted", crate::theme::TagTone::Neutral),
+                        Some("no_reply") => ("No reply", crate::theme::TagTone::Neutral),
+                        Some("replied_and_reacted") => {
+                            ("Replied and reacted", crate::theme::TagTone::Success)
+                        }
+                        Some("delivery_failed") => {
+                            ("Delivery failed", crate::theme::TagTone::Attention)
+                        }
+                        _ => return None,
+                    };
+                    Some((label, tone))
+                });
+                let mut meta_items = Vec::new();
+                if let Some(src) = channel_source {
+                    meta_items.push(src);
+                }
+                meta_items.push(local_time(&task.started_at));
+                meta_items.push(label(&task.status));
+                meta_items.push(elapsed(task.duration_ms));
+                let details = crate::theme::meta_row(meta_items, rush);
                 let title = display_title(&task.title).to_owned();
                 let channel = channel_label(task.channel.as_ref());
                 let tooltip = channel
                     .as_ref()
-                    .map_or_else(|| title.clone(), |channel| format!("{channel} · {title}"));
+                    .map_or_else(|| title.clone(), |channel| format!("{channel} — {title}"));
                 let count = task.traces.len();
+                let price_text = task
+                    .cost_usd
+                    .map_or_else(|| "Price unavailable".to_owned(), |v| money(Some(v)));
+                let requests_text = if count == 1 {
+                    "1 request".to_owned()
+                } else {
+                    format!("{count} requests")
+                };
                 v_flex()
                     .child(
                         h_flex()
@@ -247,62 +283,69 @@ impl UsagePanel {
                                     .min_w_0()
                                     .gap_1()
                                     .child(
-                                        div()
-                                            .truncate()
-                                            .type_size(TYPE_BODY)
-                                            .text_color(rush.text)
-                                            .child(title),
+                                        h_flex()
+                                            .w_full()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .type_size(TYPE_BODY)
+                                                    .text_color(rush.text)
+                                                    .child(title),
+                                            )
+                                            .when_some(channel_outcome, |row, (text, tone)| {
+                                                row.child(crate::theme::tag(text, tone, rush))
+                                            }),
                                     )
-                                    .when_some(channel, |column, channel| {
-                                        column.child(muted(channel, rush))
-                                    })
-                                    .child(muted(details, rush)),
+                                    .when_some(details, |column, meta| column.child(meta)),
                             )
                             .child(
                                 v_flex()
                                     .items_end()
                                     .gap_1()
-                                    .child(div().type_size(TYPE_BODY).text_color(rush.text).child(
-                                        format!(
-                                            "{} tokens · {}",
-                                            compact(task.total_tokens),
-                                            task.cost_usd.map_or_else(
-                                                || "Price unavailable".to_owned(),
-                                                |v| money(Some(v))
-                                            )
+                                    .child(
+                                        div().type_size(TYPE_BODY).text_color(rush.text).child(
+                                            format!("{} tokens", compact(task.total_tokens)),
                                         ),
-                                    ))
-                                    .child(muted(
-                                        if count == 1 {
-                                            "1 request".to_owned()
-                                        } else {
-                                            format!("{count} requests")
-                                        },
-                                        rush,
-                                    )),
+                                    )
+                                    .when_some(
+                                        crate::theme::meta_row([price_text, requests_text], rush),
+                                        |col, meta| col.child(meta),
+                                    ),
                             ),
                     )
                     .when(expanded, |block| {
                         block
-                            .child(muted(
-                                format!(
-                                    "Feedback · {}   /   Signals · {}",
-                                    task.feedback
-                                        .as_deref()
-                                        .map(label)
-                                        .unwrap_or_else(|| "Unknown".to_owned()),
-                                    if task.signals.is_empty() {
-                                        "None recorded".to_owned()
-                                    } else {
-                                        task.signals
-                                            .iter()
-                                            .map(|s| label(s))
-                                            .collect::<Vec<_>>()
-                                            .join(", ")
-                                    }
+                            .when_some(
+                                crate::theme::meta_row(
+                                    [
+                                        format!(
+                                            "Feedback: {}",
+                                            task.feedback
+                                                .as_deref()
+                                                .map(label)
+                                                .unwrap_or_else(|| "Unknown".to_owned())
+                                        ),
+                                        format!(
+                                            "Signals: {}",
+                                            if task.signals.is_empty() {
+                                                "None recorded".to_owned()
+                                            } else {
+                                                task.signals
+                                                    .iter()
+                                                    .map(|s| label(s))
+                                                    .collect::<Vec<_>>()
+                                                    .join(", ")
+                                            }
+                                        ),
+                                    ],
+                                    rush,
                                 ),
-                                rush,
-                            ))
+                                |el, meta| el.child(meta),
+                            )
                             .children(task.traces.iter().enumerate().map(|(j, trace)| {
                                 let app = self.app_state.clone();
                                 let trace_id = trace.trace_id.clone();
@@ -382,7 +425,7 @@ mod tests {
         };
         assert_eq!(
             request_title("Can you check this?", Some(&channel)),
-            "Telegram · Release chat · No reply · Can you check this?"
+            "Telegram, Release chat, No reply — Can you check this?"
         );
         assert_eq!(
             request_title(
@@ -393,7 +436,7 @@ mod tests {
         );
         assert_eq!(
             request_title("[Started by agent channel:abc", Some(&channel)),
-            "Telegram · Release chat · No reply · Channel message"
+            "Telegram, Release chat, No reply — Channel message"
         );
         assert_eq!(request_title("Regular request", None), "Regular request");
         let unknown = Channel {
@@ -411,7 +454,10 @@ mod tests {
             task("failed", Some(40.)),
             task("running", Some(500.)),
         ];
-        assert_eq!(summary(&tasks), "Completed 1 of 2 tasks · 80 tokens / task");
+        assert_eq!(
+            summary(&tasks),
+            "Completed 1 of 2 tasks, 80 tokens per task"
+        );
         tasks.push(task("aborted", None));
         assert_eq!(summary(&tasks), "Completed 1 of 3 tasks");
     }

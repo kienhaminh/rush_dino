@@ -12,7 +12,7 @@
 ## Project conventions
 
 - For product changes, consult the [user documentation](https://docs.rushdino.app) and update [landing/content/docs/](landing/content/docs/) when user-facing behavior changes.
-- Desktop UI: before writing or changing a view, follow [DESIGN_RULES.md](DESIGN_RULES.md) to find the existing component in the theme; a missing one goes into the theme first. Run desktop Cargo commands from `crates/desktop/`.
+- UI: before writing or changing any UI surface, follow [DESIGN_RULES.md](DESIGN_RULES.md) and reuse the surface's shared components/tokens first. For `crates/desktop/`, missing components go into `crates/desktop/src/theme/` first and Cargo commands run from `crates/desktop/`.
 - For model changes, keep provider settings out of shared prompts and preserve operator instructions, tool contracts and required output formats.
 - When changing prompts, tool guidance or injected context, cross-check the Context Manager (`TurnContext::prepare` in [bootstrap.rs](crates/agent/src/engine/bootstrap.rs)). Keep each rule in one place. Inspect the assembled requests for Main and affected peers. Check that instructions appear once, agree with each other and keep the cache prefix stable across turns.
 - Delete working tree and regarding branchs on both remote and local.

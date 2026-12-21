@@ -165,7 +165,7 @@ pub(crate) struct ExhaustedQuota {
 }
 
 impl ExhaustedQuota {
-    /// `Claude Code limit reached · resets 20:02`, with the weekday or date when the reset is
+    /// `Claude Code limit reached, resets 20:02`, with the weekday or date when the reset is
     /// not today (the hover card's reset format, lower-cased to read mid-sentence).
     pub(crate) fn tooltip(&self, now: DateTime<Local>) -> String {
         let reset = format_reset_relative(self.resets_at.as_deref(), now).map(|text| {
@@ -175,7 +175,7 @@ impl ExhaustedQuota {
             })
         });
         match reset {
-            Some(reset) => format!("{} limit reached · {reset}", self.name),
+            Some(reset) => format!("{} limit reached, {reset}", self.name),
             None => format!("{} limit reached", self.name),
         }
     }
@@ -894,12 +894,12 @@ mod tests {
         let today = Local.with_ymd_and_hms(2026, 12, 13, 20, 2, 0).unwrap();
         assert_eq!(
             at(today).tooltip(local_now),
-            "Codex limit reached · resets 20:02"
+            "Codex limit reached, resets 20:02"
         );
         let later = Local.with_ymd_and_hms(2026, 12, 15, 15, 4, 0).unwrap();
         assert_eq!(
             at(later).tooltip(local_now),
-            format!("Codex limit reached · resets {}", later.format("%a 15:04"))
+            format!("Codex limit reached, resets {}", later.format("%a 15:04"))
         );
         let unknown = ExhaustedQuota {
             resets_at: None,

@@ -1,4 +1,4 @@
-//! The widget schema is `rushdino-ui-spec`, shared with the agent that checks what bots
+//! The widget schema is `rushdino-widgets`, shared with the agent that checks what bots
 //! send. Here: reading a spec for drawing, and the colours of each tone.
 
 use std::collections::HashSet;
@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use gpui::Hsla;
 use serde_json::Value;
 
-pub use rushdino_ui_spec::{
+pub use rushdino_widgets::{
     AccordionItemSpec, ButtonStyle, ChartKind, ChartSeriesSpec, DeltaTone, StateVal, TabItemSpec,
     TextStyle, UiAction, UiNode, UiSpec, UiTone,
 };
@@ -17,15 +17,15 @@ use crate::theme::RushTheme;
 /// A widget spec as the desktop draws it: what cannot be read is left out or falls back to
 /// its default, and each widget's issues are logged once.
 pub fn from_value(value: &Value) -> Option<UiSpec> {
-    rushdino_ui_spec::parse(value).ok().map(drawn)
+    rushdino_widgets::parse(value).ok().map(drawn)
 }
 
 /// A ```ui fence's YAML, read like [`from_value`]. An error means it is not a spec at all.
 pub fn from_yaml_str(raw: &str) -> Result<UiSpec, String> {
-    rushdino_ui_spec::parse_yaml(raw).map(drawn)
+    rushdino_widgets::parse_yaml(raw).map(drawn)
 }
 
-fn drawn(parsed: rushdino_ui_spec::Parsed) -> UiSpec {
+fn drawn(parsed: rushdino_widgets::Parsed) -> UiSpec {
     static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
     if !parsed.issues.is_empty() {
         let issues = parsed.issues.join("; ");

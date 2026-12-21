@@ -255,13 +255,13 @@ pub fn local_time(iso: &str) -> String {
 
 pub fn history_line(t: &TraceRoot) -> String {
     let mut line = format!(
-        "{} · {} · {} spans",
+        "{}, {}, {} spans",
         local_time(&t.started_at),
         trace_duration(t.duration_ms),
         integer(Some(t.span_count))
     );
     if let Some(c) = t.cost_micro_usd {
-        line.push_str(&format!(" · {}", trace_cost(Some(c))));
+        line.push_str(&format!(", {}", trace_cost(Some(c))));
     }
     line
 }
@@ -468,7 +468,7 @@ impl TraceDetail {
         };
         let llm: Vec<&Span> = self.spans.iter().filter(|s| s.kind == "llm_call").collect();
         let mut line = format!(
-            "{} · {} · {} spans · {} LLM calls",
+            "{}, {}, {} spans, {} LLM calls",
             local_time(&root.started_at),
             trace_duration(root.duration_ms),
             integer(Some(self.spans.len() as f64)),
@@ -481,13 +481,13 @@ impl TraceDetail {
         let (input, output) = (sum(|s| s.prompt_tokens), sum(|s| s.completion_tokens));
         if input.is_some() || output.is_some() {
             line.push_str(&format!(
-                " · {} in / {} out",
+                ", {} in / {} out",
                 integer(input),
                 integer(output)
             ));
         }
         if let Some(c) = sum(|s| s.cost_micro_usd) {
-            line.push_str(&format!(" · {}", trace_cost(Some(c))));
+            line.push_str(&format!(", {}", trace_cost(Some(c))));
         }
         line
     }
@@ -495,7 +495,7 @@ impl TraceDetail {
     pub fn failure_link(&self) -> Option<String> {
         let s = self.failure_span()?;
         Some(format!(
-            "Failed at {} “{}” · {}",
+            "Failed at {} “{}”: {}",
             s.kind,
             s.name,
             s.failure_class.clone().unwrap_or_else(|| s.status.clone())

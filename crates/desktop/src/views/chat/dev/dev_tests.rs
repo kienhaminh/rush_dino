@@ -68,7 +68,7 @@ fn a_failed_trace_points_at_its_root_cause() {
     assert_eq!(t.default_selection().as_deref(), Some("tool"));
     assert_eq!(
         t.failure_link().as_deref(),
-        Some("Failed at tool_call “bash” · exit_1")
+        Some("Failed at tool_call “bash”: exit_1")
     );
     assert_eq!(detail_refresh_ms(Some(&t)), 2_000, "a span still runs");
 
@@ -138,7 +138,7 @@ fn values_read_like_the_web_and_missing_stays_missing() {
     assert_eq!(trace_cost(Some(1500.0)), "$0.001500");
     assert!(
         t.summary_line()
-            .ends_with("· 10.00 s · 5 spans · 1 LLM calls · 1,000 in / 50 out · $0.001500")
+            .ends_with(", 10.00 s, 5 spans, 1 LLM calls, 1,000 in / 50 out, $0.001500")
     );
     assert_eq!(row_tokens(t.span("tool").unwrap()), "");
     let sections = detail_sections(t.span("tool").unwrap());

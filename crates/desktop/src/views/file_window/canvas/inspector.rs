@@ -284,7 +284,7 @@ impl FileWindow {
                                 } else {
                                     "HTML"
                                 };
-                                format!("{format} · {} × {}", parsed.size.width, parsed.size.height)
+                                format!("{format}, {} × {}", parsed.size.width, parsed.size.height)
                             })
                             .unwrap_or_default()
                     } else {

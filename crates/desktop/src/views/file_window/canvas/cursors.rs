@@ -258,7 +258,7 @@ impl FileWindow {
                 continue;
             };
             let name = board_agent_name(&cursor.bot_id, &agents);
-            let tag = format!("{name} · {label}");
+            let tag = format!("{name}: {label}");
             let target = keep_apart((spot.x, spot.y), &tag, &placed_cursors);
             placed_cursors.push(Footprint::of(target, &tag));
             let snap =
@@ -360,12 +360,7 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme, cx: &gpui::App) -> Vec<
                             .font_weight(FontWeight::MEDIUM)
                             .child(cursor.name),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("· {}", cursor.label)),
-                    ),
+                    .child(div().min_w_0().pl_1p5().truncate().child(cursor.label)),
             )
             .into_any_element(),
     );
@@ -378,27 +373,27 @@ mod tests {
 
     #[test]
     fn a_cursor_moves_down_until_its_tag_clears_the_ones_placed_before() {
-        let builder = Footprint::of((366.0, 305.0), "Builder · Moving Sign up button");
-        let dino = keep_apart((560.0, 297.0), "Dino · Talking to Builder", &[builder]);
+        let builder = Footprint::of((366.0, 305.0), "Builder: Moving Sign up button");
+        let dino = keep_apart((560.0, 297.0), "Dino: Talking to Builder", &[builder]);
         assert_eq!(dino.0, 560.0);
-        assert!(!Footprint::of(dino, "Dino · Talking to Builder").overlaps(&builder));
+        assert!(!Footprint::of(dino, "Dino: Talking to Builder").overlaps(&builder));
         assert!(dino.1 >= builder.bottom, "moved below the tag it covered");
-        let far = keep_apart((900.0, 40.0), "Dino · Planning", &[builder]);
+        let far = keep_apart((900.0, 40.0), "Dino: Planning", &[builder]);
         assert_eq!(far, (900.0, 40.0), "a cursor clear of the others stays put");
         // Pushed past one cursor onto another, it moves on below both.
-        let lower = Footprint::of((560.0, 350.0), "Architect · Looking at Hero");
+        let lower = Footprint::of((560.0, 350.0), "Architect: Looking at Hero");
         let next = keep_apart(
             (560.0, 297.0),
-            "Dino · Talking to Builder",
+            "Dino: Talking to Builder",
             &[builder, lower],
         );
-        let here = Footprint::of(next, "Dino · Talking to Builder");
+        let here = Footprint::of(next, "Dino: Talking to Builder");
         assert!(!here.overlaps(&builder) && !here.overlaps(&lower));
     }
 
     #[test]
     fn a_tag_estimate_covers_its_text_and_stops_at_the_widest_tag() {
-        let short = Footprint::of((0.0, 0.0), "Dino · Done");
+        let short = Footprint::of((0.0, 0.0), "Dino: Done");
         assert!(short.right > TAG_OFFSET.0 + AVATAR + 11.0 * 5.9);
         let long = Footprint::of((0.0, 0.0), &"x".repeat(200));
         assert_eq!(long.right, TAG_OFFSET.0 + AVATAR + TAG_GAP + TAG_MAX_WIDTH);

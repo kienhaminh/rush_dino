@@ -152,7 +152,7 @@ const SHOWN_ISSUES: usize = 5;
 
 /// Refuses a spec with anything the desktop would leave out, so the bot fixes it first.
 fn validate_ui_spec(spec: &Value) -> Result<()> {
-    let issues = rushdino_ui_spec::check(spec);
+    let issues = rushdino_widgets::check(spec);
     if issues.is_empty() {
         return Ok(());
     }

@@ -111,7 +111,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         BannerKind::Starting => (
             rush.icon,
             if state.attachments_queued {
-                "Connecting · attachments saved…"
+                "Connecting, attachments saved…"
             } else {
                 "Connecting to the server…"
             }
@@ -122,7 +122,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         BannerKind::Error(err) => (
             rush.danger,
             if state.attachments_queued {
-                "Can't reach the server · attachments saved"
+                "Can't reach the server. Attachments saved."
             } else {
                 "Can't reach the server"
             }
@@ -145,7 +145,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
         BannerKind::ApiError(err) => (
             rush.attention,
             if state.attachments_queued {
-                "Attachments saved · retrying"
+                "Attachments saved, retrying"
             } else {
                 "Something didn't load"
             }

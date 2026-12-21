@@ -11,7 +11,7 @@ const SIGNED_OUT_NOTE: &str = "Not signed in to GitHub on the server's machine."
 
 fn evidence_label(url: &str) -> String {
     if let Some((repo, number)) = pull_repo_and_number(url) {
-        return format!("{repo}  ·  PR #{number}");
+        return format!("{repo} PR #{number}");
     }
     url.strip_prefix("https://").unwrap_or(url).to_owned()
 }

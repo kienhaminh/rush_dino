@@ -110,7 +110,7 @@ pub fn zone_label(tz_offset_minutes: i32) -> String {
 
 pub fn activity_subtitle(tz_offset_minutes: i32) -> String {
     format!(
-        "Recorded execution outcomes, grouped by call start time. Local time · {}. These are execution results, not quality estimates.",
+        "Recorded execution outcomes, grouped by call start time. Local time: {}. These are execution results, not quality estimates.",
         zone_label(tz_offset_minutes)
     )
 }
@@ -139,7 +139,7 @@ pub fn activity_kpis(activity: &ToolActivity) -> [(String, &'static str); 4] {
         (compact(Some(calls)), "Recorded calls"),
         (
             percent((completed > 0.0).then(|| sum.succeeded / completed)),
-            "Success rate · finished calls",
+            "Success rate (finished calls)",
         ),
         (number(Some(sum.failed)), "Failed"),
         (number(Some(sum.blocked)), "Blocked"),
@@ -250,7 +250,7 @@ pub fn intensity(count: f64, max: f64) -> f32 {
 }
 
 pub fn cell_card(date: &str, hour: u32, counts: &Outcomes, available: bool) -> String {
-    let head = format!("{date} · {hour:02}:00");
+    let head = format!("{date}, {hour:02}:00");
     if !available {
         return format!("{head}\nNo coverage");
     }
@@ -281,9 +281,9 @@ impl ToolGroup {
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All tools",
-            Self::Errors => "Error-prone · ≥20% failed",
-            Self::Slow => "Slow · p95 ≥10s",
-            Self::Rare => "Rarely used · ≤10 calls",
+            Self::Errors => "Error-prone (≥20% failed)",
+            Self::Slow => "Slow (p95 ≥10s)",
+            Self::Rare => "Rarely used (≤10 calls)",
         }
     }
 }
@@ -400,20 +400,6 @@ pub fn bubble_card(t: &OptimizationTool) -> String {
     )
 }
 
-pub fn selected_line(t: &OptimizationTool) -> String {
-    format!(
-        "{} · {} calls · {} failed ({}) · p95 {} · Total {} · {}/{} timed",
-        t.name,
-        number(Some(t.calls)),
-        number(Some(t.counts.failed)),
-        percent(error_rate(t)),
-        duration(t.p95_duration_ms),
-        duration(t.total_duration_ms),
-        number(Some(t.timed_calls)),
-        number(Some(t.calls))
-    )
-}
-
 pub const QUALITY_SERIES: [&str; 3] =
     ["Unrelated tool", "Mismatched arguments", "Unhelpful result"];
 
@@ -446,7 +432,7 @@ pub fn quality(tools: &[&OptimizationTool], buckets: &[String]) -> (Vec<[Option<
         number(Some(calls))
     );
     if calls > 0.0 {
-        line.push_str(&format!(" · {}", percent(Some(judged_total / calls))));
+        line.push_str(&format!(" ({})", percent(Some(judged_total / calls))));
     }
     (rows, line)
 }

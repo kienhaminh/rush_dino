@@ -209,31 +209,45 @@ fn case_descriptions(data: &serde_json::Value) -> Vec<String> {
                     }
                 }
             }
-            (!parts.is_empty()).then(|| parts.join(" · "))
+            (!parts.is_empty()).then(|| parts.join(", "))
         })
         .collect()
 }
+fn plural_count(count: i64, one: &str, many: &str) -> String {
+    let unit = if count == 1 { one } else { many };
+    format!("{count} {unit}")
+}
+fn dream_status_tone(status: &str) -> crate::theme::DotTone {
+    match status {
+        "confirmed" | "improved" | "applied" | "completed" | "passed" => crate::theme::DotTone::Ok,
+        "running" | "active" => crate::theme::DotTone::Live,
+        "watching" | "measuring" | "proposed" | "staged" | "pending" => {
+            crate::theme::DotTone::Attention
+        }
+        "reopened" | "failed" | "reverted" | "rejected" | "dismissed" => crate::theme::DotTone::Bad,
+        _ => crate::theme::DotTone::Idle,
+    }
+}
 fn sample(s: &Sample, detector: &str) -> String {
-    let mut detail = format!(
-        "{} tasks · {} tokens · {} · {}",
-        s.tasks,
-        compact(s.tokens),
+    let mut parts = vec![
+        plural_count(s.tasks, "task", "tasks"),
+        format!("{} tokens", compact(s.tokens)),
         price(s.cost_usd),
-        duration(s.duration_ms)
-    );
+        duration(s.duration_ms),
+    ];
     if detector != "correction" {
-        detail.push_str(&format!(" · signals {}", percent(s.signal_rate)));
+        parts.push(format!("signals {}", percent(s.signal_rate)));
     }
     if s.feedback_tasks > 0 {
-        detail.push_str(&format!(
-            " · corrections {} ({} replies)",
+        parts.push(format!(
+            "corrections {} ({})",
             percent(s.correction_rate),
-            s.feedback_tasks
+            plural_count(s.feedback_tasks, "reply", "replies")
         ));
     } else if detector == "correction" {
-        detail.push_str(" · no feedback");
+        parts.push("no feedback".to_owned());
     }
-    detail
+    parts.join(", ")
 }
 impl UsagePanel {
     fn load_proposal(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -331,84 +345,115 @@ impl UsagePanel {
                     .child(figure(
                         "Improved",
                         s.improved.to_string(),
-                        format!("{} measuring · {} reopened", s.measuring, s.reopened),
+                        format!("{} measuring, {} reopened", s.measuring, s.reopened),
                     )),
             )
             .child(heading("Research history", rush));
         let learning = &data.learning;
-        let mut learning_text = format!("{} confirmed", learning.confirmed);
+        let mut learning_parts = vec![format!("{} confirmed", learning.confirmed)];
         if let Some(savings) = learning.estimated_savings_usd {
-            learning_text.push_str(&format!(" · Estimated savings {}", money(Some(savings))));
+            learning_parts.push(format!("Estimated savings: {}", money(Some(savings))));
         }
         if let Some(net) = learning.net_savings_usd {
-            learning_text.push_str(&format!(" · Net {}", money(Some(net))));
+            learning_parts.push(format!("Net: {}", money(Some(net))));
         }
         if let Some(calibration) = &learning.calibration {
-            learning_text.push_str(&format!(" · Calibration {calibration}"));
+            learning_parts.push(format!("Calibration: {calibration}"));
         }
-        page = page.child(muted(learning_text, rush));
+        if let Some(meta) = crate::theme::meta_row(learning_parts, rush) {
+            page = page.child(meta);
+        }
         if data.proposals.is_empty() {
             page = page.child(muted("No research proposals in this range.", rush));
         }
         for (i, proposal) in data.proposals.iter().enumerate() {
             let id = proposal.id.clone();
             let expanded = self.dream.proposal.as_ref() == Some(&id);
-            let mut row =
-                v_flex().child(
-                    h_flex()
-                        .id(SharedString::from(format!("dream-proposal-{i}")))
-                        .px_2()
-                        .py_2()
-                        .rounded(crate::theme::RADIUS_SM)
-                        .gap_3()
-                        .items_center()
-                        .cursor_pointer()
-                        .smooth()
-                        .hover_bg(rush.item)
-                        .active_bg(rush.selection)
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            p.dream.full_versions = false;
-                            p.dream.proposal = if expanded { None } else { Some(id.clone()) };
-                            if !expanded {
-                                p.dream.proposal_detail.generation += 1;
-                                p.dream.proposal_detail.data = None;
-                                p.dream.proposal_detail.error = None;
-                                p.dream.proposal_detail.loading = false;
-                                p.load_proposal(&id, cx);
-                            }
-                            cx.notify();
-                        }))
-                        .child(
-                            gpui_component::Icon::new(if expanded {
-                                KitIcon::ChevronDown
-                            } else {
-                                KitIcon::ChevronRight
-                            })
-                            .size(crate::theme::ICON_MD)
-                            .text_color(rush.icon),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().type_size(TYPE_BODY).text_color(rush.text).child(
-                                    format!("{} · {}", proposal.subject, label(&proposal.status)),
-                                ))
-                                .child(muted(
-                                    format!(
-                                        "{} · {}",
-                                        label(&proposal.kind),
-                                        local_time(&proposal.created_at)
+            let mut row = v_flex().child(
+                h_flex()
+                    .id(SharedString::from(format!("dream-proposal-{i}")))
+                    .px_2()
+                    .py_2()
+                    .rounded(crate::theme::RADIUS_SM)
+                    .gap_3()
+                    .items_center()
+                    .cursor_pointer()
+                    .smooth()
+                    .hover_bg(rush.item)
+                    .active_bg(rush.selection)
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        p.dream.full_versions = false;
+                        p.dream.proposal = if expanded { None } else { Some(id.clone()) };
+                        if !expanded {
+                            p.dream.proposal_detail.generation += 1;
+                            p.dream.proposal_detail.data = None;
+                            p.dream.proposal_detail.error = None;
+                            p.dream.proposal_detail.loading = false;
+                            p.load_proposal(&id, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        gpui_component::Icon::new(if expanded {
+                            KitIcon::ChevronDown
+                        } else {
+                            KitIcon::ChevronRight
+                        })
+                        .size(crate::theme::ICON_MD)
+                        .text_color(rush.icon),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .type_size(TYPE_BODY)
+                                            .text_color(rush.text)
+                                            .child(proposal.subject.clone()),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(crate::theme::status_dot(
+                                                dream_status_tone(&proposal.status),
+                                                rush,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .type_size(TYPE_MICRO)
+                                                    .text_color(rush.text_muted)
+                                                    .child(label(&proposal.status)),
+                                            ),
                                     ),
+                            )
+                            .when_some(
+                                crate::theme::meta_row(
+                                    [label(&proposal.kind), local_time(&proposal.created_at)],
                                     rush,
-                                )),
-                        ),
-                );
+                                ),
+                                |el, meta| el.child(meta),
+                            ),
+                    ),
+            );
             if expanded {
                 let slot = &self.dream.proposal_detail;
                 let mut details = v_flex().pl_6().pb_2().gap_2().min_w_0();
                 if let Some(reason) = &proposal.reason {
-                    details = details.child(muted(format!("Outcome · {reason}"), rush));
+                    details = details.child(crate::theme::kv_row("Outcome", reason.clone(), rush));
                 }
                 if slot.loading {
                     details = details.child(muted("Loading details…", rush));
@@ -421,18 +466,23 @@ impl UsagePanel {
                 }
                 if let Some(detail) = &slot.data {
                     let p = &detail.proposal;
-                    details = details.child(muted(
-                        format!(
-                            "{} tokens · {} · {} observed tasks",
-                            compact(p.tokens),
+                    if let Some(meta) = crate::theme::meta_row(
+                        [
+                            format!("{} tokens", compact(p.tokens)),
                             price(p.cost_usd),
-                            p.observed_tasks
-                        ),
+                            format!(
+                                "{} observed",
+                                plural_count(p.observed_tasks, "task", "tasks")
+                            ),
+                        ],
                         rush,
-                    ));
+                    ) {
+                        details = details.child(meta);
+                    }
                     if let Some(savings) = p.savings_usd {
-                        details = details.child(muted(
-                            format!("Estimated savings · {}", money(Some(savings))),
+                        details = details.child(crate::theme::kv_row(
+                            "Estimated savings",
+                            money(Some(savings)),
                             rush,
                         ));
                     }
@@ -516,16 +566,16 @@ impl UsagePanel {
                     }
                     for event in &detail.events {
                         let mut text = format!(
-                            "{} · {}",
+                            "{}, {}",
                             local_time(&event.created_at),
                             label(&event.status)
                         );
                         if let Some(reason) = &event.reason {
-                            text.push_str(&format!(" · {reason}"));
+                            text.push_str(&format!(": {reason}"));
                         }
                         details = details.child(muted(text, rush));
                         for case in case_descriptions(&event.data) {
-                            details = details.child(muted(format!("Test · {case}"), rush));
+                            details = details.child(muted(format!("Test: {case}"), rush));
                         }
                     }
                 }
@@ -540,58 +590,101 @@ impl UsagePanel {
         for (i, issue) in data.issues.iter().enumerate() {
             let id = issue.id.clone();
             let expanded = self.dream.issue.as_ref() == Some(&id);
-            let mut row =
-                v_flex().child(
-                    h_flex()
-                        .id(SharedString::from(format!("dream-issue-{i}")))
-                        .px_2()
-                        .py_2()
-                        .rounded(crate::theme::RADIUS_SM)
-                        .gap_3()
-                        .items_center()
-                        .cursor_pointer()
-                        .smooth()
-                        .hover_bg(rush.item)
-                        .active_bg(rush.selection)
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            p.dream.issue = if expanded { None } else { Some(id.clone()) };
-                            cx.notify();
-                        }))
-                        .child(
-                            gpui_component::Icon::new(if expanded {
-                                KitIcon::ChevronDown
-                            } else {
-                                KitIcon::ChevronRight
-                            })
-                            .size(crate::theme::ICON_MD)
-                            .text_color(rush.icon),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().type_size(TYPE_BODY).text_color(rush.text).child(
-                                    format!(
-                                        "P{} · {} · {}",
-                                        issue.priority,
-                                        label(&issue.detector),
-                                        label(&issue.status)
+            let mut row = v_flex().child(
+                h_flex()
+                    .id(SharedString::from(format!("dream-issue-{i}")))
+                    .px_2()
+                    .py_2()
+                    .rounded(crate::theme::RADIUS_SM)
+                    .gap_3()
+                    .items_center()
+                    .cursor_pointer()
+                    .smooth()
+                    .hover_bg(rush.item)
+                    .active_bg(rush.selection)
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        p.dream.issue = if expanded { None } else { Some(id.clone()) };
+                        cx.notify();
+                    }))
+                    .child(
+                        gpui_component::Icon::new(if expanded {
+                            KitIcon::ChevronDown
+                        } else {
+                            KitIcon::ChevronRight
+                        })
+                        .size(crate::theme::ICON_MD)
+                        .text_color(rush.icon),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .type_size(TYPE_BODY)
+                                                    .text_color(rush.text)
+                                                    .child(label(&issue.detector)),
+                                            )
+                                            .child(crate::theme::tag(
+                                                format!("P{}", issue.priority),
+                                                crate::theme::TagTone::Neutral,
+                                                rush,
+                                            )),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(crate::theme::status_dot(
+                                                dream_status_tone(&issue.status),
+                                                rush,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .type_size(TYPE_MICRO)
+                                                    .text_color(rush.text_muted)
+                                                    .child(label(&issue.status)),
+                                            ),
                                     ),
-                                ))
-                                .child(muted(
-                                    format!(
-                                        "{} · {} tasks · {} occurrences",
+                            )
+                            .when_some(
+                                crate::theme::meta_row(
+                                    [
                                         agent_display_name(
                                             &issue.agent_id,
-                                            &self.app_state.read(cx).agents
+                                            &self.app_state.read(cx).agents,
+                                        )
+                                        .to_owned(),
+                                        plural_count(issue.tasks, "task", "tasks"),
+                                        plural_count(
+                                            issue.occurrences,
+                                            "occurrence",
+                                            "occurrences",
                                         ),
-                                        issue.tasks,
-                                        issue.occurrences
-                                    ),
+                                    ],
                                     rush,
-                                )),
-                        ),
-                );
+                                ),
+                                |el, meta| el.child(meta),
+                            ),
+                    ),
+            );
             if expanded {
                 let mut details = v_flex().pl_6().pb_2().gap_2().min_w_0();
                 if let Some(finding) = &issue.finding {
@@ -603,21 +696,31 @@ impl UsagePanel {
                     );
                 }
                 if let Some(action) = &issue.action {
-                    details = details.child(muted(format!("Suggested action · {action}"), rush));
+                    details = details.child(crate::theme::kv_row(
+                        "Suggested action",
+                        action.clone(),
+                        rush,
+                    ));
                 }
                 if !issue.checks.is_empty() {
-                    let names = issue
-                        .checks
-                        .iter()
-                        .map(|s| label(s))
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    details = details.child(muted(names, rush));
+                    details = details.child(h_flex().flex_wrap().gap_1p5().children(
+                        issue.checks.iter().map(|s| {
+                            crate::theme::tag(label(s), crate::theme::TagTone::Neutral, rush)
+                        }),
+                    ));
                 }
                 if issue.before.tasks > 0 || issue.after.tasks > 0 {
                     details = details
-                        .child(muted(format!("Before  ·  {}", sample(&issue.before, &issue.detector)), rush))
-                        .child(muted(format!("After    ·  {}", sample(&issue.after, &issue.detector)), rush))
+                        .child(crate::theme::kv_row(
+                            "Before",
+                            sample(&issue.before, &issue.detector),
+                            rush,
+                        ))
+                        .child(crate::theme::kv_row(
+                            "After",
+                            sample(&issue.after, &issue.detector),
+                            rush,
+                        ))
                         .child(muted(
                             "Averages per task, matched by bot, model and tools. Only explicit replies count as feedback.",
                             rush,
@@ -629,21 +732,31 @@ impl UsagePanel {
                     ));
                 }
                 if issue.cost_usd.is_some() || issue.savings_usd.is_some() {
-                    let mut costs = format!("Investigation and review · {}", price(issue.cost_usd));
+                    let mut costs = vec![format!(
+                        "Investigation and review: {}",
+                        price(issue.cost_usd)
+                    )];
                     if let Some(savings) = issue.savings_usd {
                         let direction = if savings < 0.0 { "more" } else { "less" };
-                        costs.push_str(&format!(
-                            "  ·  {} {direction} per task",
+                        costs.push(format!(
+                            "{} {direction} per task",
                             money(Some(savings.abs()))
                         ));
                     }
                     if let Some(tasks) = issue.break_even_tasks {
-                        costs.push_str(&format!(
-                            "  ·  Estimated break-even in {} tasks",
+                        let unit = if (tasks - 1.0).abs() < f64::EPSILON {
+                            "task"
+                        } else {
+                            "tasks"
+                        };
+                        costs.push(format!(
+                            "Estimated break-even in {} {unit}",
                             number(Some(tasks))
                         ));
                     }
-                    details = details.child(muted(costs, rush));
+                    if let Some(meta) = crate::theme::meta_row(costs, rush) {
+                        details = details.child(meta);
+                    }
                 }
                 row = row.child(details);
                 for (j, trace) in issue.trace_ids.iter().take(5).enumerate() {
@@ -669,15 +782,16 @@ impl UsagePanel {
             page = page.child(muted("No detector reviews in this range.", rush));
         }
         for d in &data.detectors {
-            page = page.child(muted(
-                format!(
-                    "{} · {} reviewed · {} dismissed",
+            if let Some(meta) = crate::theme::meta_row(
+                [
                     label(&d.detector),
-                    d.reviewed,
-                    d.dismissed
-                ),
+                    format!("{} reviewed", d.reviewed),
+                    format!("{} dismissed", d.dismissed),
+                ],
                 rush,
-            ));
+            ) {
+                page = page.child(meta);
+            }
         }
         page = page.child(heading("Recent cycles", rush));
         if data.runs.is_empty() {
@@ -686,10 +800,12 @@ impl UsagePanel {
         for (i, run) in data.runs.iter().enumerate() {
             let id = run.id.clone();
             let expanded = self.dream.run.as_ref() == Some(&id);
-            let elapsed = run
-                .duration_ms
-                .map(|ms| format!(" · {}", duration(Some(ms))))
-                .unwrap_or_default();
+            let mut meta_items = vec![local_time(&run.started_at), label(&run.status)];
+            if let Some(ms) = run.duration_ms {
+                meta_items.push(duration(Some(ms)));
+            }
+            meta_items.push(format!("{} tokens", compact(Some(run.tokens as f64))));
+            meta_items.push(price(run.cost_usd));
             let mut row = v_flex().child(
                 h_flex()
                     .id(SharedString::from(format!("dream-run-{i}")))
@@ -715,16 +831,9 @@ impl UsagePanel {
                         .size(crate::theme::ICON_MD)
                         .text_color(rush.icon),
                     )
-                    .child(muted(
-                        format!(
-                            "{} · {}{elapsed} · {} tokens · {}",
-                            local_time(&run.started_at),
-                            label(&run.status),
-                            compact(Some(run.tokens as f64)),
-                            price(run.cost_usd)
-                        ),
-                        rush,
-                    )),
+                    .when_some(crate::theme::meta_row(meta_items, rush), |el, meta| {
+                        el.child(meta)
+                    }),
             );
             if expanded {
                 for stage in &run.stages {
@@ -738,20 +847,24 @@ impl UsagePanel {
                         .iter()
                         .find(|i| Some(&i.id) == stage.issue_id.as_ref())
                     {
-                        name.push_str(&format!(" · {}", label(&issue.detector)));
+                        name.push_str(&format!(": {}", label(&issue.detector)));
                     }
-                    let usage = format!(
-                        "{} tokens · {} cached · {} calls · {}",
-                        compact(stage.tokens),
-                        percent(hit),
-                        stage.calls,
-                        price(stage.cost_usd)
+                    let usage = crate::theme::meta_row(
+                        [
+                            format!("{} tokens", compact(stage.tokens)),
+                            format!("{} cached", percent(hit)),
+                            plural_count(stage.calls, "call", "calls"),
+                            price(stage.cost_usd),
+                        ],
+                        rush,
                     );
-                    let cache = format!(
-                        "{} input · {} cache read · {} cache write",
-                        compact(stage.prompt_tokens),
-                        compact(stage.cache_read_tokens),
-                        compact(stage.cache_write_tokens)
+                    let cache = crate::theme::meta_row(
+                        [
+                            format!("{} input", compact(stage.prompt_tokens)),
+                            format!("{} cache read", compact(stage.cache_read_tokens)),
+                            format!("{} cache write", compact(stage.cache_write_tokens)),
+                        ],
+                        rush,
                     );
                     row = row.child(
                         v_flex()
@@ -759,13 +872,30 @@ impl UsagePanel {
                             .gap_1()
                             .pb_2()
                             .child(
-                                div()
-                                    .type_size(TYPE_BODY)
-                                    .text_color(rush.text)
-                                    .child(format!("{name} · {}", stage.model)),
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .type_size(TYPE_BODY)
+                                            .text_color(rush.text)
+                                            .child(name),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .type_size(TYPE_MICRO)
+                                            .text_color(rush.text_muted)
+                                            .child(stage.model.clone()),
+                                    ),
                             )
-                            .child(muted(usage, rush))
-                            .child(muted(cache, rush)),
+                            .when_some(usage, |el, meta| el.child(meta))
+                            .when_some(cache, |el, meta| el.child(meta)),
                     );
                 }
                 if let Some(trace) = &run.trace_id {

@@ -101,7 +101,7 @@ pub fn render_server_section(
         .clone()
         .map(|address| match active_server.as_ref() {
             Some(info) if info.kind == ServerKind::Remote => format!(
-                "{address} · {}",
+                "{address}, {}",
                 network_label(
                     info.api_url.as_deref(),
                     info.api_url
@@ -215,7 +215,7 @@ pub fn render_server_section(
             settings_row(
                 "Runs on",
                 None,
-                Some(format!("{} · Version {}", host.describe(), host.version)),
+                Some(format!("{}, version {}", host.describe(), host.version)),
                 std::iter::empty::<AnyElement>(),
                 rush,
             )
@@ -480,7 +480,7 @@ fn render_update_rows(
                 true,
                 rush,
             )),
-            (!detail_parts.is_empty()).then(|| detail_parts.join(" · ")),
+            (!detail_parts.is_empty()).then(|| detail_parts.join(", ")),
             actions,
             rush,
         )

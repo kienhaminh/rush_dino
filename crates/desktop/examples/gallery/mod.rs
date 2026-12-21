@@ -444,7 +444,11 @@ impl Gallery {
             )
             .into_any_element(),
         ];
-        settings_group(Some("Workspace"), None, None, rows, r)
+        let mut group = settings_group(Some("Workspace"), None, None, rows, r);
+        if let Some(meta) = t::meta_row(["Dino", "1 task", "2 occurrences"], r) {
+            group = group.child(meta);
+        }
+        group
     }
 
     /// Every control at the one size, then the same size in a dialog, a row and a toolbar
@@ -524,8 +528,8 @@ impl Gallery {
         let _ = cx;
         v_flex()
             .gap_3()
-            .child(row("Buttons · 28", r).child(buttons))
-            .child(row("Inputs · 28", r).child(inputs))
+            .child(row("Buttons (28)", r).child(buttons))
+            .child(row("Inputs (28)", r).child(inputs))
             .child(t::detail_heading("The same size everywhere", r))
             .child(row("Dialog", r).child(dialog))
             .child(row("Row", r).child(list_row))
@@ -546,7 +550,7 @@ impl Gallery {
             .gap_1()
             .children(scale.map(|(name, size)| {
                 row(name, r)
-                    .child(div().type_size(size).child("RushDino  ·  Aa 0123"))
+                    .child(div().type_size(size).child("RushDino  Aa 0123"))
                     .child(t::note(
                         format!("{} / {}", f32::from(size), f32::from(t::line_height(size))),
                         r,
@@ -660,7 +664,7 @@ impl Render for Gallery {
                                     "Click or tab into each field to inspect focus.",
                                     "Try the controls with a mouse or keyboard.",
                                     "Status, recovery and confirmation patterns.",
-                                    "Inter / Inter Display · Type size / line height in pixels.",
+                                    "Inter / Inter Display — Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
                                     "One size, 28px, for every button, field, select and segmented control, wherever it sits.",
                                 ][self.page],

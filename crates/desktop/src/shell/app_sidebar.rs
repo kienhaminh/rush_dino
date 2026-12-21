@@ -239,7 +239,7 @@ fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement 
         .size(px(FOOTER_BUTTON))
         .rounded(RADIUS_SM)
         .cursor_pointer()
-        .tooltip(|window, cx| Tooltip::new("Your avatar · Click to change").build(window, cx))
+        .tooltip(|window, cx| Tooltip::new("Change your avatar").build(window, cx))
         .on_click(move |_, _, cx| {
             app_state.update(cx, |s, cx| {
                 s.navigate_settings(SettingsSectionKind::App, cx)
@@ -257,13 +257,13 @@ fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     let selected = state.active_section == NavSection::Settings;
     let (dot, tooltip) = match &state.server_status {
         ServerStatus::Ready(_) if state.feed_error.is_none() => {
-            (DotTone::Ok, "Settings · Connected")
+            (DotTone::Ok, "Settings (Connected)")
         }
-        ServerStatus::Ready(_) => (DotTone::Attention, "Settings · Feed reconnecting"),
-        ServerStatus::Starting => (DotTone::Attention, "Settings · Connecting"),
-        ServerStatus::Error(_) => (DotTone::Bad, "Settings · Connection error"),
-        ServerStatus::Stopped => (DotTone::Stopped, "Settings · Stopped"),
-        ServerStatus::Unconfigured => (DotTone::Stopped, "Settings · Not connected"),
+        ServerStatus::Ready(_) => (DotTone::Attention, "Settings (Feed reconnecting)"),
+        ServerStatus::Starting => (DotTone::Attention, "Settings (Connecting)"),
+        ServerStatus::Error(_) => (DotTone::Bad, "Settings (Connection error)"),
+        ServerStatus::Stopped => (DotTone::Stopped, "Settings (Stopped)"),
+        ServerStatus::Unconfigured => (DotTone::Stopped, "Settings (Not connected)"),
     };
     let app_state = app_state.clone();
     div()

@@ -130,16 +130,16 @@ fn bottlenecks_read_like_the_web() {
         s[0].rows[0],
         (
             "Tool results (in History)".to_owned(),
-            "12K tokens · 25% of prompt".to_owned()
+            "12K tokens, 25% of prompt".to_owned()
         )
     );
     assert_eq!(
         s[1].rows[0].1,
-        "3 calls · 9K result tokens (mean 3K) · 18K re-sent later"
+        "3 calls, 9K result tokens (mean 3K), 18K re-sent later"
     );
     assert!(s[2].rows.is_empty() && s[2].note.as_deref() == Some("Index cost is per call."));
     assert_eq!(short_id("conversation-0123456789"), "conversation…");
-    assert_eq!(s[3].rows[0].0, "Conversation conversation… · main");
+    assert_eq!(s[3].rows[0].0, "Conversation conversation… (main)");
     assert_eq!(s[4].rows[0].0, "Long turn");
     assert_eq!(
         s[4].traces,
@@ -164,11 +164,11 @@ fn cache_lines_say_what_was_reported() {
     .unwrap();
     assert_eq!(
         r.last_call_line().unwrap(),
-        "Call 12 · m · 41K input · Cache not reported"
+        "Call 12, m, 41K input, Cache not reported"
     );
     assert!(
         r.summary_line()
-            .starts_with("300K tokens read from cache · Cache reported for 18 of 20")
+            .starts_with("300K tokens read from cache. Cache reported for 18 of 20")
     );
 }
 
@@ -278,5 +278,5 @@ fn optimization_filters_scales_and_quality() {
         [None, None, None],
         "unassessed bucket stays unavailable"
     );
-    assert_eq!(line, "8/45 assessed · 17.8%");
+    assert_eq!(line, "8/45 assessed (17.8%)");
 }

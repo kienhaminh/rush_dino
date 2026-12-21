@@ -72,7 +72,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tower.workspace = true
 governor = "0.6"
 rushdino-common = { path = "../common" }
-rushdino-ui-spec = { path = "../ui-spec" }
+rushdino-widgets = { path = "../widgets" }
 rushdino-context = { path = "../context" }
 rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-auth = { path = "../auth" }

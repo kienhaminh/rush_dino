@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled, Window,
-    div,
+    div, prelude::FluentBuilder as _,
 };
 use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
@@ -208,11 +208,7 @@ fn skill_row(
     cx: &mut Context<BrainView>,
 ) -> impl Styled + IntoElement + use<> {
     let name = skill.name.clone();
-    let mut meta = Vec::new();
-    if !skill.description.is_empty() {
-        meta.push(skill.description.clone());
-    }
-    meta.push(used_by(skill, main_name));
+    let desc = (!skill.description.is_empty()).then(|| skill.description.clone());
     parts::list_row(
         format!("brain-skill-{}", skill.name),
         Selected::Skill(name),
@@ -220,8 +216,19 @@ fn skill_row(
         rush,
         cx,
     )
-    .child(parts::row_title(skill.name.clone(), rush))
-    .child(parts::row_meta(meta.join(" · "), rush.text_subtle))
+    .child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(parts::row_title(skill.name.clone(), rush).min_w_0())
+            .child(parts::row_meta(used_by(skill, main_name), rush.text_subtle)),
+    )
+    .when_some(desc, |row, d| {
+        row.child(parts::row_meta(d, rush.text_subtle))
+    })
 }
 
 fn used_by(skill: &SkillRecord, main_name: &str) -> String {

@@ -452,9 +452,9 @@ fn rows_name_their_source_and_uses() {
     memory.evidence = vec!["o1".to_owned()];
     let entries = memory_entries(&[guidance, memory], &[pin("p1", "Ask", None)], &[]);
     let by_id = |id: &str| entries.iter().find(|e| e.id == id).unwrap();
-    assert_eq!(entry_source(by_id("r1")), "Guidance · 2 observations");
+    assert_eq!(entry_source(by_id("r1")), "Guidance (2 observations)");
     assert_eq!(entry_source(by_id("r2")), "1 observation");
-    assert_eq!(entry_source(by_id("p1")), "Pinned · your words");
+    assert_eq!(entry_source(by_id("p1")), "Pinned (your words)");
     assert_eq!(uses_label(by_id("r1")).as_deref(), Some("31×"));
     assert_eq!(uses_label(by_id("r2")), None);
 }

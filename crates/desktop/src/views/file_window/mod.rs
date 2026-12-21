@@ -1135,9 +1135,10 @@ impl FileWindow {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .pl_1()
                             .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_subtle)
-                            .child(format!("· {}", file_name(&self.path))),
+                            .child(file_name(&self.path).to_owned()),
                     )
                     .child(h_flex().pl(px(6.0)).children(avatars)),
             )
