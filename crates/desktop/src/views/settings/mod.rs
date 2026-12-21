@@ -1,5 +1,5 @@
 mod app;
-mod background;
+pub(crate) mod background;
 mod components;
 pub use components::{settings_group, settings_row};
 mod connectors;

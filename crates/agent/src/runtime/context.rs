@@ -109,6 +109,9 @@ pub struct ToolExecutionContext {
     /// The `agent_loops.id` currently executing this routine/goal turn. Never inherited by
     /// delegated turns; locks background goal mutations strictly to the running goal.
     pub loop_id: Option<String>,
+    /// Exact `[system, ...completed_history]` prefix captured before tool execution so
+    /// `subagent(mode="fork")` can clone the parent's prompt prefix without mutating history.
+    pub turn_prefix_snapshot: Arc<RwLock<Option<Arc<Vec<rushdino_common::models::Message>>>>>,
 }
 
 impl ToolExecutionContext {

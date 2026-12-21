@@ -159,6 +159,19 @@ pub fn build_engine_deps(
         crate::file_state::StalePolicy::default(),
         pool.clone(),
     ));
+    let subagent_runner = Arc::new(super::subagents::SubagentRunner::new(
+        pool.clone(),
+        runtime.clone(),
+        safety.clone(),
+        conversation.clone(),
+        provider.clone(),
+        agent_manager.clone(),
+        process_launcher.processes.clone(),
+        tracer.clone(),
+        spans.clone(),
+        config.clone(),
+        attachment_hydrator.clone(),
+    ));
     let registry = Arc::new(ToolRegistry::new());
     registry.repo_context().set_runtime_home(home_dir.clone());
     registry.register_contributor(&BuiltinToolContributor {
@@ -181,6 +194,7 @@ pub fn build_engine_deps(
         pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         commit_notifier,
         runtimes: registry.runtimes().clone(),
+        subagent_runner: Some(subagent_runner.clone()),
     });
     for contributor in tool_contributors {
         registry.register_contributor(contributor.as_ref());
@@ -205,6 +219,7 @@ pub fn build_engine_deps(
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
             .with_tool_metrics(tool_metrics.clone())
     });
+    subagent_runner.bind_tools(&registry, &session_ctx);
     Ok(EngineDeps {
         pool: pool.clone(),
         conversation,

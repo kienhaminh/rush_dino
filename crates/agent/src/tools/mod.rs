@@ -25,6 +25,7 @@ pub mod runtime;
 pub mod send_message;
 pub mod skill_load;
 pub mod skill_search;
+pub mod subagent;
 pub mod team_tasks;
 pub mod update_plan;
 pub mod update_status;
@@ -99,6 +100,7 @@ pub struct BuiltinToolContributor {
     pub pinned_instructions_max_chars: usize,
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
     pub runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
+    pub subagent_runner: Option<Arc<crate::engine::subagents::SubagentRunner>>,
 }
 
 impl ToolContributor for BuiltinToolContributor {
@@ -107,7 +109,7 @@ impl ToolContributor for BuiltinToolContributor {
     }
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
-        vec![
+        let mut tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(
                 WebSearchTool::new(
                     self.tinyfish_search_endpoint.clone(),
@@ -216,7 +218,11 @@ impl ToolContributor for BuiltinToolContributor {
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(SkillSearchTool::new(self.skills.clone())),
             Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
-        ]
+        ];
+        if let Some(runner) = &self.subagent_runner {
+            tools.push(Arc::new(subagent::SubagentTool::new(runner.clone())));
+        }
+        tools
     }
 }
 
@@ -274,6 +280,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<send_message::SendUserTool>();
     check_schema::<skill_load::SkillLoadTool>();
     check_schema::<skill_search::SkillSearchTool>();
+    check_schema::<subagent::SubagentTool>();
     check_schema::<team_tasks::TeamTasksTool>();
     check_schema::<update_plan::UpdatePlanTool>();
     check_schema::<update_status::UpdateStatusTool>();

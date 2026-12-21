@@ -42,6 +42,7 @@ pub struct Safety {
     pub auto_pause: Arc<AutoPause>,
     pub inbox_gate: Arc<DynamicConcurrencyGate>,
     pub follow_up_gate: Arc<DynamicConcurrencyGate>,
+    pub subagent_gate: Arc<DynamicConcurrencyGate>,
 }
 
 impl Safety {
@@ -62,6 +63,7 @@ impl Safety {
             follow_up_gate: Arc::new(DynamicConcurrencyGate::new(
                 limits.max_concurrent_follow_ups,
             )),
+            subagent_gate: Arc::new(DynamicConcurrencyGate::new(limits.max_concurrent_subagents)),
             limits: RwLock::new(limits),
             notifications: RwLock::new(NotificationPolicyConfig::default()),
             budget_cache: tokio::sync::Mutex::new(None),
@@ -86,6 +88,8 @@ impl Safety {
             .set_limit(limits.max_concurrent_inbox_workers);
         self.follow_up_gate
             .set_limit(limits.max_concurrent_follow_ups);
+        self.subagent_gate
+            .set_limit(limits.max_concurrent_subagents);
         *self.limits.write().expect("safety limits lock poisoned") = limits;
         if let Ok(mut guard) = self.budget_cache.try_lock() {
             *guard = None;

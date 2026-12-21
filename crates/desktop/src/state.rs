@@ -304,6 +304,8 @@ pub struct AppState {
     needs_you_request: u64,
     /// Count of active background/routine/inbox runs polled from `/api/background/status`.
     pub active_background_runs: usize,
+    /// Active child subagent runs polled from `/api/background/status`.
+    pub active_subagents: Vec<crate::views::settings::background::ActiveBackgroundRunEntry>,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -771,6 +773,7 @@ impl AppState {
             needs_you_open: false,
             needs_you_request: 0,
             active_background_runs: 0,
+            active_subagents: Vec::new(),
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),

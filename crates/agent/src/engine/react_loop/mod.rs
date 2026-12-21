@@ -503,6 +503,12 @@ async fn drive(
             break;
         }
 
+        if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
+            let mut completed = crate::context::completed_tool_history(&messages);
+            mark_rolling_cache_breakpoint(&mut completed);
+            *snap = Some(Arc::new(completed));
+        }
+
         messages.push(Message {
             tool_calls: Some(response.tool_calls.clone()),
             thinking: response.thinking.clone(),

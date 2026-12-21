@@ -1567,6 +1567,11 @@ field ProactiveDeliveryEntry.state
 route /api/background/flush-deferred
 route /api/background/status
 
+[level 4]
+field ActiveBackgroundRunEntry.parent_session_id
+field BackgroundStatusEntry.subagents_active
+field BackgroundStatusEntry.subagents_limit
+
 [renamed]
 # None yet.
 

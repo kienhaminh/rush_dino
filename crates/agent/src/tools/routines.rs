@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sqlx::SqlitePool;
 
-use rushdino_common::Result;
+use rushdino_common::{AppError, Result};
 
 use super::arg_types::ModelTierArg;
 use crate::{
@@ -216,7 +216,17 @@ impl TypedTool for RoutinesTool {
         )
     }
 
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        ctx.delegation_depth == 0
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if ctx.delegation_depth != 0 {
+            return Err(AppError::forbidden(
+                "subagent_forbidden",
+                "routines is unavailable in a subagent turn",
+            ));
+        }
         let routines = BotRoutines::for_turn_with_skills(
             &self.store,
             &self.agent_manager,

@@ -45,6 +45,8 @@ pub struct ActiveBackgroundRun {
     pub state: String,
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
     pub updated_at: String,
 }
@@ -68,6 +70,8 @@ pub struct BackgroundStatus {
     pub inbox_workers_limit: usize,
     pub follow_ups_active: usize,
     pub follow_ups_limit: usize,
+    pub subagents_active: usize,
+    pub subagents_limit: usize,
     pub active_runs: Vec<ActiveBackgroundRun>,
     pub deferred_count: i64,
     pub suppressed_24h_count: i64,
@@ -473,12 +477,13 @@ pub async fn background_status(
 ) -> Result<BackgroundStatus> {
     let (inbox_workers_active, inbox_workers_limit) = safety.inbox_gate.snapshot();
     let (follow_ups_active, follow_ups_limit) = safety.follow_up_gate.snapshot();
+    let (subagents_active, subagents_limit) = safety.subagent_gate.snapshot();
 
     let run_rows = sqlx::query(
-        "SELECT id, title, state, COALESCE(source, '') AS source, started_at, updated_at \
+        "SELECT id, title, state, COALESCE(source, '') AS source, parent_session_id, started_at, updated_at \
          FROM runtime_runs \
          WHERE state NOT IN ('completed', 'failed', 'aborted') \
-           AND (source IN ('routine', 'recovery') OR source LIKE 'agent:%') \
+           AND (source IN ('routine', 'recovery') OR source LIKE 'agent:%' OR source LIKE 'subagent:%') \
          ORDER BY updated_at DESC LIMIT 25",
     )
     .fetch_all(pool)
@@ -490,6 +495,7 @@ pub async fn background_status(
             title: r.get("title"),
             state: r.get("state"),
             source: r.get("source"),
+            parent_session_id: r.get("parent_session_id"),
             started_at: r.get("started_at"),
             updated_at: r.get("updated_at"),
         })
@@ -532,6 +538,8 @@ pub async fn background_status(
         inbox_workers_limit,
         follow_ups_active,
         follow_ups_limit,
+        subagents_active,
+        subagents_limit,
         active_runs,
         deferred_count,
         suppressed_24h_count,

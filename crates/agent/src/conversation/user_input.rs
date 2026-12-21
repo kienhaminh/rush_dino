@@ -192,6 +192,7 @@ pub fn supports_user_input(ctx: &ToolContext) -> bool {
     !(conv_id.starts_with("telegram-dm:")
         || conv_id.starts_with("channel-")
         || conv_id.starts_with("routine:")
+        || conv_id.starts_with("subagent:")
         || conv_id.starts_with("group:")
         || conv_id.starts_with("group-")
         || crate::groups::wakes::group_of_conversation(conv_id).is_some())

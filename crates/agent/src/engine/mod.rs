@@ -38,6 +38,7 @@ pub(crate) mod run_pause;
 pub(crate) mod run_recovery;
 mod skills;
 pub(crate) mod steering;
+pub mod subagents;
 pub mod system_prompt;
 pub(crate) mod turn_pipeline;
 pub(crate) mod turn_runner;

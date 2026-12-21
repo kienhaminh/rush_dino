@@ -43,6 +43,8 @@ pub struct ActiveBackgroundRunEntry {
     pub state: String,
     pub source: String,
     #[serde(default)]
+    pub parent_session_id: Option<String>,
+    #[serde(default)]
     pub started_at: Option<String>,
     pub updated_at: String,
 }
@@ -67,6 +69,10 @@ pub struct BackgroundStatusEntry {
     pub follow_ups_active: usize,
     pub follow_ups_limit: usize,
     #[serde(default)]
+    pub subagents_active: usize,
+    #[serde(default)]
+    pub subagents_limit: usize,
+    #[serde(default)]
     pub active_runs: Vec<ActiveBackgroundRunEntry>,
     pub deferred_count: i64,
     pub suppressed_24h_count: i64,
@@ -78,6 +84,7 @@ pub struct BackgroundStatusEntry {
 pub struct RuntimePolicyConfig {
     pub max_concurrent_inbox_workers: usize,
     pub max_concurrent_follow_ups: usize,
+    pub max_concurrent_subagents: usize,
     pub max_active_routines: usize,
     pub max_active_one_shots: usize,
     pub quiet_hours_start: Option<String>,
@@ -178,6 +185,10 @@ pub fn parse_runtime_policy(value: &Value) -> Result<RuntimePolicyConfig, String
             .get("max_concurrent_follow_ups")
             .and_then(Value::as_u64)
             .unwrap_or(2) as usize,
+        max_concurrent_subagents: limits
+            .get("max_concurrent_subagents")
+            .and_then(Value::as_u64)
+            .unwrap_or(4) as usize,
         max_active_routines: limits
             .get("max_active_routines")
             .and_then(Value::as_u64)
@@ -321,6 +332,7 @@ const RECONCILE_INTERVAL_OPTIONS: [(i64, &str); 4] = [
 ];
 const INBOX_WORKER_OPTIONS: [(usize, &str); 4] = [(2, "2"), (4, "4"), (8, "8"), (12, "12")];
 const FOLLOW_UP_WORKER_OPTIONS: [(usize, &str); 4] = [(1, "1"), (2, "2"), (4, "4"), (6, "6")];
+const SUBAGENT_WORKER_OPTIONS: [(usize, &str); 4] = [(2, "2"), (4, "4"), (8, "8"), (16, "16")];
 const ROUTINE_CAP_OPTIONS: [(usize, &str); 4] = [(10, "10"), (20, "20"), (50, "50"), (100, "100")];
 const ONE_SHOT_CAP_OPTIONS: [(usize, &str); 4] = [(5, "5"), (10, "10"), (25, "25"), (50, "50")];
 const QUIET_PRESET_OPTIONS: [(QuietHoursPreset, &str); 4] = [
@@ -739,6 +751,23 @@ fn render_running_now_group(
                     rush,
                 )
                 .into_any_element(),
+                settings_row(
+                    "Subagents",
+                    None,
+                    Some("Child subagent runs executing right now.".to_owned()),
+                    [tag(
+                        format!("{} / {}", status.subagents_active, status.subagents_limit),
+                        if status.subagents_active > 0 {
+                            TagTone::Accent
+                        } else {
+                            TagTone::Neutral
+                        },
+                        rush,
+                    )
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
             ];
             for (idx, run) in status.active_runs.iter().enumerate() {
                 let run_id = run.id.clone();
@@ -797,6 +826,7 @@ fn render_limits_group(
             let e2 = cx.entity();
             let e3 = cx.entity();
             let e4 = cx.entity();
+            let e5 = cx.entity();
             vec![
                 settings_row(
                     "Inbox workers",
@@ -834,6 +864,29 @@ fn render_limits_group(
                             e2.update(cx, |this, cx| {
                                 this.patch_runtime_config(
                                     json!({ "limits": { "max_concurrent_follow_ups": limit } }),
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .disabled(busy)
+                    .into_any_element()],
+                    rush,
+                )
+                .into_any_element(),
+                settings_row(
+                    "Max concurrent subagents",
+                    None,
+                    Some("Maximum concurrent child subagents across all conversations.".to_owned()),
+                    [segmented(
+                        "limit-subagent-workers",
+                        &SUBAGENT_WORKER_OPTIONS,
+                        policy.max_concurrent_subagents,
+                        rush,
+                        move |limit, _, cx| {
+                            e5.update(cx, |this, cx| {
+                                this.patch_runtime_config(
+                                    json!({ "limits": { "max_concurrent_subagents": limit } }),
                                     cx,
                                 );
                             });
@@ -1446,11 +1499,14 @@ mod tests {
             "inboxWorkersLimit": 4,
             "followUpsActive": 1,
             "followUpsLimit": 2,
+            "subagentsActive": 2,
+            "subagentsLimit": 4,
             "activeRuns": [{
                 "id": "r1",
                 "title": "Morning check",
                 "state": "running",
                 "source": "routine",
+                "parentSessionId": "desktop",
                 "updatedAt": "2026-12-21T00:00:00Z"
             }],
             "deferredCount": 3,
@@ -1459,13 +1515,20 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(st.inbox_workers_active, 2);
+        assert_eq!(st.subagents_active, 2);
+        assert_eq!(st.subagents_limit, 4);
         assert_eq!(st.active_runs.len(), 1);
+        assert_eq!(
+            st.active_runs[0].parent_session_id.as_deref(),
+            Some("desktop")
+        );
         assert_eq!(st.deferred_count, 3);
 
         let pol = parse_runtime_policy(&json!({
             "limits": {
                 "max_concurrent_inbox_workers": 8,
                 "max_concurrent_follow_ups": 4,
+                "max_concurrent_subagents": 8,
                 "max_active_routines": 50,
                 "max_active_one_shots": 25
             },
@@ -1479,6 +1542,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(pol.max_concurrent_inbox_workers, 8);
+        assert_eq!(pol.max_concurrent_subagents, 8);
         assert_eq!(
             QuietHoursPreset::from_pair(
                 pol.quiet_hours_start.as_deref(),

@@ -112,3 +112,12 @@ Deleting a peer teammate permanently removes its profile, private workspace, and
 ## Silent recovery and goals
 
 Bots assigned to long-horizon goals run quietly on the unified routines scheduler, and stalled `in_progress` Board tasks receive bounded recovery wakes before escalating to `needs_you`. You can manage heartbeat scheduling, the deterministic watchdog, goals, and Board follow-ups in **Settings › Background**. See [Routines & Schedules](routines.md#deterministic-self-healing--long-horizon-goals) for details.
+
+## Async subagents (`fresh` and `fork`)
+
+For focused parallel subtasks within a single conversation, bots can spawn child subagents via the `subagent` tool:
+
+- **`fresh` (default):** Starts from a lean isolated background prompt for independent checks or research.
+- **`fork`:** Clones the parent conversation's completed prompt prefix (preserving cache breakpoints) and appends only the subtask without modifying the parent history.
+- **`read_only` mode:** Restricts the child strictly to read-only tools (no file writes, edits, shell commands, or state mutations).
+- **Guardrails:** Subagents run at depth 1 (cannot nest), inherit outside-source taint and Space folder fences, cannot interrupt you with input cards or `send_user`, and are capped by `limits.max_concurrent_subagents` (default `4`, tunable in **Settings › Background**). While active, they appear in a quiet inline strip above the chat composer with a one-click **Stop** button.

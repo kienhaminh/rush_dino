@@ -60,7 +60,7 @@ RushDino keeps background work quiet and avoids waking a model for routine infra
 
 RushDino keeps autonomous background work bounded and quiet via `[limits]` and `[notifications]` in `config.toml` (hot-reloaded through `PATCH /api/config` and **Settings › Background**):
 
-- **Dynamic concurrency & schedule limits (`[limits]`):** Tune `max_concurrent_inbox_workers` (1–16, default 4), `max_concurrent_follow_ups` (1–8, default 2), `max_active_routines` (1–100, default 20), and `max_active_one_shots` (1–50, default 10). Lowering a worker limit lets in-flight work finish cleanly before shrinking.
+- **Dynamic concurrency & schedule limits (`[limits]`):** Tune `max_concurrent_inbox_workers` (1–16, default 4), `max_concurrent_follow_ups` (1–8, default 2), `max_concurrent_subagents` (1–16, default 4), `max_active_routines` (1–100, default 20), and `max_active_one_shots` (1–50, default 10). Lowering a worker limit lets in-flight work finish cleanly before shrinking.
 - **Zero-distraction attention guard (`[notifications]`):** Applies strictly to proactive background deliveries (`routine`, `goal`, `follow_up`). Direct user replies, `request_user_input` cards, and `needs_you` escalations are never gated or delayed:
   - **Deduplication:** Identical proactive messages to the same destination within `dedup_window_secs` (60–86400, default 3600) are suppressed.
   - **Quiet hours:** Overnight or daytime `HH:MM` windows (`quiet_hours_start` / `quiet_hours_end`, evaluated in `timezone`, defaulting to UTC). When `batch_digest_during_quiet_hours` is enabled (default `true`), held notices are delivered together as a single digest when quiet hours end (or immediately via **Deliver now**).

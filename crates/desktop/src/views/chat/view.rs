@@ -1156,6 +1156,7 @@ impl Render for ChatView {
             })
             .flatten();
         let padding = crate::theme::page_content_padding(window);
+        let subagent_strip = render_subagent_strip(&self.app_state, cx);
         let view = cx.weak_entity();
         let composer = (!provider_in_center).then(|| {
             v_flex()
@@ -1200,6 +1201,7 @@ impl Render for ChatView {
                             });
                         })
                         .children(pinned_status)
+                        .children(subagent_strip)
                         .child(div().w_full().block_mouse_except_scroll().child(
                             if needs_provider {
                                 render_connect_provider(self.app_state.clone(), cx)
@@ -1305,6 +1307,91 @@ impl Render for ChatView {
                 .children(inspector),
         )
     }
+}
+
+/// Quiet inline strip shown above the composer only when the open conversation owns active
+/// child subagent runs.
+fn render_subagent_strip(
+    app_state: &Entity<AppState>,
+    cx: &mut Context<ChatView>,
+) -> Option<AnyElement> {
+    let active_conv = app_state.read(cx).active_conversation_id.clone();
+    let runs: Vec<_> = app_state
+        .read(cx)
+        .active_subagents
+        .iter()
+        .filter(|run| {
+            run.source.starts_with("subagent:")
+                && run.parent_session_id.as_deref() == Some(active_conv.as_str())
+        })
+        .cloned()
+        .collect();
+    if runs.is_empty() {
+        return None;
+    }
+    let rush = *RushTheme::global(cx);
+    let mut rows = v_flex().w_full().gap_1().pb_2();
+    for (idx, run) in runs.into_iter().enumerate() {
+        let mode_label = if run.source == "subagent:fork" {
+            "Fork"
+        } else {
+            "Fresh"
+        };
+        let raw_title = run
+            .title
+            .strip_prefix("Subagent (fork): ")
+            .or_else(|| run.title.strip_prefix("Subagent (fresh): "))
+            .unwrap_or(run.title.as_str())
+            .trim();
+        let label = if raw_title.is_empty() {
+            "Subagent".to_owned()
+        } else {
+            raw_title.to_owned()
+        };
+        let run_id = run.id.clone();
+        let state_for_stop = app_state.clone();
+        rows = rows.child(
+            h_flex()
+                .id(("chat-subagent-row", idx))
+                .w_full()
+                .gap_2()
+                .px_2p5()
+                .py_1()
+                .items_center()
+                .rounded(crate::theme::RADIUS_MD)
+                .bg(rush.surface)
+                .border_1()
+                .border_color(rush.hair)
+                .child(crate::theme::status_dot(crate::theme::DotTone::Live, &rush))
+                .child(crate::theme::tag(
+                    mode_label,
+                    crate::theme::TagTone::Neutral,
+                    &rush,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(label),
+                )
+                .child(
+                    crate::theme::action_icon(
+                        ("chat-subagent-stop", idx),
+                        gpui_kit_assets::IconName::Square,
+                        "Stop subagent",
+                    )
+                    .on_click(move |_, _, cx| {
+                        state_for_stop.update(cx, |s, cx| {
+                            s.abort_subagent_run(run_id.clone(), cx);
+                        });
+                    }),
+                ),
+        );
+    }
+    Some(rows.into_any_element())
 }
 
 pub(super) fn connect_provider_button(app_state: Entity<AppState>) -> impl IntoElement {

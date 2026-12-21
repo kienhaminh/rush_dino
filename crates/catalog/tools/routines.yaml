@@ -60,38 +60,38 @@ parameters:
         - boolean
         - 'null'
     goal:
-      additionalProperties: false
+      anyOf:
+        - additionalProperties: false
+          properties:
+            completion_criteria:
+              description: Concrete condition that proves the goal is done.
+              type:
+                - string
+                - 'null'
+            desired_outcome:
+              description: Target outcome the bot should quietly verify or advance until met.
+              type: string
+            expires_at:
+              description: Optional RFC 3339 expiration timestamp with timezone.
+              type:
+                - string
+                - 'null'
+            max_checks:
+              description: Maximum number of scheduled checks before automatic expiry (1..=168, default 168).
+              format: int64
+              type:
+                - integer
+                - 'null'
+            next_step:
+              description: Initial concrete step to check on the first wake.
+              type:
+                - string
+                - 'null'
+          required:
+            - desired_outcome
+          type: object
+        - type: 'null'
       description: Optional long-horizon goal configuration (`create`; enforces recurring bounded checks)
-      properties:
-        completion_criteria:
-          description: Concrete condition that proves the goal is done.
-          type:
-            - string
-            - 'null'
-        desired_outcome:
-          description: Target outcome the bot should quietly verify or advance until met.
-          type: string
-        expires_at:
-          description: Optional RFC 3339 expiration timestamp with timezone.
-          type:
-            - string
-            - 'null'
-        max_checks:
-          description: Maximum number of scheduled checks before automatic expiry (1..=168, default 168).
-          format: int64
-          type:
-            - integer
-            - 'null'
-        next_step:
-          description: Initial concrete step to check on the first wake.
-          type:
-            - string
-            - 'null'
-      required:
-        - desired_outcome
-      type:
-        - object
-        - 'null'
     id:
       description: Routine id (`get`, `list_runs`, `update`, `delete`)
       type:
