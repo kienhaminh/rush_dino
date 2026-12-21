@@ -1,1 +1,0 @@
-The operator clearly declines permission, tells the bot not to run the action, or cancels/stops the pending request (including natural Vietnamese or English phrases like "không cho chạy", "thôi đừng làm", "từ chối", "don't allow that", "cancel it", or "no").

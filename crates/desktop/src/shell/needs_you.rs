@@ -1,7 +1,7 @@
 //! Needs you: a sidebar row that counts what waits for the user in every chat, and the sheet it
 //! opens at the right of the window. Each row says which bot asks and takes its answer there: a
-//! paused routine run keeps going or stops, an approval is allowed or denied, and a question or
-//! form opens its chat. An answer anywhere clears it everywhere (`state_needs_you.rs`).
+//! paused routine run keeps going or stops, and a question or a request for this computer opens
+//! its chat. An answer anywhere clears it everywhere (`state_needs_you.rs`).
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -64,7 +64,6 @@ pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
 fn kind_label(kind: NeedsYouKind) -> &'static str {
     match kind {
         NeedsYouKind::Paused => "Paused",
-        NeedsYouKind::Approval => "Permission needed",
         NeedsYouKind::Question => "Question",
     }
 }
@@ -73,9 +72,6 @@ fn kind_label(kind: NeedsYouKind) -> &'static str {
 fn asker_name(request: &InputRequest, state: &AppState) -> String {
     if let Some(paused) = &request.paused {
         return paused.bot_name.clone();
-    }
-    if let Some(approval) = &request.approval {
-        return approval.bot_name.clone();
     }
     // A request without a bot is Main's.
     request
@@ -96,9 +92,6 @@ fn row_text(request: &InputRequest) -> (String, Option<String>) {
             line.push_str(&detail);
         }
         return (paused_title(paused.verdict).to_owned(), Some(line));
-    }
-    if let Some(approval) = &request.approval {
-        return (approval.summary.clone(), approval.reason.clone());
     }
     let spec = &request.payload.spec;
     (spec.title.clone(), spec.description.clone())
@@ -315,8 +308,8 @@ fn row_actions(
         }
     };
     let id = |name: &str| SharedString::from(format!("needs-you-{name}-{index}"));
-    match (kind, &request.paused, &request.approval) {
-        (NeedsYouKind::Paused, Some(paused), _) => {
+    match (kind, &request.paused) {
+        (NeedsYouKind::Paused, Some(paused)) => {
             let keep_first = recommends_keep_going(paused.verdict);
             let button = |keep_going: bool| {
                 let (name, label) = if keep_going {
@@ -346,23 +339,6 @@ fn row_actions(
                 button(keep_first),
             ]
         }
-        (NeedsYouKind::Approval, _, Some(approval)) => {
-            let value = |value: &str| serde_json::json!({ approval.field_name.clone(): value });
-            vec![
-                ghost_button(id("open"))
-                    .label("Open")
-                    .on_click(open)
-                    .into_any_element(),
-                ghost_button(id("deny"))
-                    .label(approval.deny_label.clone())
-                    .on_click(answer(value(&approval.deny_value)))
-                    .into_any_element(),
-                secondary_button(id("allow"))
-                    .label(approval.allow_label.clone())
-                    .on_click(answer(value(&approval.allow_value)))
-                    .into_any_element(),
-            ]
-        }
         _ => vec![
             secondary_button(id("answer"))
                 .label("Answer")
@@ -381,7 +357,6 @@ mod tests {
         InputRequest {
             request_id: "r1".into(),
             computer: None,
-            approval: None,
             paused: Some(RunPausedMetadata {
                 bot_name: "Scout".into(),
                 routine: Some("Morning digest".into()),

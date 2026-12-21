@@ -155,8 +155,7 @@ async fn deltas_cover_late_traces_final_linking_unlinking_and_deletion() {
 
 fn question_payload() -> rushdino_agent::InputRequestPayload {
     serde_json::from_value(json!({
-        "spec": {"version":1,"columns":1,"kind":"question","title":"Choose a target","fields":[{"name":"reply","label":"Reply","type":"text"}],"sections":[]},
-        "approval": null
+        "spec": {"version":1,"columns":1,"kind":"question","title":"Choose a target","fields":[{"name":"reply","label":"Reply","type":"text"}],"sections":[]}
     })).unwrap()
 }
 

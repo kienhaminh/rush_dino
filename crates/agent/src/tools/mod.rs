@@ -144,7 +144,6 @@ impl ToolContributor for BuiltinToolContributor {
                     self.system_broker.clone(),
                     self.home_dir.clone(),
                 )
-                .with_operator(self.system_broker.clone())
                 .with_process_launcher(self.process_launcher.clone()),
             ),
             Arc::new(GitRemoteTool::new(self.home_dir.clone())),

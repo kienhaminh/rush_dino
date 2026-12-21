@@ -156,9 +156,9 @@ impl super::AgentEngine {
         .await
     }
 
-    /// Persists an operator direct-chat message that was already handled by the server (e.g. an
-    /// approval-gate reply) as `processed` so it appears in the peer's transcript without queuing a
-    /// duplicate inbox turn.
+    /// Persists an operator direct-chat message that was already handled by the server (a chat
+    /// reply that answered a waiting question; its kind keeps the older name `approval_reply`) as
+    /// `processed` so it appears in the peer's transcript without queuing a duplicate inbox turn.
     pub async fn record_handled_direct_operator_message(
         &self,
         agent_id: &str,

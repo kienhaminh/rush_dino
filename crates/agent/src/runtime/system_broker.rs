@@ -24,7 +24,7 @@ pub struct ShellExecRequest {
     /// The agent the command runs for; its shell gets a caller token bound to it (ADR 0061).
     pub caller: Option<crate::caller::Caller>,
     /// Run under the OS guard on bot shells (`crate::shell_runner::guarded_shell`). Only a
-    /// command the operator allowed to run once without it sets this to `false`.
+    /// command let run once without it (`crate::shell_guard_lift`) sets this to `false`.
     pub os_guard: bool,
 }
 
@@ -183,44 +183,6 @@ pub struct InputRequestPayload {
     pub spec: InputRequestSpec,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalKind {
-    SandboxWiden,
-    ShellGuardLift,
-    Browser,
-    Connector,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ApprovalMetadata {
-    pub kind: ApprovalKind,
-    pub bot_name: String,
-    pub summary: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hosts: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope_note: Option<String>,
-    pub field_name: String,
-    pub allow_value: String,
-    pub allow_label: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allow_once_value: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allow_once_label: Option<String>,
-    pub deny_value: String,
-    pub deny_label: String,
-}
-
 /// How a paused run was going, as the check of its steps at its step limit found it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -263,8 +225,6 @@ pub struct RunPausedMetadata {
 pub struct InputRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<crate::ClientTask>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval: Option<ApprovalMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<RunPausedMetadata>,
     pub request_id: String,

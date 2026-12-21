@@ -308,7 +308,6 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
                     run_id: Some("run-x".into()),
                     payload: InputRequestPayload { spec },
                     computer: None,
-                    approval: None,
                     paused: None,
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
@@ -327,7 +326,6 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
                     run_id: Some("run-x".into()),
                     payload: InputRequestPayload { spec },
                     computer: None,
-                    approval: None,
                     paused: None,
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
@@ -350,10 +348,10 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
 }
 
 // Failure cases: a bot's command reaches the runtime secrets under the OS guard, or a command
-// the operator allowed to run without it is still guarded.
+// let run once without it (after the reviewer's check) is still guarded.
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn bot_shells_run_under_the_os_guard_unless_the_operator_lifted_it_for_one_command() {
+async fn bot_shells_run_under_the_os_guard_unless_it_was_lifted_for_one_command() {
     let home = tempfile::tempdir().unwrap();
     let home_path = home.path().canonicalize().unwrap();
     let (_, broker) = broker(&home_path).await;

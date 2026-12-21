@@ -6,7 +6,6 @@ pub mod antigravity_images;
 #[cfg(not(feature = "test-support"))]
 mod antigravity_images;
 pub mod api_routes;
-mod approval_reply;
 mod attachment_hydrator;
 mod attention_service;
 #[cfg(feature = "test-support")]

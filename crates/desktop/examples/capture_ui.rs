@@ -291,7 +291,6 @@ fn scenes() -> Vec<Scene> {
         scene("home_running", setup_home_running, false),
         scene("home_failed", setup_home_failed, false),
         scene("home_question", setup_home_question, false),
-        scene("home_approval", setup_home_approval, false),
         // A routine run at its step limit asks whether to keep going.
         scene("home_paused_run", setup_home_paused_run, false),
         scene("home_paused_found", setup_home_paused_found, false),
@@ -2839,27 +2838,6 @@ fn setup_home_needs_you(state: &mut AppState) {
         Some("Clicking Export in the billing dashboard, which returns to the same page."),
     );
     paused["createdAt"] = json!(at(2));
-    let approval = json!({
-        "requestId": "req-approval",
-        "agentId": "ethan",
-        "conversationId": "desktop",
-        "runId": "run-1",
-        "approval": {
-            "kind": "connector",
-            "botName": "Ethan",
-            "summary": "Send an email to maria@acme.example from your Gmail",
-            "reason": "Reply to Maria with the signed contract she asked for.",
-            "fieldName": "answer",
-            "allowValue": "allow",
-            "allowLabel": "Allow",
-            "denyValue": "deny",
-            "denyLabel": "Deny"
-        },
-        "payload": { "spec": { "kind": "question", "version": 1, "title": "Let Ethan send this email?",
-            "fields": [{ "name": "answer", "label": "Answer", "type": "select", "required": true,
-                "options": [{ "label": "Allow", "value": "allow" }, { "label": "Deny", "value": "deny" }] }] } },
-        "createdAt": at(14)
-    });
     let question = json!({
         "requestId": "req-question",
         "conversationId": "desktop",
@@ -2870,64 +2848,11 @@ fn setup_home_needs_you(state: &mut AppState) {
                 "options": [{ "label": "RushDino-bots", "value": "a" }, { "label": "Both", "value": "both" }] }] } },
         "createdAt": at(70)
     });
-    state.needs_you = [paused, approval, question]
+    state.needs_you = [paused, question]
         .into_iter()
         .map(|request| serde_json::from_value(request).expect("valid needs-you fixture"))
         .collect();
     state.needs_you_open = true;
-}
-
-fn setup_home_approval(state: &mut AppState) {
-    short_transcript(state);
-    set_run(state, run("awaiting_input", None, None));
-    set_requests(
-        state,
-        json!({
-            "requestId": "req-approval",
-            "agentId": "ethan",
-            "conversationId": "desktop",
-            "runId": "run-1",
-            "approval": {
-                "kind": "sandbox_widen",
-                "botName": "Ethan",
-                "summary": "Write 6 paths outside the sandbox",
-                "reason": "Allow editing the six assigned Rust files after sandbox write denial.",
-                "paths": [
-                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/task_manager.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/executor.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/local-client/src/connection.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/common/src/asset_sync_tests.rs",
-                    "/Users/kien.ha/Code/RushDino/crates/desktop/src/state.rs"
-                ],
-                "command": "cd /Users/kien.ha/Code/RushDino; python3 -c 'open(\"crates/local-client/src/task_manager.rs\",\"r+\").close()'",
-                "scopeNote": "Saved for Ethan until revoked in Settings → Security.",
-                "fieldName": "answer",
-                "allowValue": "allow",
-                "allowLabel": "Allow",
-                "denyValue": "deny",
-                "denyLabel": "Deny"
-            },
-            "payload": {
-                "spec": {
-                    "kind": "question",
-                    "version": 1,
-                    "title": "Let Ethan widen its sandbox?",
-                    "fields": [{
-                        "name": "answer",
-                        "label": "Answer",
-                        "type": "select",
-                        "required": true,
-                        "options": [
-                            { "label": "Allow", "value": "allow" },
-                            { "label": "Deny", "value": "deny" }
-                        ]
-                    }]
-                }
-            },
-            "createdAt": "2026-11-29T18:02:00Z"
-        }),
-    );
 }
 
 fn setup_home_question_multi(state: &mut AppState) {

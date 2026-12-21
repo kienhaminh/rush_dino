@@ -48,7 +48,6 @@ fn spec(field: InputFieldSpec) -> InputRequestSpec {
 fn question(field: InputFieldSpec) -> InputRequest {
     InputRequest {
         computer: None,
-        approval: None,
         paused: None,
         request_id: "req-1".to_owned(),
         agent_id: None,

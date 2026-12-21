@@ -11,8 +11,8 @@ use rushdino_common::{AppError, Result};
 use crate::{
     input_validation::{validate_field_definition, validate_input_spec, MAX_TITLE_CHARS},
     system_broker::{
-        ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType, InputRequest,
-        InputRequestKind, InputRequestPayload, InputRequestSpec,
+        InputFieldOption, InputFieldSpec, InputFieldType, InputRequest, InputRequestKind,
+        InputRequestPayload, InputRequestSpec,
     },
     tool_contract::ToolContext,
 };
@@ -112,9 +112,9 @@ pub fn supports_user_input(ctx: &ToolContext) -> bool {
         || crate::groups::wakes::group_of_conversation(conv_id).is_some())
 }
 
-/// A question for the user of the chat `ctx` serves, asked as `ctx`'s bot: a teammate's turn
-/// asks in its root chat. Fails when the turn has no chat and run to ask in.
-pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
+/// Where a question from `ctx` is asked: whether its bot is a direct peer, the session, the
+/// conversation and the run. Fails when the turn has no chat and run to ask in.
+fn ask_target(ctx: &ToolContext) -> Result<(bool, String, String, String)> {
     if crate::agent_loops::is_provisional_context(ctx) {
         return Err(AppError::Agent(
             "user input is unavailable during a routine run".into(),
@@ -135,9 +135,15 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
     let run_id = ctx.run_id.clone().ok_or_else(|| {
         AppError::Agent("request_user_input requires an active run context".to_owned())
     })?;
+    Ok((direct_peer, session_id, conversation_id, run_id))
+}
+
+/// A question for the user of the chat `ctx` serves, asked as `ctx`'s bot: a teammate's turn
+/// asks in its root chat. Fails when the turn has no chat and run to ask in.
+pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<InputRequest> {
+    let (direct_peer, session_id, conversation_id, run_id) = ask_target(ctx)?;
     Ok(InputRequest {
         computer: None,
-        approval: None,
         paused: None,
         request_id: Uuid::new_v4().to_string(),
         agent_id: (direct_peer || ctx.root_chat.is_some()).then(|| ctx.actor_id.clone()),
@@ -147,6 +153,12 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
         payload: InputRequestPayload { spec },
         created_at: Utc::now().to_rfc3339(),
     })
+}
+
+/// `Ok` when the operator follows this turn in a chat they answer in, so a step the boundary
+/// reviewer cannot settle may go ahead in front of them; the error says why not otherwise.
+pub fn operator_watches(ctx: &ToolContext) -> Result<()> {
+    ask_target(ctx).map(|_| ())
 }
 
 /// Resolves the human-friendly display name of the calling bot from `bots`, falling back to
@@ -180,17 +192,6 @@ pub async fn bot_display_name(ctx: &ToolContext) -> String {
     } else {
         actor.to_owned()
     }
-}
-
-/// Attaches server-owned approval metadata to an operator input request in the turn's chat.
-pub fn approval_request_for(
-    ctx: &ToolContext,
-    spec: InputRequestSpec,
-    approval: ApprovalMetadata,
-) -> Result<InputRequest> {
-    let mut request = input_request_for(ctx, spec)?;
-    request.approval = Some(approval);
-    Ok(request)
 }
 
 /// The spec shown to the user for what a bot asked: one choice question.

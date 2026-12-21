@@ -38,7 +38,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 - **In place first**: Prefer inline edits, disclosure rows, or a side panel; use dialogs for short focused tasks or confirmations.
 - **Fields**: Sit on the page or dialog surface, never inside an item fill; multi-field row edits replace the list.
 - **Errors and confirmations**: Mark invalid values at the field; reserve footer errors for whole-form failures. Route hard-to-undo changes through a confirmation dialog with a specific verb.
-- **Asking in a chat**: Whatever waits on the person in a chat (a bot's question, an approval, a paused run, a connector's question, a request for this computer) is one choice card: the question and a few choices. Anything they would type goes through the chat box, never a form.
+- **Asking in a chat**: Whatever waits on the person in a chat (a bot's question, a paused run, a connector's question, a request for this computer) is one choice card: the question and a few choices. Anything they would type goes through the chat box, never a form. Permissions are not asked: the boundary reviewer decides.
 
 ## States and worst-case data
 

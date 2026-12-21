@@ -376,7 +376,6 @@ fn computer_request(id: &str) -> InputRequest {
             spec: request_spec(),
         },
         computer: Some(serde_json::from_value(json!({"kind": "capabilities"})).unwrap()),
-        approval: None,
         paused: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     }

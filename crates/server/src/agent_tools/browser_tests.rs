@@ -71,25 +71,12 @@ fn refuses_missing_or_wrong_arguments() {
     .is_err());
 }
 
-struct NoOperator;
-
-#[async_trait]
-impl rushdino_agent::UserInputBroker for NoOperator {
-    async fn request_user_input(
-        &self,
-        _request: rushdino_agent::InputRequest,
-    ) -> Result<rushdino_agent::InputRequestResult> {
-        Ok(rushdino_agent::InputRequestResult::cancelled())
-    }
-}
-
 #[test]
 fn browser_is_registered_as_server_core() {
     let dir = tempfile::tempdir().unwrap();
     let tool = BrowserTool::new(Arc::new(BrowserService::new(
         dir.path().to_path_buf(),
         rushdino_common::config::BrowserConfig::default(),
-        Arc::new(NoOperator),
     )));
     let metadata = TypedTool::metadata(&tool);
     assert_eq!(metadata.source, rushdino_agent::ToolSource::ServerCore);
@@ -102,7 +89,6 @@ fn only_the_operators_own_chats_are_offered_the_browser() {
     let tool = BrowserTool::new(Arc::new(BrowserService::new(
         dir.path().to_path_buf(),
         rushdino_common::config::BrowserConfig::default(),
-        Arc::new(NoOperator),
     )));
     let desktop = ToolContext {
         actor_id: "main".to_owned(),

@@ -1,9 +1,10 @@
 //! The boundary reviewer (sandbox plan GĐ3): a separate, tool-free model call that compares an
-//! action a bot wants beyond its boundary with the operator's request. Connector actions and
-//! requests to widen a command's sandbox both go through it. It answers ALLOW, DENY with a
-//! reason the bot is given, or UNCERTAIN, which asks the operator; a missing request or model,
-//! a CLI model (which may run its own tools), anything that looks like a secret, an error and a
-//! timeout all count as UNCERTAIN.
+//! action a bot wants beyond its boundary with the operator's request. Connector actions,
+//! requests to widen a command's sandbox, a command run once without the shell guard and a bot's
+//! first visit or act on a site in the browser all go through it. It answers ALLOW, DENY with a
+//! reason the bot is given, or UNCERTAIN, which lets a turn the operator follows go ahead (nobody
+//! is asked); a missing request or model, a CLI model (which may run its own tools), anything
+//! that looks like a secret, an error and a timeout all count as UNCERTAIN.
 use std::time::Duration;
 
 use rushdino_common::models::{Message, Role};

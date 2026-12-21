@@ -1,7 +1,7 @@
 //! The one card for whatever waits on the person in a chat: a question, a few choices, and the
-//! chat box as the way to say anything else. A bot's question, an approval, a paused routine, a
-//! connector's question and a request for this computer all use it, so the person meets one
-//! shape and never fills in a form.
+//! chat box as the way to say anything else. A bot's question, a paused routine, a connector's
+//! question and a request for this computer all use it, so the person meets one shape and never
+//! fills in a form.
 
 use gpui::{
     Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,

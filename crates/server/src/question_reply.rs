@@ -7,17 +7,12 @@ use serde_json::{json, Value};
 use rushdino_agent::{InputFieldSpec, InputFieldType, InputRequest, InputRequestResult};
 use rushdino_common::Result;
 
-use crate::{
-    approval_reply::{strip_enclosing_punctuation, try_resolve_conversation_approval},
-    input_request_gate::InputRequestGate,
-    state::AppState,
-};
+use crate::{input_request_gate::InputRequestGate, state::AppState};
 
 /// The answer `text` gives to `request`, when a chat message can answer it: a question, or a
-/// paused run by one of its labels. Approvals have their own reading
-/// (`crate::approval_reply`); a request for this computer waits for its own buttons.
+/// paused run by one of its labels. A request for this computer waits for its own buttons.
 pub(crate) fn answer_from_chat(request: &InputRequest, text: &str) -> Option<Value> {
-    if request.approval.is_some() || request.computer.is_some() {
+    if request.computer.is_some() {
         return None;
     }
     let [field] = request.payload.spec.fields.as_slice() else {
@@ -70,19 +65,13 @@ pub(crate) fn try_answer_question(
         .map(Some)
 }
 
-/// Answers what waits in `conversation_id` with the operator's chat message: an approval the
-/// message reads as a yes or a no, else the oldest question waiting there. `None` leaves it a
-/// normal message. The caller keeps the message in the chat.
+/// Answers the oldest question waiting in `conversation_id` with the operator's chat message.
+/// `None` leaves it a normal message. The caller keeps the message in the chat.
 pub(crate) async fn answer_waiting_request(
     state: &AppState,
     conversation_id: &str,
     text: &str,
 ) -> Result<Option<InputRequest>> {
-    if let Some((request, _)) =
-        try_resolve_conversation_approval(state, conversation_id, text).await?
-    {
-        return Ok(Some(request));
-    }
     let answered = try_answer_question(&state.input_gate, conversation_id, text)?;
     if let Some(request) = &answered {
         let _ = state
@@ -101,6 +90,32 @@ pub(crate) async fn answer_waiting_request(
             .await;
     }
     Ok(answered)
+}
+
+/// `text` without the quotes, guillemets or full stop around it.
+fn strip_enclosing_punctuation(mut text: &str) -> &str {
+    loop {
+        let trimmed = text
+            .trim()
+            .trim_end_matches(['.', '!', ',', ';', ':'])
+            .trim();
+        let unwrapped = trimmed
+            .strip_prefix("<<")
+            .and_then(|s| s.strip_suffix(">>"))
+            .or_else(|| trimmed.strip_prefix('«').and_then(|s| s.strip_suffix('»')))
+            .or_else(|| trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            .or_else(|| {
+                trimmed
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+            })
+            .or_else(|| trimmed.strip_prefix('“').and_then(|s| s.strip_suffix('”')))
+            .or_else(|| trimmed.strip_prefix('‘').and_then(|s| s.strip_suffix('’')));
+        match unwrapped {
+            Some(inner) => text = inner,
+            None => return trimmed,
+        }
+    }
 }
 
 #[cfg(test)]

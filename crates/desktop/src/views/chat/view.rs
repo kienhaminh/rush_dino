@@ -752,20 +752,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Opens or closes an approval's details, and measures its row again.
-    pub(crate) fn toggle_request_details(&mut self, request_id: &str, cx: &mut Context<Self>) {
-        let draft = self
-            .request_drafts
-            .entry(request_id.to_owned())
-            .or_default();
-        draft.details_open = !draft.details_open;
-        let key = format!("req:{request_id}");
-        if let Some(ix) = self.transcript_row_keys.iter().position(|k| *k == key) {
-            self.transcript_list.remeasure_items(ix..ix + 1);
-        }
-        cx.notify();
-    }
-
     pub(crate) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
         self.follow_tail = true;
         self.pending_scroll_to_bottom = true;

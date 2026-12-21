@@ -1,14 +1,19 @@
 ---
 title: "Safety & Guardrails"
-description: "How RushDino protects your host with scoped permissions, sandboxing, and approval gates."
+description: "How RushDino protects your host with scoped permissions, sandboxing, and an automatic reviewer."
 ---
 
 Because RushDino bots can read files, run commands, and use tools on your host, the runtime enforces clear boundaries around what they can do autonomously.
 
-## Approval gates
+## Automatic review instead of approval prompts
 
-- Bots work autonomously within their configured tools and permissions for routine tasks.
-- When a bot requests elevated access or an action outside its normal boundary, the runtime pauses and surfaces an **approval request** in Desktop chat. You can approve or deny with the request buttons or by replying directly in that Desktop chat (for example, `"allow"` or `"đồng ý cho chạy"`); external channels cannot grant host approvals via chat text.
+RushDino never stops to ask you for permission. When a bot needs more than its sandbox gives (writing a folder outside its workspace, reaching a new host, opening or acting on a site in your browser, or running one command without the shell guard), a separate reviewer with no tools compares the step with what you asked for:
+
+- It refuses the step only when it clearly does not match your request, and the bot is told why.
+- When it cannot tell, the step goes ahead if the turn comes from a chat of yours in Desktop. A routine, a background session or a message from an outside chat such as a Telegram group is refused instead.
+- Rules that never change still refuse some steps outright, such as writing the whole disk or reaching a private address.
+
+Folders and hosts a bot gains this way stay listed under **Allowed beyond the turn** in **Settings → Sandbox**, where **Remove** takes one away. A site in your browser stays allowed until the bot's tab closes.
 
 ## Undo a bot's run
 
