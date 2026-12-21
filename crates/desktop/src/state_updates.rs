@@ -6,7 +6,7 @@
 
 use gpui::{ClipboardItem, Context};
 
-use super::{AppState, ServerKind, ServerStatus};
+use super::{AppState, ServerStatus};
 use crate::client::backend::CompatIssue;
 use crate::models::UpdateMode;
 use crate::models::agents::AgentMood;
@@ -91,13 +91,6 @@ impl AppState {
             .as_ref()
             .map(|s| s.current_version.clone())
             .or_else(|| self.health.as_ref().and_then(|h| h.version.clone()));
-        let server_label = match (host, self.active_server.as_ref()) {
-            (Some(h), _) if h.platform.is_some() => h.platform.clone().unwrap_or_default(),
-            (_, Some(active)) if active.kind == ServerKind::Local => "Local".to_owned(),
-            (Some(h), _) => h.name.clone(),
-            (None, Some(active)) => active.name.clone(),
-            (None, None) => String::new(),
-        };
         Inputs {
             app_version: app_version().to_owned(),
             app_latest: updates.desktop_version(),
@@ -111,7 +104,6 @@ impl AppState {
                     host,
                 )
             }),
-            server_label,
             compat: self.compat_issue(),
             server_behind: self.server_behind_app(),
             working_bots: self

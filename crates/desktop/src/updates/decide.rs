@@ -73,8 +73,6 @@ pub struct Inputs {
     pub server_version: Option<String>,
     pub server_status: Option<UpdateStatusSnapshot>,
     pub placement: Option<ServerPlacement>,
-    /// Where the server runs, for "Server (Railway)".
-    pub server_label: String,
     /// The connection failed because the app and server cannot talk.
     pub compat: Option<CompatIssue>,
     /// The server offers a lower API level than this app reads, so its data would be missing.
@@ -132,7 +130,7 @@ pub struct ButtonSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowSpec {
     pub part: Part,
-    /// "RushDino Desktop", "Server (Railway)", "App and its built-in server".
+    /// "Desktop" or "Server": the popover sits in the sidebar, so a part is named in one word.
     pub title: String,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -254,7 +252,7 @@ fn app_row(inputs: &Inputs, to: Option<String>, status: RowStatus) -> RowSpec {
     };
     RowSpec {
         part: Part::App,
-        title: "RushDino Desktop".to_owned(),
+        title: APP_TITLE.to_owned(),
         from: Some(inputs.app_version.clone()),
         to,
         hint,
@@ -263,13 +261,9 @@ fn app_row(inputs: &Inputs, to: Option<String>, status: RowStatus) -> RowSpec {
     }
 }
 
-fn server_title(inputs: &Inputs) -> String {
-    if inputs.server_label.is_empty() {
-        "Server".to_owned()
-    } else {
-        format!("Server ({})", inputs.server_label)
-    }
-}
+/// Row names: one word each, so a row and its button fit the sidebar-wide popover.
+const APP_TITLE: &str = "Desktop";
+const SERVER_TITLE: &str = "Server";
 
 fn server_row(
     inputs: &Inputs,
@@ -279,7 +273,7 @@ fn server_row(
 ) -> RowSpec {
     RowSpec {
         part: Part::Server,
-        title: server_title(inputs),
+        title: SERVER_TITLE.to_owned(),
         from: inputs.server_version.clone(),
         to,
         hint,
@@ -398,11 +392,7 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
             AppPhase::Failed(_) => RowStatus::Failed,
             _ => RowStatus::Ready,
         };
-        let mut row = app_row(inputs, app_to, row_status);
-        if app_bound {
-            row.title = "App and its built-in server".to_owned();
-        }
-        rows.push(row);
+        rows.push(app_row(inputs, app_to, row_status));
     }
 
     // The server, when it updates apart from the app.
@@ -440,12 +430,7 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                     .and_then(|s| s.staged.as_ref())
                     .map(|s| s.version.clone())
             });
-            rows.push(server_row(
-                inputs,
-                to,
-                Some("Installing. The server restarts.".to_owned()),
-                RowStatus::Installing,
-            ));
+            rows.push(server_row(inputs, to, None, RowStatus::Installing));
         } else if let Some(to) = server_target(inputs) {
             let hint = match placement {
                 Some(ServerPlacement::Hosted { image: false }) => {
@@ -517,14 +502,16 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
             "Installing update".to_owned(),
             rows.iter()
                 .any(|r| r.part == Part::Server)
-                .then(|| "The server restarts and RushDino reconnects on its own.".to_owned()),
+                .then(|| "RushDino reconnects on its own.".to_owned()),
             vec![button("Close", Action::Later, false)],
         ),
         _ if app_bound => {
             let to = rows[0].to.clone().unwrap_or_default();
             let note = match &bots {
-                Some(b) => format!("The app restarts. {b} working right now."),
-                None => "The app restarts.".to_owned(),
+                Some(b) => {
+                    format!("The app and its server restart. {b} working right now.")
+                }
+                None => "The app and its server restart.".to_owned(),
             };
             (
                 format!("RushDino {to} is ready"),
@@ -552,7 +539,7 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                     Some(b) => {
                         format!("Server first, then the app. {b} working; the server restarts.")
                     }
-                    None => "Server first, then the app. The server restarts.".to_owned(),
+                    None => "Server first, then the app.".to_owned(),
                 };
                 (
                     Some(note),
@@ -582,7 +569,7 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                     format!("RushDino {to} is ready"),
                     Some(match &bots {
                         Some(b) => format!("The app restarts. {b} working right now."),
-                        None => "Installs the update, then the app restarts.".to_owned(),
+                        None => "The app restarts.".to_owned(),
                     }),
                     Some(button("Update app", Action::UpdateApp, true)),
                 ),
@@ -780,7 +767,7 @@ pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView
     };
     let mut rows = vec![RowSpec {
         part: Part::App,
-        title: "RushDino Desktop".to_owned(),
+        title: APP_TITLE.to_owned(),
         from: Some(inputs.app_version.clone()),
         to: None,
         hint: None,
@@ -792,7 +779,7 @@ pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView
     {
         rows.push(RowSpec {
             part: Part::Server,
-            title: server_title(inputs),
+            title: SERVER_TITLE.to_owned(),
             from: Some(version),
             to: deploy_to.clone(),
             hint: None,
@@ -876,7 +863,6 @@ mod tests {
             server_version: Some("0.2.0".to_owned()),
             server_status: Some(status(true, None)),
             placement: Some(ServerPlacement::Managed),
-            server_label: "VPS".to_owned(),
             compat: None,
             server_behind: false,
             working_bots: 2,
@@ -1012,8 +998,8 @@ mod tests {
         assert_eq!(view.footer, FooterState::Ready);
         assert_eq!(view.popover.title, "2 updates");
         assert_eq!(view.popover.rows.len(), 2);
-        assert_eq!(view.popover.rows[0].title, "RushDino Desktop");
-        assert_eq!(view.popover.rows[1].title, "Server (VPS)");
+        assert_eq!(view.popover.rows[0].title, "Desktop");
+        assert_eq!(view.popover.rows[1].title, "Server");
         assert_eq!(view.popover.rows[1].to.as_deref(), Some("0.2.1"));
         assert!(view.popover.rows.iter().all(|r| r.action.is_some()));
         assert_eq!(labels(&view), ["Later", "Update both"]);
@@ -1031,11 +1017,11 @@ mod tests {
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "RushDino 0.2.1 is ready");
         assert_eq!(view.popover.rows.len(), 1);
-        assert_eq!(view.popover.rows[0].title, "App and its built-in server");
+        assert_eq!(view.popover.rows[0].title, "Desktop");
         assert_eq!(labels(&view), ["Later", "Restart to update"]);
         assert_eq!(
             view.popover.note.as_deref(),
-            Some("The app restarts. 2 bots are working right now.")
+            Some("The app and its server restart. 2 bots are working right now.")
         );
     }
 
@@ -1051,13 +1037,12 @@ mod tests {
     fn an_image_server_only_tells_that_a_new_release_is_out() {
         let mut i = base();
         i.placement = Some(ServerPlacement::Hosted { image: true });
-        i.server_label = "Railway".to_owned();
         i.server_status = Some(status(false, None));
         set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "2 updates");
         let server = &view.popover.rows[1];
-        assert_eq!(server.title, "Server (Railway)");
+        assert_eq!(server.title, "Server");
         assert_eq!(server.to.as_deref(), Some("0.2.1"));
         // Its host deploys the image (Railway follows `latest`): no tag to copy, no place.
         assert_eq!(server.hint, None);
@@ -1225,7 +1210,6 @@ mod tests {
         // A hosted image server: it runs the release once its host deploys it.
         i.placement = Some(ServerPlacement::Hosted { image: true });
         i.server_status = Some(status(false, None));
-        i.server_label = "Railway".to_owned();
         let view = decide(&i).unwrap();
         assert_eq!(
             view.popover.rows[0].hint.as_deref(),
@@ -1348,7 +1332,6 @@ mod tests {
             let mut i = base();
             i.placement = Some(placement);
             i.server_status = Some(status);
-            i.server_label = "Railway".to_owned();
             set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
             server_offer(&i)
         };

@@ -22,9 +22,8 @@ use crate::updates::decide::{
 };
 
 const FOOTER_BUTTON: f32 = 28.0;
-/// Wide enough that a part's name, its versions and its own button sit side by side and the
-/// note stays on one line; the popover may reach a little past the 296px sidebar.
-const POPOVER_WIDTH: f32 = 320.0;
+/// The popover stays inside the sidebar: its width less this margin on each side.
+const POPOVER_MARGIN: f32 = 8.0;
 /// Title, note and part names line up after the 16px state icon and its 8px gap.
 const TEXT_INSET: f32 = 24.0;
 
@@ -163,7 +162,7 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
             }));
     let card = v_flex()
         .id("sidebar-updates-card")
-        .w(px(POPOVER_WIDTH))
+        .w(super::sidebar_state::APP_SIDEBAR_WIDTH - px(2.0 * POPOVER_MARGIN))
         .gap_4()
         .p_4()
         .child(header)
