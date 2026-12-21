@@ -404,6 +404,7 @@ fn widen_spec(
     let option = |label: &str, value: &str| InputFieldOption {
         label: label.to_owned(),
         value: value.to_owned(),
+        ..Default::default()
     };
     let mut asks = Vec::new();
     if !paths.is_empty() {

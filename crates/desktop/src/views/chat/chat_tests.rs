@@ -1,11 +1,8 @@
-use std::collections::{HashMap, HashSet};
-
 use serde_json::json;
 
 use crate::models::{
-    AgentSummary, ChatMessage, ChatRole, ConversationSummary, InputFieldCondition,
-    InputFieldOption, InputFieldSpec, InputFieldType, InputRequestSpec, RichContent,
-    RichContentBlock, TeamMessage, TextFormat, ToolCall,
+    AgentSummary, ChatMessage, ChatRole, ConversationSummary, RichContent, RichContentBlock,
+    TeamMessage, TextFormat, ToolCall,
 };
 
 use super::helpers::*;
@@ -177,119 +174,6 @@ fn markdown_fallback_uses_rich_content_then_fallback_text_then_content() {
 
     msg.rich_content = None;
     assert_eq!(renderable_message_markdown(&msg), "plain content");
-}
-
-#[test]
-fn question_answer_value_supports_single_multi_and_other() {
-    let single = InputFieldSpec {
-        name: "choice".to_owned(),
-        label: "Choice".to_owned(),
-        description: None,
-        field_type: InputFieldType::Select,
-        required: true,
-        placeholder: None,
-        default_value: None,
-        options: vec![
-            InputFieldOption {
-                label: "A".to_owned(),
-                value: "a".to_owned(),
-            },
-            InputFieldOption {
-                label: "B".to_owned(),
-                value: "b".to_owned(),
-            },
-        ],
-        section: None,
-        visible_when: None,
-        min: None,
-        max: None,
-        min_length: None,
-        max_length: None,
-    };
-    let mut picked = HashSet::new();
-    picked.insert("b".to_owned());
-    assert_eq!(question_answer_value(&single, &picked, None), json!("b"));
-    assert_eq!(
-        question_answer_value(&single, &HashSet::new(), Some("custom")),
-        json!("custom")
-    );
-
-    let mut multi = single;
-    multi.field_type = InputFieldType::Multiselect;
-    assert_eq!(
-        question_answer_value(&multi, &picked, Some("custom")),
-        json!(["b", "custom"])
-    );
-}
-
-#[test]
-fn form_validation_respects_visible_when_and_required_fields() {
-    let spec = InputRequestSpec {
-        kind: "form".to_owned(),
-        version: 1,
-        columns: 1,
-        sections: Vec::new(),
-        title: "Setup".to_owned(),
-        description: None,
-        submit_label: None,
-        cancel_label: None,
-        fields: vec![
-            InputFieldSpec {
-                name: "mode".to_owned(),
-                label: "Mode".to_owned(),
-                description: None,
-                field_type: InputFieldType::Select,
-                required: true,
-                placeholder: None,
-                default_value: None,
-                options: vec![
-                    InputFieldOption {
-                        label: "Basic".to_owned(),
-                        value: "basic".to_owned(),
-                    },
-                    InputFieldOption {
-                        label: "Custom".to_owned(),
-                        value: "custom".to_owned(),
-                    },
-                ],
-                section: None,
-                visible_when: None,
-                min: None,
-                max: None,
-                min_length: None,
-                max_length: None,
-            },
-            InputFieldSpec {
-                name: "endpoint".to_owned(),
-                label: "Endpoint".to_owned(),
-                description: None,
-                field_type: InputFieldType::Text,
-                required: true,
-                placeholder: None,
-                default_value: None,
-                options: Vec::new(),
-                section: None,
-                visible_when: Some(InputFieldCondition {
-                    field: "mode".to_owned(),
-                    equals: json!("custom"),
-                }),
-                min: None,
-                max: None,
-                min_length: Some(3),
-                max_length: None,
-            },
-        ],
-    };
-
-    let mut values = HashMap::new();
-    values.insert("mode".to_owned(), json!("basic"));
-    assert!(validate_form_values(&spec, &values));
-
-    values.insert("mode".to_owned(), json!("custom"));
-    assert!(!validate_form_values(&spec, &values));
-
-    values.insert("endpoint".to_owned(), json!("https://example.com"));
-    assert!(validate_form_values(&spec, &values));
 }
 
 #[test]

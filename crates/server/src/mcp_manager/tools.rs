@@ -22,7 +22,9 @@ use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, ProviderFailure
 use super::{
     auth::SignInRequired,
     client::{call_once, CallOutcome, McpDiscoveredTool},
-    elicitation::{form_for, Asker, InputRequired, Retry, MAX_ROUNDS},
+    elicitation::{
+        form_for, Asker, InputRequired, Outcome, Reading, Retry, MAX_ASKS_PER_QUESTION, MAX_ROUNDS,
+    },
     legacy_sse::SessionCallError,
     tool_headers::HeaderParam,
     McpConnectionStatus, McpServerState,
@@ -391,14 +393,34 @@ impl McpTool {
         let mut refused = false;
         for (key, request) in &needed.requests {
             let form = form_for(&asker, key, request).map_err(AppError::Agent)?;
-            let ask = if channel.is_some() {
-                private_desktop_question(ctx, form.spec.clone(), None)
-            } else {
-                input_request_for(ctx, form.spec.clone())
+            let mut content = serde_json::Map::new();
+            let mut outcome = None;
+            'questions: for question in form.questions() {
+                let mut spec = question.spec.clone();
+                for _ in 0..MAX_ASKS_PER_QUESTION {
+                    let ask = if channel.is_some() {
+                        private_desktop_question(ctx, spec.clone(), None)
+                    } else {
+                        input_request_for(ctx, spec.clone())
+                    }
+                    .map_err(|_| cannot_ask("this turn has no chat to ask in"))?;
+                    let reply = operator.request_user_input(ask).await?;
+                    match question.read(&reply) {
+                        Reading::Value(value) => {
+                            content.insert(question.name().to_owned(), value);
+                            continue 'questions;
+                        }
+                        Reading::Dismissed => {
+                            outcome = Some(Outcome::Dismissed);
+                            break 'questions;
+                        }
+                        Reading::Unreadable(why) => spec = question.again(&why),
+                    }
+                }
+                outcome = Some(Outcome::Unreadable);
+                break;
             }
-            .map_err(|_| cannot_ask("this turn has no chat to ask in"))?;
-            let reply = operator.request_user_input(ask).await?;
-            let answer = form.answer(&reply);
+            let answer = form.answer(outcome.unwrap_or(Outcome::Answered(content)));
             refused |= answer.refused;
             retry.responses.insert(key.clone(), answer.result);
         }

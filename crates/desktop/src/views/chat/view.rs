@@ -378,19 +378,6 @@ impl ChatView {
         self.request_drafts.get(request_id)
     }
 
-    pub(crate) fn ensure_request_draft(
-        &mut self,
-        request: &InputRequest,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.request_drafts.contains_key(&request.request_id) {
-            let draft = RequestDraft::ensure_for_request(request, window, cx);
-            self.request_drafts
-                .insert(request.request_id.clone(), draft);
-        }
-    }
-
     pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = !self.search_open;
         if self.search_open {
@@ -748,152 +735,35 @@ impl ChatView {
         cx.notify();
     }
 
-    pub(crate) fn toggle_question_option(
+    /// Ticks or unticks `value` on a pick-any question.
+    pub(crate) fn toggle_question_tick(
         &mut self,
         request_id: &str,
-        option_value: &str,
-        multi: bool,
+        value: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            if multi {
-                if !draft.selected_options.remove(option_value) {
-                    draft.selected_options.insert(option_value.to_owned());
-                }
-            } else {
-                draft.selected_options.clear();
-                draft.selected_options.insert(option_value.to_owned());
-                draft.other_on = false;
-            }
-            cx.notify();
+        let draft = self
+            .request_drafts
+            .entry(request_id.to_owned())
+            .or_default();
+        if !draft.ticked.remove(value) {
+            draft.ticked.insert(value.to_owned());
         }
+        cx.notify();
     }
 
-    pub(crate) fn select_question_other(
-        &mut self,
-        request_id: &str,
-        multi: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            if multi {
-                draft.other_on = !draft.other_on;
-            } else {
-                draft.other_on = true;
-                draft.selected_options.clear();
-            }
-            if draft.other_on
-                && let Some(input) = draft.other_input.as_ref()
-            {
-                input.update(cx, |state, cx| state.focus(window, cx));
-            }
-            cx.notify();
+    /// Opens or closes an approval's details, and measures its row again.
+    pub(crate) fn toggle_request_details(&mut self, request_id: &str, cx: &mut Context<Self>) {
+        let draft = self
+            .request_drafts
+            .entry(request_id.to_owned())
+            .or_default();
+        draft.details_open = !draft.details_open;
+        let key = format!("req:{request_id}");
+        if let Some(ix) = self.transcript_row_keys.iter().position(|k| *k == key) {
+            self.transcript_list.remeasure_items(ix..ix + 1);
         }
-    }
-
-    pub(crate) fn on_question_other_focused(
-        &mut self,
-        request_id: &str,
-        multi: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            let mut changed = false;
-            if !multi {
-                if !draft.other_on || !draft.selected_options.is_empty() {
-                    draft.other_on = true;
-                    draft.selected_options.clear();
-                    changed = true;
-                }
-            } else if !draft.other_on {
-                draft.other_on = true;
-                changed = true;
-            }
-            if changed {
-                cx.notify();
-            }
-        }
-    }
-
-    pub(crate) fn on_question_other_changed(
-        &mut self,
-        request_id: &str,
-        multi: bool,
-        has_text: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            if !multi {
-                if has_text {
-                    draft.other_on = true;
-                    draft.selected_options.clear();
-                }
-            } else if has_text {
-                draft.other_on = true;
-            }
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn toggle_approval_command(&mut self, request_id: &str, cx: &mut Context<Self>) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            draft.command_expanded = !draft.command_expanded;
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn toggle_approval_paths(&mut self, request_id: &str, cx: &mut Context<Self>) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            draft.paths_expanded = !draft.paths_expanded;
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_form_value(
-        &mut self,
-        request_id: &str,
-        field_name: &str,
-        value: Value,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            draft.form_values.insert(field_name.to_owned(), value);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn toggle_form_multiselect(
-        &mut self,
-        request_id: &str,
-        field_name: &str,
-        option_value: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            let mut set: Vec<String> = draft
-                .form_values
-                .get(field_name)
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(pos) = set.iter().position(|v| v == option_value) {
-                set.remove(pos);
-            } else {
-                set.push(option_value.to_owned());
-            }
-            set.sort();
-            draft.form_values.insert(
-                field_name.to_owned(),
-                Value::Array(set.into_iter().map(Value::String).collect()),
-            );
-            cx.notify();
-        }
+        cx.notify();
     }
 
     pub(crate) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {

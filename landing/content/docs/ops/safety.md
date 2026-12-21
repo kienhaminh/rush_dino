@@ -20,7 +20,7 @@ Before a bot posts into a shared Telegram chat or runs a connector action that c
 
 ## Connector actions
 
-Connector actions run without asking you first, whether they read (searching mail, listing files) or change something (sending an email, creating an event). Before an action that changes something, a separate reviewer with no tools compares it with what you asked for and refuses it only when it clearly does not match. When the reviewer cannot tell, for example on a routine with no message from you or on a bot that runs on a coding agent CLI, the action runs. An action with a field such as a password, token or API key in it is always refused. The connected service may still ask its own question, such as Gmail confirming a send, and that question appears in your Desktop chat.
+Connector actions run without asking you first, whether they read (searching mail, listing files) or change something (sending an email, creating an event). Before an action that changes something, a separate reviewer with no tools compares it with what you asked for and refuses it only when it clearly does not match. When the reviewer cannot tell, for example on a routine with no message from you or on a bot that runs on a coding agent CLI, the action runs. An action with a field such as a password, token or API key in it is always refused. The connected service may still ask its own question, such as Gmail confirming a send, and that question appears in your Desktop chat. A service that needs several details asks them one at a time: pick a choice, or reply in the chat when it needs something typed.
 
 ## Scoped access
 

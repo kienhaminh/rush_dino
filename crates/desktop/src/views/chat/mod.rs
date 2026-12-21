@@ -6,7 +6,6 @@ mod bubbles;
 mod cli_intent;
 pub(crate) mod client_request;
 pub mod dev;
-mod form_card;
 mod helpers;
 mod input_requests;
 mod inspector;

@@ -195,6 +195,11 @@ pub fn validate_field_definition(field: &InputFieldSpec) -> Result<()> {
     for option in &field.options {
         validate_text("choice label", &option.label, MAX_LABEL_CHARS, false)?;
         validate_text("choice value", &option.value, MAX_OPTION_VALUE_CHARS, false)?;
+        validate_optional_text(
+            "choice description",
+            option.description.as_deref(),
+            MAX_TITLE_CHARS,
+        )?;
         if !option_values.insert(option.value.as_str()) {
             return Err(validation(format!(
                 "field '{}' has duplicate choice value '{}'",

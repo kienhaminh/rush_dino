@@ -1499,6 +1499,11 @@ route /api/version/upgrade
 route /api/ws/client-gateway
 route /api/ws/dictation
 
+[level 2]
+# Choices carry a line under them and a suggested pick; questions take chat replies.
+field InputFieldOption.description
+field InputFieldOption.recommended
+
 [renamed]
 # None yet.
 

@@ -414,10 +414,16 @@ pub enum InputFieldType {
     Date,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputFieldOption {
     pub label: String,
     pub value: String,
+    /// One line under the label.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The choice the asker suggests.
+    #[serde(default)]
+    pub recommended: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

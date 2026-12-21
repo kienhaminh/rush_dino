@@ -1031,6 +1031,7 @@ fn approval_spec(bot: &str, ask: Ask, site: &str, url: &str, what: &str) -> Inpu
     let option = |label: String, value: &str| InputFieldOption {
         label,
         value: value.to_owned(),
+        ..Default::default()
     };
     let (title, description) = match ask {
         Ask::Visit => (

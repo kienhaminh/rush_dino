@@ -297,9 +297,11 @@ fn scenes() -> Vec<Scene> {
         scene("home_paused_found", setup_home_paused_found, false),
         // Needs you: everything waiting, from every chat, in one sheet.
         scene("home_needs_you", setup_home_needs_you, false),
-        scene("home_form", setup_home_form, false),
-        // A single choice too long for a segmented control falls back to radio rows.
-        scene("home_form_long_choice", setup_home_form_long_choice, false),
+        // Pick several: tick the choices, then Send.
+        scene("home_question_multi", setup_home_question_multi, false),
+        // A question with nothing to pick (a connector asking for a name) is answered in chat.
+        scene("home_question_reply", setup_home_question_reply, false),
+        scene("home_computer", setup_home_computer, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
             (w - 30.0, 475.0)
@@ -2724,15 +2726,18 @@ fn setup_home_question(state: &mut AppState) {
                     "kind": "question",
                     "version": 1,
                     "title": "Which session should I clean up first?",
+                    "description": "Both have stopped bots and old worktrees.",
                     "fields": [{
-                        "name": "session",
-                        "label": "Session",
+                        "name": "answer",
+                        "label": "Answer",
                         "type": "select",
                         "required": true,
                         "options": [
-                            { "label": "RushDino-bots (3e8379)", "value": "3e8379" },
-                            { "label": "RushDino-selfdev (de84b4)", "value": "de84b4" },
-                            { "label": "Both", "value": "both" }
+                            { "label": "RushDino-bots", "value": "RushDino-bots",
+                              "description": "3 stopped bots, 1.2 GB of worktrees", "recommended": true },
+                            { "label": "RushDino-selfdev", "value": "RushDino-selfdev",
+                              "description": "1 stopped bot" },
+                            { "label": "Both", "value": "Both" }
                         ]
                     }]
                 }
@@ -2925,54 +2930,32 @@ fn setup_home_approval(state: &mut AppState) {
     );
 }
 
-fn setup_home_form(state: &mut AppState) {
+fn setup_home_question_multi(state: &mut AppState) {
     short_transcript(state);
     set_run(state, run("awaiting_input", None, None));
     set_requests(
         state,
         json!({
-            "requestId": "req-form",
+            "requestId": "req-multi",
             "conversationId": "desktop",
             "runId": "run-1",
             "payload": {
                 "spec": {
-                    "kind": "form",
+                    "kind": "question",
                     "version": 1,
-                    "title": "Archive details",
-                    "description": "Dino needs a few details before archiving the sessions.",
-                    "submitLabel": "Archive sessions",
-                    "cancelLabel": "Skip",
-                    "fields": [
-                        {
-                            "name": "note",
-                            "label": "Archive note",
-                            "type": "text",
-                            "required": true,
-                            "placeholder": "Why are these sessions stopping?"
-                        },
-                        {
-                            "name": "details",
-                            "label": "Details",
-                            "type": "textarea",
-                            "placeholder": "Anything the team should know"
-                        },
-                        {
-                            "name": "status",
-                            "label": "Mark as",
-                            "type": "select",
-                            "options": [
-                                { "label": "Blocked", "value": "blocked" },
-                                { "label": "Done", "value": "done" }
-                            ],
-                            "defaultValue": "blocked"
-                        },
-                        {
-                            "name": "keep_branch",
-                            "label": "Keep the branch",
-                            "type": "boolean",
-                            "defaultValue": true
-                        }
-                    ]
+                    "title": "Which checks should run before I merge?",
+                    "fields": [{
+                        "name": "answer",
+                        "label": "Answer",
+                        "type": "multiselect",
+                        "required": true,
+                        "options": [
+                            { "label": "Unit tests", "value": "Unit tests", "recommended": true },
+                            { "label": "Clippy", "value": "Clippy" },
+                            { "label": "Desktop screenshots", "value": "Desktop screenshots",
+                              "description": "Takes about 11 minutes" }
+                        ]
+                    }]
                 }
             },
             "createdAt": "2026-11-29T18:02:00Z"
@@ -2980,46 +2963,51 @@ fn setup_home_form(state: &mut AppState) {
     );
 }
 
-fn setup_home_form_long_choice(state: &mut AppState) {
+fn setup_home_question_reply(state: &mut AppState) {
     short_transcript(state);
     set_run(state, run("awaiting_input", None, None));
     set_requests(
         state,
         json!({
-            "requestId": "req-form-long",
+            "requestId": "req-reply",
             "conversationId": "desktop",
             "runId": "run-1",
             "payload": {
                 "spec": {
-                    "kind": "form",
+                    "kind": "question",
                     "version": 1,
-                    "title": "Release plan",
-                    "submitLabel": "Start release",
-                    "fields": [
-                        {
-                            "name": "channel",
-                            "label": "Channel",
-                            "type": "radio",
-                            "required": true,
-                            "options": [
-                                { "label": "Beta testers only", "value": "beta" },
-                                { "label": "Everyone on the stable channel", "value": "stable" },
-                                { "label": "Hold until Reviewer signs off", "value": "hold" }
-                            ],
-                            "defaultValue": "beta"
-                        },
-                        {
-                            "name": "notes",
-                            "label": "Release notes",
-                            "type": "select",
-                            "options": [
-                                { "label": "Short", "value": "short" },
-                                { "label": "Full", "value": "full" },
-                                { "label": "None", "value": "none" }
-                            ],
-                            "defaultValue": "short"
-                        }
-                    ]
+                    "title": "Project name",
+                    "description": "The name Linear shows for the new project. Linear asks this for Dino.",
+                    "cancelLabel": "Decline",
+                    "fields": [{
+                        "name": "name",
+                        "label": "Project name",
+                        "type": "text",
+                        "required": true
+                    }]
+                }
+            },
+            "createdAt": "2026-11-29T18:02:00Z"
+        }),
+    );
+}
+
+fn setup_home_computer(state: &mut AppState) {
+    short_transcript(state);
+    set_run(state, run("awaiting_input", None, None));
+    set_requests(
+        state,
+        json!({
+            "requestId": "req-computer",
+            "conversationId": "desktop",
+            "runId": "run-1",
+            "computer": { "kind": "read", "path": "~/Downloads/invoice-1182.pdf", "offset": 0, "limit": 200 },
+            "payload": {
+                "spec": {
+                    "kind": "question",
+                    "version": 1,
+                    "title": "Share a file",
+                    "fields": []
                 }
             },
             "createdAt": "2026-11-29T18:02:00Z"

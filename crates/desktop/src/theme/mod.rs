@@ -18,10 +18,12 @@ use serde::{Deserialize, Serialize};
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
 mod animation;
+mod choices;
 mod dialogs;
 mod motion;
 mod states;
 pub use animation::*;
+pub use choices::*;
 pub use dialogs::*;
 pub use motion::*;
 pub use states::*;

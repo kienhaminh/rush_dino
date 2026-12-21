@@ -92,6 +92,7 @@ fn sections_and_visibility_must_reference_valid_earlier_fields() {
     first.options = vec![InputFieldOption {
         label: "Other".to_owned(),
         value: "other".to_owned(),
+        ..Default::default()
     }];
     let mut later = field("details", InputFieldType::Text, true);
     later.section = Some("missing".to_owned());
@@ -125,10 +126,12 @@ fn hidden_required_fields_are_optional_and_hidden_values_are_rejected() {
         InputFieldOption {
             label: "Standard".to_owned(),
             value: "standard".to_owned(),
+            ..Default::default()
         },
         InputFieldOption {
             label: "Other".to_owned(),
             value: "other".to_owned(),
+            ..Default::default()
         },
     ];
     let mut detail = field("details", InputFieldType::Text, true);
@@ -181,6 +184,7 @@ fn field_values_enforce_types_choices_numbers_dates_and_required_booleans() {
     radio.options = vec![InputFieldOption {
         label: "A".to_owned(),
         value: "a".to_owned(),
+        ..Default::default()
     }];
     let mut number = field("count", InputFieldType::Number, true);
     number.min = Some(1);
@@ -211,10 +215,12 @@ fn defaults_and_condition_values_are_validated_at_admission() {
         InputFieldOption {
             label: "One".to_owned(),
             value: "one".to_owned(),
+            ..Default::default()
         },
         InputFieldOption {
             label: "Two".to_owned(),
             value: "two".to_owned(),
+            ..Default::default()
         },
     ];
     choices.default_value = Some(json!([]));
@@ -264,6 +270,7 @@ fn plain_questions_keep_other_answers_while_forms_enforce_choices() {
         choice.options = vec![InputFieldOption {
             label: "Listed".into(),
             value: "listed".into(),
+            ..Default::default()
         }];
         let mut question = spec(vec![choice]);
         question.kind = InputRequestKind::Question;

@@ -46,10 +46,12 @@ fn request_spec() -> InputRequestSpec {
                     InputFieldOption {
                         label: "Simple".to_owned(),
                         value: "simple".to_owned(),
+                        ..Default::default()
                     },
                     InputFieldOption {
                         label: "Advanced".to_owned(),
                         value: "advanced".to_owned(),
+                        ..Default::default()
                     },
                 ],
                 section: None,
@@ -171,10 +173,12 @@ fn sample_spec() -> InputRequestSpec {
                 InputFieldOption {
                     label: "RushDino".to_owned(),
                     value: "rushdino".to_owned(),
+                    ..Default::default()
                 },
                 InputFieldOption {
                     label: "Gateway".to_owned(),
                     value: "gateway".to_owned(),
+                    ..Default::default()
                 },
             ],
             section: None,

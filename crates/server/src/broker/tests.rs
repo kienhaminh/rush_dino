@@ -51,7 +51,7 @@ async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
             };
             tool.execute_with_context(
                 &ctx,
-                json!({"kind": "question", "prompt": "Continue?", "type": "boolean", "required": true}),
+                json!({"prompt": "Continue?", "choices": ["Yes", "No"]}),
             )
             .await
             .unwrap()
@@ -72,17 +72,16 @@ async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
     assert_eq!(b[0].agent_id.as_deref(), Some("reviewer"));
     gate.resolve(
         &a[0].request_id,
-        InputRequestResult::submitted(json!({"answer": true})),
+        InputRequestResult::submitted(json!({"answer": "Yes"})),
     )
     .unwrap();
     let first_result: serde_json::Value = serde_json::from_str(&first.await.unwrap()).unwrap();
-    assert_eq!(first_result["values"]["answer"], true);
+    assert_eq!(first_result, json!({"status": "answered", "choice": "Yes"}));
     assert!(gate.has_pending(&b[0].request_id));
     gate.resolve(&b[0].request_id, InputRequestResult::cancelled())
         .unwrap();
     let second_result: serde_json::Value = serde_json::from_str(&second.await.unwrap()).unwrap();
-    assert_eq!(second_result["status"], "cancelled");
-    assert!(second_result.get("values").is_none());
+    assert_eq!(second_result, json!({"status": "skipped"}));
 }
 
 fn request(

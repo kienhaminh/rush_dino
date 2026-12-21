@@ -48,7 +48,7 @@ impl ApprovalVerdict {
     }
 }
 
-fn strip_enclosing_punctuation(mut text: &str) -> &str {
+pub(crate) fn strip_enclosing_punctuation(mut text: &str) -> &str {
     loop {
         let trimmed = text
             .trim()
@@ -452,10 +452,12 @@ mod tests {
                             InputFieldOption {
                                 label: "Allow".to_owned(),
                                 value: "allow".to_owned(),
+                                ..Default::default()
                             },
                             InputFieldOption {
                                 label: "Deny".to_owned(),
                                 value: "deny".to_owned(),
+                                ..Default::default()
                             },
                         ],
                         section: None,

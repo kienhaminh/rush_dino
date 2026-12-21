@@ -1,10 +1,9 @@
-//! Questions and forms a bot puts to the operator: the ask as the bot writes it, its checked
-//! spec, and the request bound to the chat and run of the turn that asks.
+//! Questions a bot puts to the operator: the ask as the bot writes it (one question and its
+//! choices), its checked spec, and the request bound to the chat and run of the turn that asks.
 
 use chrono::Utc;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::Value;
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
@@ -12,153 +11,69 @@ use rushdino_common::{AppError, Result};
 use crate::{
     input_validation::{validate_field_definition, validate_input_spec, MAX_TITLE_CHARS},
     system_broker::{
-        ApprovalMetadata, InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType,
-        InputFormSection, InputRequest, InputRequestKind, InputRequestPayload, InputRequestSpec,
+        ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType, InputRequest,
+        InputRequestKind, InputRequestPayload, InputRequestSpec,
     },
     tool_contract::ToolContext,
 };
 
+/// Most choices one question offers: more would make the user read a list, not pick.
+pub const MAX_ASK_CHOICES: usize = 6;
+
+/// What a bot asks: one question and the choices it offers. Anything the user would type goes
+/// through the chat box instead, and comes back as the reply.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UserInputAsk {
-    /// `question` asks one thing; `form` asks for several fields at once.
-    pub kind: InputRequestKind,
-    /// Version of this request format. Leave it out.
-    #[schemars(range(min = 1))]
-    pub version: Option<u32>,
-    /// Columns the fields are laid out in: 1 (default) or 2.
-    #[schemars(range(min = 1, max = 2))]
-    pub columns: Option<u8>,
-    /// Question prompt for `kind=question`
-    pub prompt: Option<String>,
-    /// Form title for `kind=form`
-    pub title: Option<String>,
-    /// More context, shown under the question or the form title.
+    /// The question, one sentence.
+    pub prompt: String,
+    /// One line of context under the question.
     pub description: Option<String>,
-    /// Text on the submit button.
-    #[serde(alias = "submitLabel")]
-    pub submit_label: Option<String>,
-    /// Text on the cancel button.
-    #[serde(alias = "cancelLabel")]
-    pub cancel_label: Option<String>,
-    /// Optional field name for `kind=question`; defaults to `answer`
-    pub name: Option<String>,
-    /// Optional field label for `kind=question`
-    pub label: Option<String>,
-    /// Field type for `kind=question`
-    #[serde(rename = "type")]
-    pub field_type: Option<InputFieldType>,
-    /// For `kind=question`: the user must answer before submitting.
-    #[serde(default)]
-    pub required: bool,
-    /// For `kind=question`: hint shown in the empty field.
-    pub placeholder: Option<String>,
-    /// For `kind=question`: the answer the field starts with.
-    #[serde(alias = "defaultValue")]
-    pub default_value: Option<Value>,
-    /// For `kind=question` number fields: the lowest value allowed.
-    pub min: Option<i64>,
-    /// For `kind=question` number fields: the highest value allowed.
-    pub max: Option<i64>,
-    /// For `kind=question` text fields: the fewest characters allowed.
-    #[serde(alias = "minLength")]
-    pub min_length: Option<usize>,
-    /// For `kind=question` text fields: the most characters allowed.
-    #[serde(alias = "maxLength")]
-    pub max_length: Option<usize>,
-    /// For select/multiselect questions: strings or `{label, value}` objects
-    #[serde(default, alias = "options")]
+    /// 2 to 6 choices: labels, or `{label, description, recommended}`.
+    #[schemars(length(min = 2, max = 6))]
     pub choices: Vec<ChoiceInput>,
-    /// For `kind=question`: the id of the section in `sections` the field sits in.
-    pub section: Option<String>,
-    /// For `kind=question`: show the field only while another field holds a given value.
-    #[serde(alias = "visibleWhen")]
-    pub visible_when: Option<InputFieldCondition>,
-    /// Headed groups of fields; a field joins one by naming its id in `section`.
+    /// Let the user pick any number of the choices instead of one.
     #[serde(default)]
-    pub sections: Vec<InputFormSection>,
-    /// For `kind=form`: array of field specs with name, label, type, and optional validation
-    #[serde(default)]
-    pub fields: Vec<InputFieldDraft>,
-    #[serde(default)]
-    #[schemars(skip)]
-    pub secret: Option<Value>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct InputFieldDraft {
-    /// Key the answer comes back under.
-    pub name: String,
-    /// Text shown beside the field.
-    pub label: String,
-    /// Help shown under the label.
-    pub description: Option<String>,
-    #[serde(rename = "type")]
-    pub field_type: InputFieldType,
-    /// The user must fill the field before submitting.
-    #[serde(default)]
-    pub required: bool,
-    /// Hint shown in the empty field.
-    pub placeholder: Option<String>,
-    /// The value the field starts with.
-    #[serde(alias = "defaultValue")]
-    pub default_value: Option<Value>,
-    /// For number fields: the lowest value allowed.
-    pub min: Option<i64>,
-    /// For number fields: the highest value allowed.
-    pub max: Option<i64>,
-    /// For text fields: the fewest characters allowed.
-    #[serde(alias = "minLength")]
-    pub min_length: Option<usize>,
-    /// For text fields: the most characters allowed.
-    #[serde(alias = "maxLength")]
-    pub max_length: Option<usize>,
-    /// For select, radio and multiselect fields: strings or `{label, value}` objects.
-    #[serde(default, alias = "options")]
-    pub choices: Vec<ChoiceInput>,
-    /// The id of the section in `sections` the field sits in.
-    pub section: Option<String>,
-    /// Show the field only while another field holds a given value.
-    #[serde(alias = "visibleWhen")]
-    pub visible_when: Option<InputFieldCondition>,
-    #[serde(default)]
-    #[schemars(skip)]
-    pub secret: Option<Value>,
+    pub multiple: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ChoiceInput {
-    Value(String),
-    Labeled { label: String, value: String },
+    Label(String),
+    Detailed {
+        /// What the choice says, and the answer that comes back.
+        label: String,
+        /// One line under the label: what picking it does.
+        description: Option<String>,
+        /// Mark the one choice you suggest.
+        #[serde(default)]
+        recommended: bool,
+    },
 }
 
 impl ChoiceInput {
     fn into_option(self) -> Result<InputFieldOption> {
-        match self {
-            Self::Value(value) => {
-                let normalized = value.trim().to_owned();
-                if normalized.is_empty() {
-                    return Err(AppError::Validation(
-                        "choice values must not be empty".to_owned(),
-                    ));
-                }
-                Ok(InputFieldOption {
-                    label: normalized.clone(),
-                    value: normalized,
-                })
-            }
-            Self::Labeled { label, value } => {
-                let label = label.trim().to_owned();
-                let value = value.trim().to_owned();
-                if label.is_empty() || value.is_empty() {
-                    return Err(AppError::Validation(
-                        "choice labels and values must not be empty".to_owned(),
-                    ));
-                }
-                Ok(InputFieldOption { label, value })
-            }
+        let (label, description, recommended) = match self {
+            Self::Label(label) => (label, None, false),
+            Self::Detailed {
+                label,
+                description,
+                recommended,
+            } => (label, description, recommended),
+        };
+        let label = label.trim().to_owned();
+        if label.is_empty() {
+            return Err(AppError::Validation(
+                "choice labels must not be empty".to_owned(),
+            ));
         }
+        Ok(InputFieldOption {
+            value: label.clone(),
+            label,
+            description: optional_trimmed(description),
+            recommended,
+        })
     }
 }
 
@@ -278,154 +193,64 @@ pub fn approval_request_for(
     Ok(request)
 }
 
-/// The spec shown to the user for what a bot asked. Refuses secret fields: whatever is typed
-/// reaches the model.
+/// The spec shown to the user for what a bot asked: one choice question.
 pub fn prepare_spec(ask: UserInputAsk) -> Result<InputRequestSpec> {
-    if asks_for_secret(&ask) {
+    let prompt = required_trimmed(Some(ask.prompt), "prompt")?;
+    if !(2..=MAX_ASK_CHOICES).contains(&ask.choices.len()) {
+        return Err(AppError::Validation(format!(
+            "offer 2 to {MAX_ASK_CHOICES} choices; ask for anything the user would type in \
+             your message, and they answer in the chat"
+        )));
+    }
+    let options = ask
+        .choices
+        .into_iter()
+        .map(ChoiceInput::into_option)
+        .collect::<Result<Vec<_>>>()?;
+    if options.iter().filter(|option| option.recommended).count() > 1 {
         return Err(AppError::Validation(
-            "secret input is not supported: a value typed into a field reaches the model. \
-             Credentials are entered in Settings → API Keys."
-                .to_owned(),
+            "mark at most one choice as recommended".to_owned(),
         ));
     }
-    normalize_spec(ask)
-}
-
-fn asks_for_secret(args: &UserInputAsk) -> bool {
-    let flagged = |secret: &Option<Value>| {
-        secret
-            .as_ref()
-            .is_some_and(|flag| flag != &Value::Bool(false))
+    let field = InputFieldSpec {
+        name: ANSWER_FIELD.to_owned(),
+        label: "Answer".to_owned(),
+        description: None,
+        field_type: if ask.multiple {
+            InputFieldType::Multiselect
+        } else {
+            InputFieldType::Select
+        },
+        required: true,
+        placeholder: None,
+        default_value: None,
+        min: None,
+        max: None,
+        min_length: None,
+        max_length: None,
+        options,
+        section: None,
+        visible_when: None,
     };
-    flagged(&args.secret) || args.fields.iter().any(|field| flagged(&field.secret))
-}
-
-fn normalize_spec(args: UserInputAsk) -> Result<InputRequestSpec> {
-    let version = args.version.unwrap_or(1);
-    let columns = args.columns.unwrap_or(1);
-    let spec = match args.kind {
-        InputRequestKind::Question => {
-            let prompt = required_trimmed(args.prompt, "prompt")?;
-            let field_type = args.field_type.ok_or_else(|| {
-                AppError::Validation("question input requires a field type".to_owned())
-            })?;
-            if !args.fields.is_empty() {
-                return Err(AppError::Validation(
-                    "question input does not accept fields; use form instead".to_owned(),
-                ));
-            }
-            let field = normalize_field(InputFieldDraft {
-                name: args.name.unwrap_or_else(|| "answer".to_owned()),
-                label: args.label.unwrap_or_else(|| "Answer".to_owned()),
-                description: None,
-                field_type,
-                required: args.required,
-                placeholder: args.placeholder,
-                default_value: args.default_value,
-                min: args.min,
-                max: args.max,
-                min_length: args.min_length,
-                max_length: args.max_length,
-                choices: args.choices,
-                section: args.section,
-                visible_when: args.visible_when,
-                secret: None,
-            })?;
-            let (title, description) = question_title(prompt, optional_trimmed(args.description));
-            InputRequestSpec {
-                version,
-                columns,
-                kind: InputRequestKind::Question,
-                title,
-                description,
-                submit_label: optional_trimmed(args.submit_label),
-                cancel_label: optional_trimmed(args.cancel_label),
-                fields: vec![field],
-                sections: normalize_sections(args.sections)?,
-            }
-        }
-        InputRequestKind::Form => {
-            let title = required_trimmed(args.title, "title")?;
-            if args.field_type.is_some()
-                || !args.choices.is_empty()
-                || args.prompt.is_some()
-                || args.section.is_some()
-                || args.visible_when.is_some()
-            {
-                return Err(AppError::Validation(
-                    "form input must define fields[] instead of question-only properties"
-                        .to_owned(),
-                ));
-            }
-            if args.fields.is_empty() {
-                return Err(AppError::Validation(
-                    "form input requires at least one field".to_owned(),
-                ));
-            }
-            let mut fields = Vec::with_capacity(args.fields.len());
-            for field in args.fields {
-                fields.push(normalize_field(field)?);
-            }
-            InputRequestSpec {
-                version,
-                columns,
-                kind: InputRequestKind::Form,
-                title,
-                description: optional_trimmed(args.description),
-                submit_label: optional_trimmed(args.submit_label),
-                cancel_label: optional_trimmed(args.cancel_label),
-                fields,
-                sections: normalize_sections(args.sections)?,
-            }
-        }
+    validate_field_definition(&field)?;
+    let (title, description) = question_title(prompt, optional_trimmed(ask.description));
+    let spec = InputRequestSpec {
+        version: 1,
+        columns: 1,
+        kind: InputRequestKind::Question,
+        title,
+        description,
+        submit_label: None,
+        cancel_label: None,
+        fields: vec![field],
+        sections: Vec::new(),
     };
     validate_input_spec(&spec)?;
     Ok(spec)
 }
 
-fn normalize_sections(sections: Vec<InputFormSection>) -> Result<Vec<InputFormSection>> {
-    sections
-        .into_iter()
-        .map(|section| {
-            Ok(InputFormSection {
-                id: required_trimmed(Some(section.id), "section.id")?,
-                title: required_trimmed(Some(section.title), "section.title")?,
-                description: optional_trimmed(section.description),
-            })
-        })
-        .collect()
-}
-
-fn normalize_field(field: InputFieldDraft) -> Result<InputFieldSpec> {
-    let name = required_trimmed(Some(field.name), "field.name")?;
-    let label = required_trimmed(Some(field.label), "field.label")?;
-    let options = field
-        .choices
-        .into_iter()
-        .map(ChoiceInput::into_option)
-        .collect::<Result<Vec<_>>>()?;
-    let field = InputFieldSpec {
-        name,
-        label,
-        description: optional_trimmed(field.description),
-        field_type: field.field_type,
-        required: field.required,
-        placeholder: optional_trimmed(field.placeholder),
-        default_value: field.default_value,
-        min: field.min,
-        max: field.max,
-        min_length: field.min_length,
-        max_length: field.max_length,
-        options,
-        section: field.section.and_then(|section| {
-            let trimmed = section.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_owned())
-        }),
-        visible_when: field.visible_when,
-    };
-    validate_field_definition(&field)?;
-    Ok(field)
-}
+/// The name a bot's question answers under.
+pub const ANSWER_FIELD: &str = "answer";
 
 /// A question's prompt is its title; a prompt too long for a title keeps its
 /// first line, shortened, as the title and moves in full to the description.

@@ -33,10 +33,16 @@ const PIN_TABLE: &str = "LEVELS in crates/common/tests/repo_rules/api_contract.r
 
 /// Each published level with the SHA-256 of its entries ([`level_digest`]). Never edit a line:
 /// a new level appends one.
-const LEVELS: &[(u32, &str)] = &[(
-    1,
-    "c7b5b4daf22504dc50282ef53fb4853f4bddc4b5b8e5abad9ff188bac97dcae7",
-)];
+const LEVELS: &[(u32, &str)] = &[
+    (
+        1,
+        "c7b5b4daf22504dc50282ef53fb4853f4bddc4b5b8e5abad9ff188bac97dcae7",
+    ),
+    (
+        2,
+        "e841aa9efaf6dd7fadbd66e48330f2dcc08c903b20c85924aa79f6dfed404b40",
+    ),
+];
 
 /// A struct by the file that declares it (relative to `crates/desktop`) and its name.
 pub type StructId = (String, String);

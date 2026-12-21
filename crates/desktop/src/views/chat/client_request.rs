@@ -8,7 +8,6 @@ use gpui::{
     ParentElement as _, PathPromptOptions, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, h_flex, v_flex};
 
 use super::cli_intent::{CliIntent, cli_intent};
 
@@ -16,14 +15,17 @@ use crate::client::computer::{self, ClientTask};
 use crate::models::InputRequest;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_LG, RushTheme, TYPE_BODY, TYPE_SECONDARY, ghost_button};
-use crate::views::chat::input_requests::{CALLOUT_MAX_WIDTH, request_action_button};
+use crate::theme::{
+    CHOICE_INSET, ChoicePick, RushTheme, TYPE_SECONDARY, choice_card, choice_question, choice_row,
+    choice_status,
+};
 
+/// A request for this computer (share a file, run Codex) as a choice card: what it asks, and
+/// once it can go ahead, the step that does it and Decline.
 pub(crate) fn render_client_request<V: ClientRequestHost>(
     view: &V,
     req: &InputRequest,
     task: &ClientTask,
-    primary: bool,
     rush: RushTheme,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -59,99 +61,79 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
                 .connection_generation,
             cx,
         );
-    let request = req.clone();
-    let decline = req.clone();
-    v_flex()
-        .id(SharedString::from(format!(
-            "client-request-{}",
-            req.request_id
-        )))
-        .w_full()
-        .max_w(CALLOUT_MAX_WIDTH)
-        .p_4()
-        .gap_2()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
-        .child(
-            div()
-                .type_size(TYPE_BODY)
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(title),
+    let status = if busy {
+        Some("Working…")
+    } else if has_output {
+        Some("Sending failed. Retry sending the saved result.")
+    } else if !reading {
+        Some("Waiting for the desktop that sent the command.")
+    } else {
+        None
+    };
+    let rows = (reading || has_output).then(|| {
+        let request = req.clone();
+        let decline = req.clone();
+        let run = choice_row(
+            SharedString::from(format!("client-run-{}", req.request_id)),
+            if has_output {
+                "Retry sending"
+            } else {
+                "Choose file…"
+            },
+            None,
+            false,
+            ChoicePick::Answer,
+            &rush,
         )
-        .child(
-            div()
-                .id(SharedString::from(format!(
-                    "client-request-detail-{}",
-                    req.request_id
-                )))
-                .max_h(px(220.0))
-                .overflow_y_scroll()
-                .type_size(TYPE_SECONDARY)
-                .text_color(rush.text_muted)
-                .child(detail),
+        .disabled(disabled)
+        .when(disabled, |row| row.opacity(0.5).cursor_default())
+        .when(!disabled, |row| {
+            row.on_click(cx.listener(move |this, _, window, cx| {
+                this.start_client_request(request.clone(), window, cx)
+            }))
+        });
+        let refuse = choice_row(
+            SharedString::from(format!("client-decline-{}", req.request_id)),
+            "Decline",
+            None,
+            false,
+            ChoicePick::Answer,
+            &rush,
         )
-        .when(has_output && !busy, |card| {
-            card.child(
-                div()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text)
-                    .child("Sending failed. Retry sending the saved result."),
+        .disabled(disabled)
+        .when(disabled, |row| row.opacity(0.5).cursor_default())
+        .when(!disabled, |row| {
+            row.on_click(
+                cx.listener(move |this, _, _, cx| this.decline_client_request(&decline, cx)),
             )
-        })
-        .when(busy, |card| {
-            card.child(
-                div()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text_muted)
-                    .child("Working…"),
-            )
-        })
-        .when(!reading && !busy && !has_output, |card| {
-            card.child(
-                div()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text_muted)
-                    .child("Waiting for the desktop that sent the command."),
-            )
-        })
-        .when(reading || has_output, |card| {
-            card.child(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        ghost_button(SharedString::from(format!(
-                            "client-decline-{}",
-                            req.request_id
-                        )))
-                        .label("Decline")
-                        .disabled(disabled)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.decline_client_request(&decline, cx)
-                        })),
-                    )
-                    .child(
-                        request_action_button(
-                            SharedString::from(format!("client-run-{}", req.request_id)),
-                            primary,
-                        )
-                        .label(if has_output {
-                            "Retry sending"
-                        } else {
-                            "Choose file"
-                        })
-                        .disabled(disabled)
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.start_client_request(request.clone(), window, cx)
-                            },
-                        )),
-                    ),
-            )
-        })
-        .into_any_element()
+        });
+        [run.into_any_element(), refuse.into_any_element()]
+    });
+    choice_card(
+        SharedString::from(format!("client-request-{}", req.request_id)),
+        &rush,
+    )
+    .child(choice_question(title, None, &rush))
+    .child(
+        div()
+            .id(SharedString::from(format!(
+                "client-request-detail-{}",
+                req.request_id
+            )))
+            .w_full()
+            .max_h(px(220.0))
+            .overflow_y_scroll()
+            .px(CHOICE_INSET)
+            .pb_1p5()
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text_muted)
+            .child(detail),
+    )
+    .when_some(status, |card, status| {
+        card.child(choice_status(status, &rush))
+    })
+    .children(rows.into_iter().flatten())
+    .into_any_element()
 }
 
 struct CliGrant {

@@ -89,11 +89,7 @@ pub struct SteerRunRequest {
     pub request_id: String,
 }
 
-async fn record_operator_approval_reply(
-    state: &AppState,
-    conv_id: &str,
-    message: &str,
-) -> Result<()> {
+async fn record_operator_reply(state: &AppState, conv_id: &str, message: &str) -> Result<()> {
     let conversations = rushdino_agent::conversation::ConversationManager::new(state.pool())
         .with_commit_notifier(state.runtime.agent_runtime().commit_notifier());
     conversations
@@ -108,6 +104,20 @@ async fn record_operator_approval_reply(
         .await
 }
 
+/// Answers what waits in `conv_id` with the operator's chat message (see
+/// [`crate::question_reply::answer_waiting_request`]) and keeps the message in the chat.
+async fn answer_waiting_request(
+    state: &AppState,
+    conv_id: &str,
+    message: &str,
+) -> Result<Option<rushdino_agent::InputRequest>> {
+    let answered = crate::question_reply::answer_waiting_request(state, conv_id, message).await?;
+    if answered.is_some() {
+        record_operator_reply(state, conv_id, message).await?;
+    }
+    Ok(answered)
+}
+
 pub async fn steer_run(
     Path(run_id): Path<String>,
     State(state): State<AppState>,
@@ -117,15 +127,10 @@ pub async fn steer_run(
     let engine = state.engine()?;
     let run = state.runtime.agent_runtime().get_run(&run_id).await?;
     if let Some(conv_id) = run.conversation_id.as_deref() {
-        if crate::approval_reply::try_resolve_conversation_approval(
-            &state,
-            conv_id,
-            &payload.message,
-        )
-        .await?
-        .is_some()
+        if answer_waiting_request(&state, conv_id, &payload.message)
+            .await?
+            .is_some()
         {
-            record_operator_approval_reply(&state, conv_id, &payload.message).await?;
             return Ok(Json(state.runtime.agent_runtime().get_run(&run_id).await?));
         }
     }
@@ -152,7 +157,7 @@ pub async fn create_run(
             .input_gate
             .list_pending_for_conversation(conv_id)
             .iter()
-            .any(|req| req.approval.is_some())
+            .any(|req| req.computer.is_none())
     {
         crate::input_guard::validate_inbound_text(&payload.message)?;
         let engine = state.engine()?;
@@ -162,14 +167,9 @@ pub async fn create_run(
                 conv_id,
             )
             .await?;
-        if let Some((resolved_req, _)) = crate::approval_reply::try_resolve_conversation_approval(
-            &state,
-            conv_id,
-            &payload.message,
-        )
-        .await?
+        if let Some(resolved_req) =
+            answer_waiting_request(&state, conv_id, &payload.message).await?
         {
-            record_operator_approval_reply(&state, conv_id, &payload.message).await?;
             if let Some(rid) = resolved_req.run_id.as_deref() {
                 if let Ok(snapshot) = state.runtime.agent_runtime().get_run(rid).await {
                     return Ok(Json(snapshot));
@@ -185,7 +185,7 @@ pub async fn create_run(
                 source: Some("desktop".to_owned()),
                 session_id: Some(resolved_req.session_id),
                 conversation_id: Some(conv_id.to_owned()),
-                title: "Approval reply".to_owned(),
+                title: "Answer".to_owned(),
                 input_text: Some(payload.message.trim().to_owned()),
                 output_text: None,
                 provider: String::new(),

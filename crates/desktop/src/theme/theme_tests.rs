@@ -792,3 +792,34 @@ fn meta_row_drops_blank_entries_and_uses_muted_text() {
         assert_eq!(row.style().text.color, Some(rush.text_muted));
     }
 }
+
+#[test]
+fn a_choice_card_is_one_unfilled_frame_whose_rows_fill_only_when_ticked() {
+    use super::{CHOICE_CARD_MAX_WIDTH, ChoicePick, LIST_ROW_HEIGHT, choice_card, choice_row};
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut card = choice_card("probe-card", &rush);
+        let style = card.style();
+        assert!(style.background.is_none(), "the card sits on the page");
+        assert_eq!(style.border_color, Some(rush.border));
+        assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_LG));
+        assert_eq!(
+            style.max_size.width,
+            Some(gpui::Length::Definite(CHOICE_CARD_MAX_WIDTH.into()))
+        );
+
+        for (pick, filled) in [
+            (ChoicePick::Answer, false),
+            (ChoicePick::Tick(false), false),
+            (ChoicePick::Tick(true), true),
+        ] {
+            let mut row = choice_row("probe-row", "Yes", None, false, pick, &rush);
+            let style = row.style();
+            assert_eq!(style.background.is_some(), filled, "{pick:?}");
+            assert!(style.border_color.is_none(), "a row is never a card");
+            assert_eq!(
+                style.min_size.height,
+                Some(gpui::Length::Definite(LIST_ROW_HEIGHT.into()))
+            );
+        }
+    }
+}

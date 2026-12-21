@@ -1548,10 +1548,6 @@ pub fn render_transcript_area(
         );
     }
 
-    for req in &pending_requests {
-        view.ensure_request_draft(req, window, cx);
-    }
-
     if view.transcript_cache_key.as_ref() != Some(&cache_key) {
         let sync_key = format!("{}:{}", cache_key.conversation_id, active_bot.id);
         let plan = {
