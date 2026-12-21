@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-agent"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "axum",
@@ -2744,7 +2744,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-auth"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -2762,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-catalog"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "rushdino-workspace-hack",
  "serde",
@@ -2772,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-cli"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2809,7 +2809,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-client-rpc"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -2817,7 +2817,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-common"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-context"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aho-corasick",
  "chrono",
@@ -2865,7 +2865,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-dreaming"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "axum",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-local-client"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "dirs",
@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-providers"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2935,7 +2935,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-security"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aho-corasick",
  "arc-swap",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-server"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -3030,7 +3030,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-video"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -3039,7 +3039,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-widgets"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "serde",
  "serde_json",
