@@ -119,13 +119,27 @@ impl Render for RevisionView {
                     .border_b_1()
                     .border_color(rush.hair)
                     .child(
-                        div()
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .type_size(TYPE_SECONDARY)
-                            .text_color(rush.text_subtle)
-                            .child(format!("{} · {}", self.title, self.subtitle)),
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .type_size(TYPE_SECONDARY)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rush.text)
+                                    .child(self.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .type_size(TYPE_SECONDARY)
+                                    .text_color(rush.text_subtle)
+                                    .child(self.subtitle),
+                            ),
                     )
                     .when_some(local_path, |row, path| {
                         row.child(
@@ -185,7 +199,7 @@ fn open(title: String, subtitle: &'static str, contents: Contents, cx: &mut gpui
 pub fn open_knowledge(page: KnowledgePage, cx: &mut gpui::App) {
     open(
         format!(
-            "{} · {}",
+            "{} — {}",
             page.title,
             page.revision.chars().take(12).collect::<String>()
         ),

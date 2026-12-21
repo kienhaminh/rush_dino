@@ -1,5 +1,6 @@
 pub mod agent_loops;
 pub mod agents;
+pub mod background;
 pub mod background_processes;
 pub mod bot_tasks;
 pub mod channels;
@@ -19,6 +20,7 @@ pub mod evals;
 pub mod event_triggers;
 pub mod github_account;
 pub mod groups;
+pub mod heartbeat;
 pub mod input_requests;
 pub mod knowledge;
 pub mod knowledge_promotions;

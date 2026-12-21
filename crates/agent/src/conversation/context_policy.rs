@@ -56,11 +56,10 @@ pub async fn for_turn(
     let rows = sqlx::query(
         "SELECT p.*,k.content,
           CASE p.scope_kind WHEN 'all' THEN 0 WHEN 'connection' THEN 1 WHEN 'space' THEN 2 WHEN 'channel_group' THEN 2 WHEN 'mission' THEN 3 ELSE 4 END env_rank,
-          CASE p.subject_kind WHEN 'team' THEN 0 WHEN 'room' THEN 1 ELSE 2 END subject_rank
+          CASE p.subject_kind WHEN 'team' THEN 0 ELSE 1 END subject_rank
          FROM context_policy_bindings p JOIN knowledge_revisions k USING(space_id,path,revision)
          WHERE p.revoked_at IS NULL AND EXISTS(SELECT 1 FROM spaces WHERE id=p.space_id)
-          AND (p.subject_kind='team' OR (p.subject_kind='bot' AND p.subject_id=?1)
-              OR (p.subject_kind='room' AND EXISTS(SELECT 1 FROM team_room_members WHERE room_id=p.subject_id AND bot_id=?1)))
+          AND (p.subject_kind='team' OR (p.subject_kind='bot' AND p.subject_id=?1))
           AND (p.scope_kind='all' OR (p.scope_kind='connection' AND p.scope_id=?5) OR (p.scope_kind='conversation' AND p.scope_id=?2)
               OR (p.scope_kind='mission' AND p.scope_id=?3)
               OR (p.scope_kind='space' AND EXISTS(SELECT 1 FROM space_files WHERE space_id=p.scope_id AND (conversation_id=?2 OR mission_id=?3)))

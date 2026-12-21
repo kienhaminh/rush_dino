@@ -19,3 +19,16 @@ pub use pull_request::*;
 pub use settings::*;
 pub use setup::*;
 pub use spaces::*;
+
+/// Keeps a previously loaded `Ok(T)` value when a transient refresh returns `Err`, replacing
+/// only an empty or failed slot with the new error.
+pub fn keep_loaded<T>(
+    previous: Option<Result<T, String>>,
+    read: Result<T, String>,
+) -> Option<Result<T, String>> {
+    match (previous, read) {
+        (_, Ok(value)) => Some(Ok(value)),
+        (Some(Ok(value)), Err(_)) => Some(Ok(value)),
+        (_, Err(err)) => Some(Err(err)),
+    }
+}

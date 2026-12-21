@@ -62,8 +62,8 @@ use crate::theme::{
 };
 
 use self::model::{
-    Cadence, Field, IntervalUnit, Items, RoutineDraft, RoutineLoop, RoutineRun, Timezone,
-    format_stamp, schedule_label, status_label,
+    Cadence, Field, IntervalUnit, Items, PlaybookOption, RoutineDraft, RoutineLoop, RoutineRun,
+    ScheduleKind, Timezone, format_stamp, schedule_label, status_label,
 };
 use crate::theme::TypeScale as _;
 
@@ -83,11 +83,13 @@ pub struct RoutinesDialog {
     app_state: Entity<AppState>,
     agent_id: String,
     routines: Option<Result<Vec<RoutineLoop>, String>>,
+    skills: Vec<PlaybookOption>,
     loading: bool,
     form: Form,
     draft: RoutineDraft,
     name_input: Entity<InputState>,
     prompt_input: Entity<TextareaState>,
+    settings_input: Entity<TextareaState>,
     interval_input: Entity<InputState>,
     cron_input: Entity<InputState>,
     form_error: Option<String>,
@@ -152,17 +154,24 @@ impl RoutinesDialog {
                 .auto_grow(3, 6)
                 .placeholder("What to do each time it runs")
         });
-        let interval_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
+        let settings_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 5)
+                .placeholder("{}")
+        });
+        let interval_input = cx.new(|cx| InputState::new(window, cx).placeholder("15"));
         let cron_input = cx.new(|cx| InputState::new(window, cx).placeholder("0 * * * *"));
         let mut dialog = Self {
             app_state,
             agent_id,
             routines: None,
+            skills: Vec::new(),
             loading: false,
             form: Form::Closed,
             draft: RoutineDraft::new(),
             name_input,
             prompt_input,
+            settings_input,
             interval_input,
             cron_input,
             form_error: None,
@@ -208,6 +217,7 @@ impl RoutinesDialog {
             dialog.open_form(Form::New, window, cx);
         }
         dialog.reload(cx);
+        dialog.load_skills(cx);
         dialog._poll = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(LIST_REFRESH).await;
@@ -285,6 +295,30 @@ impl RoutinesDialog {
         }
     }
 
+    fn load_skills(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        self.run(
+            cx,
+            async move { api.get::<Items<PlaybookOption>>("/api/skills").await },
+            move |view, result, _| match result.map(|r| r.items) {
+                Ok(mut list) => {
+                    list.sort_by(|a, b| {
+                        b.playbook
+                            .is_some()
+                            .cmp(&a.playbook.is_some())
+                            .then_with(|| a.name.cmp(&b.name))
+                    });
+                    view.skills = list;
+                }
+                Err(err) => {
+                    view.action_error = Some(format!("Could not load playbooks: {}", err.message));
+                }
+            },
+        );
+    }
+
     fn load_runs(&mut self, id: String, cx: &mut Context<Self>) {
         if self.runs_loading.contains(&id) {
             return;
@@ -343,6 +377,9 @@ impl RoutinesDialog {
         }
         self.prompt_input
             .update(cx, |input, cx| input.set_value(draft.prompt, window, cx));
+        self.settings_input.update(cx, |input, cx| {
+            input.set_value(draft.playbook_settings, window, cx)
+        });
         self.form = form;
         self.form_error = None;
         cx.notify();
@@ -359,6 +396,7 @@ impl RoutinesDialog {
         };
         self.draft.name = self.name_input.read(cx).value().to_string();
         self.draft.prompt = self.prompt_input.read(cx).value().to_string();
+        self.draft.playbook_settings = self.settings_input.read(cx).value().to_string();
         self.draft.interval = self.interval_input.read(cx).value().to_string();
         self.draft.cron_expr = self.cron_input.read(cx).value().to_string();
         let (method, path, body) = match &self.form {
@@ -381,7 +419,11 @@ impl RoutinesDialog {
                     let handle = match field {
                         Field::Name => self.name_input.focus_handle(cx),
                         Field::Prompt => self.prompt_input.focus_handle(cx),
-                        Field::When if self.draft.cadence == Cadence::Interval => {
+                        Field::Settings => self.settings_input.focus_handle(cx),
+                        Field::When
+                            if self.draft.schedule_kind == ScheduleKind::Once
+                                || self.draft.cadence == Cadence::Interval =>
+                        {
                             self.interval_input.focus_handle(cx)
                         }
                         Field::When => self.cron_input.focus_handle(cx),
@@ -455,11 +497,14 @@ fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -
 }
 
 /// What a routine row says under its name: the schedule, then when it runs next. A routine
-/// that is off has no next run; its switch says it is off.
+/// that is off or a one-shot check-in already shows its time in the schedule label.
 fn schedule_line(routine: &RoutineLoop) -> String {
     let schedule = schedule_label(routine);
+    if routine.schedule_kind == "once" {
+        return schedule;
+    }
     match routine.next_run_at.as_deref().filter(|_| routine.enabled) {
-        Some(next) => format!("{schedule} · Next {}", format_stamp(next)),
+        Some(next) => format!("{schedule}, next {}", format_stamp(next)),
         None => schedule,
     }
 }
@@ -503,6 +548,124 @@ impl RoutinesDialog {
                 .filter(|_| invalid == field)
                 .map(|message| error_line(message, rush))
         };
+
+        let kind_menu = select_button("routine-kind", self.draft.schedule_kind.label(), rush)
+            .disabled(self.saving || editing)
+            .dropdown_menu({
+                let entity = entity.clone();
+                let selected = self.draft.schedule_kind;
+                move |menu, _, _| {
+                    ScheduleKind::ALL
+                        .iter()
+                        .fold(menu.min_w(px(180.0)), |menu, kind| {
+                            let entity = entity.clone();
+                            let kind = *kind;
+                            menu.item(
+                                PopupMenuItem::new(kind.label())
+                                    .checked(kind == selected)
+                                    .on_click(move |_, _, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.draft.schedule_kind = kind;
+                                            if kind == ScheduleKind::Once {
+                                                this.draft.quiet_if_empty = true;
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
+                }
+            });
+
+        let selected_skill_label = self
+            .draft
+            .skill_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("None (custom prompt)")
+            .to_owned();
+        let playbook_options = self.skills.clone();
+        let is_new = !editing;
+        let playbook_menu = select_button("routine-playbook", selected_skill_label, rush)
+            .disabled(self.saving)
+            .dropdown_menu({
+                let entity = entity.clone();
+                let selected = self.draft.skill_name.clone();
+                move |menu, _, _| {
+                    let entity_none = entity.clone();
+                    let mut menu = menu.min_w(px(220.0)).item(
+                        PopupMenuItem::new("None (custom prompt)")
+                            .checked(selected.is_none())
+                            .on_click(move |_, _, cx| {
+                                entity_none.update(cx, |this, cx| {
+                                    this.draft.select_playbook(None, is_new);
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                    for option in &playbook_options {
+                        let entity = entity.clone();
+                        let opt = option.clone();
+                        let checked = selected.as_deref() == Some(opt.name.as_str());
+                        let label = if opt.playbook.is_some() {
+                            format!("{} (playbook)", opt.name)
+                        } else {
+                            opt.name.clone()
+                        };
+                        menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                            move |_, window, cx| {
+                                let opt = opt.clone();
+                                entity.update(cx, |this, cx| {
+                                    this.draft.select_playbook(Some(&opt), is_new);
+                                    let cron = this.draft.cron_expr.clone();
+                                    this.cron_input
+                                        .update(cx, |input, cx| input.set_value(cron, window, cx));
+                                    cx.notify();
+                                });
+                            },
+                        ));
+                    }
+                    menu
+                }
+            });
+
+        let delay_row = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .items_center()
+            .child(div().w(px(64.0)).child(field_invalid(
+                field_control(Input::new(&self.interval_input)),
+                invalid == Some(Field::When),
+                rush,
+            )))
+            .child(
+                select_button("routine-delay-unit", self.draft.interval_unit.label(), rush)
+                    .disabled(self.saving)
+                    .dropdown_menu({
+                        let entity = entity.clone();
+                        let selected = self.draft.interval_unit;
+                        move |menu, _, _| {
+                            IntervalUnit::ALL
+                                .iter()
+                                .fold(menu.min_w(px(120.0)), |menu, unit| {
+                                    let entity = entity.clone();
+                                    let unit = *unit;
+                                    menu.item(
+                                        PopupMenuItem::new(unit.label())
+                                            .checked(unit == selected)
+                                            .on_click(move |_, _, cx| {
+                                                entity.update(cx, |this, cx| {
+                                                    this.draft.interval_unit = unit;
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    )
+                                })
+                        }
+                    }),
+            )
+            .child(text("from now", TYPE_SECONDARY, rush.text_muted));
 
         let cadence_menu = select_button("routine-cadence", self.draft.cadence.label(), rush)
             .disabled(self.saving)
@@ -626,19 +789,46 @@ impl RoutinesDialog {
                 rush,
             ))
             .children(feedback(Some(Field::Name)))
+            .child(form_field("Type", kind_menu, rush))
             .child(form_field(
-                "When",
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .child(cadence_menu)
-                    .children(custom),
+                if self.draft.schedule_kind == ScheduleKind::Once {
+                    "Run in"
+                } else {
+                    "When"
+                },
+                if self.draft.schedule_kind == ScheduleKind::Once {
+                    delay_row.into_any_element()
+                } else {
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .child(cadence_menu)
+                        .children(custom)
+                        .into_any_element()
+                },
                 rush,
             ))
             .children(feedback(Some(Field::When)))
+            .child(form_field("Playbook", playbook_menu, rush))
+            .when(self.draft.skill_name.is_some(), |this| {
+                this.child(form_field(
+                    "Settings (JSON)",
+                    field_area_invalid(
+                        &self.settings_input,
+                        invalid == Some(Field::Settings),
+                        rush,
+                    ),
+                    rush,
+                ))
+                .children(feedback(Some(Field::Settings)))
+            })
             .child(form_field(
-                "Prompt",
+                if self.draft.skill_name.is_some() {
+                    "Extra notes (optional)"
+                } else {
+                    "Prompt"
+                },
                 field_area_invalid(&self.prompt_input, invalid == Some(Field::Prompt), rush),
                 rush,
             ))
@@ -682,15 +872,23 @@ impl RoutinesDialog {
         let id = routine.id.clone();
         let enabled = routine.enabled;
 
+        let mut title_row = h_flex().min_w_0().gap_2().items_center().child(
+            text(routine.name.clone(), TYPE_SECONDARY, rush.text)
+                .truncate()
+                .when(!enabled, |this| this.text_color(rush.text_muted)),
+        );
+        if let Some(skill) = routine.skill_name.as_deref().filter(|s| !s.is_empty()) {
+            title_row = title_row.child(crate::theme::tag(
+                skill.to_owned(),
+                crate::theme::TagTone::Neutral,
+                rush,
+            ));
+        }
         let mut info = v_flex()
             .flex_1()
             .min_w_0()
             .gap_0p5()
-            .child(
-                text(routine.name.clone(), TYPE_SECONDARY, rush.text)
-                    .truncate()
-                    .when(!enabled, |this| this.text_color(rush.text_muted)),
-            )
+            .child(title_row)
             .child(text(schedule_line(routine), TYPE_MICRO, rush.text_muted).truncate());
         if let Some((line, failed)) = outcome_line(routine) {
             info = info.child(
@@ -876,10 +1074,27 @@ impl RoutinesDialog {
                 .into_any_element(),
         });
 
+        let settings_line: Option<AnyElement> = history
+            .then(|| {
+                routine
+                    .playbook_settings
+                    .as_ref()
+                    .and_then(|v| v.as_object())
+                    .filter(|map| !map.is_empty())
+                    .map(|map| {
+                        let summary = serde_json::to_string(map).unwrap_or_default();
+                        crate::theme::kv_row("Settings", summary, rush).into_any_element()
+                    })
+            })
+            .flatten();
+
         v_flex()
             .id(("routine-row", ix))
             .w_full()
             .child(list_row().child(info).child(trailing))
+            .when_some(settings_line, |this, line| {
+                this.child(div().w_full().pb_2().child(line))
+            })
             .when_some(runs, |this, runs| {
                 this.child(div().w_full().pb_3().child(runs))
             })
@@ -954,12 +1169,40 @@ impl Render for RoutinesDialog {
                     ));
                 }
                 if matches!(self.form, Form::Closed) {
-                    let mut rows: Vec<AnyElement> = Vec::with_capacity(list.len() + 1);
-                    for (ix, routine) in list.iter().enumerate() {
-                        rows.push(self.render_routine(routine, ix, &rush, cx));
+                    let recurring: Vec<(usize, &RoutineLoop)> = list
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.schedule_kind != "once")
+                        .collect();
+                    let pending_once: Vec<(usize, &RoutineLoop)> = list
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.schedule_kind == "once" && r.enabled)
+                        .collect();
+                    let mut sections = v_flex().w_full().gap_3();
+                    if !pending_once.is_empty() {
+                        let rows: Vec<AnyElement> = pending_once
+                            .into_iter()
+                            .map(|(ix, routine)| self.render_routine(routine, ix, &rush, cx))
+                            .collect();
+                        sections = sections
+                            .child(detail_heading("Pending check-ins", &rush))
+                            .child(detail_list(rows, &rush));
                     }
-                    rows.push(self.render_add_row(&rush, cx));
-                    detail_list(rows, &rush).into_any_element()
+                    let mut recurring_rows: Vec<AnyElement> =
+                        Vec::with_capacity(recurring.len() + 1);
+                    for (ix, routine) in recurring {
+                        recurring_rows.push(self.render_routine(routine, ix, &rush, cx));
+                    }
+                    recurring_rows.push(self.render_add_row(&rush, cx));
+                    sections = sections
+                        .when(
+                            !list.is_empty()
+                                && list.iter().any(|r| r.schedule_kind == "once" && r.enabled),
+                            |this| this.child(detail_heading("Recurring", &rush)),
+                        )
+                        .child(detail_list(recurring_rows, &rush));
+                    sections.into_any_element()
                 } else {
                     self.render_form(&rush, cx)
                 }

@@ -57,7 +57,7 @@ pub(super) fn render(
     }
     let output = staging.path().join("render.mp4");
     video_media::render(&project, &inputs, &output, false, cancel)?;
-    let path = format!("@local/Render-{job}.mp4");
+    let path = format!("Render-{job}.mp4");
     local_disk::publish_render(root, &path, &output, &snapshots, cancel)?;
     Ok(path)
 }
@@ -95,7 +95,7 @@ mod tests {
         let mut project = Project::new("test");
         project
             .apply(Edit::Append {
-                path: "@local/clip.mp4".into(),
+                path: "clip.mp4".into(),
                 duration_us: 1_000_000,
             })
             .unwrap();
@@ -106,8 +106,8 @@ mod tests {
         .unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let cancel = AtomicBool::new(false);
-        let result = render(root.path(), "@local/project.rdvideo", &id, &cancel).unwrap();
-        assert_eq!(result, format!("@local/Render-{id}.mp4"));
+        let result = render(root.path(), "project.rdvideo", &id, &cancel).unwrap();
+        assert_eq!(result, format!("Render-{id}.mp4"));
         assert!(
             root.path()
                 .join(format!("Render-{id}.mp4"))

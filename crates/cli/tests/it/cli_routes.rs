@@ -524,8 +524,11 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
                 "modelTier",
                 "timezone",
                 "quietIfEmpty",
+                "skillName",
             ],
-            &["agentId", "name", "prompt"],
+            // `prompt` may be left out when `skillName` binds the routine to a playbook; the
+            // server then requires one of the two (team/loops/store.rs).
+            &["agentId", "name"],
         ),
         (
             "PATCH",

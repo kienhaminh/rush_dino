@@ -103,12 +103,12 @@ impl MoveData {
                     Step::HandingOver => "Handing over",
                 };
                 let bytes = bytes_detail(p)
-                    .map(|s| format!(" · {s}"))
+                    .map(|s| format!(", {s}"))
                     .unwrap_or_default();
-                Some(("View progress", format!("{route} · {stage}{bytes}")))
+                Some(("View progress", format!("{route}: {stage}{bytes}")))
             }
-            Phase::Done(_) => Some(("View report", format!("{route} · Move complete"))),
-            Phase::Failed(_) => Some(("View details", format!("{route} · Move failed"))),
+            Phase::Done(_) => Some(("View report", format!("{route}: move complete"))),
+            Phase::Failed(_) => Some(("View details", format!("{route}: move failed"))),
             Phase::Choosing => None,
         }
     }
@@ -153,7 +153,7 @@ pub(crate) fn summary_line(manifest: &Manifest, bytes: u64) -> String {
     if bytes > 0 {
         parts.push(human_size(bytes));
     }
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 fn group_thousands(n: i64) -> String {
@@ -970,7 +970,7 @@ fn render_linked(
                     .unwrap_or(space.suggested);
                 let mut details = vec![(
                     if space.exists {
-                        format!("{} · {}", space.path, human_size(space.bytes))
+                        format!("{} ({})", space.path, human_size(space.bytes))
                     } else {
                         space.path.clone()
                     },
@@ -1183,7 +1183,7 @@ fn render_report(
     } else {
         "Copied to"
     };
-    let headline = format!("{action} {} · {}", mid(target), human_size(report.bytes));
+    let headline = format!("{action} {} ({})", mid(target), human_size(report.bytes));
     let mut lines = report_lines(&report.notes);
     lines.details.extend(report.cli_notes.iter().cloned());
     if !data.merge {

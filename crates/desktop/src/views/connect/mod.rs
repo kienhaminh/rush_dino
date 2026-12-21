@@ -1282,9 +1282,9 @@ fn render_saved_group(
                 .as_deref()
                 .map(|url| {
                     if discovery::is_tailnet_url(url) {
-                        format!("Tailscale · {url}")
+                        format!("Tailscale: {url}")
                     } else {
-                        format!("Remote · {url}")
+                        format!("Remote: {url}")
                     }
                 })
                 .unwrap_or_else(|| "Remote".to_owned()),
@@ -1420,7 +1420,7 @@ fn render_local_group(
 ) -> gpui::Div {
     #[cfg(target_os = "macos")]
     let subtitle = folder
-        .map(|path| format!("Data folder · {}", path.display()))
+        .map(|path| format!("Data folder: {}", path.display()))
         .unwrap_or_else(|| "Running on this computer".to_owned());
     #[cfg(not(target_os = "macos"))]
     let subtitle = "Run a managed server on this computer.";

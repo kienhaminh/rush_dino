@@ -18,13 +18,17 @@ use serde::{Deserialize, Serialize};
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 
 mod animation;
+mod choices;
 mod dialogs;
 mod motion;
 mod states;
+mod tables;
 pub use animation::*;
+pub use choices::*;
 pub use dialogs::*;
 pub use motion::*;
 pub use states::*;
+pub use tables::*;
 
 /// User-selectable appearance preference (`docs/design.md` §5.4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,6 +144,7 @@ pub trait TypeScale: Styled + Sized {
 impl<T: Styled> TypeScale for T {}
 
 /// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
+#[cfg(test)]
 pub const BUBBLE_MAX_SHARE: f32 = 0.8;
 
 /// 8-color chart palette. Fields are named for their hue; `indigo` matches the app accent.
@@ -1416,6 +1421,33 @@ pub fn kv_row(label: impl Into<SharedString>, value: impl IntoElement, rush: &Ru
                 .text_color(rush.text_muted)
                 .child(value),
         )
+}
+
+/// Independent secondary facts or metrics separated by horizontal spacing instead of inline
+/// separator punctuation. Empty or whitespace-only entries are dropped so callers never show an
+/// orphaned gap or placeholder.
+pub fn meta_row(
+    items: impl IntoIterator<Item = impl Into<SharedString>>,
+    rush: &RushTheme,
+) -> Option<Div> {
+    let entries: Vec<SharedString> = items
+        .into_iter()
+        .map(Into::into)
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    Some(
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_1()
+            .type_size(TYPE_MICRO)
+            .text_color(rush.text_muted)
+            .children(entries.into_iter().map(|item| div().child(item))),
+    )
 }
 
 /// Segmented control: a `tonal` track as tall as the controls beside it (`CONTROL_HEIGHT`) with

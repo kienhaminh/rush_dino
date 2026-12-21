@@ -57,6 +57,8 @@ pub enum SettingsDialog {
     Remove(String),
     /// Confirm undoing the bot run of this checkpoint.
     UndoRun(String),
+    /// Confirm deleting a goal routine or Board follow-up.
+    DeleteBackgroundItem(super::background::ConfirmDeleteTarget),
     /// Confirm applying a tuned eval candidate to the live bot.
     EvalApply {
         run_id: String,
@@ -185,6 +187,12 @@ impl SettingsView {
                     .map(SettingsDialog::UndoRun)
             })
             .or_else(|| {
+                self.background
+                    .confirm_delete
+                    .clone()
+                    .map(SettingsDialog::DeleteBackgroundItem)
+            })
+            .or_else(|| {
                 self.evals
                     .confirm_apply
                     .clone()
@@ -283,6 +291,7 @@ impl SettingsView {
         self.connectors.client_form = None;
         self.connectors.confirm_remove = None;
         self.sandbox.confirm_undo = None;
+        self.background.confirm_delete = None;
         self.evals.confirm_apply = None;
         self.evals.confirm_rollback = None;
         self.cli_dialog = None;
@@ -314,6 +323,7 @@ impl SettingsView {
             Some(SettingsDialog::AddSubscription) => self.subscription_sign_in_busy,
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
             Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
+            Some(SettingsDialog::DeleteBackgroundItem(_)) => self.background.busy,
             Some(SettingsDialog::EvalApply { .. } | SettingsDialog::EvalRollback { .. }) => {
                 self.evals.busy
             }
@@ -368,6 +378,7 @@ impl SettingsView {
                 SettingsDialog::MoveData
                 | SettingsDialog::Remove(_)
                 | SettingsDialog::UndoRun(_)
+                | SettingsDialog::DeleteBackgroundItem(_)
                 | SettingsDialog::EvalApply { .. }
                 | SettingsDialog::EvalRollback { .. },
             )
@@ -402,6 +413,9 @@ impl SettingsView {
             SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
             SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
             SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
+            SettingsDialog::DeleteBackgroundItem(target) => {
+                self.delete_background_target_parts(target, &rush, cx)?
+            }
             SettingsDialog::EvalApply {
                 run_id,
                 iteration,
@@ -892,6 +906,58 @@ impl SettingsView {
             title: crate::theme::dialog_title(format!("Undo {bot}'s run?"))
                 .mr_6()
                 .into_any_element(),
+            body: body.into_any_element(),
+            footer: footer.into_any_element(),
+            busy,
+        })
+    }
+
+    fn delete_background_target_parts(
+        &mut self,
+        target: super::background::ConfirmDeleteTarget,
+        _rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<Parts> {
+        let (title, label) = match &target {
+            super::background::ConfirmDeleteTarget::GoalLoop(id) => {
+                let name = self
+                    .background
+                    .goal_loops
+                    .as_ref()
+                    .and_then(|list| list.as_ref().ok())
+                    .and_then(|list| list.iter().find(|g| g.id == *id))
+                    .map(|g| format!("\"{}\"", g.name))
+                    .unwrap_or_else(|| "this goal".to_owned());
+                ("Delete goal?", name)
+            }
+            super::background::ConfirmDeleteTarget::FollowUp(id) => {
+                let name = self
+                    .background
+                    .follow_ups
+                    .as_ref()
+                    .and_then(|list| list.as_ref().ok())
+                    .and_then(|list| list.iter().find(|g| g.id == *id))
+                    .map(|g| format!("follow-up for \"{}\"", g.display_title()))
+                    .unwrap_or_else(|| "this follow-up".to_owned());
+                ("Delete follow-up?", name)
+            }
+        };
+        let busy = self.background.busy;
+        let body = div()
+            .prose_size(TYPE_SECONDARY)
+            .child(format!("Delete {label} and its history?"));
+        let footer = dialog_footer()
+            .child(self.cancel_button("dialog-goal-delete-cancel", busy, cx))
+            .child(
+                destructive_button("dialog-goal-delete-confirm")
+                    .label("Delete")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.delete_background_target(target.clone(), cx);
+                    })),
+            );
+        Some(Parts {
+            title: crate::theme::dialog_title(title).mr_6().into_any_element(),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
             busy,

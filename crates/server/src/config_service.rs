@@ -92,8 +92,13 @@ pub(crate) async fn patch_config(state: &AppState, patch: Value) -> Result<Value
     updated.auto_compaction.validate()?;
     updated.compaction.validate()?;
     updated.limits.validate()?;
+    rushdino_agent::safety::validate_notification_policy(&updated.notifications)?;
     guard.save_config(&updated)?;
     state.runtime.safety().set_limits(updated.limits.clone());
+    state
+        .runtime
+        .safety()
+        .set_notifications(updated.notifications.clone());
     let reload = execution_runtime_reload_required_from_config(&current, &updated)
         || current.chat_model_choice != updated.chat_model_choice
         || (changes_chat_choice && state.engine_opt().is_none());

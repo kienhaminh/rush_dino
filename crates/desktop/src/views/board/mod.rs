@@ -1731,7 +1731,7 @@ impl BoardView {
         if let Some(by) = &task.confirmed_by {
             let mut text = format_note_author(by, agents);
             if let Some(at) = task.confirmed_at.as_deref().and_then(format_note_time) {
-                text.push_str(&format!(" · {at}"));
+                text.push_str(&format!(", {at}"));
             }
             detail_rows.push(details_kv_row(
                 "Verified by",
@@ -1892,7 +1892,7 @@ impl BoardView {
             {
                 let target = other.id.clone();
                 ghost_button(label)
-                    .label(format!("{} · {}", task_key(other), other.title))
+                    .label(format!("{}: {}", task_key(other), other.title))
                     .tooltip(other.title.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.app_state
@@ -2173,11 +2173,7 @@ fn render_activity_timeline(
                             )
                             .child(note.body.clone())
                             .when_some(stamp, |row, stamp| {
-                                row.child(
-                                    div()
-                                        .text_color(rush.text_subtle)
-                                        .child(format!("· {stamp}")),
-                                )
+                                row.child(div().pl_2().text_color(rush.text_subtle).child(stamp))
                             }),
                     )
                     .into_any_element();
@@ -2483,7 +2479,7 @@ impl Render for BoardView {
                                 .type_size(TYPE_MICRO)
                                 .text_color(rush.text_muted)
                                 .child(format!(
-                                    "{} total · {} active",
+                                    "{} total, {} active",
                                     progress.total,
                                     progress.active()
                                 )),

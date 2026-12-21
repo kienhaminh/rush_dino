@@ -34,7 +34,7 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
         )
         .await;
     let space_id = crate::personal_space::local_space(&h.api, &[("App.canvas", "canvas")]).await;
-    let canvas = "@local/App.canvas";
+    let canvas = "App.canvas";
     let frame = format!("{canvas}/Home.svg");
     let peer_frame = format!("{canvas}/Peer.svg");
     let cursors_route = format!("/api/spaces/{space_id}/cursors?path={canvas}");

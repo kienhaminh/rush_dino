@@ -2750,20 +2750,11 @@ async fn channel_send_photo_from_topic_and_paired_dm_uses_current_destination() 
     let topic_barrier = tg.llm.pause_request_containing(TOPIC);
     tg.updates.lock().unwrap().push(topic);
     topic_barrier.wait_for_request().await;
-    let topic_action = (
-        format!("bot{VALID_TOKEN}"),
-        json!({
-            "chat_id": -500, "message_thread_id": 37, "action": "typing"
-        }),
-    );
-    let actions = support::eventually(
-        || async { tg.chat_actions.lock().unwrap().clone() },
-        |actions| actions.contains(&topic_action),
-    )
-    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let actions = tg.chat_actions.lock().unwrap().clone();
     assert!(
-        actions.contains(&topic_action),
-        "missing topic typing: {actions:?}"
+        actions.is_empty(),
+        "unexpected typing before visible reply text: {actions:?}"
     );
     topic_barrier.release();
     let topic_done = support::eventually(|| async {
@@ -2789,18 +2780,11 @@ async fn channel_send_photo_from_topic_and_paired_dm_uses_current_destination() 
     let dm_barrier = tg.llm.pause_request_containing(DM);
     push_dm(&tg, 4, 777, DM);
     dm_barrier.wait_for_request().await;
-    let dm_action = (
-        format!("bot{VALID_TOKEN}"),
-        json!({"chat_id": 777, "action": "typing"}),
-    );
-    let actions = support::eventually(
-        || async { tg.chat_actions.lock().unwrap().clone() },
-        |actions| actions.contains(&dm_action),
-    )
-    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let actions = tg.chat_actions.lock().unwrap().clone();
     assert!(
-        actions.contains(&dm_action),
-        "missing DM typing: {actions:?}"
+        actions.is_empty(),
+        "unexpected typing before visible reply text: {actions:?}"
     );
     dm_barrier.release();
     let photos = support::eventually(
@@ -3132,18 +3116,11 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         .expect("group shell did not request the fixture")
         .unwrap()
         .forget();
-    let expected_action = (
-        format!("bot{VALID_TOKEN}"),
-        json!({"chat_id": -500, "action": "typing"}),
-    );
-    let actions = support::eventually(
-        || async { tg.chat_actions.lock().unwrap().clone() },
-        |actions| actions.contains(&expected_action),
-    )
-    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let actions = tg.chat_actions.lock().unwrap().clone();
     assert!(
-        actions.contains(&expected_action),
-        "missing group typing during download: {actions:?}"
+        actions.is_empty(),
+        "unexpected typing during tool download: {actions:?}"
     );
     assert_eq!(
         tg.sent_videos.lock().unwrap().len(),

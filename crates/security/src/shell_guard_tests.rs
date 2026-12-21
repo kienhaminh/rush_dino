@@ -88,6 +88,12 @@ fn on_macos_a_guarded_shell_cannot_reach_the_secrets_by_any_path() {
     // The remote port's private key: a bot holding it could pose as the server.
     std::fs::create_dir_all(home.join("tls")).unwrap();
     std::fs::write(home.join("tls/server-key.pem"), "key").unwrap();
+    // Server-only ephemeral scratch: in-flight uploads and channel media caches.
+    std::fs::create_dir_all(home.join("tmp/uploads")).unwrap();
+    std::fs::write(home.join("tmp/uploads/secret.bin"), "part").unwrap();
+    // Database migration backups: sensitive copies of `data.db`.
+    std::fs::create_dir_all(home.join("backups/db")).unwrap();
+    std::fs::write(home.join("backups/db/data.db.pre-migrate-1"), "old db").unwrap();
     let out = tempfile::tempdir().unwrap();
     let out = out.path().canonicalize().unwrap();
     let h = home.display();
@@ -99,6 +105,10 @@ fn on_macos_a_guarded_shell_cannot_reach_the_secrets_by_any_path() {
         format!("ls {h}/updates"),
         format!("cat {h}/tls/server-key.pem"),
         format!("ls {h}/tls"),
+        format!("cat {h}/tmp/uploads/secret.bin"),
+        format!("ls {h}/tmp"),
+        format!("cat {h}/backups/db/data.db.pre-migrate-1"),
+        format!("ls {h}/backups"),
         format!("cp {h}/tls/server-key.pem {o}/key && cat {o}/key"),
         format!("ln {h}/credentials.toml {o}/hard && cat {o}/hard"),
         format!("ln -s {h}/credentials.toml {o}/soft; cat {o}/soft"),

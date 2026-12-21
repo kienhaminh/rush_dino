@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Icon, IconName, Selectable as _, h_flex,
+    Disableable as _, Icon, IconName, Selectable as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
@@ -16,11 +16,11 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::brain::{
     ACTORS, BrainChange, BrainData, BrainLoad, EntryKind, KindFilter, MemoryEntry, MemoryFilter,
-    Order, StatusFilter, UNDO_REASONS, UndoState, action_label, actor_label, can_undo,
-    change_kind_label, change_phrase, change_was, entry_history, entry_source, filter_changes,
-    filter_entries, format_day, format_when, group_by_scope, memory_entries, plain_text, plural,
-    recent_change, record_scope_key, record_state, scope_audience, scope_counts, target_bot,
-    uses_label,
+    NearCollision, Order, StatusFilter, UNDO_REASONS, UndoState, action_label, actor_label,
+    can_undo, change_kind_label, change_phrase, change_was, entry_history, entry_source,
+    filter_changes, filter_entries, format_day, format_when, group_by_scope, memory_entries,
+    plain_text, plural, recent_change, record_scope_key, record_state, scope_audience,
+    scope_counts, target_bot, uses_label,
 };
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
@@ -83,7 +83,7 @@ pub(super) fn render(
     }
 }
 
-/// The list toolbar (mock `.br-filters`): the filter menu (kind · learned by · order · status)
+/// The list toolbar (mock `.br-filters`): the filter menu (kind, learned by, order, status)
 /// on the left, History on the right.
 fn render_header(
     view: &BrainView,
@@ -120,22 +120,14 @@ fn render_header(
         .collect();
     let brain = cx.entity();
 
-    let mut label: Vec<AnyElement> = Vec::new();
-    for (index, part) in summary.into_iter().enumerate() {
-        if index > 0 {
-            label.push(
-                div()
-                    .text_color(rush.text_subtle)
-                    .child("·")
-                    .into_any_element(),
-            );
-        }
-        label.push(div().child(part).into_any_element());
-    }
+    let label: Vec<AnyElement> = summary
+        .into_iter()
+        .map(|part| div().child(part).into_any_element())
+        .collect();
     let menu = ghost_button("brain-filter")
         .child(
             h_flex()
-                .gap_1p5()
+                .gap_2p5()
                 .items_center()
                 .text_color(rush.text)
                 .child(
@@ -343,8 +335,10 @@ fn render_list(
         ));
     }
 
+    let collisions = data.collisions.ready().map_or(&[][..], Vec::as_slice);
+    let collision_section = render_collisions_section(view, collisions, data, rush, cx);
     let has_notes = !notes.is_empty();
-    let body = if shown.is_empty() {
+    let body = if shown.is_empty() && collision_section.is_none() {
         let (title, detail) = if entries.is_empty() {
             (
                 "Nothing learned yet",
@@ -384,6 +378,7 @@ fn render_list(
                     .px(padding)
                     .pt(if has_notes { px(0.0) } else { padding })
                     .pb(padding)
+                    .children(collision_section)
                     .children(groups),
             )
             .into_any_element()
@@ -395,6 +390,147 @@ fn render_list(
         .children(notes)
         .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
+}
+
+/// Quiet review section shown at the top of Brain › Memory only when unresolved near collisions
+/// exist. Completely hidden when empty.
+fn render_collisions_section(
+    view: &BrainView,
+    collisions: &[NearCollision],
+    data: &BrainData,
+    rush: RushTheme,
+    cx: &mut Context<BrainView>,
+) -> Option<AnyElement> {
+    if collisions.is_empty() {
+        return None;
+    }
+    let rows: Vec<AnyElement> = collisions
+        .iter()
+        .enumerate()
+        .map(|(idx, col)| {
+            let pending = matches!(
+                data.collision_action.get(&col.change_id),
+                Some(UndoState::Pending)
+            );
+            let error = match data.collision_action.get(&col.change_id) {
+                Some(UndoState::Failed(msg)) => Some(msg.clone()),
+                _ => None,
+            };
+            let title = if col.new_record.attribute.trim().is_empty() {
+                "Conflicting memory".to_owned()
+            } else {
+                col.new_record.attribute.clone()
+            };
+            let app_new = view.app_state.clone();
+            let app_old = view.app_state.clone();
+            let app_both = view.app_state.clone();
+            let id_new = col.change_id.clone();
+            let id_old = col.change_id.clone();
+            let id_both = col.change_id.clone();
+            v_flex()
+                .id(("brain-collision", idx))
+                .w_full()
+                .gap_2()
+                .p_3()
+                .rounded(crate::theme::RADIUS_MD)
+                .bg(rush.surface)
+                .border_1()
+                .border_color(rush.hair)
+                .child(
+                    div()
+                        .type_size(TYPE_SECONDARY)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rush.text)
+                        .child(title),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child("Newer"),
+                        )
+                        .child(
+                            div()
+                                .type_size(TYPE_SECONDARY)
+                                .text_color(rush.text)
+                                .child(col.new_record.text.clone()),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_subtle)
+                                .child("Older"),
+                        )
+                        .child(
+                            div()
+                                .type_size(TYPE_SECONDARY)
+                                .text_color(rush.text_muted)
+                                .child(col.existing_record.text.clone()),
+                        ),
+                )
+                .when_some(error, |this, err| {
+                    this.child(
+                        div()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.danger)
+                            .child(crate::theme::plain_reason(&err)),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            crate::theme::secondary_button(("col-keep-new", idx))
+                                .label("Keep newer")
+                                .disabled(pending)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    app_new.update(cx, |s, cx| {
+                                        s.resolve_brain_collision(id_new.clone(), "keep_new", cx);
+                                    });
+                                })),
+                        )
+                        .child(
+                            crate::theme::secondary_button(("col-keep-old", idx))
+                                .label("Keep older")
+                                .disabled(pending)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    app_old.update(cx, |s, cx| {
+                                        s.resolve_brain_collision(
+                                            id_old.clone(),
+                                            "keep_existing",
+                                            cx,
+                                        );
+                                    });
+                                })),
+                        )
+                        .child(
+                            ghost_button(("col-keep-both", idx))
+                                .label("Keep both")
+                                .disabled(pending)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    app_both.update(cx, |s, cx| {
+                                        s.resolve_brain_collision(id_both.clone(), "keep_both", cx);
+                                    });
+                                })),
+                        ),
+                )
+                .into_any_element()
+        })
+        .collect();
+    Some(parts::group(
+        "Near collisions",
+        Some(collisions.len()),
+        rows,
+        rush,
+    ))
 }
 
 /// A Memory row (mock `.br-m`): the text, then what changed today in `accentText`, where it
@@ -428,7 +564,7 @@ fn memory_row(
         meta.push(
             div()
                 .text_color(rush.attention)
-                .child("Staged · waits for sleep")
+                .child("Staged (waits for sleep)")
                 .into_any_element(),
         );
     }
@@ -444,30 +580,13 @@ fn memory_row(
     .child(
         h_flex()
             .min_w_0()
-            .gap_1p5()
+            .gap_3()
             .overflow_hidden()
             .whitespace_nowrap()
             .type_size(TYPE_MICRO)
             .text_color(rush.text_subtle)
-            .children(dotted(meta, rush)),
+            .children(meta),
     )
-}
-
-/// Joins meta parts with a subtle middle dot.
-fn dotted(parts: Vec<AnyElement>, rush: RushTheme) -> Vec<AnyElement> {
-    let mut out = Vec::with_capacity(parts.len() * 2);
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            out.push(
-                div()
-                    .text_color(rush.text_subtle)
-                    .child("·")
-                    .into_any_element(),
-            );
-        }
-        out.push(part);
-    }
-    out
 }
 
 fn render_history(
@@ -622,7 +741,7 @@ fn history_row(
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(format!(
-                    "{} · {}",
+                    "{}, {}",
                     change_kind_label(&change.kind),
                     actor_label(&change.actor)
                 )),
@@ -875,7 +994,7 @@ fn render_inspector(
 
         let mut body = vec![parts::quote(record.text.clone(), rush)];
         if !record.qualifiers.is_empty() {
-            body.push(parts::body_text(record.qualifiers.join(" · "), rush));
+            body.push(parts::body_text(record.qualifiers.join(", "), rush));
         }
         body.push(parts::stats(stats, rush));
         body.push(parts::section(
@@ -946,7 +1065,7 @@ fn render_inspector(
     let shadow = cx.rush_theme().shadow_float();
     Some(parts::inspector(
         "brain-memory-inspector",
-        title.join(" · "),
+        title.join(", "),
         body,
         floating,
         cx.listener(|this, _, window, cx| this.select(None, window, cx)),

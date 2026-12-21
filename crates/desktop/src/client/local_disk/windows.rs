@@ -315,7 +315,11 @@ fn walk(
         }
         let m = h.metadata().map_err(err)?;
         drop(h);
-        let path = format!("{prefix}/{n}");
+        let path = if prefix.is_empty() {
+            n.clone()
+        } else {
+            format!("{prefix}/{n}")
+        };
         let e = entry(&path, &child, &info, &m)?;
         out.push(serde_json::json!({
             "id": id(&info, &m),
@@ -335,7 +339,7 @@ fn walk(
 pub(in crate::client) fn scan(root: &Path) -> Result<Vec<serde_json::Value>, String> {
     verify_root(root)?;
     let mut out = Vec::new();
-    walk(root, "@local", &mut out, 0)?;
+    walk(root, "", &mut out, 0)?;
     out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     Ok(out)
 }
@@ -870,7 +874,11 @@ pub(in crate::client) fn import(
             }
             return Err(error);
         }
-        imported.push(format!("{folder}/{chosen}"));
+        imported.push(if folder.is_empty() {
+            chosen
+        } else {
+            format!("{folder}/{chosen}")
+        });
     }
     Ok(imported)
 }

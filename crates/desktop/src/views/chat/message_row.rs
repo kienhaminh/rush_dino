@@ -1,11 +1,18 @@
+use std::rc::Rc;
+
 use chrono::{DateTime, Local};
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, FontWeight, ImageSource, InteractiveElement as _,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, img,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, ClipboardItem, Context, ElementId, FontWeight, ImageSource,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, img, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_base::motion::Interpolate as _;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{
+    Icon, h_flex,
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
+    v_flex,
+};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
@@ -13,13 +20,19 @@ use crate::models::AgentSummary;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ICON_LG, ICON_MD, RADIUS_MD, RADIUS_SM, RushTheme, SmoothColor, TYPE_MICRO, TYPE_SECONDARY,
-    hover_scope, icon_button_xs,
+    icon_button_xs, transition_f32,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
 pub(crate) const MESSAGE_AVATAR_SIZE: f32 = 32.0;
 pub(crate) const MESSAGE_GUTTER_GAP: f32 = 10.0;
 pub(crate) const GROUP_WINDOW_SECS: i64 = 300;
+/// Half the toolbar's height: it sits across the message's top edge, as in Slack, so it covers
+/// the gap between messages rather than the message's first line.
+const TOOLBAR_LIFT: f32 = 13.0;
+
+pub(crate) type MessageMenu =
+    Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
 /// Groups consecutive messages from the same sender when both carry valid RFC3339 timestamps
 /// on the same local calendar day and within [`GROUP_WINDOW_SECS`] (5 minutes).
@@ -136,7 +149,9 @@ pub(crate) fn message_divider(rush: RushTheme) -> AnyElement {
 }
 
 /// Slack-style full-width workplace message row with avatar/gutter, sender header,
-/// smooth hover tint, compact continuation support, and floating hover action pill.
+/// smooth hover tint, compact continuation support, and one floating toolbar across its top edge.
+/// The toolbar stays while the pointer is on it or its menu is open; right-clicking the message
+/// opens the same menu as its More button.
 #[derive(IntoElement)]
 pub(crate) struct SlackMessageRow {
     id: SharedString,
@@ -149,6 +164,15 @@ pub(crate) struct SlackMessageRow {
     meta_line: Option<AnyElement>,
     footer: Option<AnyElement>,
     actions: Vec<AnyElement>,
+    menu: Option<MessageMenu>,
+    more: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RowPointer {
+    row: bool,
+    toolbar: bool,
+    menu_open: bool,
 }
 
 impl SlackMessageRow {
@@ -169,6 +193,8 @@ impl SlackMessageRow {
             meta_line: None,
             footer: None,
             actions: Vec::new(),
+            menu: None,
+            more: false,
         }
     }
 
@@ -203,10 +229,18 @@ impl SlackMessageRow {
         self.actions = actions;
         self
     }
+
+    /// What right-clicking the message opens. `more` also ends the toolbar with a More button for
+    /// it, for a menu that holds more than the toolbar shows.
+    pub(crate) fn menu(mut self, menu: Option<MessageMenu>, more: bool) -> Self {
+        self.menu = menu;
+        self.more = more;
+        self
+    }
 }
 
 impl RenderOnce for SlackMessageRow {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
         let author = self.author;
         let body = self.body;
@@ -216,133 +250,197 @@ impl RenderOnce for SlackMessageRow {
         let header_aside = self.header_aside;
         let meta_line = self.meta_line;
         let footer = self.footer;
-        let actions = self.actions;
+        let mut actions = self.actions;
+        let menu = self.menu;
 
-        hover_scope(ElementId::Name(id.clone()), move |progress, _, _| {
-            let row_bg = SmoothColor(gpui::transparent_black())
-                .interpolate(&SmoothColor(rush.tonal.opacity(0.55)), progress)
-                .0;
-            let has_actions = !actions.is_empty();
+        let pointer = window.use_keyed_state(
+            (ElementId::Name(id.clone()), "message-row-pointer"),
+            cx,
+            |_, _| RowPointer::default(),
+        );
+        let state = *pointer.read(cx);
+        let active = state.row || state.toolbar || state.menu_open;
+        let progress = transition_f32(
+            (id.clone(), "message-row-hover"),
+            if active { 1.0 } else { 0.0 },
+            window,
+            cx,
+        );
 
-            let gutter = if !compact {
-                div()
-                    .w(px(MESSAGE_AVATAR_SIZE))
-                    .flex_shrink_0()
-                    .pt(px(2.0))
-                    .child(author.avatar)
-            } else {
-                div()
-                    .w(px(MESSAGE_AVATAR_SIZE))
-                    .flex_shrink_0()
-                    .pt(px(3.0))
-                    .flex()
-                    .justify_end()
-                    .when_some(timestamp.clone(), |el, ts| {
-                        el.child(
-                            div()
-                                .font_family(MONO_FONT_FAMILY)
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .opacity(progress)
-                                .child(ts),
-                        )
+        if self.more
+            && let Some(menu) = menu.clone()
+        {
+            let open_state = pointer.clone();
+            actions.push(
+                icon_button_xs(SharedString::from(format!("{id}-more")))
+                    .icon(KitIcon::Ellipsis)
+                    .tooltip("More actions")
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
+                        menu(m, window, cx)
                     })
-            };
+                    .on_open_change(move |open, _, cx| {
+                        let open = *open;
+                        open_state.update(cx, |s, cx| {
+                            if s.menu_open != open {
+                                s.menu_open = open;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
 
-            let right_col = v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .when(!compact, |col| {
-                    col.child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .items_baseline()
-                            .gap_2()
-                            .pr(px(56.0))
-                            .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if author.name_muted {
-                                        rush.text_muted
-                                    } else {
-                                        rush.text
-                                    })
-                                    .child(author.name),
-                            )
-                            .when_some(author.badge, |hdr, badge| {
-                                hdr.child(
-                                    div()
-                                        .px_1p5()
-                                        .py(px(1.0))
-                                        .rounded(RADIUS_SM)
-                                        .bg(rush.fill)
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_muted)
-                                        .child(badge),
-                                )
-                            })
-                            .when_some(timestamp, |hdr, ts| {
-                                hdr.child(
-                                    div()
-                                        .font_family(MONO_FONT_FAMILY)
-                                        .type_size(TYPE_MICRO)
-                                        .text_color(rush.text_subtle)
-                                        .child(ts),
-                                )
-                            })
-                            .when_some(header_aside, |hdr, aside| {
-                                hdr.child(div().min_w_0().self_center().child(aside))
-                            }),
+        let row_bg = SmoothColor(gpui::transparent_black())
+            .interpolate(&SmoothColor(rush.tonal.opacity(0.55)), progress)
+            .0;
+        let has_actions = !actions.is_empty();
+
+        let gutter = if !compact {
+            div()
+                .w(px(MESSAGE_AVATAR_SIZE))
+                .flex_shrink_0()
+                .pt(px(2.0))
+                .child(author.avatar)
+        } else {
+            div()
+                .w(px(MESSAGE_AVATAR_SIZE))
+                .flex_shrink_0()
+                .pt(px(3.0))
+                .flex()
+                .justify_end()
+                .when_some(timestamp.clone(), |el, ts| {
+                    el.child(
+                        div()
+                            .font_family(MONO_FONT_FAMILY)
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .opacity(progress)
+                            .child(ts),
                     )
                 })
-                .when_some(meta_line, |col, meta| col.child(meta))
-                .child(div().w_full().min_w_0().child(body))
-                .when_some(footer, |col, f| {
-                    col.child(div().w_full().min_w_0().pt_0p5().child(f))
-                });
+        };
 
-            div()
-                .id(ElementId::Name(id))
-                .relative()
-                .w_full()
-                .min_w_0()
-                .rounded(RADIUS_MD)
-                .px_2p5()
-                .when(!compact, |d| d.py_1p5())
-                .when(compact, |d| d.py(px(3.0)))
-                .bg(row_bg)
-                .child(
+        let right_col = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .when(!compact, |col| {
+                col.child(
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .items_start()
-                        .gap(px(MESSAGE_GUTTER_GAP))
-                        .child(gutter)
-                        .child(right_col),
+                        .items_baseline()
+                        .gap_2()
+                        .pr(px(56.0))
+                        .child(
+                            div()
+                                .type_size(TYPE_SECONDARY)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if author.name_muted {
+                                    rush.text_muted
+                                } else {
+                                    rush.text
+                                })
+                                .child(author.name),
+                        )
+                        .when_some(author.badge, |hdr, badge| {
+                            hdr.child(
+                                div()
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded(RADIUS_SM)
+                                    .bg(rush.fill)
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(rush.text_muted)
+                                    .child(badge),
+                            )
+                        })
+                        .when_some(timestamp, |hdr, ts| {
+                            hdr.child(
+                                div()
+                                    .font_family(MONO_FONT_FAMILY)
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(rush.text_subtle)
+                                    .child(ts),
+                            )
+                        })
+                        .when_some(header_aside, |hdr, aside| {
+                            hdr.child(div().min_w_0().self_center().child(aside))
+                        }),
                 )
-                .when(has_actions, |row| {
-                    row.child(
-                        h_flex()
-                            .absolute()
-                            .top_1()
-                            .right_2()
-                            .items_center()
-                            .gap_0p5()
-                            .p_0p5()
-                            .rounded(RADIUS_MD)
-                            .bg(rush.raised)
-                            .border_1()
-                            .border_color(rush.hair)
-                            .shadow(rush.shadow_control())
-                            .opacity(progress)
-                            .when(progress <= 0.01, |s| s.invisible())
-                            .children(actions),
-                    )
-                })
-        })
+            })
+            .when_some(meta_line, |col, meta| col.child(meta))
+            .child(div().w_full().min_w_0().child(body))
+            .when_some(footer, |col, f| {
+                col.child(div().w_full().min_w_0().pt_0p5().child(f))
+            });
+
+        let row_state = pointer.clone();
+        let toolbar_state = pointer;
+        let row = div()
+            .id(ElementId::Name(id.clone()))
+            .relative()
+            .w_full()
+            .min_w_0()
+            .rounded(RADIUS_MD)
+            .px_2p5()
+            .when(!compact, |d| d.py_1p5())
+            .when(compact, |d| d.py(px(3.0)))
+            .bg(row_bg)
+            .on_hover(move |hovered, _, cx| {
+                let hovered = *hovered;
+                row_state.update(cx, |s, cx| {
+                    if s.row != hovered {
+                        s.row = hovered;
+                        cx.notify();
+                    }
+                });
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(px(MESSAGE_GUTTER_GAP))
+                    .child(gutter)
+                    .child(right_col),
+            )
+            .when(has_actions, |row| {
+                row.child(
+                    h_flex()
+                        .id((ElementId::Name(id.clone()), "message-toolbar"))
+                        .absolute()
+                        .top(px(-TOOLBAR_LIFT))
+                        .right_3()
+                        .items_center()
+                        .gap_0p5()
+                        .p_0p5()
+                        .rounded(RADIUS_MD)
+                        .bg(rush.raised)
+                        .border_1()
+                        .border_color(rush.hair)
+                        .shadow(rush.shadow_control())
+                        .opacity(progress)
+                        .when(progress <= 0.01 && !active, |s| s.invisible())
+                        .on_hover(move |hovered, _, cx| {
+                            let hovered = *hovered;
+                            toolbar_state.update(cx, |s, cx| {
+                                if s.toolbar != hovered {
+                                    s.toolbar = hovered;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .children(actions),
+                )
+            });
+        match menu {
+            Some(menu) => row
+                .context_menu(move |m, window, cx| menu(m, window, cx))
+                .into_any_element(),
+            None => row.into_any_element(),
+        }
     }
 }
 

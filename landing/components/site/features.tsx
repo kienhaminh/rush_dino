@@ -178,7 +178,10 @@ function ChannelMoment() {
           <Logo src="/logos/telegram-color.svg" size={28} />
           <span className="flex-1">
             <span className="block font-semibold">Launch crew</span>
-            <span className="block text-[12px] text-fg-subtle">Telegram group · 14 members</span>
+            <span className="flex items-center justify-between gap-2 text-[12px] text-fg-subtle">
+              <span>Telegram group</span>
+              <span>14 members</span>
+            </span>
           </span>
         </div>
         <div className="space-y-2.5 pt-3 leading-snug">
@@ -228,7 +231,7 @@ function BotLine({ bot, text, children }: { bot: BotId; text?: string; children?
 
 const LEARNED: { scope: ReactNode; text: string }[] = [
   { scope: "Team", text: "Keep weekly updates under 200 words." },
-  { scope: "Space · Launch", text: "Give every launch time in UTC." },
+  { scope: "Launch space", text: "Give every launch time in UTC." },
   {
     scope: (
       <span className="inline-flex items-center gap-1">
@@ -250,7 +253,7 @@ function DreamMoment() {
         </span>
         <span className="flex-1">
           <span className="block font-semibold">Dreaming</span>
-          <span className="block text-[12px] text-fg-subtle">Last night, 03:10 · while the team slept</span>
+          <span className="block text-[12px] text-fg-subtle">Last night at 03:10, while the team slept</span>
         </span>
       </div>
       <p className="mt-4 text-[12px] font-semibold text-fg-subtle">Learned</p>

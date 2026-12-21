@@ -60,7 +60,6 @@ pub use conversation::user_input;
 pub mod engine;
 pub use engine::background_model;
 pub use engine::background_processes as engine_background_processes;
-pub use engine::bootstrap as engine_bootstrap;
 pub use engine::deps as engine_deps;
 pub use engine::eval_turn::{
     EvalBudgetTracker, EvalCostRole, EvalCostSnapshot, EvalDelegationHop, IsolatedEvalTurnOutput,
@@ -117,7 +116,8 @@ mod web_page;
 mod web_search_client;
 
 pub use agent_loops::{
-    AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
+    AgentLoop, AgentLoopGoal, AgentLoopRun, AgentLoopStore, CreateAgentLoopGoalInput,
+    CreateAgentLoopInput, UpdateAgentLoopInput,
 };
 pub use agent_manager::{
     validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
@@ -146,6 +146,11 @@ pub use event_triggers::{
     EventTriggerStore, FireEventTriggerInput, FireEventTriggerOutcome, TestEventTriggerInput,
     TestEventTriggerOutcome, UpdateEventTriggerInput,
 };
+pub use runtime::heartbeat::{
+    reconcile_runtime_and_tasks, Goal, HeartbeatSettings, HeartbeatStore, ReconcileReport,
+    StalledRunFailure, MAX_RECONCILE_INTERVAL_SECS, MAX_STALL_NUDGES, MIN_RECONCILE_INTERVAL_SECS,
+    STALL_TASK_HOURS, STUCK_RUN_MINUTES,
+};
 pub use runtime::trigger_condition::{ConditionJudge, ConditionVerdict, SharedConditionJudge};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
@@ -156,12 +161,11 @@ pub use runtime_registry::{RuntimeDescriptor, RuntimeKind, RuntimeRegistry, CLOU
 pub use safety::{Safety, SpendBudgetStatus};
 pub use skill_manager::{Skill, SkillManager};
 pub use system_broker::{
-    ApprovalKind, ApprovalMetadata, ImageGenerator, InputFieldCondition, InputFieldOption,
-    InputFieldSpec, InputFieldType, InputFormSection, InputRequest, InputRequestKind,
-    InputRequestPayload, InputRequestResult, InputRequestSpec, InputRequestStatus, PausedVerdict,
-    RunPausedMetadata, SharedImageGenerator, SharedShellExecutor, SharedSystemBroker,
-    SharedUserInputBroker, ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch,
-    SystemBroker, UserInputBroker,
+    ImageGenerator, InputFieldCondition, InputFieldOption, InputFieldSpec, InputFieldType,
+    InputFormSection, InputRequest, InputRequestKind, InputRequestPayload, InputRequestResult,
+    InputRequestSpec, InputRequestStatus, PausedVerdict, RunPausedMetadata, SharedImageGenerator,
+    SharedShellExecutor, SharedSystemBroker, SharedUserInputBroker, ShellExecRequest,
+    ShellExecResult, ShellExecutor, ShellLaunch, SystemBroker, UserInputBroker,
 };
 pub use tool_contract::{
     snake_case_keys, ActionScope, ExecutionTarget, IntoToolOutput, JsonOutput, Tool, ToolCategory,

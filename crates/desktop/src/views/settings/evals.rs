@@ -21,8 +21,8 @@ use crate::models::evals::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, detail_list, form_field,
-    ghost_button, note, plain_reason, primary_button, removal_button, secondary_button,
+    RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, detail_list, error_line, form_field,
+    ghost_button, meta_row, note, plain_reason, primary_button, removal_button, secondary_button,
     segmented_control, select_button, tag,
 };
 
@@ -504,7 +504,7 @@ impl SettingsView {
                     Ok(ver) => {
                         view.evals.feedback = Some((
                             format!(
-                                "Applied change bundle through v{} ({} · {}). Rollback snapshot saved.",
+                                "Applied change bundle through v{} ({}, {}). Rollback snapshot saved.",
                                 ver.iteration, ver.target_bot, ver.target_surface
                             ),
                             false,
@@ -947,7 +947,7 @@ fn render_models_and_guards_section(
 
     let estimate_text = if let Some(est) = &view.evals.estimate {
         let mut msg = format!(
-            "Estimated baseline ~${:.3} (~{}k tok) · Max hill-climb ~${:.3} (~{}k tok)",
+            "Estimated baseline ~${:.3} (~{}k tok), max hill-climb ~${:.3} (~{}k tok)",
             est.baseline_est_usd,
             est.baseline_est_tokens / 1000,
             est.max_hill_climb_est_usd,
@@ -955,7 +955,7 @@ fn render_models_and_guards_section(
         );
         if !est.unpriced_roles.is_empty() {
             msg.push_str(&format!(
-                " · Unpriced ({}) — protected by Token cap",
+                ". Unpriced ({}) — protected by Token cap",
                 est.unpriced_roles.join(", ")
             ));
         }
@@ -1080,7 +1080,7 @@ fn render_run_monitor_section(
                 } else {
                     "hill-climb"
                 };
-                btn.label(format!("{} · {}", mode_tag, r.status))
+                btn.label(format!("{mode_tag} ({})", r.status))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_eval_run(run_id.clone(), cx);
                     }))
@@ -1124,7 +1124,7 @@ fn render_run_monitor_section(
         .map(|s| format!("{:.0}%", s * 100.0))
         .unwrap_or_else(|| "—".into());
     let progress_detail = format!(
-        "{} · Iter {}/{} · Baseline {} -> Best {} · {} tok",
+        "{}, iter {}/{}, baseline {} -> best {}, {} tok",
         if run.mode == "baseline_only" {
             "Baseline"
         } else {
@@ -1136,11 +1136,6 @@ fn render_run_monitor_section(
         best_pct,
         run.total_tokens
     );
-    let cost_breakdown = format!(
-        "Spent ${:.3} total — Bots ${:.3} · Judge ${:.3} · Optimizer ${:.3}",
-        run.total_cost_usd, run.bot_cost_usd, run.judge_cost_usd, run.optimizer_cost_usd
-    );
-
     children.push(
         settings_row(
             run.suite_name.clone(),
@@ -1151,17 +1146,26 @@ fn render_run_monitor_section(
                 true,
                 rush,
             )),
-            Some(
-                run.error
-                    .as_ref()
-                    .map(|e| format!("{cost_breakdown} · {e}"))
-                    .unwrap_or(cost_breakdown),
-            ),
+            None,
             [],
             rush,
         )
         .into_any_element(),
     );
+    if let Some(meta) = meta_row(
+        [
+            format!("Total ${:.3}", run.total_cost_usd),
+            format!("Bots ${:.3}", run.bot_cost_usd),
+            format!("Judge ${:.3}", run.judge_cost_usd),
+            format!("Optimizer ${:.3}", run.optimizer_cost_usd),
+        ],
+        rush,
+    ) {
+        children.push(meta.into_any_element());
+    }
+    if let Some(err) = &run.error {
+        children.push(error_line(err, rush).into_any_element());
+    }
 
     if !run.diagnosis.is_empty() {
         let diag_text = run
@@ -1252,13 +1256,22 @@ fn render_iteration_row(
         .overall_score
         .map(|s| format!("{:.0}%", s * 100.0))
         .unwrap_or_else(|| "blocked".to_owned());
-    let target_label = if iter.target_bot.is_empty() {
-        String::new()
-    } else if let Some(sk) = &iter.target_skill {
-        format!(" · {} (skill:{sk})", iter.target_bot)
+    let iter_title = if iter.target_bot.is_empty() {
+        format!("Baseline (v{})", iter.iteration)
     } else {
-        format!(" · {} ({})", iter.target_bot, iter.target_surface)
+        format!("v{} — {}", iter.iteration, iter.target_bot)
     };
+    let mut summary_parts = vec![
+        score_text,
+        format!("{}/{} passed", iter.passed_count, iter.total_count),
+    ];
+    if !iter.target_bot.is_empty() {
+        if let Some(sk) = &iter.target_skill {
+            summary_parts.push(format!("skill:{sk}"));
+        } else if !iter.target_surface.is_empty() {
+            summary_parts.push(iter.target_surface.clone());
+        }
+    }
     let detail = if !iter.guard_errors.is_empty() {
         iter.guard_errors.join("; ")
     } else if !iter.verdict_reasons.is_empty() {
@@ -1268,11 +1281,8 @@ fn render_iteration_row(
     };
 
     settings_row(
-        format!(
-            "v{} · {} ({}/{}){target_label}",
-            iter.iteration, score_text, iter.passed_count, iter.total_count
-        ),
-        None,
+        iter_title,
+        meta_row(summary_parts, rush).map(|el| el.into_any_element()),
         Some(detail),
         [
             tag(iter.status.clone(), tone, rush).into_any_element(),
@@ -1301,7 +1311,7 @@ fn render_selected_iteration_detail(
     if !iter.diff_text.trim().is_empty() {
         let diff_preview: String = iter.diff_text.chars().take(6000).collect();
         box_col = box_col.child(form_field(
-            format!("Unified diff (v{} · {})", iter.iteration, iter.target_bot),
+            format!("Unified diff (v{}, {})", iter.iteration, iter.target_bot),
             div()
                 .w_full()
                 .p_3()
@@ -1320,7 +1330,7 @@ fn render_selected_iteration_detail(
     if !iter.delegation_traces.is_empty() {
         let hop_rows = iter.delegation_traces.iter().map(|hop| {
             let sub = format!(
-                "{} -> {} ({}) · tools [{}] · {} tok (${:.3})\nBrief: {}\nReply: {}",
+                "{} -> {} ({}), tools [{}], {} tok (${:.3})\nBrief: {}\nReply: {}",
                 hop.from_bot,
                 hop.to_bot,
                 hop.kind,
@@ -1376,17 +1386,17 @@ fn render_selected_iteration_detail(
                 TagTone::Attention
             };
             let mut sub = format!(
-                "{} · score {:.0}%{}",
+                "{}, score {:.0}%{}",
                 c.kind,
                 c.score * 100.0,
                 c.rubric_score
-                    .map(|r| format!(" · rubric {:.0}%", r * 100.0))
+                    .map(|r| format!(", rubric {:.0}%", r * 100.0))
                     .unwrap_or_default()
             );
             if !c.failures.is_empty() {
-                sub.push_str(&format!(" · {}", c.failures.join("; ")));
+                sub.push_str(&format!(" — {}", c.failures.join("; ")));
             } else if let Some(reason) = &c.rubric_reason {
-                sub.push_str(&format!(" · {reason}"));
+                sub.push_str(&format!(" — {reason}"));
             }
             settings_row(
                 c.case_id.clone(),
@@ -1431,16 +1441,21 @@ fn render_versions_section(
                     .map(|sk| format!("{} ({})", ver.target_surface, sk))
                     .unwrap_or_else(|| ver.target_surface.clone());
                 let detail = if let Some(rb) = &ver.rolled_back_at {
-                    format!("Applied {} · Rolled back {}", ver.applied_at, rb)
+                    format!("Applied {}, rolled back {}", ver.applied_at, rb)
                 } else {
                     format!(
-                        "Applied {} · hash {}",
+                        "Applied {}, hash {}",
                         ver.applied_at,
                         &ver.after_hash[..ver.after_hash.len().min(8)]
                     )
                 };
+                let version_tag =
+                    tag(format!("v{}", ver.iteration), TagTone::Neutral, rush).into_any_element();
                 let trailing: Vec<AnyElement> = if ver.rolled_back_at.is_some() {
-                    vec![tag("Rolled back", TagTone::Neutral, rush).into_any_element()]
+                    vec![
+                        version_tag,
+                        tag("Rolled back", TagTone::Neutral, rush).into_any_element(),
+                    ]
                 } else {
                     let ver_id = ver.id.clone();
                     let label = if ver.bundle_id.is_some() {
@@ -1449,6 +1464,7 @@ fn render_versions_section(
                         format!("{} ({})", ver.target_bot, surface_label)
                     };
                     vec![
+                        version_tag,
                         removal_button(("eval-ver-rollback", idx))
                             .label("Rollback")
                             .disabled(busy)
@@ -1460,10 +1476,7 @@ fn render_versions_section(
                     ]
                 };
                 settings_row(
-                    format!(
-                        "{} · {} (v{})",
-                        ver.target_bot, surface_label, ver.iteration
-                    ),
+                    format!("{} ({surface_label})", ver.target_bot),
                     None,
                     Some(detail),
                     trailing,

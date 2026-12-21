@@ -3,6 +3,8 @@
 
 mod bot_access;
 mod dispatch;
+mod execution;
+mod goals;
 mod schedule;
 mod store;
 
@@ -15,19 +17,24 @@ use rushdino_common::Result;
 
 pub(crate) use bot_access::{BotRoutines, NewRoutine};
 pub(crate) use dispatch::routine_input;
-#[allow(unused_imports)]
-pub use schedule::{is_quiet_reply, CronSchedule};
+pub(crate) use execution::{prepare_routine_execution, RoutineExecutionContext};
+#[cfg(test)]
+pub(crate) use goals::GOAL_STATUS_EXPIRED;
+pub use goals::{AgentLoopGoal, CreateAgentLoopGoalInput};
+pub use schedule::is_quiet_reply;
+#[cfg(test)]
+use schedule::CronSchedule;
+
+pub const SCHEDULE_KIND_RECURRING: &str = "recurring";
+pub const SCHEDULE_KIND_ONCE: &str = "once";
+pub const DELIVERY_MODE_NEW_THREAD: &str = "new_thread";
+pub const DELIVERY_MODE_SAME_THREAD: &str = "same_thread";
 
 /// A quiet routine keeps all provisional work rooted in its private execution conversation.
 pub(crate) fn is_provisional_context(ctx: &crate::runtime_context::ToolExecutionContext) -> bool {
     ctx.root_chat
         .as_ref()
         .is_some_and(|root| root.conversation_id.starts_with("routine:"))
-}
-
-pub(crate) async fn quiet_for_message(pool: &SqlitePool, message_id: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar::<_, i64>("SELECT COALESCE((SELECT l.quiet_if_empty FROM agent_messages m JOIN agent_loops l ON l.id=m.loop_id WHERE m.id=?),1)")
-        .bind(message_id).fetch_one(pool).await? != 0)
 }
 
 #[cfg(test)]
@@ -48,6 +55,24 @@ pub struct AgentLoop {
     pub agent_id: String,
     pub name: String,
     pub prompt: String,
+    #[serde(default = "default_schedule_kind")]
+    pub schedule_kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_at: Option<String>,
+    #[serde(default = "default_delivery_mode")]
+    pub delivery_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playbook_settings: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_loop_id: Option<String>,
+    #[serde(default)]
+    pub rearm_count: i64,
+    #[serde(default)]
+    pub max_rearms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<AgentLoopGoal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_secs: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +97,14 @@ pub struct AgentLoop {
     pub last_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+fn default_schedule_kind() -> String {
+    SCHEDULE_KIND_RECURRING.to_owned()
+}
+
+fn default_delivery_mode() -> String {
+    DELIVERY_MODE_NEW_THREAD.to_owned()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -124,7 +157,17 @@ where
 pub struct CreateAgentLoopInput {
     pub agent_id: String,
     pub name: String,
+    #[serde(default)]
     pub prompt: String,
+    pub schedule_kind: Option<String>,
+    pub run_at: Option<String>,
+    pub after_seconds: Option<i64>,
+    pub delivery_mode: Option<String>,
+    pub skill_name: Option<String>,
+    pub playbook_settings: Option<serde_json::Value>,
+    pub parent_loop_id: Option<String>,
+    pub max_rearms: Option<i64>,
+    pub goal: Option<CreateAgentLoopGoalInput>,
     pub interval_secs: Option<i64>,
     pub cron_expr: Option<String>,
     pub enabled: Option<bool>,
@@ -139,6 +182,14 @@ pub struct UpdateAgentLoopInput {
     pub name: Option<String>,
     pub prompt: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub run_at: Option<Option<String>>,
+    pub delivery_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub skill_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub playbook_settings: Option<Option<serde_json::Value>>,
+    pub max_rearms: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub interval_secs: Option<Option<i64>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub cron_expr: Option<Option<String>>,
@@ -152,19 +203,58 @@ pub struct UpdateAgentLoopInput {
 
 pub struct AgentLoopStore {
     pub(super) pool: Arc<SqlitePool>,
+    pub(super) safety: Option<Arc<crate::safety::Safety>>,
 }
 
 impl AgentLoopStore {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
-        Self { pool }
+        Self { pool, safety: None }
+    }
+
+    pub fn with_safety(mut self, safety: Arc<crate::safety::Safety>) -> Self {
+        self.safety = Some(safety);
+        self
+    }
+
+    pub(super) fn max_enabled_routines(&self) -> i64 {
+        self.safety
+            .as_ref()
+            .map(|s| s.limits().max_active_routines as i64)
+            .unwrap_or(schedule::MAX_ENABLED_ROUTINES)
+    }
+
+    pub(super) fn max_active_one_shots(&self) -> i64 {
+        self.safety
+            .as_ref()
+            .map(|s| s.limits().max_active_one_shots as i64)
+            .unwrap_or(schedule::MAX_ACTIVE_ONE_SHOTS)
     }
 
     pub(super) fn map_row(row: sqlx::sqlite::SqliteRow) -> Result<AgentLoop> {
+        let playbook_settings_json: Option<String> =
+            row.try_get("playbook_settings_json").unwrap_or(None);
+        let playbook_settings = playbook_settings_json
+            .as_deref()
+            .filter(|raw| !raw.trim().is_empty())
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
         Ok(AgentLoop {
             id: row.try_get("id")?,
             agent_id: row.try_get("agent_id")?,
             name: row.try_get("name")?,
             prompt: row.try_get("prompt")?,
+            schedule_kind: row
+                .try_get::<String, _>("schedule_kind")
+                .unwrap_or_else(|_| SCHEDULE_KIND_RECURRING.to_owned()),
+            run_at: row.try_get("run_at").unwrap_or(None),
+            delivery_mode: row
+                .try_get::<String, _>("delivery_mode")
+                .unwrap_or_else(|_| DELIVERY_MODE_NEW_THREAD.to_owned()),
+            skill_name: row.try_get("skill_name").unwrap_or(None),
+            playbook_settings,
+            parent_loop_id: row.try_get("parent_loop_id").unwrap_or(None),
+            rearm_count: row.try_get::<i64, _>("rearm_count").unwrap_or(0),
+            max_rearms: row.try_get::<i64, _>("max_rearms").unwrap_or(0),
+            goal: None,
             interval_secs: row.try_get("interval_secs")?,
             cron_expr: row.try_get("cron_expr")?,
             enabled: row.try_get::<i64, _>("enabled")? != 0,

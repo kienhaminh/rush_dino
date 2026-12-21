@@ -61,10 +61,10 @@ async fn local_check_is_durable_idempotent_and_cancellable() {
         .await
         .unwrap();
     sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?,?,?,?,?,?)")
-        .bind(&space).bind("entry").bind("@local/footage.mov").bind("footage").bind(42_i64).bind("rev1").execute(pool).await.unwrap();
+        .bind(&space).bind("entry").bind("footage.mov").bind("footage").bind(42_i64).bind("rev1").execute(pool).await.unwrap();
     let ctx = ToolContext::default();
     let request = || SpaceArgs {
-        path: Some("@local/footage.mov".into()),
+        path: Some("footage.mov".into()),
         operation_id: Some("op1".into()),
         ..args(SpaceAction::EnqueueLocalCheck, &space)
     };
@@ -102,9 +102,9 @@ async fn local_check_rejects_background_work_and_invalidates_revoked_grants() {
         .await
         .unwrap();
     sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?,?,?,?,?,?)")
-        .bind(&space).bind("entry").bind("@local/file.txt").bind("text").bind(5_i64).bind("rev").execute(pool).await.unwrap();
+        .bind(&space).bind("entry").bind("file.txt").bind("text").bind(5_i64).bind("rev").execute(pool).await.unwrap();
     let request = || SpaceArgs {
-        path: Some("@local/file.txt".into()),
+        path: Some("file.txt".into()),
         operation_id: Some("op".into()),
         ..args(SpaceAction::EnqueueLocalCheck, &space)
     };
@@ -142,14 +142,14 @@ async fn linked_content_uses_active_link_and_same_bot_chat() {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'a','@local/brief.txt','text',7,'rev')")
+    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'a','brief.txt','text',7,'rev')")
         .bind(&space).execute(pool).await.unwrap();
     let ctx = ToolContext {
         conversation_id: Some("a".into()),
         ..Default::default()
     };
     let request = |action| SpaceArgs {
-        path: Some("@local/brief.txt".into()),
+        path: Some("brief.txt".into()),
         operation_id: Some("read1".into()),
         ..args(action, &space)
     };
@@ -204,7 +204,9 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
         (NewFileKind::Canvas, "canvas"),
     ] {
         let job = tool.call(&ctx, create(kind)).await.unwrap();
-        assert_eq!(job["path"], format!("@local/Demo.{ext}"));
+        assert_eq!(job["path"], format!("Demo.{ext}"));
+        assert_eq!(job["space_id"], space);
+        assert_eq!(job["link"], format!("rushdino://space/{space}/Demo.{ext}"));
         assert_eq!(job["state"], "waiting_for_device");
         let status = tool
             .call(
@@ -217,22 +219,48 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
             .await
             .unwrap();
         assert_eq!(status["id"], job["id"]);
+        assert_eq!(status["space_id"], space);
+        assert_eq!(
+            status["link"],
+            format!("rushdino://space/{space}/Demo.{ext}")
+        );
         assert!(!home.path().join(format!("Album/Demo.{ext}")).exists());
     }
     let folder = tool
         .call(
             &ctx,
             SpaceArgs {
-                parent: Some("@local".into()),
+                parent: Some("".into()),
                 name: Some("Cuts".into()),
                 ..args(SpaceAction::CreateFolder, &space)
             },
         )
         .await
         .unwrap();
-    assert_eq!(folder["path"], "@local/Cuts");
+    assert_eq!(folder["path"], "Cuts");
+    assert_eq!(folder["space_id"], space);
+    assert!(folder.get("link").is_none());
     let doc = tool.call(&ctx, create(NewFileKind::Doc)).await.unwrap();
-    assert_eq!(doc["path"], "@local/Demo.md");
+    assert_eq!(doc["path"], "Demo.md");
+    assert_eq!(doc["space_id"], space);
+    assert_eq!(doc["link"], format!("rushdino://space/{space}/Demo.md"));
+    let written = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: Some("VAI-1.3.md".into()),
+                content: Some("# VAI 1.3\n".into()),
+                ..args(SpaceAction::WriteFile, &space)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(written["path"], "VAI-1.3.md");
+    assert_eq!(written["space_id"], space);
+    assert_eq!(
+        written["link"],
+        format!("rushdino://space/{space}/VAI-1.3.md")
+    );
     assert!(!home.path().join("runtime/space-files").exists());
     sqlx::query("DELETE FROM space_local_grants WHERE space_id=?")
         .bind(&space)

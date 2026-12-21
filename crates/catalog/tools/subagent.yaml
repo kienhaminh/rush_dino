@@ -1,0 +1,80 @@
+name: subagent
+description: >-
+  Spawn, inspect, wait on, or cancel focused child subagents owned by this conversation. Use
+  mode fresh (default) for a lean isolated context, or fork to reuse this conversation's cached
+  prefix without modifying its history. Set read_only true for exploration tasks that must not
+  write files, run commands, or mutate state. Subagents cannot spawn nested subagents or interrupt
+  the user.
+parameters:
+  additionalProperties: false
+  properties:
+    action:
+      enum:
+        - spawn
+        - status
+        - wait
+        - cancel
+      type: string
+    max_iterations:
+      description: Maximum tool iterations for spawn (1..=15, default 8).
+      format: uint
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    mode:
+      anyOf:
+        - enum:
+            - fresh
+            - fork
+          type: string
+        - type: 'null'
+      description: Context mode for spawn (fresh or fork, default fresh).
+    model_tier:
+      anyOf:
+        - oneOf:
+            - const: fast
+              type: string
+            - const: balanced
+              type: string
+            - const: deep
+              type: string
+        - type: 'null'
+      description: Optional model capability tier override for spawn.
+    read_only:
+      description: When true, restrict the subagent strictly to read-only tools.
+      type:
+        - boolean
+        - 'null'
+    run_id:
+      description: Owned subagent run id for status or cancel.
+      type:
+        - string
+        - 'null'
+    run_ids:
+      description: Owned subagent run ids to await for wait.
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    task:
+      description: Focused task prompt for spawn.
+      type:
+        - string
+        - 'null'
+    timeout_secs:
+      description: Timeout in seconds (spawn 10..=600 default 180; wait 1..=300 default 120).
+      format: uint64
+      minimum: 0
+      type:
+        - integer
+        - 'null'
+    wait:
+      description: When true, block until the spawned subagent completes (default false).
+      type:
+        - boolean
+        - 'null'
+  required:
+    - action
+  type: object

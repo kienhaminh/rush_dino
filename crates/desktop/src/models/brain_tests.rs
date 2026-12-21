@@ -452,9 +452,9 @@ fn rows_name_their_source_and_uses() {
     memory.evidence = vec!["o1".to_owned()];
     let entries = memory_entries(&[guidance, memory], &[pin("p1", "Ask", None)], &[]);
     let by_id = |id: &str| entries.iter().find(|e| e.id == id).unwrap();
-    assert_eq!(entry_source(by_id("r1")), "Guidance · 2 observations");
+    assert_eq!(entry_source(by_id("r1")), "Guidance (2 observations)");
     assert_eq!(entry_source(by_id("r2")), "1 observation");
-    assert_eq!(entry_source(by_id("p1")), "Pinned · your words");
+    assert_eq!(entry_source(by_id("p1")), "Pinned (your words)");
     assert_eq!(uses_label(by_id("r1")).as_deref(), Some("31×"));
     assert_eq!(uses_label(by_id("r2")), None);
 }
@@ -717,6 +717,30 @@ fn staged_memory_and_learning_helpers_format_cleanly() {
     let pending = pending_skill_proposals(&proposals, "tests");
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, "sp-1");
+
+    // Exact flattened server payload from `GET /api/dreams/skill-proposals`.
+    let flattened: SkillProposalsResponse = serde_json::from_value(serde_json::json!({
+        "proposals": [{
+            "id": "prop-flat-1",
+            "dreamId": "dream-1",
+            "skill": "weekly-sync",
+            "baseHash": "",
+            "candidate": "---\nname: weekly-sync\ndescription: Sync.\n---\nSteps",
+            "diff": "+Steps",
+            "rationale": "Drafted passively",
+            "evidence": [],
+            "status": "proposed",
+            "createdAt": "2026-12-21T00:00:00Z",
+            "observations": []
+        }],
+        "skippedObservations": []
+    }))
+    .unwrap();
+    assert_eq!(flattened.proposals.len(), 1);
+    assert_eq!(flattened.proposals[0].proposal.id, "prop-flat-1");
+    assert_eq!(flattened.proposals[0].proposal.skill, "weekly-sync");
+    assert_eq!(flattened.proposals[0].proposal.base_hash, "");
+    assert_eq!(flattened.proposals[0].proposal.status, "proposed");
 
     let agenda = vec![
         LearningAgendaItem {

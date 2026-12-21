@@ -164,3 +164,21 @@ fn legacy_mcp_bot_assignments_are_ignored_and_dropped_on_save() {
     let reloaded = load(&saved);
     assert!(gmail.same_connection(&reloaded.mcp_servers[0]));
 }
+
+#[test]
+fn retired_model_fallback_and_epoch_keys_still_load_and_are_dropped_on_save() {
+    let config = load(
+        "fallback_profile_ids = [\"old\"]\n[openai]\nmodel = \"gpt-old\"\n[anthropic]\nmodel = \"claude-old\"\n[prompt]\nepoch_retention_days = 7\npending_epoch_idle_minutes = 10\npinned_instructions_max_chars = 3000\n",
+    );
+    assert_eq!(config.prompt.pinned_instructions_max_chars, 3000);
+    let saved = toml::to_string(&config).unwrap();
+    for key in [
+        "fallback_profile_ids",
+        "[openai]",
+        "[anthropic]",
+        "epoch_retention_days",
+        "pending_epoch_idle_minutes",
+    ] {
+        assert!(!saved.contains(key), "{key} remained in:\n{saved}");
+    }
+}

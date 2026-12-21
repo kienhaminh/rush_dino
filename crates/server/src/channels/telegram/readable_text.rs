@@ -39,7 +39,7 @@ fn is_widget(info: &str) -> bool {
 /// A widget's title and summary; nothing when it has neither. `None` when the spec cannot be
 /// read, so the fence stays as it was written.
 fn widget_text(source: &str) -> Option<String> {
-    let spec = rushdino_ui_spec::parse_yaml(source).ok()?.spec;
+    let spec = rushdino_widgets::parse_yaml(source).ok()?.spec;
     let parts: Vec<String> = [spec.title, spec.summary]
         .into_iter()
         .flatten()

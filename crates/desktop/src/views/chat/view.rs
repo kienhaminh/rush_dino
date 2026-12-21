@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, StyleRefinement,
+    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_base::motion::Presence;
 use gpui_component::{
@@ -31,8 +31,8 @@ use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::motion::StackPushReveal;
 use crate::views::chat::presence::{BotPresence, Work, render_pinned_status_bar};
 use crate::views::chat::transcript::{
-    TranscriptCacheKey, TranscriptRow, is_peer_working, render_transcript_area, run_just_spoke,
-    should_show_active_run_bubble,
+    TranscriptCacheKey, TranscriptRow, is_peer_working, is_provider_in_center,
+    render_transcript_area, run_just_spoke, should_show_active_run_bubble,
 };
 use crate::views::chat::turn_cards::{build_markdown_style, trace_button};
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
@@ -64,10 +64,76 @@ pub(crate) struct PinnedStatusData {
     pub trace_id: Option<String>,
 }
 
+#[cfg(any(test, feature = "visual-snapshot"))]
+static TRANSCRIPT_RENDER_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(any(test, feature = "visual-snapshot"))]
+static INSPECTOR_RENDER_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn transcript_render_count() -> usize {
+    TRANSCRIPT_RENDER_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn inspector_render_count() -> usize {
+    INSPECTOR_RENDER_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn reset_chat_render_counts() {
+    TRANSCRIPT_RENDER_COUNT.store(0, std::sync::atomic::Ordering::Relaxed);
+    INSPECTOR_RENDER_COUNT.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Independent cached sibling view for the scrolling chat transcript so keystrokes in
+/// [`Composer`] and mascot animation frames in the inspector never re-render message rows.
+struct ChatTranscriptView {
+    chat: WeakEntity<ChatView>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Render for ChatTranscriptView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "visual-snapshot"))]
+        TRANSCRIPT_RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(chat) = self.chat.upgrade() else {
+            return div().size_full().into_any_element();
+        };
+        chat.update(cx, |view, view_cx| {
+            let (transcript, _) = render_transcript_area(view, window, view_cx);
+            transcript
+        })
+    }
+}
+
+/// Independent cached sibling view for the right-hand bot inspector so typing in [`Composer`]
+/// never re-renders the inspector column.
+struct ChatInspectorView {
+    chat: WeakEntity<ChatView>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Render for ChatInspectorView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "visual-snapshot"))]
+        INSPECTOR_RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(chat) = self.chat.upgrade() else {
+            return div().size_full().into_any_element();
+        };
+        chat.update(cx, |view, view_cx| {
+            render_inspector(view, view_cx).unwrap_or_else(|| div().size_full().into_any_element())
+        })
+    }
+}
+
 pub struct ChatView {
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,
     composer: Entity<Composer>,
+    transcript_view: Entity<ChatTranscriptView>,
+    inspector_view: Entity<ChatInspectorView>,
     window_handle: gpui::AnyWindowHandle,
     pub(crate) composer_height: Pixels,
     pub(crate) pinned_status_height: Pixels,
@@ -180,10 +246,31 @@ impl ChatView {
             }
         });
 
+        let chat_entity = cx.entity();
+        let chat_weak = cx.weak_entity();
+        let transcript_view = cx.new(|cx| {
+            let chat_sub = cx.observe(&chat_entity, |_, _, cx| cx.notify());
+            let theme_sub = cx.observe_global::<RushTheme>(|_, cx| cx.notify());
+            ChatTranscriptView {
+                chat: chat_weak.clone(),
+                _subscriptions: vec![chat_sub, theme_sub],
+            }
+        });
+        let inspector_view = cx.new(|cx| {
+            let chat_sub = cx.observe(&chat_entity, |_, _, cx| cx.notify());
+            let theme_sub = cx.observe_global::<RushTheme>(|_, cx| cx.notify());
+            ChatInspectorView {
+                chat: chat_weak,
+                _subscriptions: vec![chat_sub, theme_sub],
+            }
+        });
+
         Self {
             app_state,
             search_input,
             composer,
+            transcript_view,
+            inspector_view,
             window_handle: window.window_handle(),
             composer_height: px(0.0),
             pinned_status_height: px(0.0),
@@ -231,6 +318,11 @@ impl ChatView {
 
     pub(crate) fn search_input(&self) -> &Entity<InputState> {
         &self.search_input
+    }
+
+    #[cfg(feature = "visual-snapshot")]
+    pub(crate) fn composer_text(&self, cx: &gpui::App) -> String {
+        self.composer.read(cx).input.read(cx).value().to_string()
     }
 
     pub(crate) fn markdown_style(&mut self, rush: &RushTheme) -> TextViewStyle {
@@ -284,19 +376,6 @@ impl ChatView {
 
     pub(crate) fn request_draft(&self, request_id: &str) -> Option<&RequestDraft> {
         self.request_drafts.get(request_id)
-    }
-
-    pub(crate) fn ensure_request_draft(
-        &mut self,
-        request: &InputRequest,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.request_drafts.contains_key(&request.request_id) {
-            let draft = RequestDraft::ensure_for_request(request, window, cx);
-            self.request_drafts
-                .insert(request.request_id.clone(), draft);
-        }
     }
 
     pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -656,152 +735,21 @@ impl ChatView {
         cx.notify();
     }
 
-    pub(crate) fn toggle_question_option(
+    /// Ticks or unticks `value` on a pick-any question.
+    pub(crate) fn toggle_question_tick(
         &mut self,
         request_id: &str,
-        option_value: &str,
-        multi: bool,
+        value: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            if multi {
-                if !draft.selected_options.remove(option_value) {
-                    draft.selected_options.insert(option_value.to_owned());
-                }
-            } else {
-                draft.selected_options.clear();
-                draft.selected_options.insert(option_value.to_owned());
-                draft.other_on = false;
-            }
-            cx.notify();
+        let draft = self
+            .request_drafts
+            .entry(request_id.to_owned())
+            .or_default();
+        if !draft.ticked.remove(value) {
+            draft.ticked.insert(value.to_owned());
         }
-    }
-
-    pub(crate) fn select_question_other(
-        &mut self,
-        request_id: &str,
-        multi: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            if multi {
-                draft.other_on = !draft.other_on;
-            } else {
-                draft.other_on = true;
-                draft.selected_options.clear();
-            }
-            if draft.other_on
-                && let Some(input) = draft.other_input.as_ref()
-            {
-                input.update(cx, |state, cx| state.focus(window, cx));
-            }
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn on_question_other_focused(
-        &mut self,
-        request_id: &str,
-        multi: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            let mut changed = false;
-            if !multi {
-                if !draft.other_on || !draft.selected_options.is_empty() {
-                    draft.other_on = true;
-                    draft.selected_options.clear();
-                    changed = true;
-                }
-            } else if !draft.other_on {
-                draft.other_on = true;
-                changed = true;
-            }
-            if changed {
-                cx.notify();
-            }
-        }
-    }
-
-    pub(crate) fn on_question_other_changed(
-        &mut self,
-        request_id: &str,
-        multi: bool,
-        has_text: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            if !multi {
-                if has_text {
-                    draft.other_on = true;
-                    draft.selected_options.clear();
-                }
-            } else if has_text {
-                draft.other_on = true;
-            }
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn toggle_approval_command(&mut self, request_id: &str, cx: &mut Context<Self>) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            draft.command_expanded = !draft.command_expanded;
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn toggle_approval_paths(&mut self, request_id: &str, cx: &mut Context<Self>) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            draft.paths_expanded = !draft.paths_expanded;
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_form_value(
-        &mut self,
-        request_id: &str,
-        field_name: &str,
-        value: Value,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            draft.form_values.insert(field_name.to_owned(), value);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn toggle_form_multiselect(
-        &mut self,
-        request_id: &str,
-        field_name: &str,
-        option_value: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(draft) = self.request_drafts.get_mut(request_id) {
-            let mut set: Vec<String> = draft
-                .form_values
-                .get(field_name)
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(pos) = set.iter().position(|v| v == option_value) {
-                set.remove(pos);
-            } else {
-                set.push(option_value.to_owned());
-            }
-            set.sort();
-            draft.form_values.insert(
-                field_name.to_owned(),
-                Value::Array(set.into_iter().map(Value::String).collect()),
-            );
-            cx.notify();
-        }
+        cx.notify();
     }
 
     pub(crate) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
@@ -1021,7 +969,11 @@ impl Render for ChatView {
             px(0.0)
         };
 
-        let (transcript, provider_in_center) = render_transcript_area(self, window, cx);
+        let provider_in_center = is_provider_in_center(self.app_state.read(cx));
+        let transcript = self
+            .transcript_view
+            .clone()
+            .cached(StyleRefinement::default().flex_1().min_h_0().w_full());
         let pinned_status: Option<AnyElement> = status_presence
             .should_render()
             .then(|| {
@@ -1060,6 +1012,7 @@ impl Render for ChatView {
             })
             .flatten();
         let padding = crate::theme::page_content_padding(window);
+        let subagent_strip = render_subagent_strip(&self.app_state, cx);
         let view = cx.weak_entity();
         let composer = (!provider_in_center).then(|| {
             v_flex()
@@ -1104,6 +1057,7 @@ impl Render for ChatView {
                             });
                         })
                         .children(pinned_status)
+                        .children(subagent_strip)
                         .child(div().w_full().block_mouse_except_scroll().child(
                             if needs_provider {
                                 render_connect_provider(self.app_state.clone(), cx)
@@ -1113,7 +1067,16 @@ impl Render for ChatView {
                         )),
                 )
         });
-        let inspector = render_inspector(self, cx);
+        let inspector = self.inspector_open.then(|| {
+            self.inspector_view.clone().cached(
+                StyleRefinement::default()
+                    .w(relative(0.34))
+                    .min_w(px(340.0))
+                    .max_w(px(400.0))
+                    .h_full()
+                    .flex_shrink_0(),
+            )
+        });
         self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
         if self.drag_over && !cx.has_active_drag() {
@@ -1200,6 +1163,91 @@ impl Render for ChatView {
                 .children(inspector),
         )
     }
+}
+
+/// Quiet inline strip shown above the composer only when the open conversation owns active
+/// child subagent runs.
+fn render_subagent_strip(
+    app_state: &Entity<AppState>,
+    cx: &mut Context<ChatView>,
+) -> Option<AnyElement> {
+    let active_conv = app_state.read(cx).active_conversation_id.clone();
+    let runs: Vec<_> = app_state
+        .read(cx)
+        .active_subagents
+        .iter()
+        .filter(|run| {
+            run.source.starts_with("subagent:")
+                && run.parent_session_id.as_deref() == Some(active_conv.as_str())
+        })
+        .cloned()
+        .collect();
+    if runs.is_empty() {
+        return None;
+    }
+    let rush = *RushTheme::global(cx);
+    let mut rows = v_flex().w_full().gap_1().pb_2();
+    for (idx, run) in runs.into_iter().enumerate() {
+        let mode_label = if run.source == "subagent:fork" {
+            "Fork"
+        } else {
+            "Fresh"
+        };
+        let raw_title = run
+            .title
+            .strip_prefix("Subagent (fork): ")
+            .or_else(|| run.title.strip_prefix("Subagent (fresh): "))
+            .unwrap_or(run.title.as_str())
+            .trim();
+        let label = if raw_title.is_empty() {
+            "Subagent".to_owned()
+        } else {
+            raw_title.to_owned()
+        };
+        let run_id = run.id.clone();
+        let state_for_stop = app_state.clone();
+        rows = rows.child(
+            h_flex()
+                .id(("chat-subagent-row", idx))
+                .w_full()
+                .gap_2()
+                .px_2p5()
+                .py_1()
+                .items_center()
+                .rounded(crate::theme::RADIUS_MD)
+                .bg(rush.surface)
+                .border_1()
+                .border_color(rush.hair)
+                .child(crate::theme::status_dot(crate::theme::DotTone::Live, &rush))
+                .child(crate::theme::tag(
+                    mode_label,
+                    crate::theme::TagTone::Neutral,
+                    &rush,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(label),
+                )
+                .child(
+                    crate::theme::action_icon(
+                        ("chat-subagent-stop", idx),
+                        gpui_kit_assets::IconName::Square,
+                        "Stop subagent",
+                    )
+                    .on_click(move |_, _, cx| {
+                        state_for_stop.update(cx, |s, cx| {
+                            s.abort_subagent_run(run_id.clone(), cx);
+                        });
+                    }),
+                ),
+        );
+    }
+    Some(rows.into_any_element())
 }
 
 pub(super) fn connect_provider_button(app_state: Entity<AppState>) -> impl IntoElement {

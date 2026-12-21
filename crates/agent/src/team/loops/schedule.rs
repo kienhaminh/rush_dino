@@ -9,6 +9,20 @@ const MAX_INTERVAL_SECS: i64 = 365 * 24 * 3600;
 /// Routines that can be on at once, across all bots.
 pub(crate) const MAX_ENABLED_ROUTINES: i64 = 20;
 
+/// One-shot check-in bounds.
+pub(crate) const MIN_ONCE_DELAY_SECS: i64 = 60;
+pub(crate) const MAX_ONCE_DELAY_SECS: i64 = 30 * 24 * 3600;
+pub(crate) const MAX_ACTIVE_ONE_SHOTS: i64 = 10;
+pub(crate) const MAX_ACTIVE_ONE_SHOTS_PER_CHAT: i64 = 3;
+pub(crate) const MAX_REARMS_LIMIT: i64 = 3;
+pub(crate) const MAX_PLAYBOOK_SETTINGS_BYTES: usize = 8 * 1024;
+
+/// Stricter bounds for Watch-mode one-shot check-ins created inside outside channels.
+pub(crate) const CHANNEL_ONCE_MIN_DELAY_SECS: i64 = 5 * 60;
+pub(crate) const CHANNEL_ONCE_MAX_DELAY_SECS: i64 = 24 * 3600;
+pub(crate) const CHANNEL_MAX_ACTIVE_ONE_SHOTS: i64 = 1;
+pub(crate) const CHANNEL_MAX_REARMS: i64 = 1;
+
 pub(super) fn format_utc(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
@@ -196,14 +210,89 @@ pub struct CronSchedule {
     dow: CronField,
 }
 
-/// Returns `true` when an agent routine response signals nothing actionable occurred.
+/// Returns `true` when an agent routine or check-in response signals nothing actionable occurred.
 pub fn is_quiet_reply(content: &str) -> bool {
     let trimmed = content.trim();
     if trimmed.is_empty() {
         return true;
     }
     let normalized = trimmed.trim_matches('`').trim();
-    normalized.eq_ignore_ascii_case("[NO_UPDATE]") || normalized.eq_ignore_ascii_case("NO_UPDATE")
+    normalized.eq_ignore_ascii_case("[NO_UPDATE]")
+        || normalized.eq_ignore_ascii_case("NO_UPDATE")
+        || normalized.eq_ignore_ascii_case("[NO_REPLY]")
+        || normalized.eq_ignore_ascii_case("NO_REPLY")
+        || normalized.eq_ignore_ascii_case("[quiet]")
+}
+
+pub(super) fn validate_once_run_at(
+    run_at: Option<&str>,
+    after_seconds: Option<i64>,
+    now: DateTime<Utc>,
+    min_delay: i64,
+    max_delay: i64,
+) -> Result<DateTime<Utc>> {
+    let run_at_trimmed = run_at.map(str::trim).filter(|s| !s.is_empty());
+    let due = match (run_at_trimmed, after_seconds) {
+        (Some(_), Some(_)) => {
+            return Err(AppError::Validation(
+                "specify either runAt or afterSeconds for a one-shot check-in, not both".to_owned(),
+            ));
+        }
+        (None, None) => {
+            return Err(AppError::Validation(
+                "either runAt or afterSeconds is required for a one-shot check-in".to_owned(),
+            ));
+        }
+        (Some(raw), None) => DateTime::parse_from_rfc3339(raw)
+            .map_err(|_| {
+                AppError::Validation("runAt must be an RFC 3339 timestamp with timezone".to_owned())
+            })?
+            .with_timezone(&Utc),
+        (None, Some(delay)) => {
+            if !(min_delay..=max_delay).contains(&delay) {
+                return Err(AppError::Validation(format!(
+                    "afterSeconds must be between {min_delay} and {max_delay}"
+                )));
+            }
+            now + Duration::seconds(delay)
+        }
+    };
+    let delta = (due - now).num_seconds();
+    if delta < min_delay {
+        return Err(AppError::Validation(format!(
+            "one-shot check-in must be at least {min_delay} seconds in the future"
+        )));
+    }
+    if delta > max_delay {
+        return Err(AppError::Validation(format!(
+            "one-shot check-in must be at most {max_delay} seconds in the future"
+        )));
+    }
+    Ok(due)
+}
+
+pub(super) fn validate_playbook_settings(
+    value: Option<&serde_json::Value>,
+) -> Result<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    if !value.is_object() {
+        return Err(AppError::Validation(
+            "playbookSettings must be a JSON object".to_owned(),
+        ));
+    }
+    let encoded = serde_json::to_string(value)
+        .map_err(|e| AppError::Validation(format!("invalid playbookSettings: {e}")))?;
+    if encoded.len() > MAX_PLAYBOOK_SETTINGS_BYTES {
+        return Err(AppError::Validation(format!(
+            "playbookSettings exceeds {MAX_PLAYBOOK_SETTINGS_BYTES} bytes"
+        )));
+    }
+    Ok(Some(encoded))
 }
 
 impl CronSchedule {

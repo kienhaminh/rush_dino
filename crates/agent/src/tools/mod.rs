@@ -25,6 +25,7 @@ pub mod runtime;
 pub mod send_message;
 pub mod skill_load;
 pub mod skill_search;
+pub mod subagent;
 pub mod team_tasks;
 pub mod update_plan;
 pub mod update_status;
@@ -87,6 +88,7 @@ pub struct BuiltinToolContributor {
     pub agent_manager: Arc<AgentManager>,
     pub message_store: Arc<AgentMessageStore>,
     pub skills: Arc<SkillManager>,
+    pub safety: Option<Arc<crate::safety::Safety>>,
     pub file_states: Arc<FileStateStore>,
     pub images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<ProcessLauncher>,
@@ -98,6 +100,7 @@ pub struct BuiltinToolContributor {
     pub pinned_instructions_max_chars: usize,
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
     pub runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
+    pub subagent_runner: Option<Arc<crate::engine::subagents::SubagentRunner>>,
 }
 
 impl ToolContributor for BuiltinToolContributor {
@@ -106,7 +109,7 @@ impl ToolContributor for BuiltinToolContributor {
     }
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
-        vec![
+        let mut tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(
                 WebSearchTool::new(
                     self.tinyfish_search_endpoint.clone(),
@@ -144,7 +147,6 @@ impl ToolContributor for BuiltinToolContributor {
                     self.system_broker.clone(),
                     self.home_dir.clone(),
                 )
-                .with_operator(self.system_broker.clone())
                 .with_process_launcher(self.process_launcher.clone()),
             ),
             Arc::new(GitRemoteTool::new(self.home_dir.clone())),
@@ -201,16 +203,25 @@ impl ToolContributor for BuiltinToolContributor {
                 )
                 .with_pin_budget(self.pinned_instructions_max_chars),
             ),
-            Arc::new(RoutinesTool::new(
-                self.pool.clone(),
-                self.agent_manager.clone(),
-            )),
+            Arc::new({
+                let tool = RoutinesTool::new(self.pool.clone(), self.agent_manager.clone())
+                    .with_skills(self.skills.clone());
+                if let Some(safety) = &self.safety {
+                    tool.with_safety(safety.clone())
+                } else {
+                    tool
+                }
+            }),
             Arc::new(follow_up::FollowUpTool(self.pool.as_ref().clone())),
             Arc::new(BackgroundProcessTool::new(self.process_launcher.clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(SkillSearchTool::new(self.skills.clone())),
             Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
-        ]
+        ];
+        if let Some(runner) = &self.subagent_runner {
+            tools.push(Arc::new(subagent::SubagentTool::new(runner.clone())));
+        }
+        tools
     }
 }
 
@@ -268,6 +279,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<send_message::SendUserTool>();
     check_schema::<skill_load::SkillLoadTool>();
     check_schema::<skill_search::SkillSearchTool>();
+    check_schema::<subagent::SubagentTool>();
     check_schema::<team_tasks::TeamTasksTool>();
     check_schema::<update_plan::UpdatePlanTool>();
     check_schema::<update_status::UpdateStatusTool>();

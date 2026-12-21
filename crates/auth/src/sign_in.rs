@@ -203,7 +203,7 @@ impl CachedTokenSource {
 ///
 /// `credentials` is replaced by what is stored at `credentials_path`, so it holds the token
 /// returned. A refresh the provider refuses asks the user to sign in again.
-pub async fn valid_access_token(
+pub(crate) async fn valid_access_token(
     profile: &ProviderProfile,
     credentials: &mut CredentialsConfig,
     credentials_path: &Path,

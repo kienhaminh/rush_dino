@@ -99,9 +99,9 @@ impl Connector {
         let count = count_noun(self.tool_count as usize, "tool", "tools");
         match self.tools_changed.as_slice() {
             [] => count,
-            [one] => format!("{count} · {one} changed"),
-            [first, second] => format!("{count} · {first} and {second} changed"),
-            [first, rest @ ..] => format!("{count} · {first} and {} more changed", rest.len()),
+            [one] => format!("{count} ({one} changed)"),
+            [first, second] => format!("{count} ({first} and {second} changed)"),
+            [first, rest @ ..] => format!("{count} ({first} and {} more changed)", rest.len()),
         }
     }
 }

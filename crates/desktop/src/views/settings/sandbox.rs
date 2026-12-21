@@ -105,10 +105,10 @@ pub fn grant_detail(grant: &GrantEntry) -> String {
         "reviewer" => "allowed by the reviewer",
         _ => "reached before the sandbox blocked",
     };
-    let mut detail = format!("{} · {what} · {by}", grant.bot_id);
+    let mut detail = format!("{}, {what}, {by}", grant.bot_id);
     let reason = grant.reason.trim();
     if !reason.is_empty() && grant.granted_by != "learned" {
-        detail.push_str(" · ");
+        detail.push_str(": ");
         detail.push_str(reason);
     }
     detail
@@ -300,7 +300,7 @@ fn render_checkpoints(
                         rush,
                     ));
                     format!(
-                        "{}'s run · {}",
+                        "{}'s run: {}",
                         checkpoint.bot_id,
                         ago(&checkpoint.created_at, now)
                     )
@@ -316,7 +316,7 @@ fn render_checkpoints(
                             .into_any_element(),
                     );
                     format!(
-                        "{}'s run · {}",
+                        "{}'s run: {}",
                         checkpoint.bot_id,
                         ago(&checkpoint.created_at, now)
                     )

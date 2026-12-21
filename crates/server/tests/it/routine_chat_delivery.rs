@@ -211,7 +211,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
             json!({"tool":"bash", "args":{"async_after_ms":1, "command":"true"}}),
             json!({"tool":"channel_send", "args":{"channel_id":"missing", "text":"provisional escape"}}),
             json!({"tool":"send_user", "args":{"text":"provisional escape"}}),
-            json!({"tool":"request_user_input", "args":{"question":"provisional escape"}}),
+            json!({"tool":"request_user_input", "args":{"prompt":"provisional escape", "choices":["Yes", "No"]}}),
         ];
         calls.get(prior).cloned()
     }));

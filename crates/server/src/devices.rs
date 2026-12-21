@@ -30,7 +30,7 @@ pub const MIN_CLIENT_API_VERSION: u32 = 3;
 /// What this server offers desktops: the highest level in `crates/desktop/api-contract.txt`,
 /// whose routes and fields a server at this level serves. A desktop refuses to show a server's
 /// data below its own level. The repo rules keep it equal to the desktop's `DESKTOP_API_LEVEL`.
-pub const API_LEVEL: u32 = 1;
+pub const API_LEVEL: u32 = 6;
 
 /// The name desktops show for this server.
 pub fn server_display_name() -> String {

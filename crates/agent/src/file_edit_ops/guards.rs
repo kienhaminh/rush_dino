@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rushdino_common::{AppError, Result};
 
 /// The same names the OS guard on bot shells hides (`rushdino_security::shell_guard`).
-const PROTECTED_READ_STATE: [&str; 9] = rushdino_security::shell_guard::RUNTIME_PRIVATE;
+const PROTECTED_READ_STATE: &[&str] = &rushdino_security::shell_guard::RUNTIME_PRIVATE;
 
 /// Files holding private credentials: `read` refuses them, so `edit` and
 /// `write` need no prior read and never echo their content. An env template a
@@ -93,6 +93,16 @@ pub(crate) fn protect_runtime_config(path: &Path, runtime_home: &Path) -> Result
             "state bundles and backups are operator-owned".to_owned(),
         ));
     }
+    if is_operator_state(path, &home, "tmp") {
+        return Err(AppError::Validation(
+            "server temporary storage is operator-owned".to_owned(),
+        ));
+    }
+    if is_operator_state(path, &home, "backups") {
+        return Err(AppError::Validation(
+            "database backups are operator-owned".to_owned(),
+        ));
+    }
     for name in [
         "config.toml",
         "config.tmp",
@@ -160,8 +170,8 @@ pub(crate) fn check_unrestricted_write_allowed(path: &Path, runtime_home: &Path)
     Ok(())
 }
 
-/// Whether `path` is inside the runtime home's folder `name` (`updates/`, `state-transfer/`),
-/// by any spelling.
+/// Whether `path` is inside the runtime home's folder `name` (`updates/`, `state-transfer/`,
+/// `tmp/`, `backups/`), by any spelling.
 fn is_operator_state(path: &Path, home: &Path, name: &str) -> bool {
     let folder = home.join(name);
     if path.starts_with(&folder) {

@@ -116,9 +116,10 @@ impl InboxDispatcher {
         if let Ok(Some(msg)) = self.store.get(message).await {
             if let Some(loop_id) = msg.loop_id.as_deref() {
                 if let Some(destination) = msg.root_chat_conversation_id.as_deref() {
-                    let available: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)")
-                        .bind(destination).fetch_one(self.turn.conversation.pool().as_ref()).await?;
-                    blocked = !available;
+                    let store = crate::agent_loops::AgentLoopStore::new(
+                        self.turn.conversation.pool().clone(),
+                    );
+                    blocked = !store.origin_chat_available(destination).await?;
                 }
                 let failure = if blocked {
                     "original chat is unavailable"
@@ -186,9 +187,8 @@ impl InboxDispatcher {
                 break;
             };
             let agent_id = message.to_agent.clone();
-            if self.turn.agent_manager.is_main(&agent_id)
+            if message.from_agent == crate::heartbeat::SENDER
                 && message.kind == crate::heartbeat::KIND
-                && message.from_agent == crate::heartbeat::SENDER
             {
                 if let Err(error) = self.process_follow_up(&message.id).await {
                     // A transient failure saving an outcome must leave this occurrence retryable.
@@ -345,7 +345,7 @@ impl InboxDispatcher {
     }
 
     /// Tells whoever gave `agent_id` the failed task (or Main) so it can recover it.
-    async fn notify_of_teammate_failure(
+    pub(super) async fn notify_of_teammate_failure(
         &self,
         agent_id: &str,
         message: &AgentMessage,

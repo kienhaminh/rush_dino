@@ -9,6 +9,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     self, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, detail_heading,
+    line_height,
 };
 
 pub use crate::theme::{DotTone, status_dot};
@@ -84,6 +85,17 @@ pub fn settings_group(
 /// Shortest settings row: one line of text beside a 24px control.
 pub const ROW_MIN_HEIGHT: gpui::Pixels = px(48.0);
 
+/// Space above and below a settings row's text, and between its label and the lines under it.
+const ROW_PADDING_Y: gpui::Pixels = px(12.0);
+const ROW_LINE_GAP: gpui::Pixels = px(4.0);
+
+/// An item row's height (one with a logo or mark: an account, a CLI, a device): its label over one
+/// status line. An item row keeps it whether or not it shows a status, so the rows of a list line
+/// up and a status that comes or goes (Installing, Install failed) never moves the rows below.
+pub fn item_row_min_height() -> gpui::Pixels {
+    line_height(TYPE_SECONDARY) + ROW_LINE_GAP + line_height(TYPE_MICRO) + ROW_PADDING_Y * 2.0
+}
+
 pub fn settings_row(
     label: impl Into<SharedString>,
     status: Option<AnyElement>,
@@ -94,9 +106,9 @@ pub fn settings_row(
     settings_row_with_leading(None, label, status, detail, trailing, rush)
 }
 
-/// Settings row (min 48px): label 13px `text`, then at most a one-line status (dot, state and
-/// detail, see [`status_line`]) and a 12px `textSubtle` detail that may wrap, trailing controls on
-/// the right.
+/// Settings row (min 48px; with a `leading` logo or mark, [`item_row_min_height`]): label 13px
+/// `text`, then at most a one-line status (dot, state and detail, see [`status_line`]) and a 12px
+/// `textSubtle` detail that may wrap, trailing controls on the right.
 pub fn settings_row_with_leading(
     leading: Option<AnyElement>,
     label: impl Into<SharedString>,
@@ -105,7 +117,12 @@ pub fn settings_row_with_leading(
     trailing: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
-    let mut left_text = v_flex().flex_1().min_w_0().gap_1().child(
+    let min_height = if leading.is_some() {
+        item_row_min_height()
+    } else {
+        ROW_MIN_HEIGHT
+    };
+    let mut left_text = v_flex().flex_1().min_w_0().gap(ROW_LINE_GAP).child(
         div()
             .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
@@ -144,8 +161,8 @@ pub fn settings_row_with_leading(
 
     h_flex()
         .w_full()
-        .min_h(ROW_MIN_HEIGHT)
-        .py_3()
+        .min_h(min_height)
+        .py(ROW_PADDING_Y)
         .items_center()
         .justify_between()
         .gap_4()
@@ -207,13 +224,8 @@ pub fn status_line(
         .when_some(detail.filter(|d| !d.trim().is_empty()), |this, d| {
             this.child(
                 div()
-                    .flex_shrink_0()
-                    .text_color(rush.text_subtle)
-                    .child("·"),
-            )
-            .child(
-                div()
                     .min_w_0()
+                    .pl_1p5()
                     .truncate()
                     .text_color(rush.text_subtle)
                     .when(mono_detail, |el| el.font_family(MONO_FONT_FAMILY))

@@ -14,7 +14,7 @@ use gpui_component::{
 use super::expr::{eval_number, format_value};
 use super::spec::{ChartKind, ChartSeriesSpec, StateVal, UiTone};
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_LG, RADIUS_MARK, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
+use crate::theme::{RADIUS_MARK, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY};
 
 fn chart_palette(rush: RushTheme, idx: usize, explicit: Option<UiTone>) -> Hsla {
     if let Some(tone) = explicit {
@@ -131,7 +131,7 @@ impl RenderOnce for NativeChart {
                 self.unit.as_deref(),
             );
             Some(if self.series.len() > 1 {
-                format!("{label} · {}: {formatted}", series.name)
+                format!("{label} — {}: {formatted}", series.name)
             } else {
                 format!("{label}: {formatted}")
             })
@@ -340,13 +340,12 @@ impl RenderOnce for NativeChart {
                 }
                 ChartKind::Line | ChartKind::Area => {
                     let is_area = self.kind == ChartKind::Area;
-                    let max_val = (self
-                        .series
-                        .iter()
-                        .flat_map(|s| s.values.iter().copied())
-                        .fold(0.0_f64, f64::max)
-                        * 1.12)
-                        .max(1.0);
+                    let max_val = axis_top(
+                        self.series
+                            .iter()
+                            .flat_map(|s| s.values.iter().copied())
+                            .fold(0.0_f64, f64::max),
+                    );
                     let series_clone = self.series.clone();
                     let label_count = self.labels.len();
                     let border_col = rush.hair2;
@@ -643,14 +642,10 @@ impl RenderOnce for NativeChart {
             }
         };
 
+        // Open on the page like a table: the plot's own gridlines are its frame.
         v_flex()
             .w_full()
-            .p_3()
             .gap_2()
-            .rounded(RADIUS_LG)
-            .bg(rush.canvas)
-            .border_1()
-            .border_color(rush.border)
             .when(self.title.is_some() || hover_summary.is_some(), |card| {
                 card.child(
                     h_flex()
@@ -701,5 +696,47 @@ impl RenderOnce for NativeChart {
                 )
             })
             .child(body)
+    }
+}
+
+/// The top of a value axis: a round number a little above `max`, so the axis reads 0, half and
+/// top in round steps (1,450 gets 2,000 with 1,000 halfway).
+pub(crate) fn axis_top(max: f64) -> f64 {
+    if !max.is_finite() || max <= 0.0 {
+        return 1.0;
+    }
+    let target = max * 1.05;
+    let magnitude = 10_f64.powf(target.log10().floor());
+    [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+        .into_iter()
+        .map(|step| step * magnitude)
+        .find(|top| *top >= target)
+        .unwrap_or(10.0 * magnitude)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::axis_top;
+
+    // Failure cases: the axis tops out at an odd number (1,624 and 812 halfway), sits on the
+    // highest value with no room above it, or breaks on zero and negative data.
+    #[test]
+    fn a_value_axis_tops_out_at_a_round_number_above_the_highest_value() {
+        for (max, top) in [
+            (1450.0, 2000.0),
+            (950.0, 1000.0),
+            (1000.0, 2000.0),
+            (42.0, 50.0),
+            (7.5, 8.0),
+            (0.31, 0.4),
+            (0.0, 1.0),
+            (-3.0, 1.0),
+        ] {
+            assert!(
+                (axis_top(max) - top).abs() < 1e-9,
+                "{max}: {}",
+                axis_top(max)
+            );
+        }
     }
 }

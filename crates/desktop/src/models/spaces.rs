@@ -228,7 +228,7 @@ impl PendingCheck {
                 file_name(&self.path)
             )
         } else {
-            format!("Waiting for {} · {}", self.device, file_name(&self.path))
+            format!("Waiting for {} ({})", self.device, file_name(&self.path))
         }
     }
 }
@@ -582,7 +582,7 @@ pub fn entry_detail(entry: &TreeEntry) -> String {
     }
     match entry.size {
         Some(size) if !matches!(entry.kind, FileKind::Canvas) => {
-            format!("{} · {}", entry.kind.label(), human_size(size))
+            format!("{}, {}", entry.kind.label(), human_size(size))
         }
         _ => entry.kind.label().to_owned(),
     }
@@ -618,6 +618,7 @@ pub fn ago(rfc3339: &str, now: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// The right side of a tree row: who changed it last and when.
+#[cfg(test)]
 pub fn entry_meta(entry: &TreeEntry, now: chrono::DateTime<chrono::Utc>) -> String {
     let when = entry
         .modified_at
@@ -625,7 +626,7 @@ pub fn entry_meta(entry: &TreeEntry, now: chrono::DateTime<chrono::Utc>) -> Stri
         .map(|t| ago(t, now))
         .unwrap_or_default();
     match (entry.last_editor.as_deref(), when.is_empty()) {
-        (Some(who), false) => format!("{who} · {when}"),
+        (Some(who), false) => format!("{who}, {when}"),
         (Some(who), true) => who.to_owned(),
         (None, false) => when,
         (None, true) => String::new(),
@@ -745,16 +746,10 @@ impl SpacesData {
             let mut full_path = format!("{}/", root.trim_end_matches('/'));
             let root_len = full_path.len();
             for entry in &tree.entries {
-                let relative = if space.is_personal() {
-                    let Some(path) = entry.path.strip_prefix("@local/") else {
-                        continue;
-                    };
-                    path
-                } else if entry.is_folder() {
+                if entry.path.is_empty() || (!space.is_personal() && entry.is_folder()) {
                     continue;
-                } else {
-                    entry.path.as_str()
-                };
+                }
+                let relative = entry.path.as_str();
                 full_path.truncate(root_len);
                 full_path.push_str(&relative.to_lowercase());
                 let editor = entry.last_editor.as_deref().unwrap_or("").to_lowercase();
@@ -876,6 +871,21 @@ pub fn space_relative_path(path: &str) -> bool {
         && path
             .split('/')
             .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+/// Maps My Space aliases (`personal`, `my-space`, `my_space`, `default`) to
+/// `FolderSpace::PERSONAL_ID`; returns all other Space IDs unchanged.
+pub fn canonical_space_id(space_id: &str) -> &str {
+    if space_id == FolderSpace::PERSONAL_ID
+        || matches!(
+            space_id.to_ascii_lowercase().as_str(),
+            "personal" | "my-space" | "my_space" | "default"
+        )
+    {
+        FolderSpace::PERSONAL_ID
+    } else {
+        space_id
+    }
 }
 
 /// The link a file's chip in a message points at.

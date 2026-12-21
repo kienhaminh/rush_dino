@@ -66,7 +66,6 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
         "You analyze local files.",
     );
     analyst.icon = Some("📊".to_owned());
-    analyst.tools = Some("bash, read, glob, grep, agent_inbox".to_owned());
     seed.save_bot(&analyst).await.expect("seed data-analyst");
     let writer = crate::support::bot_template("writer", "Turns notes into prose", "You write.");
     seed.save_bot(&writer).await.expect("seed writer");

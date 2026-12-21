@@ -101,11 +101,10 @@ class DesktopBundleTests(unittest.TestCase):
                 source = source.replace(str(self.tools / tool), f'"{self.tools / tool}"')
             self.write(self.root / "scripts" / name, source, executable=True)
         self.write(self.root / "Cargo.toml", '[package]\nversion = "1.2.3"\n')
-        self.write(self.root / "crates/desktop/bundle/RushDino.entitlements", "entitlements")
-        self.write(self.root / "crates/desktop/bundle/AppIcon.png", "icon")
-        self.plist(self.root / "crates/desktop/bundle/Info.plist")
+        self.write(self.root / "crates/desktop/assets/macos/RushDino.entitlements", "entitlements")
+        self.write(self.root / "crates/desktop/assets/macos/AppIcon.icns", "icon")
+        self.plist(self.root / "crates/desktop/assets/macos/Info.plist")
         self.target = self.root / "target"
-        self.write(self.dist / ".AppIcon.icns", "cached icon")
         self.env = {
             "PATH": f"{self.tools}:/usr/bin:/bin", "HOME": str(self.root),
             "TOOL_LOG": str(self.log), "PROCESS_STATE": str(self.state),

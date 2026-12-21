@@ -51,7 +51,6 @@ fn validate(request: &LocalRequest) -> Result<()> {
             || !ids.insert(id)
             || !paths.insert(entry.path.to_lowercase())
             || entry.path.len() > 4096
-            || !entry.path.starts_with("@local/")
             || super::files::clean_path(&entry.path)? != entry.path
             || entry.path.split('/').any(|part| {
                 let p = part.to_ascii_lowercase();
@@ -103,9 +102,6 @@ fn validate(request: &LocalRequest) -> Result<()> {
     for entry in &request.entries {
         let mut parent = entry.path.rsplit_once('/').map(|(p, _)| p);
         while let Some(path) = parent {
-            if path == "@local" {
-                break;
-            }
             if kinds.get(path) != Some(&super::kinds::FileKind::Folder) {
                 return Err(invalid());
             }
@@ -186,8 +182,8 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
         .collect();
     // Load historical names once, even for a folder with thousands of assets.
     let history: HashSet<String> = sqlx::query_scalar::<_, String>(
-        "SELECT path FROM space_files WHERE space_id=?1 AND path LIKE '@local/%'
-         UNION SELECT path FROM space_edits WHERE space_id=?1 AND path LIKE '@local/%'",
+        "SELECT path FROM space_files WHERE space_id=?1
+         UNION SELECT path FROM space_edits WHERE space_id=?1",
     )
     .bind(space_id)
     .fetch_all(&mut *tx)
@@ -220,7 +216,7 @@ pub(crate) async fn apply(pool: &SqlitePool, space_id: &str, req: LocalRequest) 
     let mut renamed = Vec::new();
     for e in &req.entries {
         if let Some(old_path) = old_by_id.get(&e.id).filter(|p| *p != &e.path) {
-            let temporary = format!("@local/.rushdino-rename-{}", uuid::Uuid::new_v4());
+            let temporary = format!(".rushdino-rename-{}", uuid::Uuid::new_v4());
             for table in ["space_files", "space_edits"] {
                 sqlx::query(&format!(
                     "UPDATE {table} SET path=? WHERE space_id=? AND path=?"
@@ -282,7 +278,7 @@ pub(crate) async fn linked(pool: &SqlitePool, id: &str) -> Result<bool> {
 }
 
 pub(crate) async fn exists(pool: &SqlitePool, id: &str, path: &str) -> Result<bool> {
-    if path == "@local" {
+    if path.is_empty() {
         return linked(pool, id).await;
     }
     Ok(sqlx::query_scalar::<_, i64>(
@@ -313,7 +309,7 @@ pub(crate) async fn append_tree(
     } else {
         super::local_jobs::pending(pool, id, None).await?
     };
-    entries.push(json!({"path":"@local","pendingCheck":pending, "kind":"folder", "deviceName":device, "needsRelink":needs_relink, "lastSeen":last_seen}));
+    entries.push(json!({"path":"","pendingCheck":pending, "kind":"folder", "deviceName":device, "needsRelink":needs_relink, "lastSeen":last_seen}));
     // Catalogs synced by earlier desktops may still contain the former code kind.
     let rows = sqlx::query("SELECT local_id,path,CASE kind WHEN 'code' THEN 'text' ELSE kind END AS kind,size,modified_at
          FROM space_local_entries WHERE space_id=? AND active=1 ORDER BY path")
@@ -365,7 +361,7 @@ mod tests {
     async fn legacy_code_entries_are_text_before_and_after_sync() {
         let (_dir, pool) = setup().await;
         let token = uuid::Uuid::new_v4().to_string();
-        let mut file = entry(&uuid::Uuid::new_v4().to_string(), "@local/main.rs");
+        let mut file = entry(&uuid::Uuid::new_v4().to_string(), "main.rs");
         file.kind = serde_json::from_value(json!("code")).unwrap();
         apply(&pool, ID, request("link", &token, vec![file]))
             .await
@@ -394,18 +390,14 @@ mod tests {
         let token = uuid::Uuid::new_v4().to_string();
         let wrong = uuid::Uuid::new_v4().to_string();
         let id = uuid::Uuid::new_v4().to_string();
-        apply(
-            &pool,
-            ID,
-            request("link", &token, vec![entry(&id, "@local/a.md")]),
-        )
-        .await
-        .unwrap();
+        apply(&pool, ID, request("link", &token, vec![entry(&id, "a.md")]))
+            .await
+            .unwrap();
         sqlx::raw_sql(&format!(
             "INSERT INTO space_files(id,space_id,path,conversation_id,mission_id)
-                VALUES ('file','{ID}','@local/a.md','desktop','mission');
+                VALUES ('file','{ID}','a.md','desktop','mission');
              INSERT INTO space_edits(space_id,path,editor,edited_at)
-                VALUES ('{ID}','@local/a.md','operator','2026-01-01');",
+                VALUES ('{ID}','a.md','operator','2026-01-01');",
         ))
         .execute(&pool)
         .await
@@ -419,32 +411,28 @@ mod tests {
         assert!(apply(&pool, ID, request("sync", &wrong, vec![]))
             .await
             .is_err());
-        assert!(exists(&pool, ID, "@local/a.md").await.unwrap());
-        apply(
-            &pool,
-            ID,
-            request("sync", &token, vec![entry(&id, "@local/b.md")]),
-        )
-        .await
-        .unwrap();
+        assert!(exists(&pool, ID, "a.md").await.unwrap());
+        apply(&pool, ID, request("sync", &token, vec![entry(&id, "b.md")]))
+            .await
+            .unwrap();
         for table in ["space_files", "space_edits"] {
             let path: String = sqlx::query_scalar(&format!("SELECT path FROM {table}"))
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-            assert_eq!(path, "@local/b.md");
+            assert_eq!(path, "b.md");
         }
         apply(&pool, ID, request("sync", &token, vec![]))
             .await
             .unwrap();
-        assert!(!exists(&pool, ID, "@local/b.md").await.unwrap());
+        assert!(!exists(&pool, ID, "b.md").await.unwrap());
         assert!(apply(
             &pool,
             ID,
             request(
                 "sync",
                 &token,
-                vec![entry(&uuid::Uuid::new_v4().to_string(), "@local/b.md")]
+                vec![entry(&uuid::Uuid::new_v4().to_string(), "b.md")]
             )
         )
         .await
@@ -469,10 +457,10 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         for path in [
             "/etc/passwd",
-            "@local/../secret",
-            "@local/.env",
-            "@local/.ssh/key",
-            "@local/missing/child",
+            "../secret",
+            ".env",
+            ".ssh/key",
+            "missing/child",
         ] {
             assert!(
                 apply(&pool, ID, request("link", &token, vec![entry(&id, path)]))

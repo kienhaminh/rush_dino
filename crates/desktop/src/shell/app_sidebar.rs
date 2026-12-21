@@ -9,15 +9,16 @@
 
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::header_icon_button;
 use super::notch::sidebar_toggle;
-use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
-use super::{RootShell, WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
+use super::sidebar_state::SIDEBAR_INSET;
+use super::{WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
@@ -70,23 +71,102 @@ struct NavItem {
     filled: &'static str,
 }
 
-/// Renders the app sidebar for the shell. Reads the chat view for the roster, so the shell
-/// has to observe it (see `RootShell`).
-pub fn render(
+#[cfg(any(test, feature = "visual-snapshot"))]
+static SIDEBAR_RENDER_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn sidebar_render_count() -> usize {
+    SIDEBAR_RENDER_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(any(test, feature = "visual-snapshot"))]
+pub fn reset_sidebar_render_count() {
+    SIDEBAR_RENDER_COUNT.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Independent view wrapping the app sidebar so typing in the composer or animating the chat
+/// inspector's mascot does not re-render the roster and navigation column.
+pub struct AppSidebarView {
+    app_state: Entity<AppState>,
+    chat_view: Entity<ChatView>,
+    groups_view: Entity<GroupsView>,
+    settings_view: Option<Entity<SettingsView>>,
+    settings_sub: Option<Subscription>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl AppSidebarView {
+    pub fn new(
+        app_state: Entity<AppState>,
+        chat_view: Entity<ChatView>,
+        groups_view: Entity<GroupsView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let state_sub = cx.observe(&app_state, |_, _, cx| cx.notify());
+        let chat_sub = cx.observe(&chat_view, |_, _, cx| cx.notify());
+        let groups_sub = cx.observe(&groups_view, |_, _, cx| cx.notify());
+        let theme_sub = cx.observe_global::<crate::theme::RushTheme>(|_, cx| cx.notify());
+        Self {
+            app_state,
+            chat_view,
+            groups_view,
+            settings_view: None,
+            settings_sub: None,
+            _subscriptions: vec![state_sub, chat_sub, groups_sub, theme_sub],
+        }
+    }
+
+    pub fn set_settings_view(
+        &mut self,
+        settings_view: Option<Entity<SettingsView>>,
+        cx: &mut Context<Self>,
+    ) {
+        let same = match (&self.settings_view, &settings_view) {
+            (Some(a), Some(b)) => a.entity_id() == b.entity_id(),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.settings_sub = settings_view
+            .as_ref()
+            .map(|view| cx.observe(view, |_, _, cx| cx.notify()));
+        self.settings_view = settings_view;
+        cx.notify();
+    }
+}
+
+impl Render for AppSidebarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "visual-snapshot"))]
+        SIDEBAR_RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        render(
+            &self.app_state,
+            &self.chat_view,
+            &self.groups_view,
+            self.settings_view.as_ref(),
+            window,
+            cx,
+        )
+    }
+}
+
+/// Renders the app sidebar. Observed directly by [`AppSidebarView`].
+fn render(
     app_state: &Entity<AppState>,
     chat_view: &Entity<ChatView>,
     groups_view: &Entity<GroupsView>,
     settings_view: Option<&Entity<SettingsView>>,
     window: &mut Window,
-    cx: &mut Context<RootShell>,
+    cx: &mut Context<AppSidebarView>,
 ) -> AnyElement {
     if let Some(settings_view) = settings_view {
         let nav = settings_view.update(cx, |view, cx| view.render_sidebar_nav(cx));
         return v_flex()
             .id("app-sidebar")
-            .w(APP_SIDEBAR_WIDTH)
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .child(settings_header(window))
             .child(nav)
             .into_any_element();
@@ -95,9 +175,7 @@ pub fn render(
     let groups = groups_view.update(cx, |view, cx| view.render_sidebar(cx));
     v_flex()
         .id("app-sidebar")
-        .w(APP_SIDEBAR_WIDTH)
-        .h_full()
-        .flex_shrink_0()
+        .size_full()
         .child(header(chat_view, window))
         .child(navigation(app_state, cx))
         .children(
@@ -224,10 +302,54 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .items_center()
         .children(quota::quota_rings(app_state, cx))
         .child(div().flex_1())
+        .children(background_button(app_state, cx))
         .children(updates::footer_button(app_state, cx))
         .child(operator_avatar_button(app_state, cx))
         .child(settings_button(app_state, cx))
         .into_any_element()
+}
+
+fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
+    let count = app_state.read(cx).active_background_runs;
+    if count == 0 {
+        return None;
+    }
+    let rush = *cx.rush_theme();
+    let app_state = app_state.clone();
+    let tooltip = crate::views::settings::count_noun(
+        count,
+        "background task running",
+        "background tasks running",
+    );
+    Some(
+        div()
+            .relative()
+            .flex_shrink_0()
+            .size(px(FOOTER_BUTTON))
+            .rounded(RADIUS_SM)
+            .child(
+                icon_button("sidebar-background-active")
+                    .w(px(FOOTER_BUTTON))
+                    .h(px(FOOTER_BUTTON))
+                    .p_0()
+                    .rounded(RADIUS_SM)
+                    .tooltip(tooltip)
+                    .on_click(move |_, _, cx| {
+                        app_state.update(cx, |s, cx| {
+                            s.navigate_settings(SettingsSectionKind::Background, cx)
+                        });
+                    })
+                    .child(Icon::new(KitIcon::Activity).size(crate::theme::ICON_LG)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .right(px(4.0))
+                    .child(status_dot(DotTone::Live, &rush)),
+            )
+            .into_any_element(),
+    )
 }
 
 fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
@@ -239,7 +361,7 @@ fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement 
         .size(px(FOOTER_BUTTON))
         .rounded(RADIUS_SM)
         .cursor_pointer()
-        .tooltip(|window, cx| Tooltip::new("Your avatar · Click to change").build(window, cx))
+        .tooltip(|window, cx| Tooltip::new("Change your avatar").build(window, cx))
         .on_click(move |_, _, cx| {
             app_state.update(cx, |s, cx| {
                 s.navigate_settings(SettingsSectionKind::App, cx)
@@ -257,13 +379,13 @@ fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     let selected = state.active_section == NavSection::Settings;
     let (dot, tooltip) = match &state.server_status {
         ServerStatus::Ready(_) if state.feed_error.is_none() => {
-            (DotTone::Ok, "Settings · Connected")
+            (DotTone::Ok, "Settings (Connected)")
         }
-        ServerStatus::Ready(_) => (DotTone::Attention, "Settings · Feed reconnecting"),
-        ServerStatus::Starting => (DotTone::Attention, "Settings · Connecting"),
-        ServerStatus::Error(_) => (DotTone::Bad, "Settings · Connection error"),
-        ServerStatus::Stopped => (DotTone::Stopped, "Settings · Stopped"),
-        ServerStatus::Unconfigured => (DotTone::Stopped, "Settings · Not connected"),
+        ServerStatus::Ready(_) => (DotTone::Attention, "Settings (Feed reconnecting)"),
+        ServerStatus::Starting => (DotTone::Attention, "Settings (Connecting)"),
+        ServerStatus::Error(_) => (DotTone::Bad, "Settings (Connection error)"),
+        ServerStatus::Stopped => (DotTone::Stopped, "Settings (Stopped)"),
+        ServerStatus::Unconfigured => (DotTone::Stopped, "Settings (Not connected)"),
     };
     let app_state = app_state.clone();
     div()

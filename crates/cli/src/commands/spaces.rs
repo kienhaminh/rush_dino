@@ -65,9 +65,9 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
 fn print_tree(data: &Value) {
     for entry in data["entries"].as_array().cloned().unwrap_or_default() {
         let path = entry["path"].as_str().unwrap_or("-");
-        let Some(path) = path.strip_prefix("@local/") else {
+        if path.is_empty() {
             continue;
-        };
+        }
         let depth = path.matches('/').count();
         let name = path.rsplit('/').next().unwrap_or(path);
         let kind = entry["kind"].as_str().unwrap_or("-");

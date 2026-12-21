@@ -1,7 +1,8 @@
 //! The visible inspector and any active bot row in the sidebar own animation clocks.
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Subscription, Window, div, px,
 };
 use rushdino_dino::portrait::{Frame, Motion, State};
 use std::time::{Duration, Instant};
@@ -43,6 +44,66 @@ impl Playback {
     }
 }
 
+/// Holds a [`PresenceAvatarView`] entity inside `window.use_keyed_state` without letting the
+/// keyed state's built-in observer forward animation frames to the parent view.
+struct AvatarViewSlot(Entity<PresenceAvatarView>);
+
+struct PresenceAvatarView {
+    state_key: SharedString,
+    resolved: ResolvedBotAvatar,
+    size: f32,
+    target: State,
+    playback: Playback,
+    _theme_sub: Subscription,
+}
+
+impl Render for PresenceAvatarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        let reduced = cx.reduce_motion();
+        // Offscreen Metal fixtures advance the clock explicitly.
+        let visible = window.is_visible() || cfg!(feature = "visual-snapshot");
+        if !reduced && !visible {
+            let view = cx.entity_id();
+            self.playback.wake.get_or_insert_with(|| {
+                window.observe_window_visibility(move |visibility, _, cx| {
+                    if visibility.is_visible() {
+                        cx.notify(view);
+                    }
+                })
+            });
+            self.playback.sampled = None;
+        } else {
+            self.playback.wake = None;
+            if !reduced {
+                window.request_animation_frame();
+            }
+        }
+        let frame = self.playback.sample(self.target, now, reduced || !visible);
+        let (image, frame) = LiveAvatar::show(
+            &mut self.playback.live,
+            self.resolved,
+            self.size,
+            frame,
+            window,
+            cx,
+        );
+        let mut body = div()
+            .id(SharedString::from(format!("portrait-{}", self.state_key)))
+            .relative()
+            .size_full()
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                this.playback.hovered = *hovered;
+                cx.notify();
+            }))
+            .child(image);
+        if let Some((presence, alpha)) = displayed_badge(&frame) {
+            body = body.children(attention_badge(presence, self.size, alpha, cx));
+        }
+        body
+    }
+}
+
 #[derive(IntoElement)]
 struct PresenceAvatar {
     state_key: SharedString,
@@ -53,55 +114,40 @@ struct PresenceAvatar {
 
 impl RenderOnce for PresenceAvatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = cx.background_executor().now();
-        let reduced = cx.reduce_motion();
-        // Offscreen Metal fixtures advance the clock explicitly.
-        let visible = window.is_visible() || cfg!(feature = "visual-snapshot");
         let state_key = self.state_key.clone();
-        let handle = window.use_keyed_state(state_key.clone(), cx, |window, cx| {
-            cx.on_release_in(window, |state: &mut Playback, window, cx| {
-                if let Some(live) = state.live.take() {
-                    live.release(window, cx);
-                }
-            })
-            .detach();
-            Playback::default()
-        });
-        let (image, frame) = handle.update(cx, |state, cx| {
-            if !reduced && !visible {
-                let view = window.current_view();
-                state.wake.get_or_insert_with(|| {
-                    window.observe_window_visibility(move |visibility, _, cx| {
-                        if visibility.is_visible() {
-                            cx.notify(view);
-                        }
-                    })
-                });
-                state.sampled = None;
-            } else {
-                state.wake = None;
-                if !reduced {
-                    window.request_animation_frame();
-                }
-            }
-            let frame = state.sample(self.target, now, reduced || !visible);
-            LiveAvatar::show(&mut state.live, self.resolved, self.size, frame, window, cx)
-        });
-        let mut body = div()
-            .id(SharedString::from(format!("portrait-{state_key}")))
-            .relative()
-            .size_full()
-            .on_hover(move |hovered, _, cx| {
-                handle.update(cx, |state, cx| {
-                    state.hovered = *hovered;
-                    cx.notify();
+        let resolved = self.resolved;
+        let size = self.size;
+        let target = self.target;
+        let slot = window.use_keyed_state(state_key.clone(), cx, |window, cx| {
+            let view = cx.new(|cx| {
+                cx.on_release_in(window, |view: &mut PresenceAvatarView, window, cx| {
+                    if let Some(live) = view.playback.live.take() {
+                        live.release(window, cx);
+                    }
                 })
-            })
-            .child(image);
-        if let Some((presence, alpha)) = displayed_badge(&frame) {
-            body = body.children(attention_badge(presence, self.size, alpha, cx));
-        }
-        body
+                .detach();
+                let theme_sub = cx.observe_global::<crate::theme::RushTheme>(|_, cx| cx.notify());
+                PresenceAvatarView {
+                    state_key,
+                    resolved,
+                    size,
+                    target,
+                    playback: Playback::default(),
+                    _theme_sub: theme_sub,
+                }
+            });
+            AvatarViewSlot(view)
+        });
+        let view = slot.read(cx).0.clone();
+        view.update(cx, |state, cx| {
+            if state.resolved != resolved || state.size != size || state.target != target {
+                state.resolved = resolved;
+                state.size = size;
+                state.target = target;
+                cx.notify();
+            }
+        });
+        view.cached(StyleRefinement::default().size_full())
     }
 }
 

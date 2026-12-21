@@ -307,6 +307,16 @@ mod tests {
             link("s", page, "/index.md"),
             Some(space_file_link("s", "knowledge/index.md"))
         );
+        assert_eq!(
+            link("s", "docs/a.md", "/VAI-1.3.md"),
+            Some(space_file_link("s", "VAI-1.3.md"))
+        );
+        assert_eq!(
+            link("s", "docs/a.md", "../VAI-1.3.md"),
+            Some(space_file_link("s", "VAI-1.3.md"))
+        );
+        assert!(link("s", "docs/a.md", "../../outside.md").is_none());
+        assert_eq!(link("s", "knowledge/pages/a.md", "../../outside.md"), None);
         assert!(link("s", page, "%2e%2e/../outside").is_none());
         assert!(link("s", page, "file:///private/thing").is_none());
         assert_eq!(parts("---\nunclosed"), ("", "---\nunclosed"));

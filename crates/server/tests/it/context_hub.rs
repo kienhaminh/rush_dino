@@ -1,5 +1,7 @@
 //! Context Hub upload recovery across a lost response and server restart.
+use crate::support::responses_mock::{has_user_pdf, has_user_png};
 use reqwest::{Method, StatusCode};
+use rushdino_agent::media::documents::minimal_pdf;
 use rushdino_common::{AppConfig, CredentialsConfig};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -430,7 +432,7 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
     .await;
     let route = format!("/api/spaces/{space}");
     let mut conversations = Vec::new();
-    for name in ["@local/first.txt", "@local/second.txt"] {
+    for name in ["first.txt", "second.txt"] {
         let opened = h
             .api
             .post(&format!("{route}/files/open"), json!({"path":name}))
@@ -461,7 +463,7 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
                 .contains(&format!("rushdino://source/{source_id}")))
         .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
     }));
-    for (index, path) in ["@local/first.txt", "@local/second.txt"].iter().enumerate() {
+    for (index, path) in ["first.txt", "second.txt"].iter().enumerate() {
         let before = h.requests.lock().unwrap().len();
         let sent = h.api.post(&format!("{route}/files/messages"), json!({
             "path":path, "message":format!("Read the reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
@@ -613,8 +615,8 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
     let home = tempfile::tempdir().unwrap();
     let (llm, mut provider) = support::tool_llm::serve_llm().await;
-    // Only the tool result contains the fully qualified desktop path.
-    let final_request = llm.pause_request_containing("@local/take.wav");
+    // Only the tool result reports the queued job state.
+    let final_request = llm.pause_request_containing("waiting_for_device");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let port = support::free_port();
     let path = home.path().join("config.toml");
@@ -655,15 +657,14 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     .await;
     let url = format!("/api/spaces/{space}/files/messages");
     let task = json!({"tool":"space","args":{"action":"enqueue_local_check","path":"take.wav","operation_id":"take-one"}});
-    let request =
-        json!({"path":"@local/brief.md","message":task.to_string(),"requestId":"check-test-1"});
+    let request = json!({"path":"brief.md","message":task.to_string(),"requestId":"check-test-1"});
     let sent = server.api.post(&url, request.clone()).await;
     let chat = sent["file"]["conversationId"].as_str().unwrap();
     final_request.wait_for_request().await;
     let tree = format!("/api/spaces/{space}/tree");
     let before = server.api.get(&tree).await;
     let pending = &before["entries"][0]["pendingCheck"];
-    assert_eq!(pending["path"], "@local/take.wav");
+    assert_eq!(pending["path"], "take.wav");
     server.crash().await;
     final_request.release();
     let server = support::server::start_server(home.path(), port, secret).await;
@@ -683,45 +684,6 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     );
     server.kill().await;
     provider.stop().await;
-}
-
-fn minimal_pdf_bytes(text: &str) -> Vec<u8> {
-    let escaped = text
-        .replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)");
-    let stream = format!("BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET");
-    let objects = [
-        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_owned(),
-        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_owned(),
-        "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /MediaBox [0 0 612 792] /Contents 5 0 R >>\nendobj\n".to_owned(),
-        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_owned(),
-        format!(
-            "5 0 obj\n<< /Length {} >>\nstream\n{stream}\nendstream\nendobj\n",
-            stream.len()
-        ),
-    ];
-    let mut pdf = b"%PDF-1.4\n".to_vec();
-    let mut offsets = vec![0usize];
-    for obj in &objects {
-        offsets.push(pdf.len());
-        pdf.extend_from_slice(obj.as_bytes());
-    }
-    let xref_pos = pdf.len();
-    pdf.extend_from_slice(
-        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
-    );
-    for offset in &offsets[1..] {
-        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-    }
-    pdf.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    pdf
 }
 
 #[tokio::test]
@@ -754,7 +716,7 @@ async fn context_source_attaches_image_pixels_and_extracts_pdf_text() {
     assert!(status.is_success(), "{body}");
 
     // Upload a minimal PDF to Context Hub.
-    let pdf_bytes = minimal_pdf_bytes("Desktop PDF Secret 42");
+    let pdf_bytes = minimal_pdf("Desktop PDF Secret 42");
     let pdf_created = start(&h.api, "desktop", "brief.pdf", &pdf_bytes).await;
     let pdf_id = pdf_created["id"].as_str().unwrap().to_owned();
     assert_eq!(
@@ -772,19 +734,8 @@ async fn context_source_attaches_image_pixels_and_extracts_pdf_text() {
         format!("What is in this image?\n\nAttached:\nchart.png\nrushdino://source/{img_id}");
     h.api.turn("desktop", &img_prompt).await;
     let img_req = h.requests.lock().unwrap().last().unwrap().clone();
-    let has_user_image = img_req["messages"].as_array().unwrap().iter().any(|m| {
-        m["role"] == "user"
-            && m["content"].as_array().is_some_and(|parts| {
-                parts.iter().any(|p| {
-                    p["type"] == "image_url"
-                        && p["image_url"]["url"]
-                            .as_str()
-                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
-                })
-            })
-    });
     assert!(
-        has_user_image,
+        has_user_png(&img_req),
         "expected direct Role::User image_url on turn 1 without tool calls: {img_req}"
     );
 
@@ -792,19 +743,8 @@ async fn context_source_attaches_image_pixels_and_extracts_pdf_text() {
     let pdf_prompt = format!("Read this PDF\n\nAttached:\nbrief.pdf\nrushdino://source/{pdf_id}");
     h.api.turn("desktop", &pdf_prompt).await;
     let pdf_req = h.requests.lock().unwrap().last().unwrap().clone();
-    let has_user_pdf = pdf_req["messages"].as_array().unwrap().iter().any(|m| {
-        m["role"] == "user"
-            && m["content"].as_array().is_some_and(|parts| {
-                parts.iter().any(|p| {
-                    p["type"] == "file"
-                        && p["file"]["file_data"]
-                            .as_str()
-                            .is_some_and(|u| u.starts_with("data:application/pdf;base64,"))
-                })
-            })
-    });
     assert!(
-        has_user_pdf,
+        has_user_pdf(&pdf_req),
         "expected direct Role::User PDF file on turn 1 without tool calls: {pdf_req}"
     );
 
@@ -848,19 +788,8 @@ async fn desktop_uploaded_image_reaches_model_without_polluting_context_hub() {
     );
     h.api.turn("desktop", &prompt).await;
     let req = h.requests.lock().unwrap().last().unwrap().clone();
-    let has_user_image = req["messages"].as_array().unwrap().iter().any(|m| {
-        m["role"] == "user"
-            && m["content"].as_array().is_some_and(|parts| {
-                parts.iter().any(|p| {
-                    p["type"] == "image_url"
-                        && p["image_url"]["url"]
-                            .as_str()
-                            .is_some_and(|u| u.starts_with("data:image/png;base64,"))
-                })
-            })
-    });
     assert!(
-        has_user_image,
+        has_user_png(&req),
         "expected direct Role::User image_url from work/uploads without tool calls: {req}"
     );
 

@@ -876,7 +876,7 @@ fn parse_mermaid_flowchart(lines: &[String], kind: DiagramKind) -> ParsedDiagram
                 .collect();
             if parts.len() > 1 {
                 n.label = parts[0].clone();
-                n.subtitle = Some(parts[1..].join(" · "));
+                n.subtitle = Some(parts[1..].join(", "));
             } else if let Some(first_part) = parts.first() {
                 n.label = first_part.clone();
             }
@@ -1186,7 +1186,7 @@ fn parse_mermaid_timeline(lines: &[String]) -> ParsedDiagram {
             let step = parts[0].to_owned();
             let item_title = parts.get(1).copied().unwrap_or(parts[0]).to_owned();
             let detail = if parts.len() > 2 {
-                parts[2..].join(" · ")
+                parts[2..].join(", ")
             } else {
                 section.clone()
             };
@@ -2617,7 +2617,7 @@ impl RenderOnce for NativeDiagram {
                                                 .text_center()
                                                 .type_size(TYPE_MICRO)
                                                 .text_color(rush.text_muted)
-                                                .child(n.sub_lines.join(" · ")),
+                                                .child(n.sub_lines.join(", ")),
                                         )
                                     })
                                     .into_any_element()

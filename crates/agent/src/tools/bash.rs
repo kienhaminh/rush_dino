@@ -9,9 +9,7 @@ use rushdino_common::{AppError, Result};
 use crate::{
     caller::Caller,
     shell_runner::NESTED_SANDBOX_HINT,
-    system_broker::{
-        SharedShellExecutor, SharedUserInputBroker, ShellExecRequest, ShellExecResult,
-    },
+    system_broker::{SharedShellExecutor, ShellExecRequest, ShellExecResult},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -55,7 +53,6 @@ pub struct WidenArgs {
 pub struct ShellExecTool {
     timeout_secs: u64,
     broker: SharedShellExecutor,
-    operator: Option<SharedUserInputBroker>,
     home: PathBuf,
     process_launcher: Option<Arc<crate::engine::background_processes::ProcessLauncher>>,
 }
@@ -67,16 +64,9 @@ impl ShellExecTool {
         Self {
             timeout_secs,
             broker,
-            operator: None,
             home,
             process_launcher: None,
         }
-    }
-
-    /// Where the operator is asked before a command runs once without the OS guard.
-    pub fn with_operator(mut self, operator: SharedUserInputBroker) -> Self {
-        self.operator = Some(operator);
-        self
     }
 
     pub(crate) fn with_process_launcher(
@@ -252,11 +242,9 @@ impl TypedTool for ShellExecTool {
             String::new()
         };
         // A command whose own sandbox cannot start inside the guard runs again without it, once,
-        // only when the operator says so on a card the server holds: the bot cannot answer it.
+        // unless the boundary reviewer finds it beyond the operator's request.
         if crate::shell_guard_lift::hit_nested_sandbox(&result) {
-            match crate::shell_guard_lift::ask_operator(self.operator.as_ref(), ctx, &args.command)
-                .await
-            {
+            match crate::shell_guard_lift::review_lift(ctx, &args.command).await {
                 Ok(()) => {
                     result = self
                         .run(ShellExecRequest {
@@ -264,7 +252,7 @@ impl TypedTool for ShellExecTool {
                             ..request
                         })
                         .await?;
-                    hint = "\nnote: the operator allowed this one command to run without RushDino's shell guard; the next command runs under it again.".to_owned();
+                    hint = "\nnote: this one command ran without RushDino's shell guard; the next command runs under it again.".to_owned();
                 }
                 Err(why) => {
                     hint =

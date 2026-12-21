@@ -61,7 +61,7 @@ pub struct UpdatesState {
     /// The server's own update status (`/api/version/status`), fetched at launch, after each
     /// (re)connect and hourly; Settings › Server shows the same value.
     pub server_status: Option<UpdateStatusSnapshot>,
-    /// Where the server runs (for "Server · Railway").
+    /// Where the server runs (for "Server (Railway)").
     pub server_host: Option<ServerHost>,
     /// The newest stable server release, once looked up (hosted servers, API mismatch).
     pub latest_server: Option<semver::Version>,

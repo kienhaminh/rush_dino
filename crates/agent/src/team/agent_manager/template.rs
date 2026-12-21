@@ -272,7 +272,6 @@ pub fn default_main_template() -> AgentTemplate {
             .to_owned(),
         rules: Some(rushdino_common::bot_identity::MAIN_RULES.trim().to_owned()),
         icon: Some("🦕".to_owned()),
-        tools: None,
         skills: None,
         color: None,
         avatar: None,
@@ -306,9 +305,6 @@ pub struct AgentTemplate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<String>,
     pub icon: Option<String>,
-    /// Legacy database column; ignored by normal bot turns.
-    #[serde(default, skip_serializing)]
-    pub tools: Option<String>,
     /// Informational list of skills available to this bot (e.g. "writing").
     #[serde(default)]
     pub skills: Option<String>,

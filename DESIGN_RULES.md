@@ -1,50 +1,55 @@
-# Desktop design rules
+# Design rules
 
-Rules for RushDino's own controls in `crates/desktop/`. Documents, canvases and other user content follow their own brief.
+Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets, and future clients). Documents, canvases, and user-authored content follow their own brief.
 
-The design system is the theme in `crates/desktop/src/theme/`. Before writing or changing a view, list what it offers (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read the doc comment of the one that fits (it says what it is for and holds its values), and copy how a view already calls it. A missing component goes into the theme first, with a doc comment, a test and an example in `crates/desktop/examples/gallery/`; a look changes in the theme, never in one view. This file holds only the rules a doc comment can't; `design_rules_tests.rs`, `theme_tests.rs` and `crates/desktop/clippy.toml` enforce the checkable ones.
+## System first
 
-## Habits that cause slop
+1. Reuse the surface's design system and tokens before writing custom styles or controls; copy an existing caller so patterns stay uniform.
+2. Add missing components to the shared system first (with a doc comment, test, and gallery/example where the surface has one).
+3. Fix visual issues in the shared component, never one screen; record recurring operator corrections here or as a lint.
+4. Keep one consistent control size and flat button fills across the surface; avoid ad-hoc sizes, outlines, or decorative shadows.
 
-RushDino is a tool the operator works in, not a landing page. Generated UI drifts toward decoration and demo-data looks ("AI slop"), and it gets there through habits more than through any one value. Work against these:
+## Layout and containers
 
-- **Flattering demo data.** A view that only looks right with short names and tidy counts is unfinished. Look at it with the worst realistic data before calling it done: a long Vietnamese name with diacritics, a one-letter name, an unbroken path or email, a missing optional field, zero, one and a thousand items, a huge number. Names wrap; secondary text truncates at the end; file names and paths truncate in the middle; numbers and dates never truncate; a count of one reads singular; a missing field leaves no orphaned dash. Add those states to the capture scenes.
-- **Motion by default.** Motion shows feedback, a change of state or where something came from, or it goes. Keyboard-triggered actions and surfaces seen many times a day don't animate, data doesn't re-animate on refresh, and a spinner appears only for work that takes noticeably long. Every duration, easing and spring lives in `crates/desktop/src/theme/animation.rs`; a new motion adds its timing there.
-- **References from memory.** When a pattern comes from another product, open the real thing, take the reason behind the detail and keep RushDino's own look. A detail whose constraint we don't share doesn't transfer.
-- **Extras for polish.** Build what the task needs. A badge, stat, tile, icon or animation added "to make it feel finished" is the slop.
-- **Fixing the instance.** When the operator corrects a look, fix the class in the theme rather than this screen, and record the rule with their reason here, or as a lint when code can show the violation. An unrecorded correction comes back next session.
+- **Containers**: A section is a heading and content on the page. Wrap in a container only as one unit (list, dialog, floating menu), never nested; separate inside with spacing, weight, or one hairline (e.g., before destructive actions). Repeat items as list rows, not tile grids.
+- **Rows**: Label and explanation left, value or action right, stable height; fills only for hover, selection, and focus. Separate navigation, groups, conversations, and task queues with spacing alone.
+- **Disclosure**: Lead with identity, one-line state, summary, and main action; put lists, long text, logs, and occasional actions behind a disclosure row, hide empty parts, and keep each row and dialog to one job.
+- **Scroll and alignment**: One scroll owner per region; keep close controls and action footers reachable. Left-align text; center only an empty or failed page notice.
 
-## Restraint
+## Visuals and motion
 
-Every container, colour, icon, number and word earns its place.
+- **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, sparklines, and polish extras.
+- **Color**: Neutral surfaces; accent for state, focus, and one primary button per view; status color beside its word. Keep gradients, glows, glass, and tinted panels out of the work area; one-sided stripes only for selection/status; shadows only on floating layers.
+- **Icons**: App icon set for chrome, service logos for services (emoji for user content only); familiar glyphs (pencil, plus, chevron), text for ambiguous actions, icon tile only for a missing logo/picture.
+- **Motion**: Animate only for feedback, state change, or spatial origin; keep keyboard actions, frequent surfaces, and data refreshes still; spinners only for noticeably slow work; respect reduced motion.
 
-- Containers: a section is a heading and its content on the page surface. A container appears only where the person handles the group as one thing (a list, a dialog, a floating menu) and never holds another container; inside it, separate with spacing, type weight or one hairline where a divider clarifies, such as before a destructive action. Repeated things are rows in a list, not a grid of identical tiles.
-- Colour carries meaning: neutral surfaces; the accent for state, focus and the one primary button per view; a status colour beside its word. Gradients, glows, glass and tinted panels stay out of the work area, a one-sided stripe marks only selection or status, and shadows belong to floating layers.
-- Icons come from the app's icon set and logos from the services; emoji belong to user content. Use the familiar glyph (a pencil to edit, a plus to create, a down chevron for a choice) and keep text for ambiguous actions. An icon tile stands in only for a missing logo or picture.
-- Numbers and charts appear when they drive a decision, from real data: no hero stats, metric tiles or decorative sparklines.
-- Words say each thing once: a subtitle adds what the title doesn't, and nothing restates the heading. Sentence case, specific verbs, no filler such as "seamless" or "powerful", and no internal IDs or raw JSON in ordinary flows.
-- Text aligns left; only a page's empty or failed notice is centred.
-- Work happens in place first (an inline edit, a disclosure row, the side panel); a dialog is for a short focused task or a confirmation.
+## Copy and inline separators
 
-## Controls
-
-- One size: every control has the one control height wherever it sits. A view picks a kind, never a size.
-- Buttons stay flat: a fill, no outline or shadow.
-
-## Layout
-
-- Each region has one scroll owner; close controls and action footers stay reachable.
-- Rows put the label and explanation on the left, the value or action on the right, at a stable height. Fills mark only hover, selection and focus. Navigation, groups, conversations and task queues have no row dividers. In the chat inspector the trailing control holds the click target and a visible verb.
-- Disclose progressively: lead with what it is, its state in one line, a short summary and the main action. Lists, long text, logs and occasional actions go behind a disclosure row; empty parts are hidden. Each row and dialog does one job.
+- **Copy**: Say each thing once (subtitles add info, never restate headings); sentence case; specific verbs; plain language (no marketing filler, internal IDs, or raw JSON in ordinary flows).
+- **Separate by layout, not `·`, `•`, or `|`**: Give each UI field its own layout role or natural copy instead of joining unrelated fields in one string:
+  - Title + state/priority → title left, state right (status indicator, tag, or disclosure summary).
+  - Label + value → key-value row in detail lists, or `Label: value` inline.
+  - Secondary facts/metrics → horizontal spacing or a short comma-separated phrase.
+  - Status + reason / tooltips → plain sentences, commas, or stacked lines.
+  - Parallel items → commas or tags.
 
 ## Forms and dialogs
 
-- Fields sit on the page or dialog surface, never inside an item fill. A multi-field form that edits a row takes the list's place.
-- An invalid value is marked at its field. A footer error is only for a failure of the whole form.
-- A change that is hard to undo goes through the confirm dialog with a specific verb.
+- **In place first**: Prefer inline edits, disclosure rows, or a side panel; use dialogs for short focused tasks or confirmations.
+- **Fields**: Sit on the page or dialog surface, never inside an item fill; multi-field row edits replace the list.
+- **Errors and confirmations**: Mark invalid values at the field; reserve footer errors for whole-form failures. Route hard-to-undo changes through a confirmation dialog with a specific verb.
+- **Asking in a chat**: Whatever waits on the person in a chat (a bot's question, a paused run, a connector's question, a request for this computer) is one choice card: the question and a few choices. Anything they would type goes through the chat box, never a form. Permissions are not asked: the boundary reviewer decides.
 
-## States
+## States and worst-case data
 
-- Put the next action beside its reason: a missing prerequisite in the empty workspace, one clearable notice for a filtered-out board, one reconnect action for a dropped server.
-- Before its first answer, a part whose shape is known holds the theme's skeleton, never an empty state or a "nothing yet" line, which would claim the data is gone; a refresh keeps what is shown. A failed or stopped server shows its plain state instead of a skeleton that never resolves.
-- A switch to another server connects first: the connect dialog shows the attempt and its error, and the window changes only once the new server answers.
+- **Actionable states**: Pair empty, filtered, and error states with reason and next action (missing prerequisite, clearable filter notice, reconnect).
+- **Loading vs. empty**: Before first answer, hold a skeleton for known shapes or a loading line for unknown—never an empty state. Keep data visible on refresh; show a plain state for failed/stopped services instead of an endless skeleton.
+- **Worst-case data**: Verify views and capture scenes with: long Vietnamese name with diacritics, one-letter name, unbroken path/email, missing optional field, zero / one / a thousand items, huge number. Wrap names; end-truncate secondary text; middle-truncate file names/paths; never truncate numbers/dates; singularize one; omit orphaned dashes.
+
+## Desktop (`crates/desktop/`)
+
+- **Theme**: List exports (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read doc comments, and add new components to `crates/desktop/src/theme/` with a test and `crates/desktop/examples/gallery/` entry.
+- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`.
+- **Animation**: Define all durations, easings, and springs in `crates/desktop/src/theme/animation.rs`.
+- **Desktop specifics**: A chat message acts like a Slack message: on hover, one toolbar across its top-right edge (Copy, then More when the message has tables, code, data, images or widgets); right-click opens the same menu. Parts of a message show no buttons of their own: their actions open on right-click and from More. Links read as links (link colour, underline on hover), never a filled row. Chat inspector puts the click target and visible verb on the trailing control. Server switching connects in the dialog first (showing attempt and error) and switches the window only once the new server answers.
+- **Automated gates**: `crates/desktop/clippy.toml` and `crates/desktop/src/design_rules_tests.rs`.

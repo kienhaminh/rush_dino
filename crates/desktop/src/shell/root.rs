@@ -42,7 +42,7 @@ pub struct RootShell {
     /// Keeps window actions (menu bar, shortcuts) on the dispatch path when no control
     /// has focus.
     focus_handle: FocusHandle,
-    chat_sub: Option<Subscription>,
+    sidebar_view: Option<Entity<app_sidebar::AppSidebarView>>,
     settings_sub: Option<Subscription>,
     window_title: String,
     _subscriptions: Vec<Subscription>,
@@ -93,11 +93,19 @@ impl RootShell {
             spaces_view: None,
             settings_view: None,
             focus_handle,
-            chat_sub: None,
+            sidebar_view: None,
             settings_sub: None,
             window_title: String::new(),
             _subscriptions: vec![state_sub, appearance_sub, activation_sub, bounds_sub],
         }
+    }
+
+    /// Current chat composer text, for visual regression tests verifying keystrokes landed.
+    #[cfg(feature = "visual-snapshot")]
+    pub fn chat_composer_text(&self, cx: &gpui::App) -> Option<String> {
+        self.chat_view
+            .as_ref()
+            .map(|chat| chat.read(cx).composer_text(cx))
     }
 
     fn ensure_chat_view(
@@ -109,11 +117,30 @@ impl RootShell {
             return chat_view.clone();
         }
         let chat_view = cx.new(|cx| ChatView::new(self.app_state.clone(), window, cx));
-        // The app sidebar's roster is rendered through the chat view (search, presence
-        // animation, selection): repaint the shell when the chat view changes.
-        self.chat_sub = Some(cx.observe(&chat_view, |_, _, cx| cx.notify()));
         self.chat_view = Some(chat_view.clone());
         chat_view
+    }
+
+    fn ensure_sidebar_view(
+        &mut self,
+        chat_view: &Entity<ChatView>,
+        groups_view: &Entity<GroupsView>,
+        settings_view: Option<Entity<SettingsView>>,
+        cx: &mut Context<Self>,
+    ) -> Entity<app_sidebar::AppSidebarView> {
+        let view = self
+            .sidebar_view
+            .get_or_insert_with(|| {
+                let app_state = self.app_state.clone();
+                let chat_view = chat_view.clone();
+                let groups_view = groups_view.clone();
+                cx.new(|cx| app_sidebar::AppSidebarView::new(app_state, chat_view, groups_view, cx))
+            })
+            .clone();
+        view.update(cx, |sidebar, cx| {
+            sidebar.set_settings_view(settings_view, cx);
+        });
+        view
     }
 
     fn ensure_groups_view(
@@ -245,19 +272,21 @@ impl Render for RootShell {
         // While it slides, the sidebar keeps its full layout and the edge clips it, so its
         // header row (lights, Hide sidebar) stays put as the page follows the edge.
         let sidebar_el = (!is_unconfigured && !gated && shown > 0.0).then(|| {
+            let sidebar_view =
+                self.ensure_sidebar_view(&chat_view, &groups_view, settings_view, cx);
             div()
                 .flex_none()
                 .h_full()
                 .w(super::sidebar_width_for(shown))
                 .overflow_hidden()
-                .child(app_sidebar::render(
-                    &self.app_state,
-                    &chat_view,
-                    &groups_view,
-                    settings_view.as_ref(),
-                    window,
-                    cx,
-                ))
+                .child(
+                    sidebar_view.cached(
+                        gpui::StyleRefinement::default()
+                            .w(super::sidebar_state::APP_SIDEBAR_WIDTH)
+                            .h_full()
+                            .flex_shrink_0(),
+                    ),
+                )
         });
         let notch_el = (!is_unconfigured
             && !gated

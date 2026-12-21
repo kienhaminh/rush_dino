@@ -131,7 +131,7 @@ impl PromptCacheReport {
             None => "Cache not reported".to_owned(),
         };
         Some(format!(
-            "Call {} · {} · {} input · {cached}",
+            "Call {}, {}, {} input, {cached}",
             number(Some(p.call_index)),
             p.model,
             compact(p.prompt_tokens)
@@ -141,7 +141,7 @@ impl PromptCacheReport {
     pub fn summary_line(&self) -> String {
         let s = &self.summary;
         format!(
-            "{} tokens read from cache · Cache reported for {} of {} measured calls. Cache writes count as input not read from cache.",
+            "{} tokens read from cache. Cache reported for {} of {} measured calls. Cache writes count as input not read from cache.",
             compact(s.cache_read_tokens),
             number(s.reported_calls),
             number(s.calls)
@@ -785,7 +785,7 @@ impl BottlenecksResponse {
                 (
                     title,
                     format!(
-                        "{} tokens · {} of prompt",
+                        "{} tokens, {} of prompt",
                         compact(Some(i.tokens)),
                         percent(i.share)
                     ),
@@ -799,7 +799,7 @@ impl BottlenecksResponse {
                 (
                     t.name.clone(),
                     format!(
-                        "{} calls · {} result tokens (mean {}) · {} re-sent later",
+                        "{} calls, {} result tokens (mean {}), {} re-sent later",
                         number(Some(t.calls)),
                         compact(Some(t.result_tokens)),
                         compact(Some(t.mean_result_tokens)),
@@ -816,7 +816,7 @@ impl BottlenecksResponse {
                 (
                     s.name.clone(),
                     format!(
-                        "Index entry {} tokens · {} index tokens across calls · {} reads, {} tokens · mean turn {} with vs {} without",
+                        "Index entry {} tokens, {} index tokens across calls, {} reads ({} tokens), mean turn {} with vs {} without",
                         number(Some(s.index_entry_tokens)),
                         compact(Some(s.index_tokens)),
                         number(Some(s.reads)),
@@ -834,12 +834,12 @@ impl BottlenecksResponse {
                 let agent = c
                     .bot_id
                     .as_deref()
-                    .map(|a| format!(" · {a}"))
+                    .map(|a| format!(" ({a})"))
                     .unwrap_or_default();
                 (
                     format!("Conversation {}{agent}", short_id(&c.conversation_id)),
                     format!(
-                        "{} prefix changes · {} cache-write tokens after",
+                        "{} prefix changes, {} cache-write tokens after",
                         number(Some(c.breaks)),
                         compact(Some(c.cache_write_tokens_after))
                     ),
@@ -858,7 +858,7 @@ impl BottlenecksResponse {
                 (
                     title,
                     format!(
-                        "{} LLM calls · {} tool calls · {} tokens",
+                        "{} LLM calls, {} tool calls, {} tokens",
                         number(Some(l.llm_calls)),
                         number(Some(l.tool_calls)),
                         compact(Some(l.total_tokens))

@@ -63,11 +63,3 @@ pub(crate) async fn apply(state: &AppState, id: String) -> Result<Promotion> {
     }
     promotion::finalize(pool.as_ref(), &id, &path, &revision).await
 }
-
-pub(crate) async fn undo(
-    state: &AppState,
-    id: String,
-    request: RejectRequest,
-) -> Result<Promotion> {
-    promotion::undo(state.pool().as_ref(), &id, &request.reason).await
-}

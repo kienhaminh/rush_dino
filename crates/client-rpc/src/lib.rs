@@ -60,9 +60,6 @@ pub enum RpcMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    ToolsUpdated {
-        tools: Vec<RemoteToolSpec>,
-    },
     ToolInvoke {
         request_id: String,
         tool_name: String,
@@ -82,12 +79,6 @@ pub enum RpcMessage {
         request_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
-    },
-    Ping {
-        ts: u64,
-    },
-    Pong {
-        ts: u64,
     },
 }
 
@@ -135,7 +126,6 @@ mod tests {
                 accepted: true,
                 error: None,
             },
-            RpcMessage::ToolsUpdated { tools: vec![] },
             RpcMessage::ToolInvoke {
                 request_id: "req-1".into(),
                 tool_name: "read".into(),
@@ -152,8 +142,6 @@ mod tests {
                 request_id: "req-1".into(),
                 reason: Some("timed out".into()),
             },
-            RpcMessage::Ping { ts: 12345 },
-            RpcMessage::Pong { ts: 12345 },
         ];
 
         for msg in messages {

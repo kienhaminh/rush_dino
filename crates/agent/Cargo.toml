@@ -36,7 +36,7 @@ zip = { version = "2.6.1", default-features = false, features = ["flate2", "defl
 rushdino-catalog = { path = "../catalog" }
 rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-common = { path = "../common" }
-rushdino-ui-spec = { path = "../ui-spec" }
+rushdino-widgets = { path = "../widgets" }
 rushdino-context = { path = "../context" }
 rushdino-providers = { path = "../providers" }
 rushdino-security = { path = "../security" }

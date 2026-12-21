@@ -332,6 +332,8 @@ pub struct SkillRecord {
     pub enabled: bool,
     /// Teammates that list the skill. Main can use any installed skill.
     pub used_by: Vec<SkillUser>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
 }
 
 #[derive(Debug, Serialize)]
@@ -352,6 +354,8 @@ pub struct SelectableSkill {
     pub name: String,
     pub description: String,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
 }
 
 #[derive(Debug, Serialize)]
@@ -399,6 +403,7 @@ pub(crate) fn list_skill_catalog(state: &AppState) -> Result<SkillCatalogRespons
             name: skill.name,
             description: skill.description,
             enabled: true,
+            playbook: skill.playbook,
         })
         .collect();
     items.sort_by(|a, b| a.name.cmp(&b.name));
@@ -446,6 +451,7 @@ pub(crate) async fn upsert_user_skill(
         metadata: Default::default(),
         license: None,
         compatibility: None,
+        playbook: None,
     };
     match state.engine_opt() {
         Some(engine) => {
@@ -497,6 +503,7 @@ fn map_skill(config: &AppConfig, skill: Skill, used_by: Vec<SkillUser>) -> Skill
         tools: skill.tools.unwrap_or_default(),
         is_built_in,
         used_by,
+        playbook: skill.playbook,
     }
 }
 
@@ -991,15 +998,37 @@ pub(crate) async fn get_loop(state: &AppState, id: &str) -> Result<AgentLoop> {
         .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))
 }
 
+fn validate_playbook_skill(state: &AppState, skill_name: Option<&str>) -> Result<()> {
+    let Some(name) = skill_name.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    rushdino_common::skill_format::validate_name(name)?;
+    let engine = state.engine_opt();
+    let offline = engine.is_none().then(|| offline_skill_manager(state));
+    let skill_mgr = engine
+        .as_ref()
+        .map(|e| e.skill_manager())
+        .or(offline.as_ref())
+        .expect("skill manager available");
+    skill_mgr.snapshot(name).map_err(|err| {
+        AppError::Validation(format!(
+            "playbook skill `{name}` is unavailable or disabled: {err}"
+        ))
+    })?;
+    Ok(())
+}
+
 pub(crate) async fn create_loop(
     state: &AppState,
     input: CreateAgentLoopInput,
 ) -> Result<AgentLoop> {
+    validate_playbook_skill(state, input.skill_name.as_deref())?;
     match state.engine_opt() {
         Some(engine) => engine.create_agent_loop(input).await,
         None => {
             let manager = offline_agent_manager(&state.runtime).await?;
             AgentLoopStore::new(state.pool())
+                .with_safety(state.runtime.safety().clone())
                 .create(&manager, input, chrono::Utc::now())
                 .await
         }
@@ -1011,10 +1040,14 @@ pub(crate) async fn update_loop(
     id: &str,
     input: UpdateAgentLoopInput,
 ) -> Result<AgentLoop> {
+    if let Some(Some(name)) = &input.skill_name {
+        validate_playbook_skill(state, Some(name))?;
+    }
     match state.engine_opt() {
         Some(engine) => engine.update_agent_loop(id, input).await,
         None => {
             AgentLoopStore::new(state.pool())
+                .with_safety(state.runtime.safety().clone())
                 .update(id, input, chrono::Utc::now())
                 .await
         }
@@ -1117,7 +1150,7 @@ pub(crate) async fn assign_agent_work(
         .resolve(&rushdino_agent::team_ops::normalize_agent_name(&id))
     {
         let peer_conv_id = rushdino_agent::operator_chat::home_id(&resolved_id);
-        if crate::approval_reply::try_resolve_conversation_approval(state, &peer_conv_id, &message)
+        if crate::question_reply::answer_waiting_request(state, &peer_conv_id, &message)
             .await?
             .is_some()
         {

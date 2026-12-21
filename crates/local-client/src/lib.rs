@@ -1,7 +1,7 @@
 //! Local Client runtime for RushDino:
 //! - `ConnectionManager`: maintains the bidirectional WSS/RPC link to the Cloud Server
 //! - `LocalToolExecutor`: executes invoked tools with `LocalToolRegistry`, `LocalPolicy`, and `TaskManager`
-//! - `tools`: pluggable local tools (`local_read`, `local_edit`, `local_write`, `local_glob`, `local_grep`, `local_bash`)
+//! - `tools`: pluggable local tools (`read`, `edit`, `write`, `glob`, `grep`, `bash`)
 
 pub mod connection;
 pub mod executor;

@@ -28,7 +28,7 @@ cd "$(dirname "$0")/.."
 
 APP_NAME="${APP_NAME:-RushDino}"
 APP_PATH="${RUSHDINO_DIST_DIR:-$PWD/dist}/${APP_NAME}.app"
-APP_ENTITLEMENTS="crates/desktop/bundle/RushDino.entitlements"
+APP_ENTITLEMENTS="crates/desktop/assets/macos/RushDino.entitlements"
 
 : "${APPLE_SIGNING_IDENTITY:?APPLE_SIGNING_IDENTITY is required}"
 : "${APPLE_NOTARY_PROFILE:?APPLE_NOTARY_PROFILE is required}"

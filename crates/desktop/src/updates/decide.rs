@@ -22,9 +22,13 @@ pub enum ServerPlacement {
     AppBound,
     /// A managed service that can install an update itself (`post_version_upgrade`).
     Managed,
-    /// A server that cannot install itself: a new image to deploy (`image`: Railway, Docker),
-    /// or `rushdino update` on a host that is not managed.
+    /// A server that cannot install itself: a container that runs the new release once its host
+    /// deploys it (`image`: Railway, Docker; nothing to press here), or `rushdino upgrade` on a
+    /// host that is not managed.
     Hosted { image: bool },
+    /// A program no release can replace: built from source, or installed outside the release
+    /// locations. It updates where it was built or installed, never from this app.
+    Source,
 }
 
 /// The placement from what the server and the connection say; `None` while the server's
@@ -44,17 +48,16 @@ pub fn placement_for(
     let image = host
         .and_then(|h| h.platform.as_deref())
         .is_some_and(|p| p.eq_ignore_ascii_case("railway") || p.eq_ignore_ascii_case("docker"));
+    if !image && !status.install_supported {
+        return Some(ServerPlacement::Source);
+    }
     Some(ServerPlacement::Hosted { image })
 }
 
-/// The image to deploy for a server version: the Docker Hub image each release publishes
-/// (`release-cli.yml`, also as `latest`, which the Railway guide recommends).
-pub fn hosted_image_tag(version: &str) -> String {
-    format!("haminhkien98/dinobot:{version}")
-}
-
-/// The command for a host that updates by hand.
-pub const UPDATE_COMMAND: &str = "rushdino update";
+/// The command for a host that updates by hand (`rushdino upgrade` in the CLI).
+pub const UPDATE_COMMAND: &str = "rushdino upgrade";
+/// How a server this app can't update gets a new version.
+pub const SOURCE_HINT: &str = "Built from source or installed by hand, so it can't update itself. Rebuild or reinstall it on its host.";
 /// The command that repairs an interrupted install on the host.
 pub const REPAIR_COMMAND: &str = "rushdino updates repair";
 
@@ -70,7 +73,7 @@ pub struct Inputs {
     pub server_version: Option<String>,
     pub server_status: Option<UpdateStatusSnapshot>,
     pub placement: Option<ServerPlacement>,
-    /// Where the server runs, for "Server · Railway".
+    /// Where the server runs, for "Server (Railway)".
     pub server_label: String,
     /// The connection failed because the app and server cannot talk.
     pub compat: Option<CompatIssue>,
@@ -129,7 +132,7 @@ pub struct ButtonSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowSpec {
     pub part: Part,
-    /// "RushDino Desktop", "Server · Railway", "App and its built-in server".
+    /// "RushDino Desktop", "Server (Railway)", "App and its built-in server".
     pub title: String,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -218,7 +221,9 @@ fn app_target(inputs: &Inputs) -> Option<String> {
 fn server_target(inputs: &Inputs) -> Option<String> {
     let current = inputs.server_version.as_deref()?;
     match inputs.placement.as_ref()? {
-        ServerPlacement::AppBound => None,
+        // Nothing here can install it: the app updates with its server, a source build where
+        // it was built.
+        ServerPlacement::AppBound | ServerPlacement::Source => None,
         ServerPlacement::Managed => inputs
             .server_status
             .as_ref()
@@ -262,7 +267,7 @@ fn server_title(inputs: &Inputs) -> String {
     if inputs.server_label.is_empty() {
         "Server".to_owned()
     } else {
-        format!("Server · {}", inputs.server_label)
+        format!("Server ({})", inputs.server_label)
     }
 }
 
@@ -280,6 +285,89 @@ fn server_row(
         hint,
         status,
         action: None,
+    }
+}
+
+/// What Settings › Server's Version row offers when the server has a newer version: the
+/// version, whether the server already holds it, how it gets installed and the one button its
+/// placement allows. The footer's [`decide`] reads the same placement, so the two agree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerOffer {
+    pub to: String,
+    /// The server holds the update and installs it on request ("Update ready"); otherwise the
+    /// release is only out ("Update available").
+    pub ready: bool,
+    /// What the button leaves to do, or why there is none.
+    pub hint: Option<String>,
+    pub action: Option<ButtonSpec>,
+}
+
+/// The newer version for Settings › Server and the way to install it, or `None` when the server
+/// is current or its version or placement is unknown.
+pub fn server_offer(inputs: &Inputs) -> Option<ServerOffer> {
+    let current = inputs.server_version.as_deref()?;
+    // The latest release, or when it couldn't be looked up, the one the server's own check
+    // downloaded although it can't install it.
+    let latest = || {
+        inputs
+            .server_latest
+            .as_ref()
+            .map(Version::to_string)
+            .or_else(|| {
+                inputs
+                    .server_status
+                    .as_ref()
+                    .and_then(|s| s.staged.as_ref())
+                    .map(|s| s.version.clone())
+            })
+            .filter(|latest| newer(latest, current))
+    };
+    let deploys = inputs
+        .server_status
+        .as_ref()
+        .is_some_and(|s| s.hosted_update.is_some());
+    let offer = |to: String, ready: bool, hint: Option<String>, action: Option<ButtonSpec>| {
+        Some(ServerOffer {
+            to,
+            ready,
+            hint,
+            action,
+        })
+    };
+    match inputs.placement.as_ref()? {
+        ServerPlacement::AppBound => offer(
+            app_target(inputs)?,
+            true,
+            Some("Its server updates with the app.".to_owned()),
+            Some(button("Update now", Action::UpdateApp, false)),
+        ),
+        ServerPlacement::Managed => offer(
+            server_target(inputs)?,
+            true,
+            None,
+            Some(button("Update now", Action::InstallServer, false)),
+        ),
+        ServerPlacement::Hosted { .. } if deploys => offer(
+            latest()?,
+            false,
+            None,
+            Some(button("Update now", Action::DeployServer, false)),
+        ),
+        // Its host deploys the new image (Railway follows `latest` on its own): only the news.
+        ServerPlacement::Hosted { image: true } => offer(latest()?, false, None, None),
+        ServerPlacement::Hosted { image: false } => offer(
+            latest()?,
+            false,
+            Some(format!(
+                "Run {UPDATE_COMMAND} on the host, then restart the server."
+            )),
+            Some(button(
+                "Copy command",
+                Action::Copy(UPDATE_COMMAND.to_owned()),
+                false,
+            )),
+        ),
+        ServerPlacement::Source => offer(latest()?, false, Some(SOURCE_HINT.to_owned()), None),
     }
 }
 
@@ -360,14 +448,6 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
             ));
         } else if let Some(to) = server_target(inputs) {
             let hint = match placement {
-                Some(ServerPlacement::Hosted { image: true }) => {
-                    let place = if inputs.server_label.is_empty() {
-                        "the host"
-                    } else {
-                        inputs.server_label.as_str()
-                    };
-                    Some(format!("Deploy image {to} on {place}"))
-                }
                 Some(ServerPlacement::Hosted { image: false }) => {
                     Some(format!("Run `{UPDATE_COMMAND}` on the host"))
                 }
@@ -392,15 +472,9 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
 
     let ready_count = rows.iter().filter(|r| r.status == RowStatus::Ready).count();
     let hosted_copy: Option<ButtonSpec> = (|| {
-        let row = rows
-            .iter()
+        rows.iter()
             .find(|r| r.part == Part::Server && r.status == RowStatus::Ready)?;
         match placement? {
-            ServerPlacement::Hosted { image: true } => Some(button(
-                "Copy image tag",
-                Action::Copy(hosted_image_tag(row.to.as_deref()?)),
-                true,
-            )),
             ServerPlacement::Hosted { image: false } => Some(button(
                 "Copy command",
                 Action::Copy(UPDATE_COMMAND.to_owned()),
@@ -511,7 +585,11 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                     }),
                     Some(button("Install update", Action::InstallServer, true)),
                 ),
-                (Part::Server, _) => (format!("Server {to} is ready"), None, hosted_copy.clone()),
+                (Part::Server, _) => (
+                    format!("Server {to} is available"),
+                    None,
+                    hosted_copy.clone(),
+                ),
             };
             let mut buttons = vec![button("Later", Action::Later, false)];
             buttons.extend(primary);
@@ -617,25 +695,18 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
             Some(button("Update now", Action::DeployServer, true)),
         ),
         Some(ServerPlacement::Hosted { image: true }) => match latest {
-            Some(latest) => {
-                let place = if inputs.server_label.is_empty() {
-                    "the host"
-                } else {
-                    inputs.server_label.as_str()
-                };
-                let tag = hosted_image_tag(&latest);
-                (
-                    Some(latest),
-                    Some(format!("Deploy image {tag} on {place}.")),
-                    Some(button("Copy image tag", Action::Copy(tag), true)),
-                )
-            }
+            Some(latest) => (
+                Some(latest),
+                Some("This page closes once the server runs the new release.".to_owned()),
+                None,
+            ),
             None => (
                 None,
                 Some("No server release has what this app needs yet.".to_owned()),
                 None,
             ),
         },
+        Some(ServerPlacement::Source) => (latest, Some(SOURCE_HINT.to_owned()), None),
         Some(ServerPlacement::Hosted { image: false }) | None => (
             latest,
             Some(format!("Run `{UPDATE_COMMAND}` on the host.")),
@@ -890,7 +961,7 @@ mod tests {
         assert_eq!(view.popover.title, "2 updates");
         assert_eq!(view.popover.rows.len(), 2);
         assert_eq!(view.popover.rows[0].title, "RushDino Desktop");
-        assert_eq!(view.popover.rows[1].title, "Server · VPS");
+        assert_eq!(view.popover.rows[1].title, "Server (VPS)");
         assert_eq!(view.popover.rows[1].to.as_deref(), Some("0.2.1"));
         assert!(view.popover.rows.iter().all(|r| r.action.is_some()));
         assert_eq!(labels(&view), ["Later", "Update both"]);
@@ -925,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_cannot_install_itself_offers_the_image_tag() {
+    fn an_image_server_only_tells_that_a_new_release_is_out() {
         let mut i = base();
         i.placement = Some(ServerPlacement::Hosted { image: true });
         i.server_label = "Railway".to_owned();
@@ -934,21 +1005,16 @@ mod tests {
         let view = decide(&i).unwrap();
         assert_eq!(view.popover.title, "2 updates");
         let server = &view.popover.rows[1];
-        assert_eq!(server.title, "Server · Railway");
-        assert_eq!(
-            server.hint.as_deref(),
-            Some("Deploy image 0.2.1 on Railway")
-        );
+        assert_eq!(server.title, "Server (Railway)");
+        assert_eq!(server.to.as_deref(), Some("0.2.1"));
+        // Its host deploys the image (Railway follows `latest`): no tag to copy, no place.
+        assert_eq!(server.hint, None);
         assert_eq!(server.action, None);
         assert_eq!(
             view.popover.rows[0].action.as_ref().unwrap().action,
             Action::UpdateApp
         );
-        assert_eq!(labels(&view), ["Later", "Copy image tag"]);
-        assert_eq!(
-            view.popover.buttons[1].action,
-            Action::Copy("haminhkien98/dinobot:0.2.1".to_owned())
-        );
+        assert_eq!(labels(&view), ["Later"]);
     }
 
     #[test]
@@ -958,11 +1024,11 @@ mod tests {
         i.server_status = Some(status(false, None));
         set_latest(&mut i, Some("0.2.0"), Some("0.2.1"));
         let view = decide(&i).unwrap();
-        assert_eq!(view.popover.title, "Server 0.2.1 is ready");
+        assert_eq!(view.popover.title, "Server 0.2.1 is available");
         assert_eq!(labels(&view), ["Later", "Copy command"]);
         assert_eq!(
             view.popover.buttons[1].action,
-            Action::Copy("rushdino update".to_owned())
+            Action::Copy("rushdino upgrade".to_owned())
         );
     }
 
@@ -1087,7 +1153,7 @@ mod tests {
         assert_eq!(view.popover.rows[0].part, Part::Server);
         assert_eq!(
             view.popover.buttons[1].action,
-            Action::Copy("rushdino update".to_owned())
+            Action::Copy("rushdino upgrade".to_owned())
         );
     }
 
@@ -1105,19 +1171,16 @@ mod tests {
         assert_eq!(labels(&view), ["Later", "Update server"]);
         assert_eq!(view.popover.buttons[1].action, Action::InstallServer);
 
-        // A hosted image server: the tag to deploy.
+        // A hosted image server: it runs the release once its host deploys it.
         i.placement = Some(ServerPlacement::Hosted { image: true });
         i.server_status = Some(status(false, None));
         i.server_label = "Railway".to_owned();
         let view = decide(&i).unwrap();
         assert_eq!(
             view.popover.rows[0].hint.as_deref(),
-            Some("Deploy image haminhkien98/dinobot:0.2.1 on Railway.")
+            Some("This page closes once the server runs the new release.")
         );
-        assert_eq!(
-            view.popover.buttons[1].action,
-            Action::Copy("haminhkien98/dinobot:0.2.1".to_owned())
-        );
+        assert_eq!(labels(&view), ["Later"]);
 
         // No release newer than the server yet: nothing to press but Later.
         set_latest(&mut i, None, Some("0.2.0"));
@@ -1212,9 +1275,149 @@ mod tests {
             placement_for(false, Some(&plain), Some(&railway)),
             Some(ServerPlacement::Hosted { image: true })
         );
+        // A release in its install location, run by hand: the command updates it.
+        let mut by_hand = status(false, None);
+        by_hand.install_supported = true;
         assert_eq!(
-            placement_for(false, Some(&plain), None),
+            placement_for(false, Some(&by_hand), None),
             Some(ServerPlacement::Hosted { image: false })
         );
+        // Anywhere else (a build from source, a binary elsewhere) no release replaces it.
+        assert_eq!(
+            placement_for(false, Some(&plain), None),
+            Some(ServerPlacement::Source)
+        );
+    }
+
+    /// Settings › Server and the footer read one placement: each offers the action that
+    /// installs there, and says "ready" only when the server holds the update.
+    #[test]
+    fn the_settings_offer_has_the_one_action_its_placement_allows() {
+        let offer_for = |placement: ServerPlacement, status: UpdateStatusSnapshot| {
+            let mut i = base();
+            i.placement = Some(placement);
+            i.server_status = Some(status);
+            i.server_label = "Railway".to_owned();
+            set_latest(&mut i, Some("0.2.1"), Some("0.2.1"));
+            server_offer(&i)
+        };
+        let action = |offer: &Option<ServerOffer>| {
+            offer
+                .as_ref()
+                .and_then(|o| o.action.as_ref())
+                .map(|b| (b.label.clone(), b.action.clone()))
+        };
+
+        // A service holds the staged release and installs it.
+        let managed = offer_for(ServerPlacement::Managed, status(true, Some("0.2.1")));
+        assert!(managed.as_ref().is_some_and(|o| o.ready && o.to == "0.2.1"));
+        assert_eq!(
+            action(&managed),
+            Some(("Update now".into(), Action::InstallServer))
+        );
+        // Nothing staged yet: nothing to install, although a release is out.
+        assert_eq!(
+            offer_for(ServerPlacement::Managed, status(true, None)),
+            None
+        );
+
+        // The app's own server comes with the app.
+        let app = offer_for(ServerPlacement::AppBound, status(false, None));
+        assert_eq!(action(&app), Some(("Update now".into(), Action::UpdateApp)));
+
+        // A server with a deploy integration: Update now, for the release that is out.
+        let mut deploys = status(false, None);
+        deploys.hosted_update = Some(crate::models::chat::HostedUpdateInfo {
+            deployment_id: "d1".into(),
+            pending: false,
+        });
+        let hosted = offer_for(ServerPlacement::Hosted { image: true }, deploys);
+        assert!(
+            hosted
+                .as_ref()
+                .is_some_and(|o| !o.ready && o.hint.is_none())
+        );
+        assert_eq!(
+            action(&hosted),
+            Some(("Update now".into(), Action::DeployServer))
+        );
+
+        // An image without one: only the news, even if the server staged a release it can't
+        // install; its host deploys the image.
+        let image = offer_for(
+            ServerPlacement::Hosted { image: true },
+            status(false, Some("0.2.1")),
+        );
+        assert!(
+            image
+                .as_ref()
+                .is_some_and(|o| !o.ready && o.to == "0.2.1" && o.hint.is_none())
+        );
+        assert_eq!(action(&image), None);
+
+        // A release run by hand: the command, then a restart.
+        let by_hand = offer_for(
+            ServerPlacement::Hosted { image: false },
+            status(false, None),
+        );
+        assert_eq!(
+            action(&by_hand),
+            Some((
+                "Copy command".into(),
+                Action::Copy("rushdino upgrade".into())
+            ))
+        );
+
+        // A build from source: the news and why there is no button.
+        let source = offer_for(ServerPlacement::Source, status(false, Some("0.2.1")));
+        assert!(source.as_ref().is_some_and(|o| !o.ready && o.to == "0.2.1"));
+        assert_eq!(action(&source), None);
+        assert_eq!(
+            source.as_ref().and_then(|o| o.hint.as_deref()),
+            Some(SOURCE_HINT)
+        );
+
+        // The release lookup failed: what the server's own check downloaded still counts.
+        let mut offline = base();
+        offline.placement = Some(ServerPlacement::Source);
+        offline.server_status = Some(status(false, Some("0.2.1")));
+        offline.server_latest = None;
+        assert_eq!(server_offer(&offline).map(|o| o.to), Some("0.2.1".into()));
+
+        // Once the host runs the release it had downloaded, that file is no update: Up to date,
+        // never "v0.2.1 → v0.2.1".
+        let mut updated = base();
+        updated.server_version = Some("0.2.1".into());
+        updated.server_latest = Some(Version::new(0, 2, 1));
+        for placement in [
+            ServerPlacement::Managed,
+            ServerPlacement::Hosted { image: true },
+        ] {
+            updated.placement = Some(placement);
+            updated.server_status = Some(status(true, Some("0.2.1")));
+            assert_eq!(server_offer(&updated), None);
+        }
+
+        // Nothing newer: no offer anywhere.
+        let mut current = base();
+        current.placement = Some(ServerPlacement::Source);
+        current.server_status = Some(status(false, None));
+        assert_eq!(server_offer(&current), None);
+    }
+
+    #[test]
+    fn a_build_from_source_never_asks_for_an_update_it_cannot_take() {
+        let mut i = base();
+        i.placement = Some(ServerPlacement::Source);
+        i.server_status = Some(status(false, Some("0.2.1")));
+        set_latest(&mut i, Some("0.2.0"), Some("0.2.1"));
+        // The footer stays quiet: nothing here would install it.
+        assert_eq!(decide(&i), None);
+
+        // Behind the app: the gate says how, with no button that can't work.
+        i.server_behind = true;
+        let view = decide(&i).unwrap();
+        assert_eq!(labels(&view), ["Later"]);
+        assert_eq!(view.popover.rows[0].hint.as_deref(), Some(SOURCE_HINT));
     }
 }

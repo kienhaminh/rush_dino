@@ -208,7 +208,7 @@ impl Dreamer {
         let experience_ready =
             settings.max_operations > 0 && settings.token_budget / 2 >= experience::RESERVE;
         let chat_memory_pending = settings.max_operations > 0
-            && settings.token_budget / 4 >= chat_memory::RESERVE
+            && settings.token_budget / 2 >= chat_memory::RESERVE
             && chat_memory::has_pending(&self.pool).await?;
         let pending_judgments: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_judge_retries)")
@@ -224,6 +224,12 @@ impl Dreamer {
                 &self.pool,
                 &self.home,
                 settings.token_budget,
+                settings.max_operations,
+            )
+            .await?
+            || skill_proposals::has_ready_playbook_proposals(
+                &self.pool,
+                &self.home,
                 settings.max_operations,
             )
             .await?
@@ -384,7 +390,7 @@ impl Dreamer {
                 budget: settings
                     .token_budget
                     .saturating_sub(spent)
-                    .min(settings.token_budget / 4),
+                    .min(settings.token_budget / 2),
                 max_operations: settings.max_operations,
             })
             .run()
@@ -417,6 +423,16 @@ impl Dreamer {
                 }
             }
             let spent = runs::spent(&self.pool, id).await?;
+            if let Err(error) = skill_proposals::propose_playbooks_from_routines(
+                &self.pool,
+                &self.home,
+                id,
+                settings.max_operations,
+            )
+            .await
+            {
+                tracing::warn!(dream = id, %error, "passive playbook proposal stage failed");
+            }
             let skill_failure = match routes.get(MAIN_BOT_SLUG) {
                 Ok(main) => (skill_proposals::Proposer {
                     pool: &self.pool,

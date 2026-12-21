@@ -90,7 +90,7 @@ impl SongState {
         let mut context = Vec::new();
         if let Some(section) = self.section.and_then(|ix| song.sections.get(ix)) {
             context.push(format!(
-                "{} · bars {}–{}",
+                "{}, bars {}–{}",
                 section.name,
                 section.start_bar,
                 section
@@ -112,7 +112,7 @@ impl SongState {
                 note.beat
             ));
         }
-        (!context.is_empty()).then(|| context.join(" · "))
+        (!context.is_empty()).then(|| context.join(", "))
     }
 
     fn changed(&mut self) {
@@ -594,7 +594,7 @@ mod tests {
         state.accept_remote(score);
         assert_eq!(
             state.selection_label().as_deref(),
-            Some("Section 1 · bars 1–4")
+            Some("Section 1, bars 1–4")
         );
     }
 }

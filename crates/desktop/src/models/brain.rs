@@ -170,6 +170,7 @@ pub struct SkillProposal {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SkillProposalView {
+    #[serde(flatten)]
     pub proposal: SkillProposal,
 }
 
@@ -292,6 +293,36 @@ pub struct ResearchBriefsResponse {
     pub briefs: Vec<ResearchBrief>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CollisionRecordView {
+    pub id: String,
+    pub kind: String,
+    pub subject: String,
+    pub attribute: String,
+    pub claim_scope: String,
+    pub text: String,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NearCollision {
+    pub change_id: String,
+    pub dream_id: String,
+    pub created_at: String,
+    pub differs: Vec<String>,
+    pub new_record: CollisionRecordView,
+    pub existing_record: CollisionRecordView,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CollisionsResponse {
+    pub collisions: Vec<NearCollision>,
+}
+
 // ---- Loaded state
 
 /// One source's load state. A reload keeps `Ready` data on screen until the answer arrives.
@@ -312,6 +343,7 @@ impl<T> BrainLoad<T> {
         }
     }
 
+    #[cfg(test)]
     pub fn is_loading(&self) -> bool {
         matches!(self, Self::Loading)
     }
@@ -342,6 +374,7 @@ pub enum UndoState {
 #[derive(Debug, Clone, Default)]
 pub struct BrainData {
     pub records: BrainLoad<Vec<DerivedRecord>>,
+    pub collisions: BrainLoad<Vec<NearCollision>>,
     pub pins: BrainLoad<Vec<PinnedInstruction>>,
     pub changes: BrainLoad<Vec<BrainChange>>,
     pub skills: BrainLoad<Vec<SkillRecord>>,
@@ -352,6 +385,7 @@ pub struct BrainData {
     pub briefs: BrainLoad<Vec<ResearchBrief>>,
     pub undo: HashMap<String, UndoState>,
     pub proposal_action: HashMap<String, UndoState>,
+    pub collision_action: HashMap<String, UndoState>,
     pub agenda_action: HashMap<String, UndoState>,
     pub agenda_enqueue: Option<UndoState>,
     /// Bumped by each load; an answer from an older load is dropped.
@@ -367,6 +401,7 @@ impl BrainData {
     pub fn begin_load(&mut self) -> u64 {
         self.generation += 1;
         self.records.mark_loading();
+        self.collisions.mark_loading();
         self.pins.mark_loading();
         self.changes.mark_loading();
         self.skills.mark_loading();
@@ -866,8 +901,8 @@ pub fn group_by_scope<'a>(
 pub fn entry_source(entry: &MemoryEntry) -> String {
     let observations = plural(entry.evidence, "observation", "observations");
     match entry.kind {
-        EntryKind::Pinned => "Pinned · your words".to_owned(),
-        EntryKind::Guidance => format!("Guidance · {observations}"),
+        EntryKind::Pinned => "Pinned (your words)".to_owned(),
+        EntryKind::Guidance => format!("Guidance ({observations})"),
         EntryKind::Memory => observations,
     }
 }

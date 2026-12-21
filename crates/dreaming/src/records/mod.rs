@@ -11,11 +11,15 @@ use rushdino_common::Result;
 
 mod apply;
 mod changelog;
+mod collisions;
 mod queries;
 mod store;
 mod undo;
 
 pub use changelog::{changelog, BrainChange};
+pub use collisions::{
+    list_collisions, resolve_collision, CollisionRecordView, CollisionResolution, NearCollision,
+};
 pub use queries::{cases, journal, list};
 pub use undo::undo;
 

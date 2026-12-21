@@ -19,7 +19,7 @@ flowchart LR
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
 - **Group chats:** Bring multiple bots into a shared thread — see [Groups](groups.md).
 
-Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render in dedicated cards inside the message thread. When a bot needs a concrete choice or structured details from you on Desktop, it sends an interactive single-select, multi-select, or form card instead of a plain-text list.
+Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render in dedicated cards inside the message thread. When a bot needs a decision from you on Desktop, it asks one question with a few choices instead of a plain-text list. Pick a choice, or answer in your own words in the chat box. Anything you would type, such as a name or a link, the bot asks in its message and you reply in the chat.
 
 ## Bot details
 
@@ -108,3 +108,16 @@ Choose **Keep** to protect history from automatic cleanup. Kept cards still move
 ## Deleting a teammate
 
 Deleting a peer teammate permanently removes its profile, private workspace, and one-on-one chat history (its Desktop direct chat and any paired Telegram DMs). Shared group chats, channels, and inter-bot task history are preserved. Main (**Dino**) cannot be deleted.
+
+## Silent recovery and goals
+
+Bots assigned to long-horizon goals run quietly on the unified routines scheduler, and stalled `in_progress` Board tasks receive bounded recovery wakes before escalating to `needs_you`. You can manage heartbeat scheduling, the deterministic watchdog, goals, and Board follow-ups in **Settings › Background**. See [Routines & Schedules](routines.md#deterministic-self-healing--long-horizon-goals) for details.
+
+## Async subagents (`fresh` and `fork`)
+
+For focused parallel subtasks within a single conversation, bots can spawn child subagents via the `subagent` tool:
+
+- **`fresh` (default):** Starts from a lean isolated background prompt for independent checks or research.
+- **`fork`:** Clones the parent conversation's completed prompt prefix (preserving cache breakpoints) and appends only the subtask without modifying the parent history.
+- **`read_only` mode:** Restricts the child strictly to read-only tools (no file writes, edits, shell commands, or state mutations).
+- **Guardrails:** Subagents run at depth 1 (cannot nest), inherit outside-source taint and Space folder fences, cannot interrupt you with input cards or `send_user`, and are capped by `limits.max_concurrent_subagents` (default `4`, tunable in **Settings › Background**). While active, they appear in a quiet inline strip above the chat composer with a one-click **Stop** button.

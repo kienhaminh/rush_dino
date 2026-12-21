@@ -322,7 +322,7 @@ async fn register_with_code(
 ) -> Result<Registered, String> {
     let health = check_health(base_url).await?;
     if !knows_device_keys(&health) {
-        return Err("This server runs an older RushDino without connect codes. Update RushDino on the server (rushdino update), or leave the code empty to pair with a 6-character code.".to_owned());
+        return Err("This server runs an older RushDino without connect codes. Update RushDino on the server (rushdino upgrade), or leave the code empty to pair with a 6-character code.".to_owned());
     }
 
     let resp = pairing_client(base_url)

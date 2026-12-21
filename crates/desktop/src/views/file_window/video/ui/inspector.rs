@@ -39,16 +39,34 @@ impl FileWindow {
             .px_4()
             .py_3()
             .gap_2()
-            .child(section_heading(div()).truncate().child(format!(
-                "{}  ·  {}",
-                index + 1,
-                file_name(&clip.path)
-            )))
-            .child(div().text_color(rush.text_muted).child(format!(
-                "{:.2} s  ·  {} frames",
-                clip.frames as f64 / 30.,
-                clip.frames
-            )))
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::theme::tag(
+                        format!("#{}", index + 1),
+                        crate::theme::TagTone::Neutral,
+                        &rush,
+                    ))
+                    .child(
+                        section_heading(div())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(file_name(&clip.path).to_owned()),
+                    ),
+            )
+            .when_some(
+                crate::theme::meta_row(
+                    [
+                        format!("{:.2} s", clip.frames as f64 / 30.),
+                        format!("{} frames", clip.frames),
+                    ],
+                    &rush,
+                ),
+                |col, meta| col.child(meta),
+            )
             .child(divider())
             .child(section_heading(div()).child("Speed"))
             .child({
@@ -67,7 +85,7 @@ impl FileWindow {
                 .fill(true)
             })
             .child(divider())
-            .child(section_heading(div()).child("Trim  ·  3 frames"))
+            .child(section_heading(div()).child("Trim (3 frames)"))
             .child(
                 h_flex()
                     .gap_1()

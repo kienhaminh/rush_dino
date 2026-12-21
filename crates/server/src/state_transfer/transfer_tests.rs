@@ -713,7 +713,7 @@ async fn a_bundle_naming_a_path_outside_what_it_may_carry_is_refused() {
     let target = target().await;
     let key = random_key();
     for path in [
-        "home/updates/staged.json",
+        "home/updates/pending.json",
         "credentials.toml",
         "home/work/../../x",
     ] {
@@ -736,8 +736,8 @@ async fn a_bundle_naming_a_path_outside_what_it_may_carry_is_refused() {
         );
     }
     assert!(!is_pending(&target.home));
-    let staging = target.home.join(DIR).join("staging");
-    assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
+    let pending = target.home.join(DIR).join("pending");
+    assert_eq!(std::fs::read_dir(pending).unwrap().count(), 0);
 }
 
 /// Writes a bundle holding exactly `files`, bypassing the path check on write.
@@ -1249,7 +1249,7 @@ async fn local_catalog(pool: &SqlitePool, space: &str, device: &str, item: &str,
     )
     .bind(space)
     .bind(item)
-    .bind(format!("@local/{item}.md"))
+    .bind(format!("{item}.md"))
     .execute(pool)
     .await
     .unwrap();

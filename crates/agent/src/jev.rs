@@ -65,39 +65,6 @@ pub fn faithfulness_questions() -> BTreeMap<String, Value> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ApprovalReplyScores {
-    pub grants_permission: f64,
-    pub denies_permission: f64,
-}
-
-pub fn approval_reply_questions() -> BTreeMap<String, Value> {
-    BTreeMap::from([
-        (
-            "grants_permission".to_owned(),
-            json!({
-                "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/approval-reply-allow.md"),
-                "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/approval-reply-allow-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/approval-reply-allow-false.md")
-                }
-            }),
-        ),
-        (
-            "denies_permission".to_owned(),
-            json!({
-                "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/approval-reply-deny.md"),
-                "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/approval-reply-deny-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/approval-reply-deny-false.md")
-                }
-            }),
-        ),
-    ])
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChannelReplyScores {
     pub needs_bot_response: f64,
     pub allowed_by_agreements: f64,
@@ -260,21 +227,6 @@ impl JevClient {
             allowed_by_agreements: scores["allowed_by_agreements"],
             has_relevant_knowledge: scores["has_relevant_knowledge"],
             teammate_better_suited: scores.get("teammate_better_suited").copied(),
-        })
-    }
-
-    /// Judge whether an operator chat message grants or denies a pending approval request.
-    pub async fn judge_approval_reply(&self, state: Value) -> Result<ApprovalReplyScores> {
-        let questions = approval_reply_questions();
-        let body = self.evaluate_once(state, &questions).await?;
-        let answers_val = body
-            .get("answers")
-            .filter(|v| v.is_object())
-            .ok_or_else(|| AppError::Provider("TypeSafe response lacks answers".to_owned()))?;
-        let scores = parse_noul_answers(answers_val, &questions)?;
-        Ok(ApprovalReplyScores {
-            grants_permission: scores["grants_permission"],
-            denies_permission: scores["denies_permission"],
         })
     }
 
@@ -523,51 +475,6 @@ mod tests {
             .judge_channel_reply(json!({"current_message": {"text": "hi"}}), false)
             .await
             .is_err());
-
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn approval_reply_questions_and_parser_work() {
-        let questions = approval_reply_questions();
-        assert_eq!(questions.len(), 2);
-        assert!(questions.contains_key("grants_permission"));
-        assert!(questions.contains_key("denies_permission"));
-        for spec in questions.values() {
-            assert_eq!(spec["type"], "noul");
-            assert!(!spec["instructions"].as_str().unwrap_or("").is_empty());
-            assert!(!spec["criteria"]["true"].as_str().unwrap_or("").is_empty());
-            assert!(!spec["criteria"]["false"].as_str().unwrap_or("").is_empty());
-        }
-
-        let app = Router::new().route(
-            "/jev",
-            post(|| async {
-                Json(json!({
-                    "model": "jev-latest",
-                    "answers": {
-                        "grants_permission": { "type": "noul", "noul": 0.94 },
-                        "denies_permission": { "type": "noul", "noul": 0.04 }
-                    }
-                }))
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = JevClient::with_endpoint("test-key", format!("http://{addr}/jev")).unwrap();
-
-        let scores = client
-            .judge_approval_reply(json!({"operator_message": "đồng ý cho chạy"}))
-            .await
-            .unwrap();
-        assert_eq!(
-            scores,
-            ApprovalReplyScores {
-                grants_permission: 0.94,
-                denies_permission: 0.04,
-            }
-        );
 
         server.abort();
     }

@@ -26,6 +26,9 @@ use crate::theme::{
     ghost_button, hover_scope,
 };
 use crate::views::chat::avatar::bot_accent;
+use crate::views::chat::bubbles::{
+    MessageBubble, message_menu, part_actions, segment_message_bubbles, widget_actions,
+};
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
     group_agent_notes_by_turn_index, group_messages_into_turns, is_human, is_main_actor,
@@ -66,6 +69,7 @@ pub(crate) struct RenderedReply {
     pub element_id: SharedString,
     pub copy_prefix: SharedString,
     pub markdown: SharedString,
+    pub bubbles: Arc<Vec<MessageBubble>>,
     pub ui_widgets: Vec<UiWidgetData>,
 }
 
@@ -141,6 +145,7 @@ pub(crate) enum TranscriptRow {
         element_id: SharedString,
         copy_prefix: SharedString,
         content: SharedString,
+        bubbles: Arc<Vec<MessageBubble>>,
         content_len: usize,
         created_at: Option<String>,
         compact: bool,
@@ -556,6 +561,7 @@ pub(crate) fn build_transcript_plan_with_older(
                                 RenderedReply {
                                     element_id: SharedString::from(format!("md-{msg_key}")),
                                     copy_prefix: SharedString::from(format!("copy-code-{msg_key}")),
+                                    bubbles: Arc::new(segment_message_bubbles(markdown.as_ref())),
                                     markdown: markdown.clone(),
                                     ui_widgets,
                                 }
@@ -690,6 +696,7 @@ pub(crate) fn build_transcript_plan_with_older(
                     element_id: SharedString::from(format!("md-{}", item.id)),
                     copy_prefix: SharedString::from(format!("copy-code-{}", item.id)),
                     content_len: peer_markdown.len(),
+                    bubbles: Arc::new(segment_message_bubbles(&peer_markdown)),
                     content: SharedString::from(peer_markdown),
                     created_at: Some(item.created_at.clone()),
                     compact,
@@ -1025,6 +1032,7 @@ fn render_transcript_row(
             let plain = crate::models::spaces::tags_as_text(content);
             let copy_text = parse_operator_message(&plain).text;
             let mut actions = Vec::new();
+            let copy = (!copy_text.trim().is_empty()).then(|| copy_text.clone());
             if !copy_text.trim().is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-main-user-{id}")),
@@ -1053,6 +1061,7 @@ fn render_transcript_row(
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .actions(actions)
+            .menu(message_menu(copy, Vec::new()), false)
             .into_any_element()
         }
         TranscriptRow::MainAgentTurn {
@@ -1078,12 +1087,25 @@ fn render_transcript_row(
                 .collect::<Vec<_>>()
                 .join("\n\n");
             let mut actions = Vec::new();
+            let copy = (!copy_text.is_empty()).then(|| copy_text.clone());
             if !copy_text.is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-main-agent-{turn_id}")),
                     copy_text,
                 ));
             }
+            let mut parts = Vec::new();
+            for reply in replies {
+                parts.extend(reply.bubbles.iter().filter_map(part_actions));
+                parts.extend(reply.ui_widgets.iter().map(|widget| {
+                    widget_actions(
+                        widget,
+                        view.widget_code_views.contains(&widget.id),
+                        cx.entity(),
+                    )
+                }));
+            }
+            let more = !parts.is_empty();
             if let Some((trace, el_id)) = trace_id.as_ref().zip(trace_element_id.as_ref()) {
                 actions.push(trace_button_id(el_id.clone(), trace.clone(), cx));
             }
@@ -1115,6 +1137,7 @@ fn render_transcript_row(
             .header_aside(team_summary)
             .meta_line(team_open)
             .actions(actions)
+            .menu(message_menu(copy, parts), more)
             .into_any_element()
         }
         TranscriptRow::TeamNote { activity, .. } => render_team_note(
@@ -1134,6 +1157,7 @@ fn render_transcript_row(
             let plain = crate::models::spaces::tags_as_text(content);
             let copy_text = parse_operator_message(&plain).text;
             let mut actions = Vec::new();
+            let copy = (!copy_text.trim().is_empty()).then(|| copy_text.clone());
             if !copy_text.trim().is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-peer-op-{id}")),
@@ -1159,6 +1183,7 @@ fn render_transcript_row(
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .actions(actions)
+            .menu(message_menu(copy, Vec::new()), false)
             .into_any_element()
         }
         TranscriptRow::PeerBotReply {
@@ -1166,6 +1191,7 @@ fn render_transcript_row(
             element_id,
             copy_prefix,
             content,
+            bubbles,
             created_at,
             compact,
             ui_widgets,
@@ -1181,16 +1207,26 @@ fn render_transcript_row(
             let peer_agent = agents.iter().find(|a| a.matches_id(&active_bot_id));
             let peer_name = crate::models::agent_display_name(&active_bot_id, agents).to_owned();
             let mut actions = Vec::new();
+            let copy = (!content.trim().is_empty()).then(|| content.to_string());
             if !content.trim().is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-peer-bot-{id}")),
                     content.to_string(),
                 ));
             }
+            let mut parts: Vec<_> = bubbles.iter().filter_map(part_actions).collect();
+            parts.extend(ui_widgets.iter().map(|widget| {
+                widget_actions(
+                    widget,
+                    view.widget_code_views.contains(&widget.id),
+                    cx.entity(),
+                )
+            }));
+            let more = !parts.is_empty();
             let body = render_peer_bot_reply(
                 element_id.clone(),
                 copy_prefix.clone(),
-                content.clone(),
+                bubbles,
                 ui_widgets,
                 &view.widget_code_views,
                 rush,
@@ -1215,6 +1251,7 @@ fn render_transcript_row(
             .header_aside(team_summary)
             .meta_line(team_open)
             .actions(actions)
+            .menu(message_menu(copy, parts), more)
             .into_any_element()
         }
         TranscriptRow::FailedRun { error, .. } => render_failed_run_notice(error.as_deref(), rush),
@@ -1323,6 +1360,41 @@ pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyEle
                 .child(label),
         )
         .into_any_element()
+}
+
+/// Matches the empty-state provider onboarding condition in [`render_transcript_area`] without
+/// invoking transcript layout.
+pub(crate) fn is_provider_in_center(app_state: &crate::state::AppState) -> bool {
+    if !app_state.needs_model_provider()
+        || app_state.awaiting_first_answer(app_state.chat_history_loaded())
+    {
+        return false;
+    }
+    let bot_options = build_bot_options(&app_state.agents);
+    let active_bot = active_bot_option(&bot_options, app_state.active_bot_id.as_deref());
+    let pending_requests = app_state.selected_input_requests();
+    if active_bot.is_main {
+        let active_run = app_state
+            .conversation_state
+            .as_ref()
+            .and_then(|s| s.active_run.as_ref());
+        let is_live = active_run.is_some_and(ConversationRun::is_active);
+        let has_live_draft = app_state
+            .live_draft
+            .as_ref()
+            .is_some_and(|d| !d.text.is_empty() || !d.thinking.is_empty());
+        app_state.messages.is_empty() && pending_requests.is_empty() && !is_live && !has_live_draft
+    } else {
+        let active_agent = app_state
+            .agents
+            .iter()
+            .find(|a| a.matches_id(&active_bot.id));
+        let bot_is_working =
+            is_peer_working(&active_bot.id, active_agent, &app_state.direct_bot_messages);
+        visible_peer_chat_messages(&app_state.direct_bot_messages).is_empty()
+            && pending_requests.is_empty()
+            && !bot_is_working
+    }
 }
 
 /// Returns the transcript and whether it already contains the provider action.
@@ -1467,9 +1539,7 @@ pub fn render_transcript_area(
         }
         return (
             v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
+                .size_full()
                 .pb(composer_inset)
                 .child(header)
                 .child(render_history_skeleton(padding, rush, cx))
@@ -1489,9 +1559,7 @@ pub fn render_transcript_area(
         let needs_provider = view.app_state().read(cx).needs_model_provider();
         return (
             v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
+                .size_full()
                 .pb(if needs_provider {
                     padding
                 } else {
@@ -1509,10 +1577,6 @@ pub fn render_transcript_area(
                 .into_any_element(),
             needs_provider,
         );
-    }
-
-    for req in &pending_requests {
-        view.ensure_request_draft(req, window, cx);
     }
 
     if view.transcript_cache_key.as_ref() != Some(&cache_key) {
@@ -1616,9 +1680,7 @@ pub fn render_transcript_area(
     let view_entity = cx.entity();
 
     let transcript = v_flex()
-        .flex_1()
-        .min_h_0()
-        .w_full()
+        .size_full()
         .relative()
         .child(
             div()

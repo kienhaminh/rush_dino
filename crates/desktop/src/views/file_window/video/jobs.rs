@@ -231,7 +231,6 @@ impl FileWindow {
         }
         self.video.refreshing = true;
         let id = self.space_id.clone();
-        let local_project = self.path.starts_with("@local/");
         spawn_api(
             &self.app_state,
             cx,
@@ -243,11 +242,7 @@ impl FileWindow {
                         let mut items: Vec<_> = tree
                             .entries
                             .into_iter()
-                            .filter(|e| {
-                                !e.is_folder()
-                                    && supported(&e.path)
-                                    && e.path.starts_with("@local/") == local_project
-                            })
+                            .filter(|e| !e.is_folder() && supported(&e.path))
                             .collect();
                         items.sort_by_key(|e| !footage(&e.path));
                         this.video.library = Some(items);
@@ -264,7 +259,7 @@ impl FileWindow {
     }
 
     pub(super) fn import_video(&mut self, cx: &mut Context<Self>) {
-        if !self.path.starts_with("@local/") || self.video.importing {
+        if self.video.importing {
             return;
         }
         let prompt = cx.prompt_for_paths(PathPromptOptions {
@@ -307,8 +302,7 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api(cx) else { return };
-        let local_project = self.path.starts_with("@local/");
-        if self.video.importing || !local_project {
+        if self.video.importing {
             return;
         }
         let id = self.space_id.clone();
@@ -394,18 +388,6 @@ impl FileWindow {
             return;
         };
         if self.video.exporting() || project.clips.is_empty() {
-            return;
-        }
-        let local = self.path.starts_with("@local/");
-        if project
-            .clips
-            .iter()
-            .map(|c| &c.path)
-            .chain(project.overlays.iter().map(|o| &o.path))
-            .any(|source| source.starts_with("@local/") != local)
-        {
-            self.video.error = Some("Keep the project and its media in the same location.".into());
-            cx.notify();
             return;
         }
         let preview = path.is_none();
@@ -621,14 +603,10 @@ mod hybrid_tests {
         api.link_local_space("s", dir.path()).await.unwrap();
         server.abort();
         let _ = server.await;
-        let (edits, media) = append_edits(
-            &api,
-            "s",
-            vec!["@local/Clip.mp4".into()],
-            MediaCache::default(),
-        )
-        .await
-        .unwrap();
+        let (edits, media) =
+            append_edits(&api, "s", vec!["Clip.mp4".into()], MediaCache::default())
+                .await
+                .unwrap();
         let mut project = Project::new("Offline");
         for edit in edits {
             project.apply(edit).unwrap();

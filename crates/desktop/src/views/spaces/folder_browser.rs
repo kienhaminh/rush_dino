@@ -14,7 +14,7 @@ pub(super) const FILE_PAGE: usize = 50;
 fn ancestors(parent: &str) -> Vec<(&str, &str)> {
     let mut route = Vec::new();
     let mut path = parent;
-    while path.starts_with("@local/") {
+    while !path.is_empty() {
         route.push((path, file_name(path)));
         path = parent_path(path);
     }
@@ -528,7 +528,7 @@ impl SpacesView {
         let mut parent = self.target_folder.clone();
         if let Some(Load::Ready(tree)) = tree {
             // When a directory disappears between refreshes, return to its closest visible ancestor.
-            while parent.starts_with("@local/")
+            while !parent.is_empty()
                 && !tree
                     .entries
                     .iter()
@@ -729,13 +729,10 @@ mod tests {
     fn trail_hides_mount_and_preserves_folder_targets() {
         assert!(ancestors(ROOT).is_empty());
         assert_eq!(
-            ancestors("@local/Photos/2026"),
-            vec![("@local/Photos", "Photos"), ("@local/Photos/2026", "2026")]
+            ancestors("Photos/2026"),
+            vec![("Photos", "Photos"), ("Photos/2026", "2026")]
         );
         assert_eq!(display_local_path(ROOT), MY_SPACE);
-        assert_eq!(
-            display_local_path("@local/Photos/2026"),
-            "My Space/Photos/2026"
-        );
+        assert_eq!(display_local_path("Photos/2026"), "My Space/Photos/2026");
     }
 }

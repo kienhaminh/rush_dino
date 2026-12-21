@@ -126,7 +126,6 @@ impl ComposerDraftStore {
     }
 
     fn lock(&self) -> io::Result<File> {
-        self.prepare()?;
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
@@ -134,7 +133,19 @@ impl ComposerDraftStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(self.root.join("lock"))?;
+        let lock_path = self.root.join("lock");
+        let file = match options.open(&lock_path) {
+            Ok(file) if self.root.join("manifests").is_dir() => file,
+            Ok(_) => {
+                self.prepare()?;
+                options.open(&lock_path)?
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                self.prepare()?;
+                options.open(&lock_path)?
+            }
+            Err(err) => return Err(err),
+        };
         file.lock()?;
         Ok(file)
     }

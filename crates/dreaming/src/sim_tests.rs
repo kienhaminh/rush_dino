@@ -136,7 +136,6 @@ async fn save_bot_model_change_marks_sim_stale_without_affecting_other_bots() {
         system_prompt: "Write clearly.".to_owned(),
         rules: None,
         icon: None,
-        tools: None,
         skills: None,
         color: None,
         avatar: None,

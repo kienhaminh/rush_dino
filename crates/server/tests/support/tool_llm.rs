@@ -213,7 +213,7 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
     let call: Option<Value> = if checkpoint_request {
         Some(json!({"calls": [
             {"id": "call_checkpoint_write", "tool": "write", "args": {"path": "checkpoint-effect.txt", "content": "written-before-input"}},
-            {"id": "call_checkpoint_input", "tool": "request_user_input", "args": {"kind": "question", "prompt": "Confirm the change", "name": "approved", "type": "text", "required": true}}
+            {"id": "call_checkpoint_input", "tool": "request_user_input", "args": {"prompt": "Confirm the change", "choices": ["Yes", "No"]}}
         ]}))
     } else {
         next_step(&messages).or_else(|| {

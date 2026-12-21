@@ -204,6 +204,7 @@ pub struct PersistAgentRequest {
 }
 
 /// The direct manager of `id` among `agents`; Main when unset or unknown.
+#[cfg(test)]
 fn manager_in<'a>(agents: &'a [AgentSummary], agent: &'a AgentSummary) -> &'a str {
     agent
         .reports_to
@@ -213,6 +214,7 @@ fn manager_in<'a>(agents: &'a [AgentSummary], agent: &'a AgentSummary) -> &'a st
 }
 
 /// Every bot below `id` in the reporting lines (not `id` itself). Main has everyone below it.
+#[cfg(test)]
 pub fn bots_below(agents: &[AgentSummary], id: &str) -> std::collections::HashSet<String> {
     let mut below = std::collections::HashSet::new();
     if id == "main" || agents.iter().any(|a| a.id == id && a.is_main()) {

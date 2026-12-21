@@ -337,7 +337,7 @@ fn subscriptions_and_clis_stay_apart() {
     // Only the sign-in RushDino holds is a subscription, named for the account.
     assert_eq!(
         names(&rows.subscriptions),
-        ["ChatGPT subscription · openai plan"]
+        ["ChatGPT subscription, openai plan"]
     );
     assert!(rows.subscriptions[0].cli.is_none());
     // Every supported CLI is its own row under its own name, with only its own reading,
@@ -385,8 +385,8 @@ fn paired_clis_never_replace_direct_sign_in_or_borrow_a_profiles_usage() {
     assert!(openai[0].subscription().is_none());
     let anthropic = list.take_provider(PROVIDERS[1]);
     assert_eq!(anthropic.len(), 3);
-    assert_eq!(anthropic[0].name, "Claude subscription · Work");
-    assert_eq!(anthropic[1].name, "Claude subscription · Personal");
+    assert_eq!(anthropic[0].name, "Claude subscription, Work");
+    assert_eq!(anthropic[1].name, "Claude subscription, Personal");
     assert_eq!(anthropic[1].subscription().unwrap().profile_id, "b");
     assert_eq!(anthropic[2].name, "Claude Code CLI");
     assert_eq!(anthropic[2].sub.unwrap().profile_id, "cli:claude");
@@ -408,7 +408,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
     // The CLI's version is a Developer mode detail.
     assert_eq!(
         account_status(&rows.clis[0], true, false).2.as_deref(),
-        Some("Max (5x) · 1.0.0")
+        Some("Max (5x), 1.0.0")
     );
 
     let subs = [plan("codex", "openai", "stale")];
@@ -418,7 +418,7 @@ fn a_row_says_it_is_ready_with_its_plan_or_what_it_needs() {
         (
             DotTone::Ok,
             "Ready",
-            Some("Pro Lite · Usage out of date".to_owned())
+            Some("Pro Lite, Usage out of date".to_owned())
         )
     );
 
@@ -725,7 +725,7 @@ fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
         "platform": "Railway",
     }))
     .unwrap();
-    assert_eq!(host.describe(), "rushdino-test · Linux x86_64 · Railway");
+    assert_eq!(host.describe(), "rushdino-test, Linux x86_64, Railway");
 }
 
 #[test]
@@ -981,4 +981,79 @@ fn the_sign_in_button_follows_the_run() {
         SignInStep::of_run(false, None, false, false),
         SignInStep::Retry
     );
+}
+
+#[test]
+fn an_install_keeps_its_row_while_it_runs_even_once_the_cli_shows_up() {
+    use super::cli_install::{CliInstall, row_install};
+    let install = |state: &str| CliInstall {
+        id: "setup-1".to_owned(),
+        cli: "antigravity".to_owned(),
+        state: state.to_owned(),
+        message: None,
+    };
+    let agy = |auth_state: &str| cli("antigravity", auth_state, None);
+    let running = install("running");
+    // The installer put the binary in place but has not ended: the row still says Installing.
+    assert_eq!(
+        row_install(Some(&running), &agy("needs_login")),
+        Some(&running)
+    );
+    assert_eq!(
+        row_install(Some(&running), &agy("not_installed")),
+        Some(&running)
+    );
+    let failed = install("failed");
+    assert_eq!(
+        row_install(Some(&failed), &agy("not_installed")),
+        Some(&failed)
+    );
+    // A failure is old news once the CLI is found.
+    assert_eq!(row_install(Some(&failed), &agy("needs_login")), None);
+    let other = cli("opencode", "not_installed", None);
+    assert_eq!(row_install(Some(&running), &other), None);
+}
+
+#[test]
+fn an_item_row_keeps_one_height_whether_its_status_shows_or_not() {
+    use gpui::{IntoElement as _, Styled as _, px};
+
+    use super::components::{
+        ROW_MIN_HEIGHT, item_row_min_height, settings_row, settings_row_with_leading, status_line,
+    };
+    use crate::theme::RushTheme;
+
+    fn min_height(style: &gpui::StyleRefinement) -> Option<gpui::Pixels> {
+        match style.min_size.height {
+            Some(gpui::Length::Definite(gpui::DefiniteLength::Absolute(
+                gpui::AbsoluteLength::Pixels(px),
+            ))) => Some(px),
+            _ => None,
+        }
+    }
+
+    let rush = RushTheme::dark();
+    let logo = || Some(gpui::div().into_any_element());
+    let mut set_up = settings_row_with_leading(logo(), "Google Antigravity", None, None, [], &rush);
+    let mut installing = settings_row_with_leading(
+        logo(),
+        "Google Antigravity",
+        Some(status_line(
+            DotTone::Live,
+            "Installing",
+            Some("Running the installer"),
+            false,
+            &rush,
+        )),
+        None,
+        [],
+        &rush,
+    );
+    // The label's line, the gap, the status line's and the padding above and below.
+    assert_eq!(item_row_min_height(), px(18.0 + 4.0 + 16.0 + 2.0 * 12.0));
+    assert_eq!(min_height(set_up.style()), Some(item_row_min_height()));
+    assert_eq!(min_height(installing.style()), Some(item_row_min_height()));
+    // Plain setting rows without a logo stay one line tall.
+    let mut plain = settings_row("Launch at login", None, None, [], &rush);
+    assert_eq!(min_height(plain.style()), Some(ROW_MIN_HEIGHT));
 }

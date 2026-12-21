@@ -24,7 +24,6 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     "deleted_task_counts",
     "dream_checkpoints",
     "dream_skill_checkpoints",
-    "epoch_retention_state",
     "fresh_install_bootstrap",
     "heartbeat_settings",
     "memory_file_import",
@@ -57,11 +56,8 @@ pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("context_handoff_source_grants", "target_conversation"),
     ("context_handoff_snapshots", "scope_chat"),
     ("context_policy_turns", "conversation_id"),
-    ("context_result_recoveries", "conversation_id"),
     ("agent_messages", "root_chat_conversation_id"),
     ("channels", "conversation_id"),
-    ("conversation_epoch_history", "conversation_id"),
-    ("conversation_epochs", "conversation_id"),
     ("conversation_feed_generations", "conversation_id"),
     ("conversations", "parent_id"),
     ("guidance_measurements", "conversation_id"),
@@ -72,7 +68,6 @@ pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("runtime_runs", "conversation_id"),
     ("space_files", "conversation_id"),
     ("space_results", "conversation_id"),
-    ("team_rooms", "root_chat_conversation_id"),
     ("tool_invocations", "conversation_id"),
     ("trace_message_links", "conversation_id"),
     ("trace_purpose_rollups", "conversation_id"),
@@ -107,7 +102,6 @@ pub(super) const MATCHES: &[Match] = &[
             ("knowledge_reviews", "space_id"),
             ("document_reviews", "space_id"),
             ("knowledge_releases", "space_id"),
-            ("knowledge_bundle_imports", "space_id"),
             ("knowledge_index_progress", "space_id"),
             ("knowledge_active_releases", "space_id"),
             ("knowledge_turn_releases", "space_id"),
@@ -121,22 +115,6 @@ pub(super) const MATCHES: &[Match] = &[
             ("space_local_catalogs", "space_id"),
             ("space_local_entries", "space_id"),
             ("space_results", "space_id"),
-        ],
-    },
-    Match {
-        name: "epoch",
-        table: "prompt_epochs",
-        id: "id",
-        pairs: "SELECT s.id, MIN(m.id) FROM src.prompt_epochs s \
-                JOIN main.prompt_epochs m ON m.digest = s.digest \
-                WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.prompt_epochs) \
-                GROUP BY s.id",
-        refs: &[
-            ("conversation_epoch_history", "epoch_id"),
-            ("conversation_epochs", "epoch_id"),
-            ("guidance_measurements", "epoch_id"),
-            ("trace_purpose_rollups", "epoch_id"),
-            ("trace_spans", "epoch_id"),
         ],
     },
     Match {
@@ -447,7 +425,6 @@ async fn reject_conflicting_hub_evidence(conn: &mut SqliteConnection) -> Result<
         "context_handoff_snapshots",
         "context_handoff_run_events",
         "context_policy_turns",
-        "context_result_receipts",
         "knowledge_releases",
         "knowledge_revisions",
         "knowledge_turn_releases",
@@ -701,6 +678,7 @@ struct Cursors {
     messages: i64,
     tool_logs: i64,
     observations: i64,
+    channel_messages: i64,
 }
 
 async fn cursors(conn: &mut SqliteConnection) -> Result<Cursors> {
@@ -713,6 +691,9 @@ async fn cursors(conn: &mut SqliteConnection) -> Result<Cursors> {
             .fetch_one(&mut *conn)
             .await?,
         observations: newest("SELECT COALESCE(MAX(sequence), 0) FROM main.observations")
+            .fetch_one(&mut *conn)
+            .await?,
+        channel_messages: newest("SELECT COALESCE(MAX(rowid), 0) FROM main.channel_messages")
             .fetch_one(&mut *conn)
             .await?,
     })
@@ -749,6 +730,16 @@ async fn advance_cursors(conn: &mut SqliteConnection, before: &Cursors) -> Resul
     .bind(after.observations)
     .execute(&mut *conn)
     .await?;
+    if before.channel_messages > 0 {
+        sqlx::query(
+            "UPDATE main.channels SET memory_message_rowid = ?2 \
+             WHERE memory_message_rowid >= ?1",
+        )
+        .bind(before.channel_messages)
+        .bind(after.channel_messages)
+        .execute(&mut *conn)
+        .await?;
+    }
     Ok(())
 }
 
@@ -761,7 +752,6 @@ fn kind_words(label: &str, count: i64) -> String {
         "memory" => ("Memory record", "Memory records"),
         "tasks" => ("task", "tasks"),
         "spaces" => ("Space", "Spaces"),
-        "teamRooms" => ("team room", "team rooms"),
         "channels" => ("Telegram chat", "Telegram chats"),
         "routines" => ("routine", "routines"),
         _ => ("record", "records"),

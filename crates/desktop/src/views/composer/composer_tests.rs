@@ -142,7 +142,7 @@ fn image_attachment_and_drop_overlay_copy_detect_file_kinds() {
         size_bytes: Some(2_048),
     };
     assert!(img_attachment.is_image());
-    assert_eq!(img_attachment.subtitle(), "JPG · 2 KB");
+    assert_eq!(img_attachment.subtitle(), "JPG, 2 KB");
 
     let dir_attachment = Attachment {
         path: "/tmp/images.png".into(),
@@ -256,7 +256,7 @@ fn attachment_category_size_and_badges_cover_rich_file_types() {
     let attachment = Attachment::from_path(&pdf);
     assert_eq!(attachment.category(), AttachmentCategory::Pdf);
     assert_eq!(attachment.size_bytes, Some(10));
-    assert_eq!(attachment.subtitle(), "PDF · 10 B");
+    assert_eq!(attachment.subtitle(), "PDF, 10 B");
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -295,4 +295,62 @@ fn the_dictation_wave_stays_in_its_row_and_fades_at_both_ends() {
     let a: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.0)).collect();
     let b: Vec<f32> = (0..count).map(|i| wave_bar_height(i, count, 1.1)).collect();
     assert_ne!(a, b);
+}
+
+#[test]
+fn rapid_draft_edits_coalesce_and_flush_latest_state() {
+    let base = std::env::temp_dir().join(format!("composer-coalesce-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&base).unwrap();
+    let store = ComposerDraftStore::new(base.join("store"));
+    let state = Mutex::new(DraftState::default());
+    let io_lock = Mutex::new(());
+    let scope = "chat-coalesce".to_owned();
+
+    // Queue 20 rapid edits before any disk write happens.
+    for i in 1..=20 {
+        let mut locked = state.lock().unwrap();
+        let rev = locked.next_revision;
+        locked.next_revision = locked.next_revision.wrapping_add(1);
+        locked.drafts.insert(
+            scope.clone(),
+            ComposerDraft {
+                text: format!("draft {i}"),
+                request_id: format!("req-{i}"),
+                ..Composer::empty_draft()
+            },
+        );
+        locked.dirty_scopes.insert(scope.clone(), rev);
+    }
+
+    // One save cycle persists the latest coalesced revision and clears dirty_scopes.
+    let (_scope, rev, draft) = {
+        let locked = state.lock().unwrap();
+        let (k, &rev) = locked.dirty_scopes.iter().next().unwrap();
+        (k.clone(), rev, locked.drafts.get(k).cloned().unwrap())
+    };
+    let _io = io_lock.lock().unwrap();
+    store.save(&scope, &draft).unwrap();
+    {
+        let mut locked = state.lock().unwrap();
+        if locked.dirty_scopes.get(&scope) == Some(&rev) {
+            locked.dirty_scopes.remove(&scope);
+        }
+    }
+    drop(_io);
+
+    assert!(state.lock().unwrap().dirty_scopes.is_empty());
+    let restored = store.load(&scope).unwrap().unwrap();
+    assert_eq!(restored.text, "draft 20");
+    assert_eq!(restored.request_id, "req-20");
+
+    // Second lock/save reuses existing directories without failing.
+    let updated = ComposerDraft {
+        text: "draft 21".into(),
+        request_id: "req-21".into(),
+        ..restored
+    };
+    store.save(&scope, &updated).unwrap();
+    assert_eq!(store.load(&scope).unwrap().unwrap().text, "draft 21");
+
+    std::fs::remove_dir_all(base).unwrap();
 }

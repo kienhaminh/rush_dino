@@ -282,35 +282,7 @@ async fn reads_extracted_text_from_pdf_and_office_and_hints_view_image_for_png()
     assert!(pptx_out.contains("Slide title"), "{pptx_out}");
 
     let pdf_path = work.join("doc.pdf");
-    let stream = "BT /F1 12 Tf 72 720 Td (Hello from PDF) Tj ET";
-    let objs = [
-        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_owned(),
-        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_owned(),
-        "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /MediaBox [0 0 612 792] /Contents 5 0 R >>\nendobj\n".to_owned(),
-        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_owned(),
-        format!(
-            "5 0 obj\n<< /Length {} >>\nstream\n{stream}\nendstream\nendobj\n",
-            stream.len()
-        ),
-    ];
-    let mut pdf = b"%PDF-1.4\n".to_vec();
-    let mut offsets = vec![0usize];
-    for obj in &objs {
-        offsets.push(pdf.len());
-        pdf.extend_from_slice(obj.as_bytes());
-    }
-    let xref = pdf.len();
-    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
-    for off in &offsets[1..] {
-        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
-    }
-    pdf.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objs.len() + 1
-        )
-        .as_bytes(),
-    );
+    let pdf = crate::media::documents::minimal_pdf("Hello from PDF");
     fs::write(&pdf_path, pdf).unwrap();
     let pdf_out = tool.execute(json!({"path": "doc.pdf"})).await.unwrap();
     assert!(pdf_out.contains("[Extracted from PDF"), "{pdf_out}");

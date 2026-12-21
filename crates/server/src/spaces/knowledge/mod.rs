@@ -245,20 +245,6 @@ pub(crate) async fn list(
     Ok(pages)
 }
 
-pub(crate) async fn share(
-    store: &SpaceStore,
-    pool: &SqlitePool,
-    space_id: &str,
-    path: &str,
-    revision: &str,
-) -> Result<KnowledgePage> {
-    ensure_published(pool, space_id, path).await?;
-    let page = open(store, pool, space_id, path, Some(revision)).await?;
-    sqlx::query("INSERT INTO knowledge_shares (space_id,path,revision) VALUES (?,?,?) ON CONFLICT(space_id,path) DO UPDATE SET revision=excluded.revision")
-        .bind(space_id).bind(&page.path).bind(&page.revision).execute(pool).await?;
-    Ok(page)
-}
-
 /// The revision of `path` that Space `space_id` shares with the team, if it shares the page.
 pub(crate) async fn shared_revision(
     pool: &SqlitePool,
@@ -272,16 +258,6 @@ pub(crate) async fn shared_revision(
             .fetch_optional(pool)
             .await?,
     )
-}
-
-pub(crate) async fn unshare(pool: &SqlitePool, space_id: &str, path: &str) -> Result<()> {
-    let path = clean_path(path)?;
-    sqlx::query("DELETE FROM knowledge_shares WHERE space_id=? AND path=?")
-        .bind(space_id)
-        .bind(path)
-        .execute(pool)
-        .await?;
-    Ok(())
 }
 
 pub(crate) async fn shared(
@@ -325,40 +301,6 @@ pub(crate) async fn shared(
     Ok(pages)
 }
 
-pub(crate) async fn save(
-    store: &SpaceStore,
-    pool: &SqlitePool,
-    space_id: &str,
-    path: &str,
-    content: String,
-    expected: Option<&str>,
-) -> Result<KnowledgePage> {
-    let path = clean_path(path)?;
-    ensure_published(pool, space_id, &path).await?;
-    let desired = parse(space_id, &path, content.clone())?;
-    // Capture the previous revision before replacing it, if it is an OKF page.
-    if expected.is_some() {
-        let previous = current(store, pool, space_id, &path).await?;
-        if previous.revision != expected.unwrap_or_default()
-            && previous.revision != desired.revision
-        {
-            return Err(AppError::Conflict(
-                "Knowledge page changed since it was read".into(),
-            ));
-        }
-    }
-    let (_, revision) = store
-        .write_cas(space_id, &path, content, expected, "operator")
-        .await?;
-    let page = current(store, pool, space_id, &path).await?;
-    if page.revision != revision {
-        return Err(AppError::Conflict(
-            "Knowledge page changed during save".into(),
-        ));
-    }
-    Ok(page)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,11 +313,7 @@ mod tests {
         let pool = Arc::new(db::open_and_migrate(&home.path().join("db")).await.unwrap());
         let store = SpaceStore::new(pool.clone(), home.path().into());
         let id = store.personal().await.unwrap().id;
-        let text = "---\ntype: Decision\ntitle: Palette\n---\n# Red\n";
-        for path in ["page.md", "@local/page.md", "../page.md"] {
-            assert!(save(&store, &pool, &id, path, text.into(), None)
-                .await
-                .is_err());
+        for path in ["page.md", "docs/page.md", "../page.md"] {
             assert!(open(&store, &pool, &id, path, None).await.is_err());
         }
         assert!(!home.path().join("space-files").exists());

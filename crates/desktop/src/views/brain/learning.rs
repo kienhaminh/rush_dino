@@ -282,7 +282,7 @@ fn health_stats(health: &DreamHealthDigest, rush: RushTheme) -> AnyElement {
         health.guidance_active.to_string()
     };
     let reverts_value = format!(
-        "{} reverted · {} undone",
+        "{} reverted, {} undone",
         health.guidance_reverted, health.operator_undos
     );
     v_flex()
@@ -315,11 +315,13 @@ fn sim_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> impl Styled + IntoElement + use<> {
-    let meta = [
-        sim_status_label(&entry.status).to_owned(),
-        scope_display(&entry.target_scope, main_name),
-        format_day(&entry.updated_at, now),
-    ];
+    let (tone, color) = if entry.status == "stale_model" {
+        (crate::theme::DotTone::Attention, rush.attention)
+    } else if matches!(entry.status.as_str(), "applied" | "confirmed" | "active") {
+        (crate::theme::DotTone::Ok, rush.text_subtle)
+    } else {
+        (crate::theme::DotTone::Idle, rush.text_subtle)
+    };
 
     parts::list_row(
         format!("brain-sim-{}", entry.id),
@@ -328,15 +330,33 @@ fn sim_row(
         rush,
         cx,
     )
-    .child(parts::row_title(entry.issue_key.clone(), rush))
-    .child(parts::row_meta(
-        meta.join(" · "),
-        if entry.status == "stale_model" {
-            rush.attention
-        } else {
-            rush.text_subtle
-        },
-    ))
+    .child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(parts::row_title(entry.issue_key.clone(), rush).min_w_0())
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1p5()
+                    .child(crate::theme::status_dot(tone, &rush))
+                    .child(parts::row_meta(sim_status_label(&entry.status), color)),
+            ),
+    )
+    .when_some(
+        crate::theme::meta_row(
+            [
+                scope_display(&entry.target_scope, main_name),
+                format_day(&entry.updated_at, now),
+            ],
+            &rush,
+        ),
+        |row, meta| row.child(meta),
+    )
 }
 
 fn render_sim_inspector(
@@ -588,12 +608,12 @@ fn agenda_row(
     rush: RushTheme,
     cx: &mut Context<BrainView>,
 ) -> impl Styled + IntoElement + use<> {
-    let meta = format!(
-        "{} · {} · {}",
-        agenda_status_label(&item.status),
-        scope_display(&item.target_scope, main_name),
-        format_day(&item.updated_at, now),
-    );
+    let (tone, color) = match item.status.as_str() {
+        "failed" => (crate::theme::DotTone::Bad, rush.danger),
+        "completed" | "done" => (crate::theme::DotTone::Ok, rush.text_subtle),
+        "running" => (crate::theme::DotTone::Live, rush.text_subtle),
+        _ => (crate::theme::DotTone::Idle, rush.text_subtle),
+    };
     parts::list_row(
         format!("brain-agenda-{}", item.id),
         Selected::Agenda(item.id.clone()),
@@ -601,15 +621,33 @@ fn agenda_row(
         rush,
         cx,
     )
-    .child(parts::row_title(item.summary.clone(), rush))
-    .child(parts::row_meta(
-        meta,
-        if item.status == "failed" {
-            rush.danger
-        } else {
-            rush.text_subtle
-        },
-    ))
+    .child(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(parts::row_title(item.summary.clone(), rush).min_w_0())
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1p5()
+                    .child(crate::theme::status_dot(tone, &rush))
+                    .child(parts::row_meta(agenda_status_label(&item.status), color)),
+            ),
+    )
+    .when_some(
+        crate::theme::meta_row(
+            [
+                scope_display(&item.target_scope, main_name),
+                format_day(&item.updated_at, now),
+            ],
+            &rush,
+        ),
+        |row, meta| row.child(meta),
+    )
 }
 
 fn render_agenda_inspector(
@@ -789,12 +827,11 @@ fn brief_row(
 ) -> impl Styled + IntoElement + use<> {
     let flagged = brief.lint_status == "flagged";
     let lint_label = if flagged { "Flagged" } else { "Passed lint" };
-    let meta = format!(
-        "{} · {} · {}",
-        lint_label,
-        scope_display(&brief.target_scope, main_name),
-        format_day(&brief.freshness_at, now),
-    );
+    let (tone, color) = if flagged {
+        (crate::theme::DotTone::Bad, rush.danger)
+    } else {
+        (crate::theme::DotTone::Ok, rush.text_subtle)
+    };
     parts::list_row(
         format!("brain-brief-{}", brief.id),
         Selected::Brief(brief.id.clone()),
@@ -804,29 +841,49 @@ fn brief_row(
     )
     .child(
         h_flex()
-            .gap_1p5()
+            .w_full()
+            .min_w_0()
             .items_center()
-            .when(flagged, |this| {
-                this.child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(crate::theme::ICON_MD)
-                        .text_color(rush.danger),
-                )
-            })
+            .justify_between()
+            .gap_2()
             .child(
-                parts::row_title(brief.query.clone(), rush)
+                h_flex()
                     .flex_1()
-                    .min_w_0(),
+                    .min_w_0()
+                    .gap_1p5()
+                    .items_center()
+                    .when(flagged, |this| {
+                        this.child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(crate::theme::ICON_MD)
+                                .text_color(rush.danger),
+                        )
+                    })
+                    .child(
+                        parts::row_title(brief.query.clone(), rush)
+                            .flex_1()
+                            .min_w_0(),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1p5()
+                    .child(crate::theme::status_dot(tone, &rush))
+                    .child(parts::row_meta(lint_label, color)),
             ),
     )
-    .child(parts::row_meta(
-        meta,
-        if flagged {
-            rush.danger
-        } else {
-            rush.text_subtle
-        },
-    ))
+    .when_some(
+        crate::theme::meta_row(
+            [
+                scope_display(&brief.target_scope, main_name),
+                format_day(&brief.freshness_at, now),
+            ],
+            &rush,
+        ),
+        |row, meta| row.child(meta),
+    )
 }
 
 fn render_brief_inspector(

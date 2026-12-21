@@ -10,7 +10,7 @@ const vietnam = Be_Vietnam_Pro({
 });
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono" });
 
-const TITLE = "RushDino · Your coding agents, working as one team";
+const TITLE = "RushDino — Your coding agents, working as one team";
 const DESCRIPTION =
   "RushDino turns Claude Code, Codex, OpenCode and Antigravity into teammates you talk to in one chat. It runs on your Mac or your own server.";
 

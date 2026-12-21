@@ -120,7 +120,7 @@ fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DESKTOP_DIR="$ROOT_DIR/crates/desktop"
-BUNDLE_DIR="$DESKTOP_DIR/bundle"
+BUNDLE_DIR="$DESKTOP_DIR/assets/macos"
 DIST_DIR="${RUSHDINO_DIST_DIR:-$ROOT_DIR/dist}"
 [[ "$DIST_DIR" == /* ]] || DIST_DIR="$ROOT_DIR/$DIST_DIR"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
@@ -207,20 +207,7 @@ mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$DESKTOP_BINARY" "$APP_BINARY"
 cp "$BUNDLE_DIR/Info.plist" "$APP_CONTENTS/Info.plist"
 
-APP_ICON_PNG="$BUNDLE_DIR/AppIcon.png"
-CACHED_ICNS="$DIST_DIR/.AppIcon.icns"
-if [[ ! -f "$CACHED_ICNS" || "$APP_ICON_PNG" -nt "$CACHED_ICNS" ]]; then
-  ICONSET="$(mktemp -d)/AppIcon.iconset"
-  mkdir -p "$ICONSET"
-  for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$APP_ICON_PNG" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-    sips -z $((size * 2)) $((size * 2)) "$APP_ICON_PNG" \
-      --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$ICONSET" -o "$CACHED_ICNS"
-  rm -rf "$ICONSET"
-fi
-cp "$CACHED_ICNS" "$APP_RESOURCES/AppIcon.icns"
+cp "$BUNDLE_DIR/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"

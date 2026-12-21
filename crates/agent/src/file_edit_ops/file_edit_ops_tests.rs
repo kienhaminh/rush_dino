@@ -349,9 +349,9 @@ fn update_state_is_closed_to_file_tools() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     std::fs::create_dir(home.join("updates")).unwrap();
-    std::fs::write(home.join("updates/staged.json"), "{}").unwrap();
+    std::fs::write(home.join("updates/pending.json"), "{}").unwrap();
     for target in [
-        home.join("updates/staged.json"),
+        home.join("updates/pending.json"),
         home.join("updates/restart-request"),
         home.join("updates/nested/new.json"),
         home.join("./updates/settings.json"),
@@ -360,7 +360,7 @@ fn update_state_is_closed_to_file_tools() {
         assert!(err.to_string().contains("operator-owned"), "{err}");
     }
     assert!(super::is_read_denied(
-        &home.join("updates/staged.json"),
+        &home.join("updates/pending.json"),
         home
     ));
     assert!(super::is_read_denied(
@@ -368,6 +368,37 @@ fn update_state_is_closed_to_file_tools() {
         home
     ));
     assert!(super::protect_runtime_config(&home.join("updates-notes.md"), home).is_ok());
+}
+
+#[test]
+fn server_tmp_is_closed_to_file_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    std::fs::create_dir_all(home.join("tmp/uploads")).unwrap();
+    std::fs::create_dir_all(home.join("tmp/telegram/media")).unwrap();
+    let upload_part = home.join("tmp/uploads/part.bin");
+    let media_part = home.join("tmp/telegram/media/x.bin");
+    std::fs::write(&upload_part, "part").unwrap();
+    std::fs::write(&media_part, "media").unwrap();
+    for target in [&upload_part, &media_part] {
+        let err = super::protect_runtime_config(target, home).unwrap_err();
+        assert!(err.to_string().contains("operator-owned"), "{err}");
+        assert!(super::is_read_denied(target, home));
+    }
+    assert!(super::protect_runtime_config(&home.join("tmp-notes.md"), home).is_ok());
+}
+
+#[test]
+fn database_backups_are_closed_to_file_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    std::fs::create_dir_all(home.join("backups/db")).unwrap();
+    let backup = home.join("backups/db/data.db.pre-migrate-1");
+    std::fs::write(&backup, "old db").unwrap();
+    let err = super::protect_runtime_config(&backup, home).unwrap_err();
+    assert!(err.to_string().contains("operator-owned"), "{err}");
+    assert!(super::is_read_denied(&backup, home));
+    assert!(super::protect_runtime_config(&home.join("backups-notes.md"), home).is_ok());
 }
 
 #[cfg(unix)]

@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ApiError};
 use crate::models::brain::{
-    AgendaResponse, BrainChange, ChangesResponse, DerivedRecord, DreamHealthDigest,
-    LearningAgendaItem, PinnedInstruction, PinsResponse, RecordsResponse, ResearchBrief,
-    ResearchBriefsResponse, SimEntry, SimResponse, SkillProposal, SkillProposalsResponse,
-    SkillRecord, SkillsResponse, path_segment,
+    AgendaResponse, BrainChange, ChangesResponse, CollisionsResponse, DerivedRecord,
+    DreamHealthDigest, LearningAgendaItem, NearCollision, PinnedInstruction, PinsResponse,
+    RecordsResponse, ResearchBrief, ResearchBriefsResponse, SimEntry, SimResponse, SkillProposal,
+    SkillProposalsResponse, SkillRecord, SkillsResponse, path_segment,
 };
 
 /// Changelog entries the page loads; the server caps the limit at 500.
@@ -20,6 +20,24 @@ impl ApiClient {
             .get::<RecordsResponse>("/api/dreams/records")
             .await?
             .records)
+    }
+
+    pub async fn brain_collisions(&self) -> Result<Vec<NearCollision>, ApiError> {
+        Ok(self
+            .get::<CollisionsResponse>("/api/dreams/collisions")
+            .await?
+            .collisions)
+    }
+
+    pub async fn resolve_brain_collision(
+        &self,
+        change_id: &str,
+        resolution: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("/api/dreams/collisions/{}/resolve", path_segment(change_id));
+        self.post_json::<Value>(&path, Some(&json!({ "resolution": resolution })))
+            .await
+            .map(|_| ())
     }
 
     pub async fn brain_pins(&self) -> Result<Vec<PinnedInstruction>, ApiError> {

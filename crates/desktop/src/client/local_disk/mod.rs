@@ -68,13 +68,13 @@ pub(super) fn visible(s: &str) -> bool {
 }
 
 pub(super) fn parts(path: &str) -> Result<Vec<&str>, String> {
-    if path == "@local" {
+    if path.is_empty() {
         return Ok(vec![]);
     }
-    let rest = path
-        .strip_prefix("@local/")
-        .ok_or("Expected a local path")?;
-    let parts: Vec<_> = rest.split('/').collect();
+    if path.starts_with('/') || path.ends_with('/') {
+        return Err("Invalid or private local path".into());
+    }
+    let parts: Vec<_> = path.split('/').collect();
     if parts.iter().any(|p| {
         *p == "."
             || *p == ".."
@@ -223,36 +223,33 @@ mod tests {
     fn bot_reads_bounded_text_and_rejects_private_and_links() {
         let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         fs::write(t.path().join("ok.txt"), vec![b'a'; 32768]).unwrap();
-        assert_eq!(
-            read_for_bot(t.path(), "@local/ok.txt").unwrap().len(),
-            32768
-        );
+        assert_eq!(read_for_bot(t.path(), "ok.txt").unwrap().len(), 32768);
         fs::write(t.path().join("ok.txt"), vec![b'a'; 32769]).unwrap();
-        assert!(read_for_bot(t.path(), "@local/ok.txt").is_err());
+        assert!(read_for_bot(t.path(), "ok.txt").is_err());
         fs::write(t.path().join("ok.txt"), [0xff]).unwrap();
-        assert!(read_for_bot(t.path(), "@local/ok.txt").is_err());
+        assert!(read_for_bot(t.path(), "ok.txt").is_err());
         fs::write(t.path().join("ok.txt"), "API_KEY=abc123").unwrap();
-        assert!(read_for_bot(t.path(), "@local/ok.txt").is_err());
+        assert!(read_for_bot(t.path(), "ok.txt").is_err());
         fs::write(t.path().join("movie.mp4"), "text").unwrap();
-        assert!(read_for_bot(t.path(), "@local/movie.mp4").is_err());
+        assert!(read_for_bot(t.path(), "movie.mp4").is_err());
         fs::write(t.path().join("secret.txt"), "private").unwrap();
-        assert!(read_for_bot(t.path(), "@local/secret.txt").is_err());
+        assert!(read_for_bot(t.path(), "secret.txt").is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(t.path().join("secret.txt"), t.path().join("link.txt"))
                 .unwrap();
-            assert!(read_for_bot(t.path(), "@local/link.txt").is_err());
+            assert!(read_for_bot(t.path(), "link.txt").is_err());
         }
         #[cfg(windows)]
         {
             fs::write(t.path().join("plain.txt"), "hello").unwrap();
             fs::hard_link(t.path().join("plain.txt"), t.path().join("hard.txt")).unwrap();
-            assert!(read_for_bot(t.path(), "@local/hard.txt").is_err());
+            assert!(read_for_bot(t.path(), "hard.txt").is_err());
             match std::os::windows::fs::symlink_file(
                 t.path().join("secret.txt"),
                 t.path().join("link.txt"),
             ) {
-                Ok(()) => assert!(read_for_bot(t.path(), "@local/link.txt").is_err()),
+                Ok(()) => assert!(read_for_bot(t.path(), "link.txt").is_err()),
                 Err(e) if e.raw_os_error() == Some(1314) => {}
                 Err(e) => panic!("unexpected symlink error: {e}"),
             }
@@ -267,7 +264,7 @@ mod tests {
         fs::write(t.path().join("source.mp4"), "original").unwrap();
         let source = stage_render_source(
             t.path(),
-            "@local/source.mp4",
+            "source.mp4",
             &staging.path().join("source"),
             None,
             &cancel,
@@ -276,12 +273,10 @@ mod tests {
         let output = staging.path().join("result");
         fs::write(&output, "result").unwrap();
         fs::write(t.path().join("source.mp4"), "changed").unwrap();
-        assert!(
-            publish_render(t.path(), "@local/Render.mp4", &output, &[source], &cancel).is_err()
-        );
+        assert!(publish_render(t.path(), "Render.mp4", &output, &[source], &cancel).is_err());
         assert!(!t.path().join("Render.mp4").exists());
         fs::write(t.path().join("Render.mp4"), "keep").unwrap();
-        assert!(publish_render(t.path(), "@local/Render.mp4", &output, &[], &cancel).is_err());
+        assert!(publish_render(t.path(), "Render.mp4", &output, &[], &cancel).is_err());
         assert_eq!(
             fs::read_to_string(t.path().join("Render.mp4")).unwrap(),
             "keep"
@@ -303,14 +298,11 @@ mod tests {
         link_dir(outside.path(), &t.path().join("link"));
         let found = scan(t.path()).unwrap();
         let paths: Vec<_> = found.iter().map(|x| x["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["Art.canvas", "docs", "docs/hello.md"]);
+        assert!(resolve(t.path(), "link/passwd").is_err());
+        assert!(resolve(t.path(), "../etc").is_err());
         assert_eq!(
-            paths,
-            ["@local/Art.canvas", "@local/docs", "@local/docs/hello.md"]
-        );
-        assert!(resolve(t.path(), "@local/link/passwd").is_err());
-        assert!(resolve(t.path(), "@local/../etc").is_err());
-        assert_eq!(
-            canvas(t.path(), "@local/Art.canvas").unwrap().pages[0]
+            canvas(t.path(), "Art.canvas").unwrap().pages[0]
                 .frames
                 .len(),
             1
@@ -322,23 +314,15 @@ mod tests {
     #[test]
     fn saves_conflict_and_trash_is_recoverable() {
         let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        create_file(t.path(), "@local/a.md", NewFileKind::Doc).unwrap();
-        let revision = read(t.path(), "@local/a.md")
-            .unwrap()
-            .file
-            .modified_at
-            .unwrap();
-        write(t.path(), "@local/a.md", "new", Some(&revision)).unwrap();
-        assert!(write(t.path(), "@local/a.md", "stale", Some(&revision)).is_err());
+        create_file(t.path(), "a.md", NewFileKind::Doc).unwrap();
+        let revision = read(t.path(), "a.md").unwrap().file.modified_at.unwrap();
+        write(t.path(), "a.md", "new", Some(&revision)).unwrap();
+        assert!(write(t.path(), "a.md", "stale", Some(&revision)).is_err());
         assert_eq!(
-            read(t.path(), "@local/a.md")
-                .unwrap()
-                .file
-                .content
-                .as_deref(),
+            read(t.path(), "a.md").unwrap().file.content.as_deref(),
             Some("new")
         );
-        trash(t.path(), "@local/a.md").unwrap();
+        trash(t.path(), "a.md").unwrap();
         assert!(!t.path().join("a.md").exists());
         assert_eq!(
             fs::read_dir(t.path().join(".rushdino-local-trash"))
@@ -353,10 +337,10 @@ mod tests {
         let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         fs::write(t.path().join("a.txt"), "source").unwrap();
         fs::write(t.path().join("b.txt"), "existing").unwrap();
-        let id_before = identity(t.path(), "@local/a.txt").unwrap();
-        assert!(rename(t.path(), "@local/a.txt", "@local/b.txt").is_err());
-        rename(t.path(), "@local/a.txt", "@local/c.txt").unwrap();
-        assert_eq!(identity(t.path(), "@local/c.txt").unwrap(), id_before);
+        let id_before = identity(t.path(), "a.txt").unwrap();
+        assert!(rename(t.path(), "a.txt", "b.txt").is_err());
+        rename(t.path(), "a.txt", "c.txt").unwrap();
+        assert_eq!(identity(t.path(), "c.txt").unwrap(), id_before);
         let root_link = t.path().with_extension("link");
         link_dir(t.path(), &root_link);
         assert!(scan(&root_link).is_err());
@@ -372,11 +356,11 @@ mod tests {
         fs::write(source.path().join("Folder/.env"), "private").unwrap();
         fs::create_dir(dest.path().join("Folder")).unwrap();
         assert_eq!(
-            import(dest.path(), "@local", &[source.path().join("Folder")]).unwrap(),
-            ["@local/Folder 2"]
+            import(dest.path(), "", &[source.path().join("Folder")]).unwrap(),
+            ["Folder 2"]
         );
         assert!(dest.path().join("Folder 2/good.txt").exists());
         assert!(!dest.path().join("Folder 2/.env").exists());
-        assert!(import(dest.path(), "@local", &[dest.path().to_path_buf()]).is_err());
+        assert!(import(dest.path(), "", &[dest.path().to_path_buf()]).is_err());
     }
 }

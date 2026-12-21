@@ -142,7 +142,7 @@ pub(crate) fn render_team_summary(
                 )),
         );
     }
-    let label = format!("{} · {}", activity.names(agents), activity.count_label());
+    let label = format!("{} ({})", activity.names(agents), activity.count_label());
     h_flex()
         .id(element_id)
         .min_w_0()

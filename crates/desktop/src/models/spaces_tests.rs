@@ -35,7 +35,7 @@ fn reads_the_tree_route_shape() {
     .unwrap();
     assert_eq!(tree.entries[0].kind, FileKind::Folder);
     assert_eq!(entry_detail(&tree.entries[0]), "4 items");
-    assert_eq!(entry_detail(&tree.entries[1]), "Song · 2 KB");
+    assert_eq!(entry_detail(&tree.entries[1]), "Song, 2 KB");
     assert_eq!(tree.entries[2].kind, FileKind::Other);
 }
 
@@ -182,7 +182,7 @@ fn says_how_long_ago() {
         modified_at: Some("2026-12-04T10:00:00Z".into()),
         ..entry("a", FileKind::Doc)
     };
-    assert_eq!(entry_meta(&e, now), "Dino · 2d");
+    assert_eq!(entry_meta(&e, now), "Dino, 2d");
 }
 
 #[test]
@@ -214,6 +214,16 @@ fn space_file_links_round_trip_and_refuse_escapes() {
     }
     assert_eq!(message_link("https://x.dev"), MessageLink::External);
     assert_eq!(message_link("file:///etc/passwd"), MessageLink::Ignored);
+}
+
+#[test]
+fn canonical_space_id_maps_personal_aliases() {
+    let personal = FolderSpace::PERSONAL_ID;
+    assert_eq!(canonical_space_id(personal), personal);
+    for alias in ["personal", "my-space", "my_space", "default", "PERSONAL"] {
+        assert_eq!(canonical_space_id(alias), personal, "alias={alias}");
+    }
+    assert_eq!(canonical_space_id("s1"), "s1");
 }
 
 #[test]
@@ -324,7 +334,7 @@ fn personal_files_never_target_a_same_named_or_missing_folder() {
 }
 
 #[test]
-fn personal_search_hides_the_mount_and_legacy_server_files() {
+fn personal_search_hides_the_root_entry() {
     let mut data = SpacesData::default();
     data.list.push(FolderSpace {
         id: FolderSpace::PERSONAL_ID.into(),
@@ -336,18 +346,22 @@ fn personal_search_hides_the_mount_and_legacy_server_files() {
         FolderSpace::PERSONAL_ID.into(),
         Load::Ready(SpaceTree {
             entries: vec![
-                entry("@local", FileKind::Folder),
-                entry("@local/Photos", FileKind::Folder),
-                entry("@local/Photos/print.png", FileKind::Image),
-                entry("Photos.md", FileKind::Doc),
+                entry("", FileKind::Folder),
+                entry("Photos", FileKind::Folder),
+                entry("Photos/print.png", FileKind::Image),
             ],
             ..Default::default()
         }),
     );
     let results = data.search("photos", 10);
     assert_eq!(results.file_count, 2);
-    assert_eq!(results.files[0].1.path, "@local/Photos");
-    assert!(data.search("@local", 10).files.is_empty());
+    assert_eq!(results.files[0].1.path, "Photos");
+    assert!(
+        data.search("", 10)
+            .files
+            .iter()
+            .all(|(_, e)| !e.path.is_empty())
+    );
 }
 
 #[test]

@@ -199,7 +199,7 @@ impl RenderOnce for DataCardBubble {
         let (title, badge, icon) = match &parsed {
             Some(StructuredData::Table { headers, rows }) => (
                 format!(
-                    "{} · {} rows · {} cols",
+                    "{}: {} rows, {} cols",
                     format_upper,
                     rows.len(),
                     headers.len()
@@ -208,12 +208,12 @@ impl RenderOnce for DataCardBubble {
                 KitIcon::Table2,
             ),
             Some(StructuredData::Tree(Value::Object(map))) => (
-                format!("{} · {} fields", format_upper, map.len()),
+                format!("{}: {} fields", format_upper, map.len()),
                 Some(format_upper.as_str()),
                 KitIcon::Braces,
             ),
             Some(StructuredData::Tree(Value::Array(arr))) => (
-                format!("{} · {} items", format_upper, arr.len()),
+                format!("{}: {} items", format_upper, arr.len()),
                 Some(format_upper.as_str()),
                 KitIcon::ListFilter,
             ),

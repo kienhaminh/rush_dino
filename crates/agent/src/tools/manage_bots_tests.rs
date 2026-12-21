@@ -80,7 +80,6 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
             system_prompt: "You are Paper Raptor.".to_owned(),
             rules: Some("Keep prose crisp.".to_owned()),
             icon: Some("🪶".to_owned()),
-            tools: Some("read,write".to_owned()),
             skills: Some("writing".to_owned()),
             color: Some("#2563eb".to_owned()),
             avatar: Some(crate::agent_manager::BotAvatarSpec {
@@ -123,7 +122,6 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
     assert_eq!(saved.system_prompt, "You are Paper Raptor.");
     assert_eq!(saved.rules.as_deref(), Some("Keep prose crisp."));
     assert_eq!(saved.icon.as_deref(), Some("🪶"));
-    assert_eq!(saved.tools, None);
     assert_eq!(saved.skills.as_deref(), Some("writing"));
     assert_eq!(saved.color.as_deref(), Some("#2563eb"));
     assert_eq!(
@@ -234,7 +232,6 @@ async fn administration_refuses_peer_channel_and_background_callers() {
             system_prompt: "You are Scout.".to_owned(),
             rules: None,
             icon: None,
-            tools: None,
             skills: None,
             color: None,
             avatar: None,

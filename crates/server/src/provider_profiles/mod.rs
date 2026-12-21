@@ -295,7 +295,6 @@ pub(crate) async fn update_profile(
 
 pub(crate) async fn delete_profile(state: &AppState, id: &str) -> Result<()> {
     mutate_profiles(state, |config, credentials| {
-        config.fallback_profile_ids.retain(|fid| fid != id);
         config.profiles.retain(|p| p.id != id);
         if config
             .chat_model_choice

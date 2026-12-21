@@ -61,7 +61,7 @@ fn the_report_names_what_arrived_without_empty_kinds() {
     };
     assert_eq!(
         summary_line(&manifest, 5 * 1024 * 1024),
-        "3 bots · 1 chat · 12,345 Memory records · 2 Spaces · 5.0 MB"
+        "3 bots, 1 chat, 12,345 Memory records, 2 Spaces, 5.0 MB"
     );
     assert_eq!(summary_line(&Manifest::default(), 0), "");
 }
@@ -147,7 +147,7 @@ fn background_move_keeps_progress_and_result_until_opened() {
     assert!(data.hide_if_running());
     let (action, detail) = data.background_status().unwrap();
     assert_eq!(action, "View progress");
-    assert!(detail.contains("local → remote · Sending"));
+    assert!(detail.contains("local → remote: Sending"));
     assert!(detail.contains(" of "));
     data.phase = Phase::Done(Box::new(MoveReport {
         manifest: Manifest::default(),

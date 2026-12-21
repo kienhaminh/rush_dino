@@ -182,7 +182,6 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             system_prompt: "You are Builder.".to_owned(),
             rules: Some("Operator rule: be precise.".to_owned()),
             icon: None,
-            tools: None,
             skills: None,
             color: None,
             avatar: None,
@@ -526,4 +525,244 @@ async fn personal_pin_lifecycle_targets_active_owned_pins() {
     assert_eq!(delivered[0].id, team_id);
     let retry: Value = serde_json::from_str(&tool.execute_with_context(&ctx, json!({"action":"update_instruction", "pin_id":id, "content":"Remember my contact is Bob.", "source_message_id":"two"})).await.unwrap()).unwrap();
     assert_eq!(retry["active"], false);
+}
+
+#[tokio::test]
+async fn note_observation_provenance_idempotency_and_rate_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Arc::new(
+        rushdino_common::test_db::file_pool(&dir.path().join("data.db"))
+            .await
+            .unwrap(),
+    );
+    let tool = MemoryTool::new(
+        pool.clone(),
+        Arc::new(AgentMessageStore::new(pool.clone())),
+        Arc::new(AgentManager::with_pool(
+            pool.clone(),
+            dir.path().join("agents"),
+        )),
+    );
+
+    // Clean run -> Agent provenance, idempotent on repeated identical content.
+    let clean_ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        run_id: Some("run-clean".to_owned()),
+        conversation_id: Some("desktop".to_owned()),
+        ..Default::default()
+    };
+    let r1: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &clean_ctx,
+                json!({
+                    "action": "note_observation",
+                    "content": "User runs tests via scripts/check.sh.",
+                    "attribute": "verification"
+                }),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(r1["saved"], true);
+    assert_eq!(r1["created"], true);
+    assert_eq!(r1["kind"], "agent_note");
+    assert_eq!(r1["provenance"], "agent");
+    assert_eq!(r1["signal"], "verification");
+
+    let r1_dup: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &clean_ctx,
+                json!({
+                    "action": "note_observation",
+                    "content": "User runs tests via scripts/check.sh.",
+                    "attribute": "verification"
+                }),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(r1_dup["created"], false);
+    assert_eq!(r1_dup["id"], r1["id"]);
+
+    // Rate-limit enforces max 5 unique notes per run.
+    for i in 2..=5 {
+        tool.execute_with_context(
+            &clean_ctx,
+            json!({
+                "action": "note_observation",
+                "content": format!("Unique observation {i}")
+            }),
+        )
+        .await
+        .unwrap();
+    }
+    let capped = tool
+        .execute_with_context(
+            &clean_ctx,
+            json!({
+                "action": "note_observation",
+                "content": "Sixth unique observation"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(capped.to_string().contains("limit reached"));
+
+    // Outside-tainted, channel, and Telegram card contexts always degrade to `third_party`.
+    let tainted_reads = crate::source_reads::SourceReads::default();
+    tainted_reads.record_outside("web_fetch");
+    for (label, ctx) in [
+        (
+            "tainted",
+            ToolExecutionContext {
+                actor_id: "main".to_owned(),
+                run_id: Some("run-tainted".to_owned()),
+                conversation_id: Some("desktop".to_owned()),
+                source_reads: tainted_reads,
+                ..Default::default()
+            },
+        ),
+        (
+            "channel",
+            ToolExecutionContext {
+                actor_id: "main".to_owned(),
+                run_id: Some("run-chan".to_owned()),
+                conversation_id: Some("channel-tg-1".to_owned()),
+                ..Default::default()
+            },
+        ),
+        (
+            "card",
+            ToolExecutionContext {
+                actor_id: "main".to_owned(),
+                run_id: Some("run-card".to_owned()),
+                conversation_id: Some("desktop".to_owned()),
+                telegram_card_dm_id: Some("tg-dm-1".to_owned()),
+                ..Default::default()
+            },
+        ),
+        (
+            "group_flag",
+            ToolExecutionContext {
+                actor_id: "main".to_owned(),
+                run_id: Some("run-group-flag".to_owned()),
+                conversation_id: Some("desktop".to_owned()),
+                channel_group: true,
+                ..Default::default()
+            },
+        ),
+    ] {
+        let out: Value = serde_json::from_str(
+            &tool
+                .execute_with_context(
+                    &ctx,
+                    json!({
+                        "action": "note_observation",
+                        "content": format!("Note from {label}")
+                    }),
+                )
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            out["provenance"], "third_party",
+            "{label} must be third_party"
+        );
+    }
+
+    // Validation bounds reject empty content, >2000 chars, and >120 char attribute.
+    assert!(tool
+        .execute_with_context(
+            &clean_ctx,
+            json!({ "action": "note_observation", "content": "   " })
+        )
+        .await
+        .is_err());
+    assert!(tool
+        .execute_with_context(
+            &clean_ctx,
+            json!({ "action": "note_observation", "content": "x".repeat(2001) })
+        )
+        .await
+        .is_err());
+    assert!(tool
+        .execute_with_context(
+            &clean_ctx,
+            json!({ "action": "note_observation", "content": "ok", "attribute": "a".repeat(121) })
+        )
+        .await
+        .is_err());
+
+    // Read-only subagent allowlist excludes `memory`.
+    assert!(!crate::engine::subagents::READ_ONLY_TOOLS.contains(&"memory"));
+
+    // SQLite LIKE wildcard characters (`_`, `%`) in run_id must not cause cross-run rate-limit bleed.
+    let run_a = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        run_id: Some("runA1".to_owned()),
+        conversation_id: Some("desktop".to_owned()),
+        ..Default::default()
+    };
+    for i in 1..=5 {
+        tool.execute_with_context(
+            &run_a,
+            json!({ "action": "note_observation", "content": format!("runA1 note {i}") }),
+        )
+        .await
+        .unwrap();
+    }
+    let run_wild = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        run_id: Some("run_1".to_owned()),
+        conversation_id: Some("desktop".to_owned()),
+        ..Default::default()
+    };
+    let ok_wild: Value = serde_json::from_str(
+        &tool
+            .execute_with_context(
+                &run_wild,
+                json!({ "action": "note_observation", "content": "independent note" }),
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ok_wild["created"], true);
+
+    // Subagents (delegation_depth > 0) and background turns cannot call note_observation.
+    let subagent_ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        run_id: Some("sub-run-1".to_owned()),
+        conversation_id: Some("subagent:sub-run-1".to_owned()),
+        delegation_depth: 1,
+        turn: Turn::Agent,
+        ..Default::default()
+    };
+    assert!(tool
+        .execute_with_context(
+            &subagent_ctx,
+            json!({ "action": "note_observation", "content": "from subagent" }),
+        )
+        .await
+        .is_err());
+
+    let bg_ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        run_id: Some("bg-run-1".to_owned()),
+        conversation_id: Some("routine:m1".to_owned()),
+        turn: Turn::Background,
+        ..Default::default()
+    };
+    assert!(tool
+        .execute_with_context(
+            &bg_ctx,
+            json!({ "action": "note_observation", "content": "from background" }),
+        )
+        .await
+        .is_err());
 }

@@ -32,7 +32,7 @@ pub const DESKTOP_API_VERSION: u32 = 3;
 /// The level of server data this desktop reads: the highest level in `api-contract.txt`. A
 /// server below it lacks some of the routes and fields the app shows, so the app shows none of
 /// its data until it updates. The repo rules keep it equal to the server's `API_LEVEL`.
-pub const DESKTOP_API_LEVEL: u32 = 1;
+pub const DESKTOP_API_LEVEL: u32 = 6;
 
 #[cfg(any(not(target_os = "macos"), test))]
 const MAX_STDERR_BYTES: usize = 4096;
@@ -767,8 +767,8 @@ pub enum CompatIssue {
 
 const MSG_NEEDS_NEWER_APP: &str =
     "This server needs a newer RushDino Desktop. Update the app, then connect again.";
-const MSG_NO_DEVICE_KEYS: &str = "This server runs an older RushDino that does not know device keys. Update RushDino on the server (rushdino update), then connect again.";
-const MSG_SERVER_OLDER: &str = "This server runs an older RushDino. Update RushDino on the server (rushdino update), then connect again.";
+const MSG_NO_DEVICE_KEYS: &str = "This server runs an older RushDino that does not know device keys. Update RushDino on the server (rushdino upgrade), then connect again.";
+const MSG_SERVER_OLDER: &str = "This server runs an older RushDino. Update RushDino on the server (rushdino upgrade), then connect again.";
 
 impl CompatIssue {
     /// The message the connection error page shows.

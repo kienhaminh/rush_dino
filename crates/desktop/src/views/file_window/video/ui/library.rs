@@ -170,7 +170,7 @@ impl FileWindow {
                                             if e.parent().is_empty() {
                                                 label.to_owned()
                                             } else {
-                                                format!("{label} · {}", e.parent())
+                                                format!("{label}, {}", e.parent())
                                             },
                                         )),
                                 )
@@ -304,7 +304,7 @@ impl FileWindow {
                     .children(p.titles.iter().enumerate().map(|(index, t)| {
                         self.layer_row(
                             t.start,
-                            format!("Title · {}", t.text),
+                            format!("Title: {}", t.text),
                             Edit::RemoveTitle { index },
                             rush,
                             cx,
@@ -313,7 +313,7 @@ impl FileWindow {
                     .children(p.overlays.iter().enumerate().map(|(index, o)| {
                         self.layer_row(
                             o.start,
-                            format!("Layer · {}", file_name(&o.path)),
+                            format!("Layer: {}", file_name(&o.path)),
                             Edit::RemoveOverlay { index },
                             rush,
                             cx,

@@ -145,17 +145,7 @@ impl ConnectionManager {
             RpcMessage::ToolCancel { request_id, .. } => {
                 self.executor.cancel(&request_id);
             }
-            RpcMessage::Ping { ts } => {
-                // This loop is the only response consumer; never enqueue into it here.
-                return serde_json::to_string(&RpcMessage::Pong { ts })
-                    .ok()
-                    .map(Message::Text);
-            }
-            RpcMessage::Pong { .. }
-            | RpcMessage::Hello(_)
-            | RpcMessage::HelloAck { .. }
-            | RpcMessage::ToolsUpdated { .. }
-            | RpcMessage::ToolResult { .. } => {}
+            RpcMessage::Hello(_) | RpcMessage::HelloAck { .. } | RpcMessage::ToolResult { .. } => {}
         }
         None
     }
@@ -268,19 +258,5 @@ mod tests {
             assert!(!ran.load(Ordering::SeqCst));
             assert_eq!(tasks.active_count(), 0);
         }
-    }
-
-    #[test]
-    fn pong_bypasses_saturated_response_queue() {
-        let (manager, _, _) = fixture();
-        let (tx, mut rx) = mpsc::channel(1);
-        tx.try_send("pending".into()).unwrap();
-        let ping = serde_json::to_string(&RpcMessage::Ping { ts: 42 }).unwrap();
-        let reply = manager.handle_incoming(&ping, &tx).unwrap();
-        assert_eq!(
-            reply,
-            Message::Text(serde_json::to_string(&RpcMessage::Pong { ts: 42 }).unwrap())
-        );
-        assert_eq!(rx.try_recv().unwrap(), "pending");
     }
 }

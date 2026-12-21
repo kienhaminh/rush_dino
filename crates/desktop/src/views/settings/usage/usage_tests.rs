@@ -96,10 +96,10 @@ fn headline_figures_follow_the_web() {
     let data = full();
     let kpis = data.kpis();
     assert_eq!(kpis[0].value, "3.6M");
-    assert_eq!(kpis[0].detail.as_deref(), Some("3.4M in · 210K out"));
+    assert_eq!(kpis[0].detail.as_deref(), Some("3.4M in, 210K out"));
     assert_eq!(
         kpis[1].detail.as_deref(),
-        Some("LLM + tools · 3 unpriced tool requests")
+        Some("LLM + tools (3 unpriced tool requests)")
     );
     assert_eq!(kpis[2].detail.as_deref(), Some("Cache hit 59%"));
     assert_eq!(kpis[3].detail.as_deref(), Some("4 failed"));

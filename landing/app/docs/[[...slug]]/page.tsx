@@ -17,7 +17,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const slug = slugFromParams(rawSlug);
   const page = await getDocPage(slug, "/docs");
   if (!page) {
-    return { title: "Not found · RushDino Docs" };
+    return { title: "Not found — RushDino Docs" };
   }
   const canonicalPath = slug === "index" ? "" : `/${slug}`;
   const canonicalUrl = `https://docs.rushdino.app${canonicalPath}`;
@@ -25,13 +25,13 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const ogUrl = `https://docs.rushdino.app/api/og?title=${encodeURIComponent(page.title)}&group=${encodeURIComponent(page.group)}&desc=${encodeURIComponent(description)}`;
 
   return {
-    title: `${page.title} · RushDino Docs`,
+    title: `${page.title} — RushDino Docs`,
     description,
     alternates: {
       canonical: canonicalUrl,
     },
     openGraph: {
-      title: `${page.title} · RushDino Docs`,
+      title: `${page.title} — RushDino Docs`,
       description,
       url: canonicalUrl,
       siteName: "RushDino Docs",
@@ -47,7 +47,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     },
     twitter: {
       card: "summary_large_image",
-      title: `${page.title} · RushDino Docs`,
+      title: `${page.title} — RushDino Docs`,
       description,
       images: [ogUrl],
     },

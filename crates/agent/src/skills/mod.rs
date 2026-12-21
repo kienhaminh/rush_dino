@@ -30,12 +30,16 @@ pub struct Skill {
     pub license: Option<String>,
     #[serde(default)]
     pub compatibility: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SkillSummary {
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +54,7 @@ pub struct LoadedSkill {
 impl Skill {
     fn from_document(document: SkillDocument) -> Self {
         let tools = document.frontmatter.tools();
+        let playbook = document.frontmatter.playbook();
         let Frontmatter {
             name,
             description,
@@ -66,6 +71,7 @@ impl Skill {
             metadata,
             license,
             compatibility,
+            playbook,
         }
     }
 
@@ -145,6 +151,14 @@ impl SkillManager {
         })
     }
 
+    /// Returns `true` when `name` is an enabled playbook skill marked `read_only: "true"`.
+    pub fn is_read_only_playbook(&self, name: &str) -> bool {
+        self.read_document(name)
+            .ok()
+            .and_then(|(doc, _, _)| doc.frontmatter.playbook())
+            .is_some_and(|meta| meta.read_only)
+    }
+
     /// Searches current skill files and returns only deterministic, lightweight summaries.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SkillSummary>> {
         let query = query.trim();
@@ -208,8 +222,9 @@ impl SkillManager {
                 matches.push((
                     score,
                     SkillSummary {
-                        name: document.frontmatter.name,
-                        description: document.frontmatter.description,
+                        name: document.frontmatter.name.clone(),
+                        description: document.frontmatter.description.clone(),
+                        playbook: document.frontmatter.playbook(),
                     },
                 ));
             }

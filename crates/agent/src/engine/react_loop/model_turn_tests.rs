@@ -277,3 +277,46 @@ async fn an_exact_repeat_of_the_sent_message_is_not_streamed() {
     .await;
     assert!(streamed.is_empty(), "{streamed:?}");
 }
+
+#[tokio::test]
+async fn no_reply_is_held_and_not_streamed_while_diverging_prefix_flushes() {
+    let (tx, rx) = mpsc::channel(16);
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+    for chunk in ["[NO_", "REPLY]"] {
+        tx.send(ChatChunk::text(chunk)).await.unwrap();
+    }
+    tx.send(ChatChunk::end()).await.unwrap();
+    drop(tx);
+    let response = collect_and_stream_chunks(rx, Some(&event_tx), &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(response.content, "[NO_REPLY]");
+    let mut streamed = String::new();
+    while let Ok(ev) = event_rx.try_recv() {
+        if let StreamingEvent::TextDelta { text } = ev {
+            streamed.push_str(&text);
+        }
+    }
+    assert!(
+        streamed.is_empty(),
+        "NO_REPLY must not stream: {streamed:?}"
+    );
+
+    let (tx2, rx2) = mpsc::channel(16);
+    for chunk in ["[No", "te] ready"] {
+        tx2.send(ChatChunk::text(chunk)).await.unwrap();
+    }
+    tx2.send(ChatChunk::end()).await.unwrap();
+    drop(tx2);
+    let response2 = collect_and_stream_chunks(rx2, Some(&event_tx), &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(response2.content, "[Note] ready");
+    let mut streamed2 = String::new();
+    while let Ok(ev) = event_rx.try_recv() {
+        if let StreamingEvent::TextDelta { text } = ev {
+            streamed2.push_str(&text);
+        }
+    }
+    assert_eq!(streamed2, "[Note] ready");
+}

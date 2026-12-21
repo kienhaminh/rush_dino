@@ -1,6 +1,6 @@
 //! Local My Space files and their server-backed chats and references.
 
-use super::{local_disk, local_spaces::local};
+use super::local_disk;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -130,7 +130,7 @@ impl ApiClient {
         parent: &str,
         name: &str,
     ) -> Result<Value, ApiError> {
-        let path = format!("{parent}/{name}");
+        let path = crate::models::spaces::join_path(parent, name);
         self.disk(id, true, move |root| {
             local_disk::create_folder(root, &path).map(|entry| json!(entry))
         })
@@ -144,7 +144,7 @@ impl ApiClient {
         name: &str,
         kind: NewFileKind,
     ) -> Result<Value, ApiError> {
-        let path = format!("{parent}/{name}");
+        let path = crate::models::spaces::join_path(parent, name);
         self.disk(id, true, move |root| {
             local_disk::create_file(root, &path, kind).map(|entry| json!(entry))
         })
@@ -187,9 +187,7 @@ impl ApiClient {
         run_id: Option<&str>,
     ) -> Result<Value, ApiError> {
         let mut value = body(&request)?;
-        if local(&request.path) {
-            value["selection"] = Value::Null;
-        }
+        value["selection"] = Value::Null;
         if let Some(run_id) = run_id {
             value["steering"] =
                 json!({ "runId": run_id, "requestId": uuid::Uuid::new_v4().to_string() });
@@ -209,9 +207,7 @@ impl ApiClient {
         request_id: &str,
     ) -> Result<Value, ApiError> {
         let mut value = body(&request)?;
-        if local(&request.path) {
-            value["selection"] = Value::Null;
-        }
+        value["selection"] = Value::Null;
         value["requestId"] = json!(request_id);
         if let Some(run_id) = run_id {
             value["steering"] = json!({ "runId": run_id, "requestId": request_id });

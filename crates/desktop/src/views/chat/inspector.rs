@@ -1,6 +1,6 @@
 use gpui::{
     Anchor, AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, relative,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, h_flex, popover::Popover,
@@ -64,7 +64,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
         .map(|(index, item)| {
             let meta = if item.status == "todo" {
                 queued += 1;
-                format!("Queued · #{queued}")
+                format!("Queued (#{queued})")
             } else {
                 task_status_label(&item.status).to_owned()
             };
@@ -170,11 +170,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
     Some(
         div()
             .relative()
-            .w(relative(0.34))
-            .min_w(px(340.0))
-            .max_w(px(400.0))
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .bg(rush.canvas)
             .border_l_1()
             .border_color(rush.hair)

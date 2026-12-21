@@ -59,8 +59,9 @@ const SPACE_FILES: SpaceFile[] = [
     botReply: "Done, the hero frame is updated.",
     preview: (
       <div className="flex h-[112px] flex-col justify-center rounded-[10px] bg-[linear-gradient(135deg,#4F46E5,#7B61FF_55%,#6584FF)] px-4 text-white">
-        <span className="text-[10px] font-semibold tracking-[0.08em] text-white/75 uppercase">
-          Hero frame · 1200×630
+        <span className="flex items-center justify-between text-[10px] font-semibold tracking-[0.08em] text-white/75 uppercase">
+          <span>Hero frame</span>
+          <span className="font-mono">1200×630</span>
         </span>
         <span className="mt-1 text-[16px] leading-tight font-semibold">Launching Friday.</span>
         <span className="mt-1 text-[11.5px] text-white/80">Your AI bots, one workspace.</span>
@@ -78,7 +79,10 @@ const SPACE_FILES: SpaceFile[] = [
     preview: (
       <div className="flex h-[112px] flex-col justify-center space-y-2 rounded-[10px] border border-hair bg-sunken p-3 text-[11.5px]">
         <div className="flex items-center justify-between text-fg-muted">
-          <span className="font-semibold text-fg">Chorus · 118 BPM</span>
+          <span className="flex items-center gap-2">
+            <span className="font-semibold text-fg">Chorus</span>
+            <span className="text-fg-subtle">118 BPM</span>
+          </span>
           <span className="font-mono text-[10.5px]">0:14 / 0:30</span>
         </div>
         <div className="space-y-1.5">
@@ -120,7 +124,10 @@ const SPACE_FILES: SpaceFile[] = [
     preview: (
       <div className="flex h-[112px] flex-col justify-center space-y-2 rounded-[10px] border border-hair bg-sunken p-3 text-[11.5px]">
         <div className="flex items-center justify-between text-fg-muted">
-          <span className="font-semibold text-fg">Timeline · 16:9</span>
+          <span className="flex items-center gap-2">
+            <span className="font-semibold text-fg">Timeline</span>
+            <span className="text-fg-subtle">16:9</span>
+          </span>
           <span className="font-mono text-[10.5px]">00:08:12</span>
         </div>
         <div className="flex gap-1.5">
@@ -172,7 +179,6 @@ export function SpaceMoment() {
         <div className="flex items-center gap-2">
           <Icon name="folder" size={14} className="text-icon" />
           <span className="font-semibold">Launch</span>
-          <span className="text-fg-subtle">·</span>
           <span className="text-fg-subtle">Space</span>
         </div>
         <span className="rounded-[5px] bg-accent-surface px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
@@ -236,8 +242,9 @@ export function SpaceMoment() {
           className="space-stage-enter flex min-h-[320px] flex-col gap-3 border-t border-hair p-3.5 sm:h-[320px] sm:border-t-0"
         >
           <div>
-            <p className="mb-1.5 text-[11px] font-semibold tracking-[0.04em] text-fg-subtle uppercase">
-              Preview · {active.name}
+            <p className="mb-1.5 flex items-center justify-between text-[11px] text-fg-subtle">
+              <span className="font-semibold tracking-[0.04em] uppercase">Preview</span>
+              <span className="font-mono">{active.name}</span>
             </p>
             {active.preview}
           </div>

@@ -6,7 +6,6 @@ use crate::system_broker::{InputRequestKind, InputRequestPayload, InputRequestSp
 fn input_req(conversation_id: &str, title: &str) -> InputRequest {
     InputRequest {
         computer: None,
-        approval: None,
         paused: None,
         request_id: "req-1".to_owned(),
         agent_id: None,

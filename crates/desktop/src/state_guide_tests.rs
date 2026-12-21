@@ -27,6 +27,7 @@ fn settings_entry(section: SettingsSectionKind) -> &'static str {
         SettingsSectionKind::App => "app",
         SettingsSectionKind::Sandbox => "sandbox",
         SettingsSectionKind::Evals => "evals",
+        SettingsSectionKind::Background => "background",
     }
 }
 
@@ -55,6 +56,7 @@ fn every_screen_has_a_guide_entry() {
         SettingsSectionKind::App,
         SettingsSectionKind::Sandbox,
         SettingsSectionKind::Evals,
+        SettingsSectionKind::Background,
     ];
     let wanted: Vec<&str> = nav
         .into_iter()

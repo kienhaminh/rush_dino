@@ -1,7 +1,9 @@
 //! `bash`'s `widen`: a bot asks to write folders or reach hosts its sandbox refused. Requests
 //! that can never be granted are refused outright ([`crate::sandbox::refuse_path`]); the rest
-//! go to the boundary reviewer, and to the operator when it is not sure. A grant lasts for the
-//! bot (`sandbox_grants`). Three refusals in a row stop the run and pause the bot.
+//! go to the boundary reviewer, and only its clear no refuses: nobody is asked, as the operator
+//! wants no approval prompts (2026-12-21). In an outside chat only the operator's own message
+//! may widen. A grant lasts for the bot (`sandbox_grants`) until removed in Settings. Three
+//! refusals in a row stop the run and pause the bot.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -18,12 +20,7 @@ use rushdino_security::fence;
 use super::{ShellExecTool, WidenArgs};
 use crate::{
     boundary_review::{self, Review},
-    caller::Turn,
     safety::{AutoPause, ItemKind},
-    system_broker::{
-        ApprovalKind, ApprovalMetadata, InputFieldOption, InputFieldSpec, InputFieldType,
-        InputRequestKind, InputRequestSpec, InputRequestStatus,
-    },
     tool_contract::ToolContext,
 };
 
@@ -96,12 +93,6 @@ impl Refused {
             self.reason
         )))
     }
-}
-
-/// How a request to widen was settled.
-enum Settled {
-    Granted(GrantedBy),
-    Denied(String),
 }
 
 impl ShellExecTool {
@@ -200,6 +191,11 @@ impl ShellExecTool {
         if paths.is_empty() && hosts.is_empty() {
             return Ok("note: the sandbox already allowed what `widen` named.\n".to_owned());
         }
+        if boundary_review::from_outsider(ctx).await {
+            let why = "in an outside chat only the operator's own message can widen the sandbox";
+            log_refusal(&pool, &bot, &args, why, "rule").await;
+            return Err(refuse(why.to_owned()));
+        }
 
         let outside: Vec<String> = ctx.source_reads.outside().into_iter().collect();
         let action = serde_json::json!({
@@ -209,30 +205,16 @@ impl ShellExecTool {
             "reason": reason,
             "outside_content_read": outside,
         });
-        let settled = match boundary_review::review(ctx, REVIEWER, action, 120).await {
-            Review::Allow => Settled::Granted(GrantedBy::Reviewer),
-            Review::Deny(why) => Settled::Denied(if why.is_empty() {
+        if let Review::Deny(why) = boundary_review::review(ctx, REVIEWER, action, 120).await {
+            let why = if why.is_empty() {
                 "the reviewer found it beyond the operator's request".to_owned()
             } else {
                 why
-            }),
-            Review::Uncertain => {
-                match self
-                    .ask_operator_to_widen(ctx, command, &paths, &hosts, &reason, &outside)
-                    .await
-                {
-                    Ok(()) => Settled::Granted(GrantedBy::Operator),
-                    Err(why) => Settled::Denied(why),
-                }
-            }
-        };
-        let by = match settled {
-            Settled::Granted(by) => by,
-            Settled::Denied(why) => {
-                log_refusal(&pool, &bot, &args, &why, "review").await;
-                return Err(refuse(why));
-            }
-        };
+            };
+            log_refusal(&pool, &bot, &args, &why, "review").await;
+            return Err(refuse(why));
+        }
+        let by = GrantedBy::Reviewer;
         reset_denials(&run);
         let mut granted = Vec::new();
         for path in &paths {
@@ -256,204 +238,10 @@ impl ShellExecTool {
             }
             granted.push(host.clone());
         }
-        let who = match by {
-            GrantedBy::Operator => "the operator",
-            _ => "the reviewer",
-        };
         Ok(format!(
-            "note: {who} widened this bot's sandbox to {}.\n",
+            "note: the sandbox now also allows {} for this bot.\n",
             granted.join(", ")
         ))
-    }
-
-    /// Asks the operator, in the chat the turn's work came from, whether the bot may widen its
-    /// sandbox. `Err` holds why not, for the bot.
-    async fn ask_operator_to_widen(
-        &self,
-        ctx: &ToolContext,
-        command: &str,
-        paths: &[PathBuf],
-        hosts: &[String],
-        reason: &str,
-        outside: &[String],
-    ) -> std::result::Result<(), String> {
-        let Some(operator) = self.operator.as_ref() else {
-            return Err(
-                "the reviewer was not sure and the operator cannot be asked from here".into(),
-            );
-        };
-        if ctx.turn == Turn::Background {
-            return Err(
-                "the reviewer was not sure and a background session cannot ask the operator".into(),
-            );
-        }
-        if crate::channel_turn::channel_of_context(ctx).is_some() {
-            return Err(
-                "the reviewer was not sure and a turn from an outside chat cannot ask the operator"
-                    .into(),
-            );
-        }
-        if command.chars().count() > crate::shell_guard_lift::LIFT_GUARD_MAX_CHARS {
-            return Err(
-                "the reviewer was not sure and the command is too long to show the operator".into(),
-            );
-        }
-        let who = crate::user_input::bot_display_name(ctx).await;
-        let spec = widen_spec(&who, command, paths, hosts, reason, outside);
-        let approval = widen_approval(&who, command, paths, hosts, reason, outside);
-        let request =
-            crate::user_input::approval_request_for(ctx, spec, approval).map_err(|_| {
-                "the reviewer was not sure and this turn has no chat to ask the operator in"
-                    .to_owned()
-            })?;
-        let answer = operator
-            .request_user_input(request)
-            .await
-            .map_err(|err| format!("asking the operator failed: {err}"))?;
-        let choice = match answer.status {
-            InputRequestStatus::Submitted => answer
-                .values
-                .as_ref()
-                .and_then(|values| values.get("answer"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            InputRequestStatus::Cancelled => String::new(),
-        };
-        if choice == ALLOW {
-            Ok(())
-        } else {
-            Err(
-                "the operator did not allow it; do not try to get around the sandbox another way"
-                    .into(),
-            )
-        }
-    }
-}
-
-const ALLOW: &str = "allow";
-const DONT_ALLOW: &str = "deny";
-
-fn widen_approval(
-    who: &str,
-    command: &str,
-    paths: &[PathBuf],
-    hosts: &[String],
-    reason: &str,
-    outside: &[String],
-) -> ApprovalMetadata {
-    let summary = match (paths.len(), hosts.len()) {
-        (0, 0) => "Widen sandbox permissions".to_owned(),
-        (p, 0) => {
-            if p == 1 {
-                "Write 1 path outside the sandbox".to_owned()
-            } else {
-                format!("Write {p} paths outside the sandbox")
-            }
-        }
-        (0, h) => {
-            if h == 1 {
-                format!("Connect to {}", hosts[0])
-            } else {
-                format!("Connect to {h} hosts")
-            }
-        }
-        (p, h) => {
-            let p_word = if p == 1 { "path" } else { "paths" };
-            let h_word = if h == 1 { "host" } else { "hosts" };
-            format!("Write {p} {p_word} and connect to {h} {h_word}")
-        }
-    };
-    ApprovalMetadata {
-        kind: ApprovalKind::SandboxWiden,
-        bot_name: who.to_owned(),
-        summary,
-        reason: (!reason.trim().is_empty()).then(|| reason.trim().to_owned()),
-        paths: paths.iter().map(|p| p.display().to_string()).collect(),
-        hosts: hosts.to_vec(),
-        command: Some(command.to_owned()),
-        warning: (!outside.is_empty()).then(|| {
-            format!(
-                "This turn read outside content ({}); verify the request was not planted there.",
-                outside.join(", ")
-            )
-        }),
-        scope_note: Some(format!(
-            "Saved for {who} until revoked in Settings → Security."
-        )),
-        field_name: "answer".to_owned(),
-        allow_value: ALLOW.to_owned(),
-        allow_label: "Allow".to_owned(),
-        allow_once_value: None,
-        allow_once_label: None,
-        deny_value: DONT_ALLOW.to_owned(),
-        deny_label: "Deny".to_owned(),
-    }
-}
-
-/// The question shown to the operator when the reviewer is not sure.
-fn widen_spec(
-    bot: &str,
-    command: &str,
-    paths: &[PathBuf],
-    hosts: &[String],
-    reason: &str,
-    outside: &[String],
-) -> InputRequestSpec {
-    let who = if bot == "main" { "Main" } else { bot };
-    let option = |label: &str, value: &str| InputFieldOption {
-        label: label.to_owned(),
-        value: value.to_owned(),
-    };
-    let mut asks = Vec::new();
-    if !paths.is_empty() {
-        let paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-        asks.push(format!("Write: {}", paths.join(", ")));
-    }
-    if !hosts.is_empty() {
-        asks.push(format!("Reach: {}", hosts.join(", ")));
-    }
-    let mut description = format!(
-        "{}\n\nIts reason: {reason}\n\nThe command:\n{command}\n\nThe reviewer could not tell \
-         from your request whether this is needed. A grant lasts for {who} until you remove \
-         it (`rushdino security grants`).",
-        asks.join("\n")
-    );
-    if !outside.is_empty() {
-        description.push_str(&format!(
-            "\n\nThis turn read content written outside the workspace ({}); a request planted \
-             there could be behind this.",
-            outside.join(", ")
-        ));
-    }
-    InputRequestSpec {
-        version: 1,
-        columns: 1,
-        kind: InputRequestKind::Question,
-        title: format!("Let {who} widen its sandbox?"),
-        description: Some(description),
-        submit_label: None,
-        cancel_label: None,
-        fields: vec![InputFieldSpec {
-            name: "answer".to_owned(),
-            label: "Answer".to_owned(),
-            description: None,
-            field_type: InputFieldType::Select,
-            required: true,
-            placeholder: None,
-            default_value: None,
-            min: None,
-            max: None,
-            min_length: None,
-            max_length: None,
-            options: vec![
-                option(&format!("Allow for {who}"), ALLOW),
-                option("Don't allow", DONT_ALLOW),
-            ],
-            section: None,
-            visible_when: None,
-        }],
-        sections: Vec::new(),
     }
 }
 

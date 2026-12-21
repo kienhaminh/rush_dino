@@ -31,7 +31,7 @@ fn staged_metadata_is_read_from_its_record_and_ignores_missing_bytes() {
         sha256: "00".repeat(32),
     };
     std::fs::write(
-        tmp.path().join("updates/staged.json"),
+        tmp.path().join("updates/pending.json"),
         serde_json::to_vec(&staged).unwrap(),
     )
     .unwrap();
@@ -62,7 +62,7 @@ fn a_staged_record_naming_any_other_file_is_ignored() {
             sha256: "00".repeat(32),
         };
         std::fs::write(
-            tmp.path().join("updates/staged.json"),
+            tmp.path().join("updates/pending.json"),
             serde_json::to_vec(&staged).unwrap(),
         )
         .unwrap();

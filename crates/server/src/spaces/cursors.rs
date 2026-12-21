@@ -176,13 +176,6 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
     let path = |raw: Option<&str>| {
         raw.filter(|_| here)
             .and_then(|raw| relative(Path::new(""), raw))
-            .map(|path| {
-                if path.starts_with("@local/") {
-                    path
-                } else {
-                    format!("@local/{path}")
-                }
-            })
     };
     match call.arg("action").unwrap_or_default() {
         "read_file" | "enqueue_local_read" | "enqueue_local_check" => {

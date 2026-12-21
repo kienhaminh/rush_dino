@@ -54,13 +54,6 @@ pub(super) async fn verify(conn: &mut SqliteConnection) -> Result<()> {
         }
     }
     drop(releases);
-    let broken:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_result_receipts r, json_each(r.manifest_json) f
-        WHERE NOT EXISTS(SELECT 1 FROM context_hub_sources s WHERE s.id=json_extract(f.value,'$.sourceId') AND s.ready=1 AND s.sha256=json_extract(f.value,'$.sha256') AND s.size=json_extract(f.value,'$.size')))").fetch_one(&mut *conn).await?;
-    if broken {
-        return Err(AppError::Validation(
-            "A delivered Result references a missing or different source".into(),
-        ));
-    }
     Ok(())
 }
 

@@ -129,9 +129,9 @@ impl FileWindow {
                         .mr_2()
                         .text_color(rush.text_muted)
                         .child(match p.aspect {
-                            Aspect::Portrait => "1080 × 1920   ·   30 fps",
-                            Aspect::Landscape => "1920 × 1080   ·   30 fps",
-                            Aspect::Square => "1080 × 1080   ·   30 fps",
+                            Aspect::Portrait => "1080 × 1920, 30 fps",
+                            Aspect::Landscape => "1920 × 1080, 30 fps",
+                            Aspect::Square => "1080 × 1080, 30 fps",
                         }),
                 )
             })
@@ -276,7 +276,7 @@ impl FileWindow {
             })
             .when(
                 err.is_none() && v.job.is_none() && v.exported.is_none(),
-                |row| row.child("H.264  ·  AAC  ·  MP4"),
+                |row| row.child("H.264, AAC, MP4"),
             )
             .into_any_element()
     }

@@ -127,7 +127,6 @@ impl AgentManager {
                 display_name,
                 rules: row.get("rules"),
                 icon: row.get("icon"),
-                tools: None,
                 skills: row.get("skills"),
                 color: row.get("color"),
                 avatar,

@@ -29,6 +29,10 @@ The `rushdino` CLI manages the background server that powers RushDino Desktop an
 - **Windows:** Stop the service with `rushdino stop`, re-run the PowerShell installer, then run `rushdino start`.
 - **Railway:** Use the image `haminhkien98/dinobot:latest` with Railway image auto updates on. Each release then deploys by itself, and running turns get up to 100 seconds to finish before the old server stops. To update right away from Desktop (**Update now**), add a Railway project token to the service as `RUSHDINO_DEPLOY_RAILWAY_TOKEN`.
 - **Docker:** Run `docker compose pull && docker compose up -d` with `haminhkien98/dinobot:latest`, or pin a numbered tag such as `haminhkien98/dinobot:0.1.7`.
+- **A release started by hand** (`rushdino start`, not the service): run `rushdino upgrade`, then restart the server.
+- **A build from source:** rebuild it; no release replaces it.
+
+When a newer release is out, Desktop's **Settings › Server** shows **Update now** wherever Desktop can install it: a service, the server inside the app, and a Railway server with a deploy token. A Railway or Docker server without one only shows that the release is out; it runs it once its host deploys the image. A release started by hand offers **Copy command**. Once the server runs the release, the row reads **Up to date**.
 
 ## When Desktop is newer than the server
 

@@ -3,7 +3,7 @@ members = [
   "crates/client-rpc",
   "crates/local-client",
   "crates/common",
-  "crates/ui-spec",
+  "crates/widgets",
   "crates/catalog",
   "crates/video",
   "crates/providers",
@@ -20,7 +20,7 @@ exclude = ["crates/desktop"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 license = "MIT"
 
@@ -64,7 +64,6 @@ walkdir = "2"
 
 [profile.dev.package."*"]
 # Compile all external crates (crates.io deps) without debug info.
-# Cuts deps/ directory size by ~60-70% (e.g. serenity drops from 74 MB to ~15 MB).
 # Workspace crates still get full debug info from [profile.dev].
 debug = false
 opt-level = 1

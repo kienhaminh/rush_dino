@@ -17,6 +17,8 @@ use rushdino_providers::{
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
+#[cfg(feature = "test-support")]
+use crate::state::AppState;
 use crate::{
     cli_providers::{
         check_ready_for_quota, fetch_antigravity_quota, fetch_claude_quota, fetch_codex_quota,
@@ -25,7 +27,6 @@ use crate::{
     provider_profiles::{leftover_sign_ins, saved_access_token},
     provider_runtime::{accounts::ProviderAccounts, provider_config_from_profile_with_cache},
     runtime_state::RuntimeState,
-    state::AppState,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -54,7 +55,7 @@ const STALE_AFTER_SECS: i64 = 10 * 60;
 const UNRESOLVED_CREDENTIALS: &str = "Unable to resolve OAuth credentials";
 
 /// Collects subscription quota now and then every `every`, so Metrics is current when it opens.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub(crate) fn spawn_refresh(
     state: AppState,
     every: std::time::Duration,

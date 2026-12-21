@@ -99,7 +99,6 @@ async fn seed_tier_agent(
     inbox: bool,
 ) {
     let mut tpl = crate::support::bot_template(name, "probe agent", &format!("You are {name}."));
-    tpl.tools = Some("read".to_owned());
     tpl.inbox_enabled = inbox;
     tpl.model_tier = model_tier.map(str::to_owned);
     tpl.model = model.map(str::to_owned);

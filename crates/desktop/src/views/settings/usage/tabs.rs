@@ -28,16 +28,15 @@ use super::analysis::{
     rollup_note,
 };
 use super::model::{
-    LOAD_ERROR_TITLE, Overview, SERVER_NOT_READY, Slot, compact, metrics_path, nice_max, number,
-    percent, tz_offset_minutes,
+    LOAD_ERROR_TITLE, Overview, SERVER_NOT_READY, Slot, compact, duration, metrics_path, nice_max,
+    number, percent, tz_offset_minutes,
 };
 use super::tools::{
     ACTIVITY_LOAD_ERROR, ACTIVITY_UNAVAILABLE, BubbleScale, EFFICIENCY_NOTE, MIN_CALLS,
     NO_ACTIVITY, NO_MATCH, NO_TIMING, OPTIMIZATION_UNAVAILABLE, OUTCOME_NAMES, QUALITY_NOTE,
     QUALITY_SERIES, ToolActivity, ToolGroup, activity_kpis, activity_label, activity_subtitle,
     bubble_card, bucket_covered, cell_available, cell_card, error_rate, filter_tools, heatmap_cell,
-    heatmap_dates, intensity, no_calls_line, quality, quality_label, rate_tone, selected_line,
-    tool_options,
+    heatmap_dates, intensity, no_calls_line, quality, quality_label, rate_tone, tool_options,
 };
 use super::{UsagePanel, grid, heading, legend, muted, series_color, x_axis};
 use crate::client::ApiClient;
@@ -763,10 +762,39 @@ impl UsagePanel {
         let x_ticks = scale.x_ticks();
         let y_max = scale.y_max_s;
         let sel = selected.as_ref().and_then(|s| {
-            filtered
-                .iter()
-                .find(|t| &t.name == s)
-                .map(|t| selected_line(t))
+            filtered.iter().find(|t| &t.name == s).map(|t| {
+                let metrics = [
+                    format!("{} calls", number(Some(t.calls))),
+                    format!(
+                        "{} failed ({})",
+                        number(Some(t.counts.failed)),
+                        percent(error_rate(t))
+                    ),
+                    format!("p95 {}", duration(t.p95_duration_ms)),
+                    format!("total {}", duration(t.total_duration_ms)),
+                    format!(
+                        "{}/{} timed",
+                        number(Some(t.timed_calls)),
+                        number(Some(t.calls))
+                    ),
+                ];
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .child(
+                        div()
+                            .type_size(crate::theme::TYPE_SECONDARY)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rush.text)
+                            .child(t.name.clone()),
+                    )
+                    .when_some(crate::theme::meta_row(metrics, rush), |el, meta| {
+                        el.child(meta)
+                    })
+                    .into_any_element()
+            })
         });
         v_flex()
             .gap_1()
@@ -802,7 +830,10 @@ impl UsagePanel {
                         .child(muted(compact(Some(t)), rush))
                 }),
             ))
-            .child(muted("Calls · log scale · p95 (seconds)", rush))
+            .when_some(
+                crate::theme::meta_row(["Calls (log scale)", "p95 (seconds)"], rush),
+                |this, meta| this.child(meta),
+            )
             .child(legend(
                 &[
                     ("<5% failed", rush.series.mist),
@@ -811,7 +842,7 @@ impl UsagePanel {
                 ],
                 rush,
             ))
-            .when_some(sel, |this, line| this.child(muted(line, rush)))
+            .when_some(sel, |this, el| this.child(el))
             .into_any_element()
     }
 
@@ -880,7 +911,7 @@ impl UsagePanel {
                     .iter()
                     .map(|p| {
                         format!(
-                            "Call {} · {}\nTotal input {}\nInput not read from cache {}",
+                            "Call {}, {}\nTotal input {}\nInput not read from cache {}",
                             number(Some(p.call_index)),
                             p.model,
                             number(p.prompt_tokens),
@@ -1034,7 +1065,7 @@ impl UsagePanel {
                     .when(all > 0.0, |el| {
                         let ((_, name, _), top) = ranked[0];
                         el.child(crate::theme::section_heading(div()).child(format!(
-                            "{name} · {} of prompt tokens",
+                            "{name}, {} of prompt tokens",
                             percent(Some(top / all))
                         )))
                     })

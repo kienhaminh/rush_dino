@@ -12,7 +12,7 @@ pub(crate) async fn local_space(api: &Signed, paths: &[(&str, &str)]) -> String 
         .iter()
         .map(|(path, kind)| {
             json!({
-                "id":uuid::Uuid::new_v4(),"path":format!("@local/{path}"),"kind":kind,
+                "id":uuid::Uuid::new_v4(),"path":path,"kind":kind,
                 "size":7,"modifiedAt":"2026-01-01T00:00:00Z"
             })
         })
@@ -48,7 +48,7 @@ async fn one_metadata_only_space_refuses_backend_storage() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|e| e["path"] == "@local/Research/Brief.md"));
+        .any(|e| e["path"] == "Research/Brief.md"));
     for (method, url, body) in [
         (Method::POST, "/api/spaces".into(), json!({"name":"Second"})),
         (

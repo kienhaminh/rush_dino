@@ -264,6 +264,94 @@ impl Gallery {
                             .disabled(true),
                     ),
             )
+            .child(
+                row("Choice card", r).child(
+                    t::choice_card("choice", r)
+                        .child(t::choice_question(
+                            "Which branch should I merge?",
+                            Some("Both pass their checks.".into()),
+                            r,
+                        ))
+                        .child(t::choice_row(
+                            "choice-dev",
+                            "dev",
+                            Some("Ships with the next release".into()),
+                            true,
+                            t::ChoicePick::Answer,
+                            r,
+                        ))
+                        .child(t::choice_row(
+                            "choice-main",
+                            "main",
+                            None,
+                            false,
+                            t::ChoicePick::Answer,
+                            r,
+                        ))
+                        .child(t::choice_footer(
+                            "Or reply in chat",
+                            [t::ghost_button("choice-skip")
+                                .label("Skip")
+                                .into_any_element()],
+                            r,
+                        )),
+                ),
+            )
+            .child(row("Table", r).child({
+                let headers: Vec<String> =
+                    ["Bot", "Model", "Runs", "Cost"].map(String::from).to_vec();
+                let rows: Vec<Vec<String>> = [
+                    ["Architect", "claude-opus-5-5", "3", "$4.21"],
+                    ["Builder", "gpt-5.5-codex", "17", "$12.80"],
+                ]
+                .map(|row| row.map(String::from).to_vec())
+                .to_vec();
+                let columns = t::table_columns(&headers, &rows);
+                let cell = |text: &String| gpui::div().child(text.clone()).into_any_element();
+                t::data_table(
+                    "table",
+                    &columns,
+                    headers.iter().map(cell).collect(),
+                    rows.iter()
+                        .map(|row| row.iter().map(cell).collect())
+                        .collect(),
+                    r,
+                )
+            }))
+            .child(
+                row("Pick several", r).child(
+                    t::choice_card("ticks", r)
+                        .child(t::choice_question("Which checks should run?", None, r))
+                        .child(t::choice_row(
+                            "tick-tests",
+                            "Tests",
+                            None,
+                            false,
+                            t::ChoicePick::Tick(true),
+                            r,
+                        ))
+                        .child(t::choice_row(
+                            "tick-lint",
+                            "Lint",
+                            None,
+                            false,
+                            t::ChoicePick::Tick(false),
+                            r,
+                        ))
+                        .child(t::choice_footer(
+                            "Or reply in chat",
+                            [
+                                t::ghost_button("ticks-skip")
+                                    .label("Skip")
+                                    .into_any_element(),
+                                t::primary_button("ticks-send")
+                                    .label("Send")
+                                    .into_any_element(),
+                            ],
+                            r,
+                        )),
+                ),
+            )
             .child(t::detail_heading("Servers", r))
             .child(t::detail_list(
                 ["Personal", "Studio", "Archive"]
@@ -444,7 +532,11 @@ impl Gallery {
             )
             .into_any_element(),
         ];
-        settings_group(Some("Workspace"), None, None, rows, r)
+        let mut group = settings_group(Some("Workspace"), None, None, rows, r);
+        if let Some(meta) = t::meta_row(["Dino", "1 task", "2 occurrences"], r) {
+            group = group.child(meta);
+        }
+        group
     }
 
     /// Every control at the one size, then the same size in a dialog, a row and a toolbar
@@ -524,8 +616,8 @@ impl Gallery {
         let _ = cx;
         v_flex()
             .gap_3()
-            .child(row("Buttons · 28", r).child(buttons))
-            .child(row("Inputs · 28", r).child(inputs))
+            .child(row("Buttons (28)", r).child(buttons))
+            .child(row("Inputs (28)", r).child(inputs))
             .child(t::detail_heading("The same size everywhere", r))
             .child(row("Dialog", r).child(dialog))
             .child(row("Row", r).child(list_row))
@@ -546,7 +638,7 @@ impl Gallery {
             .gap_1()
             .children(scale.map(|(name, size)| {
                 row(name, r)
-                    .child(div().type_size(size).child("RushDino  ·  Aa 0123"))
+                    .child(div().type_size(size).child("RushDino  Aa 0123"))
                     .child(t::note(
                         format!("{} / {}", f32::from(size), f32::from(t::line_height(size))),
                         r,
@@ -660,7 +752,7 @@ impl Render for Gallery {
                                     "Click or tab into each field to inspect focus.",
                                     "Try the controls with a mouse or keyboard.",
                                     "Status, recovery and confirmation patterns.",
-                                    "Inter / Inter Display · Type size / line height in pixels.",
+                                    "Inter / Inter Display — Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
                                     "One size, 28px, for every button, field, select and segmented control, wherever it sits.",
                                 ][self.page],

@@ -4,9 +4,9 @@ space	Save this draft as a text document in the named project.
 space	List the files in my design project and open the selected frame.
 space	Save the draft as a document in my project.
 request_user_input	Ask me which of these three deployment regions I prefer, then continue after I answer.
-request_user_input	Pause and collect the missing project name and deadline in a form.
+request_user_input	Pause and let me pick which of the two branches to merge before going on.
 request_user_input	Ask me to choose one of three deployment regions and continue after my answer.
-request_user_input	Pause and use a form to collect the missing project name and deadline.
+request_user_input	Stop and ask me to confirm yes or no before you delete the old builds.
 group_chat	Create a persistent group chat and invite our project bots.
 group_chat	Read the group messages and post a note in the group thread.
 team_tasks	Create a Kanban card for the migration and dispatch it to the engineer.

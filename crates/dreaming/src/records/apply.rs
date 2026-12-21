@@ -25,11 +25,12 @@ pub(crate) async fn apply_auto(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Re
     let change = change_in(tx, id).await?;
     apply_in(tx, &change).await?;
     sqlx::query(
-        "UPDATE dream_changes SET status='applied', decided_at=?2, gate='auto', gate_reason=NULL \
+        "UPDATE dream_changes SET status='applied', decided_at=?2, gate=COALESCE(?3, 'auto'), gate_reason=NULL \
          WHERE id=?1",
     )
     .bind(id)
     .bind(Utc::now().to_rfc3339())
+    .bind(change.gate.as_deref())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -121,7 +122,9 @@ async fn apply_in(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Res
         ensure_team_eligible(tx, &record).await?;
     }
     let creates = matches!(change.operation.as_str(), "add" | "merge" | "split");
-    if !creates && change.operation != "return" && record.status != "active" {
+    let collision_retire =
+        change.operation == "retire" && change.detail.get("collisionChangeId").is_some();
+    if !creates && change.operation != "return" && !collision_retire && record.status != "active" {
         return Err(AppError::Conflict(format!(
             "the record is {}; its own change applies first",
             record.status

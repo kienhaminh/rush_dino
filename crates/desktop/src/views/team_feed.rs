@@ -4,16 +4,11 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    h_flex,
-    input::{Input, InputState},
-    text::TextView,
-    v_flex,
-};
+use gpui_component::{h_flex, text::TextView, v_flex};
 use serde_json::Value;
 
 use crate::models::TeamPost;
@@ -24,8 +19,8 @@ use crate::models::team_thread::{
 use crate::models::{AgentSummary, BotTask, ChatMessage, ChatRole, InputRequest};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    ghost_button, secondary_button,
+    ChoicePick, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    choice_card, choice_footer, choice_question, choice_row, ghost_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::message_row::{
@@ -39,7 +34,6 @@ pub(crate) const TEAM_INSET: gpui::Pixels = px(14.0);
 #[derive(Default)]
 pub(crate) struct FeedState {
     pub open_posts: HashSet<String>,
-    pub answer_inputs: HashMap<String, Entity<InputState>>,
     pub scroll: ScrollHandle,
     pub len: usize,
 }
@@ -73,7 +67,6 @@ pub(crate) fn render_feed<V: FeedHost>(
     view: &mut V,
     data: FeedData,
     rush: RushTheme,
-    window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let FeedData {
@@ -199,10 +192,10 @@ pub(crate) fn render_feed<V: FeedHost>(
     for request in &requests {
         if let Some(task) = &request.computer {
             rows.push(crate::views::chat::client_request::render_client_request(
-                view, request, task, true, rush, cx,
+                view, request, task, rush, cx,
             ));
         } else {
-            rows.push(question_card(view, id, request, rush, window, cx));
+            rows.push(question_card(id, request, rush, cx));
         }
     }
     if working {
@@ -240,32 +233,42 @@ pub(crate) fn render_feed<V: FeedHost>(
         .into_any_element()
 }
 
+/// An open question as the same choice card the chat draws: a click on a choice answers it,
+/// and a question with nothing to pick is answered in the chat box.
 fn question_card<V: FeedHost>(
-    view: &mut V,
     prefix: &str,
     request: &InputRequest,
     rush: RushTheme,
-    window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let spec = &request.payload.spec;
     let id = request.request_id.clone();
     let key = |what: &str| SharedString::from(format!("{prefix}-q-{what}-{id}"));
-    let card = v_flex()
-        .p_4()
-        .gap_3()
-        .rounded(RADIUS_LG)
-        .bg(rush.attention_surface)
-        .type_size(TYPE_SECONDARY)
-        .text_color(rush.text)
-        .child(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .child(spec.title.clone()),
+    let options = match question_shape(request) {
+        QuestionShape::Choice { options, .. } => options,
+        QuestionShape::Text { .. } => Vec::new(),
+    };
+    let note = if options.is_empty() {
+        "Reply in chat to answer"
+    } else {
+        "Or reply in chat"
+    };
+    let rows = options.into_iter().enumerate().map(|(ix, (label, value))| {
+        let values = question_values(request, &value);
+        let id = id.clone();
+        choice_row(
+            key(&format!("opt-{ix}")),
+            label,
+            None,
+            false,
+            ChoicePick::Answer,
+            &rush,
         )
-        .when_some(spec.description.clone(), |this, d| {
-            this.child(div().text_color(rush.text_muted).child(d))
-        });
+        .on_click(
+            cx.listener(move |this, _, _, cx| this.answer(id.clone(), Some(values.clone()), cx)),
+        )
+        .into_any_element()
+    });
     let skip = {
         let id = id.clone();
         ghost_button(key("skip"))
@@ -275,56 +278,17 @@ fn question_card<V: FeedHost>(
                     .unwrap_or_else(|| "Skip".to_owned()),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.answer(id.clone(), None, cx)))
+            .into_any_element()
     };
-    match question_shape(request) {
-        QuestionShape::Choice { options, .. } => {
-            let buttons = options.into_iter().enumerate().map(|(ix, (label, value))| {
-                let values = question_values(request, &value);
-                let id = id.clone();
-                secondary_button(key(&format!("opt-{ix}")))
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer(id.clone(), Some(values.clone()), cx)
-                    }))
-                    .into_any_element()
-            });
-            card.child(h_flex().flex_wrap().gap_2().children(buttons).child(skip))
-                .into_any_element()
-        }
-        QuestionShape::Text { label, .. } => {
-            let input = view
-                .feed_state()
-                .answer_inputs
-                .entry(id.clone())
-                .or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder(label)))
-                .clone();
-            let req = request.clone();
-            let submit_input = input.clone();
-            card.child(field_control(Input::new(&input)))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            secondary_button(key("send"))
-                                .label(
-                                    spec.submit_label
-                                        .clone()
-                                        .unwrap_or_else(|| "Send answer".to_owned()),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let text = submit_input.read(cx).value().to_string();
-                                    if text.trim().is_empty() {
-                                        return;
-                                    }
-                                    let values = question_values(&req, text.trim());
-                                    this.answer(req.request_id.clone(), Some(values), cx);
-                                })),
-                        )
-                        .child(skip),
-                )
-                .into_any_element()
-        }
-    }
+    choice_card(key("card"), &rush)
+        .child(choice_question(
+            spec.title.clone(),
+            spec.description.clone().map(SharedString::from),
+            &rush,
+        ))
+        .children(rows)
+        .child(choice_footer(note, [skip], &rush))
+        .into_any_element()
 }
 
 fn find_agent<'a>(agents: &'a [AgentSummary], id: &str) -> Option<&'a AgentSummary> {

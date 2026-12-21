@@ -1,5 +1,5 @@
-//! Needs you: everything waiting for the user across every chat and bot (questions, approvals,
-//! paused routine runs), read from the server's one list of waiting requests. Answering in the
+//! Needs you: everything waiting for the user across every chat and bot (questions, paused
+//! routine runs, requests for this computer), read from the server's one list of waiting requests. Answering in the
 //! sheet or in a chat answers the same request, so it leaves both. The drawing is
 //! `shell::needs_you`.
 
@@ -13,16 +13,13 @@ use crate::models::InputRequest;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NeedsYouKind {
     Paused,
-    Approval,
-    /// A question, form or computer request: answered in its chat.
+    /// A question or a computer request: answered in its chat.
     Question,
 }
 
 pub(crate) fn needs_you_kind(request: &InputRequest) -> NeedsYouKind {
     if request.paused.is_some() {
         NeedsYouKind::Paused
-    } else if request.approval.is_some() {
-        NeedsYouKind::Approval
     } else {
         NeedsYouKind::Question
     }
@@ -52,25 +49,68 @@ impl AppState {
         self.needs_you_request = self.needs_you_request.wrapping_add(1);
         let request = self.needs_you_request;
         let generation = self.connection_generation;
+        let bg_api = api.clone();
         self.spawn_tokio(
             cx,
-            async move { api.list_input_requests().await },
-            move |state, result, cx| {
+            async move {
+                tokio::join!(
+                    api.list_input_requests(),
+                    bg_api.get_json("/api/background/status")
+                )
+            },
+            move |state, (result, bg_result), cx| {
                 if generation != state.connection_generation || request != state.needs_you_request {
                     return;
                 }
+                let mut changed = false;
                 // One failed read keeps the last list instead of emptying it.
-                let Ok(items) = result else {
-                    return;
-                };
-                let items = sorted_needs_you(items);
-                if state.needs_you != items {
-                    state.needs_you = items;
-                    if state.needs_you.is_empty() {
-                        state.needs_you_open = false;
+                if let Ok(items) = result {
+                    let items = sorted_needs_you(items);
+                    if state.needs_you != items {
+                        state.needs_you = items;
+                        if state.needs_you.is_empty() {
+                            state.needs_you_open = false;
+                        }
+                        changed = true;
                     }
+                }
+                if let Ok(status) = bg_result
+                    && let Ok(parsed) = crate::views::settings::background::parse_status(&status)
+                {
+                    let count = parsed.active_runs.len();
+                    if state.active_background_runs != count {
+                        state.active_background_runs = count;
+                        changed = true;
+                    }
+                    let subagents: Vec<_> = parsed
+                        .active_runs
+                        .into_iter()
+                        .filter(|run| run.source.starts_with("subagent:"))
+                        .collect();
+                    if state.active_subagents != subagents {
+                        state.active_subagents = subagents;
+                        changed = true;
+                    }
+                }
+                if changed {
                     cx.notify();
                 }
+            },
+        );
+    }
+
+    /// Aborts a live child subagent run from the inline chat activity strip.
+    pub(crate) fn abort_subagent_run(&mut self, run_id: String, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.active_subagents.retain(|run| run.id != run_id);
+        cx.notify();
+        self.spawn_tokio(
+            cx,
+            async move { api.abort_run(&run_id).await },
+            |state, _, cx| {
+                state.refresh_needs_you(cx);
             },
         );
     }
@@ -129,7 +169,6 @@ mod tests {
         InputRequest {
             request_id: id.to_owned(),
             computer: None,
-            approval: None,
             paused: None,
             agent_id: None,
             session_id: None,

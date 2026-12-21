@@ -27,13 +27,8 @@ pub mod updates;
 pub mod user_input;
 
 #[cfg(test)]
-#[allow(unused_imports)]
-use context::legacy_model_alias;
-#[cfg(test)]
-#[allow(unused_imports)]
 use rushdino_common::models::Message;
 #[cfg(test)]
-#[allow(unused_imports)]
 use uuid::Uuid;
 
 /// User turns a newly selected model receives from the prior conversation.

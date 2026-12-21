@@ -27,6 +27,8 @@ use super::{
 
 /// Backups of replaced state that are kept; older ones are deleted.
 const BACKUPS_KEPT: usize = 3;
+const PENDING_DIR: &str = "pending";
+const LEGACY_STAGING_DIR: &str = "staging";
 const READY: &str = "ready";
 const PENDING: &str = "pending.json";
 const UNDO: &str = "undo.json";
@@ -123,10 +125,38 @@ pub struct LastResult {
     pub error: Option<String>,
 }
 
-fn staging_dir(home: &Path) -> io::Result<PathBuf> {
-    let dir = transfer_dir(home)?.join("staging");
+fn pending_dir(home: &Path) -> io::Result<PathBuf> {
+    let dir = transfer_dir(home)?.join(PENDING_DIR);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn dir_has_pending_marker(dir: &Path) -> bool {
+    dir.join(READY).join(PENDING).is_file() || dir.join(UNDO).is_file()
+}
+
+/// Returns the active pending directory, checking `pending/` first and falling back to the
+/// legacy `staging/` directory when an older binary left work waiting there.
+fn active_pending_dir(home: &Path) -> Option<PathBuf> {
+    let base = home.join(DIR);
+    let current = base.join(PENDING_DIR);
+    if dir_has_pending_marker(&current) {
+        return Some(current);
+    }
+    let legacy = base.join(LEGACY_STAGING_DIR);
+    if dir_has_pending_marker(&legacy) {
+        return Some(legacy);
+    }
+    None
+}
+
+fn remove_legacy_staging_dir(home: &Path) {
+    let legacy = home.join(DIR).join(LEGACY_STAGING_DIR);
+    if let Ok(meta) = std::fs::symlink_metadata(&legacy) {
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            let _ = std::fs::remove_dir_all(&legacy);
+        }
+    }
 }
 
 fn backups_dir(home: &Path) -> io::Result<PathBuf> {
@@ -189,15 +219,16 @@ pub(super) async fn stage_import_with(
     linked_parent: Option<&Path>,
 ) -> Result<StagedImport> {
     let home = target.home;
-    let staging = staging_dir(home)?;
-    let incoming = staging.join(format!("incoming-{}", uuid::Uuid::new_v4().simple()));
+    let pending_root = pending_dir(home)?;
+    let incoming = pending_root.join(format!("incoming-{}", uuid::Uuid::new_v4().simple()));
     let result = stage_into(target, bundle_path, key, &incoming, linked_parent).await;
     match result {
         Ok(staged) => {
-            let ready = staging.join(READY);
+            let ready = pending_root.join(READY);
             remove_if_present(&ready)?;
-            remove_if_present(&staging.join(UNDO))?;
+            remove_if_present(&pending_root.join(UNDO))?;
             std::fs::rename(&incoming, &ready)?;
+            remove_legacy_staging_dir(home);
             Ok(staged)
         }
         Err(error) => {
@@ -518,7 +549,7 @@ async fn missing_linked_folders(
         return Ok(Vec::new());
     }
     let spaces: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, name, path FROM spaces WHERE managed = 0 AND path != '@local' ORDER BY name",
+        "SELECT id, name, path FROM spaces WHERE managed = 0 AND id != '00000000-0000-4000-8000-000000000001' AND path != '' ORDER BY name",
     )
     .fetch_all(&mut *conn)
     .await?;
@@ -568,14 +599,15 @@ pub fn stage_undo(home: &Path) -> Result<String> {
         .rev()
         .find(|name| journal_state(&backups.join(name)).as_deref() == Some("done"))
         .ok_or_else(|| AppError::NotFound("there is no earlier state to bring back".into()))?;
-    let staging = staging_dir(home)?;
-    remove_if_present(&staging.join(READY))?;
+    let pending_root = pending_dir(home)?;
+    remove_if_present(&pending_root.join(READY))?;
     write_json(
-        &staging.join(UNDO),
+        &pending_root.join(UNDO),
         &UndoRequest {
             backup: newest.clone(),
         },
     )?;
+    remove_legacy_staging_dir(home);
     Ok(newest)
 }
 
@@ -587,25 +619,29 @@ pub fn last_result(home: &Path) -> Option<LastResult> {
 
 /// Whether an import or undo waits for the next start.
 pub fn is_pending(home: &Path) -> bool {
-    let staging = home.join(DIR).join("staging");
-    staging.join(READY).join(PENDING).is_file() || staging.join(UNDO).is_file()
+    active_pending_dir(home).is_some()
 }
 
-/// Applies what waits in `home`'s staging, before the server opens the database at `db_path`.
-/// A failure puts the old state back and is recorded; only a failure to put it back is an error.
+/// Applies what waits in `home`'s pending directory (or legacy `staging/`), before the server
+/// opens the database at `db_path`. A failure puts the old state back and is recorded; only a
+/// failure to put it back is an error.
 pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> {
     if !home.join(DIR).is_dir() {
         return Ok(ApplyOutcome::Nothing);
     }
     recover_interrupted(home)?;
-    let staging = staging_dir(home)?;
+    let Some(pending_root) = active_pending_dir(home) else {
+        remove_legacy_staging_dir(home);
+        return Ok(ApplyOutcome::Nothing);
+    };
     let backups = backups_dir(home)?;
-    let ready = staging.join(READY);
+    let ready = pending_root.join(READY);
     let (source, kind, manifest, mut notes) = if ready.join(PENDING).is_file() {
         let pending: Pending = read_json(&ready.join(PENDING))?;
         if let Err(error) = rushdino_common::db::validate_schema_version(pending.staged_schema) {
             let error = error.to_string();
             remove_if_present(&ready)?;
+            remove_legacy_staging_dir(home);
             write_last(
                 home,
                 LastResult {
@@ -625,11 +661,12 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
             ImportMode::Merge => "merge",
         };
         (ready.clone(), kind, Some(pending.manifest), pending.notes)
-    } else if staging.join(UNDO).is_file() {
-        let undo: UndoRequest = read_json(&staging.join(UNDO))?;
+    } else if pending_root.join(UNDO).is_file() {
+        let undo: UndoRequest = read_json(&pending_root.join(UNDO))?;
         let source = backups.join(&undo.backup);
         if undo.backup.contains(['/', '\\']) || !source.is_dir() {
-            std::fs::remove_file(staging.join(UNDO))?;
+            std::fs::remove_file(pending_root.join(UNDO))?;
+            remove_legacy_staging_dir(home);
             return Ok(ApplyOutcome::Failed(format!(
                 "backup `{}` is gone",
                 undo.backup
@@ -670,7 +707,7 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
             )?;
             match kind {
                 "undo" => {
-                    std::fs::remove_file(staging.join(UNDO))?;
+                    std::fs::remove_file(pending_root.join(UNDO))?;
                     // Everything it held moved back into place, unless a path it held was taken
                     // here meanwhile: then it stays until it is pruned.
                     if emptied {
@@ -679,6 +716,7 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
                 }
                 _ => remove_if_present(&ready)?,
             }
+            remove_legacy_staging_dir(home);
             rushdino_common::init::ensure_rushdino_dir_at(home)?;
             prune_backups(&backups)?;
             write_last(
@@ -707,10 +745,11 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
             journal.roll_back()?;
             let _ = std::fs::remove_dir_all(&backup);
             if kind == "undo" {
-                std::fs::remove_file(staging.join(UNDO))?;
+                std::fs::remove_file(pending_root.join(UNDO))?;
             } else {
                 remove_if_present(&ready)?;
             }
+            remove_legacy_staging_dir(home);
             write_last(
                 home,
                 LastResult {

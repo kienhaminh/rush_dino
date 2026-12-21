@@ -6,7 +6,6 @@ pub mod antigravity_images;
 #[cfg(not(feature = "test-support"))]
 mod antigravity_images;
 pub mod api_routes;
-mod approval_reply;
 mod attachment_hydrator;
 mod attention_service;
 #[cfg(feature = "test-support")]
@@ -43,6 +42,7 @@ mod egress;
 mod eval_tuning_service;
 mod github;
 mod host_metrics;
+mod housekeeping;
 mod idle_compaction;
 mod image_artifacts;
 mod input_guard;
@@ -70,6 +70,7 @@ pub(crate) use provider_catalog::{
 };
 mod provider_profiles;
 mod provider_runtime;
+mod question_reply;
 mod remote;
 mod request_auth;
 mod routes;
@@ -180,7 +181,8 @@ async fn build_app_with_endpoint(
             config.limits.consecutive_failures_before_pause,
         )
         .await?
-        .with_limits(config.limits.clone()),
+        .with_limits(config.limits.clone())
+        .with_notifications(config.notifications.clone()),
     );
     let operator = Arc::new(operator::OperatorIdentity::new(&pool).await?);
     let services =

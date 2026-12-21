@@ -237,15 +237,13 @@ async fn load_active_policies(
                     WHEN 'connection' THEN 1 \
                     WHEN 'channel_group' THEN 2 \
                     ELSE 4 END AS env_rank, \
-                CASE p.subject_kind WHEN 'team' THEN 0 WHEN 'room' THEN 1 ELSE 2 END AS subject_rank \
+                CASE p.subject_kind WHEN 'team' THEN 0 ELSE 1 END AS subject_rank \
          FROM context_policy_bindings p \
          JOIN knowledge_revisions k USING(space_id, path, revision) \
          WHERE p.revoked_at IS NULL \
            AND EXISTS(SELECT 1 FROM spaces WHERE id = p.space_id) \
            AND (p.subject_kind = 'team' \
-                OR (p.subject_kind = 'bot' AND p.subject_id = ?1) \
-                OR (p.subject_kind = 'room' AND EXISTS( \
-                    SELECT 1 FROM team_room_members WHERE room_id = p.subject_id AND bot_id = ?1))) \
+                OR (p.subject_kind = 'bot' AND p.subject_id = ?1)) \
            AND (p.scope_kind = 'all' \
                 OR (p.scope_kind = 'connection' AND ?3 IS NOT NULL AND p.scope_id = ?3) \
                 OR (p.scope_kind = 'channel' AND p.scope_id = ?2) \

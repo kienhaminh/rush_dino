@@ -6,8 +6,10 @@ use uuid::Uuid;
 
 use crate::agent_message_store::{insert_structured, AgentMessageStore, SendMessageOptions};
 
+use super::{MAX_RECONCILE_INTERVAL_SECS, MIN_RECONCILE_INTERVAL_SECS};
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub(crate) struct Goal {
+pub struct Goal {
     pub id: String,
     pub request_key: String,
     pub chat_id: String,
@@ -19,6 +21,13 @@ pub(crate) struct Goal {
     pub status: String,
     pub blocker: Option<String>,
     pub generation: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct HeartbeatSettings {
+    pub enabled: bool,
+    pub self_heal_enabled: bool,
+    pub reconcile_interval_secs: i64,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -47,7 +56,7 @@ pub(crate) struct CreateGoal {
 }
 
 #[derive(Clone)]
-pub(crate) struct HeartbeatStore {
+pub struct HeartbeatStore {
     pool: SqlitePool,
 }
 const FIELDS: &str =
@@ -96,15 +105,65 @@ async fn block_lost_access(conn: &mut SqliteConnection, message: &str) -> Result
 }
 
 impl HeartbeatStore {
-    pub(crate) fn new(pool: SqlitePool) -> Self {
+    pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
-    pub(crate) async fn enabled(&self) -> Result<bool> {
+    pub async fn enabled(&self) -> Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT enabled FROM heartbeat_settings WHERE id=1")
                 .fetch_one(&self.pool)
                 .await?,
         )
+    }
+    pub async fn settings(&self) -> Result<HeartbeatSettings> {
+        Ok(sqlx::query_as(
+            "SELECT enabled, self_heal_enabled, reconcile_interval_secs FROM heartbeat_settings WHERE id=1",
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+    pub async fn update_settings(
+        &self,
+        enabled: Option<bool>,
+        self_heal_enabled: Option<bool>,
+        reconcile_interval_secs: Option<i64>,
+    ) -> Result<HeartbeatSettings> {
+        if let Some(interval) = reconcile_interval_secs {
+            if !(MIN_RECONCILE_INTERVAL_SECS..=MAX_RECONCILE_INTERVAL_SECS).contains(&interval) {
+                return Err(AppError::Validation(format!(
+                    "reconcileIntervalSecs must be between {MIN_RECONCILE_INTERVAL_SECS} and {MAX_RECONCILE_INTERVAL_SECS}"
+                )));
+            }
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let current: HeartbeatSettings = sqlx::query_as(
+            "SELECT enabled, self_heal_enabled, reconcile_interval_secs FROM heartbeat_settings WHERE id=1",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let next_enabled = enabled.unwrap_or(current.enabled);
+        let next_self_heal = self_heal_enabled.unwrap_or(current.self_heal_enabled);
+        let next_interval = reconcile_interval_secs.unwrap_or(current.reconcile_interval_secs);
+        if current.enabled && !next_enabled {
+            sqlx::query("UPDATE heartbeat_goals SET generation=generation+1,updated_at=? WHERE status='active'")
+                .bind(Utc::now().to_rfc3339())
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(
+            "UPDATE heartbeat_settings SET enabled=?, self_heal_enabled=?, reconcile_interval_secs=? WHERE id=1",
+        )
+        .bind(next_enabled)
+        .bind(next_self_heal)
+        .bind(next_interval)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(HeartbeatSettings {
+            enabled: next_enabled,
+            self_heal_enabled: next_self_heal,
+            reconcile_interval_secs: next_interval,
+        })
     }
     pub(crate) async fn set_enabled(&self, chat: &str, enabled: bool) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -267,6 +326,85 @@ impl HeartbeatStore {
         .bind(chat)
         .fetch_all(&mut *conn)
         .await?)
+    }
+    pub async fn list_all(&self) -> Result<Vec<Goal>> {
+        Ok(sqlx::query_as(&format!(
+            "SELECT {FIELDS} FROM heartbeat_goals ORDER BY updated_at DESC, id"
+        ))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+    pub async fn list_all_with_titles(&self) -> Result<Vec<(Goal, Option<String>)>> {
+        let goals = self.list_all().await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT t.id, t.title FROM bot_tasks t \
+             JOIN heartbeat_goals g ON g.task_id = t.id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut titles: std::collections::HashMap<String, String> = rows.into_iter().collect();
+        Ok(goals
+            .into_iter()
+            .map(|g| {
+                let title = titles.remove(&g.task_id);
+                (g, title)
+            })
+            .collect())
+    }
+    pub async fn task_title(&self, task_id: &str) -> Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT title FROM bot_tasks WHERE id = ?1")
+                .bind(task_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+    pub async fn update_status_operator(&self, id: &str, status: &str) -> Result<Goal> {
+        if !["active", "paused", "cancelled"].contains(&status) {
+            return Err(AppError::Validation("invalid heartbeat status".into()));
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let changed = sqlx::query(
+            r#"
+            UPDATE heartbeat_goals
+            SET status=?,blocker=NULL,generation=generation+1,updated_at=?
+            WHERE id=?
+            AND status IN ('active','paused','waiting_input')
+            AND status<>?
+            "#,
+        )
+        .bind(status)
+        .bind(Utc::now().to_rfc3339())
+        .bind(id)
+        .bind(status)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            return Err(AppError::Conflict(
+                "goal unavailable or already in requested state".into(),
+            ));
+        }
+        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM heartbeat_goals WHERE id=?"))
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(g)
+    }
+    pub async fn delete(&self, id: &str) -> Result<bool> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM heartbeat_checks WHERE goal_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let deleted = sqlx::query("DELETE FROM heartbeat_goals WHERE id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(deleted > 0)
     }
     pub(crate) async fn set_status(&self, chat: &str, id: &str, status: &str) -> Result<Goal> {
         if !["active", "paused", "cancelled"].contains(&status) {
@@ -522,6 +660,7 @@ impl HeartbeatStore {
         Ok(())
     }
     /// Commits the evidence, terminal state and optional visible outcome in one transaction.
+    #[cfg(test)]
     pub(crate) async fn finish(
         &self,
         conversations: &crate::conversation::ConversationManager,
@@ -530,6 +669,30 @@ impl HeartbeatStore {
         text: Option<&str>,
         observed_at: DateTime<Utc>,
         completed: bool,
+    ) -> Result<bool> {
+        let default_policy = rushdino_common::config::NotificationPolicyConfig::default();
+        self.finish_with_policy(
+            conversations,
+            id,
+            evidence,
+            text,
+            observed_at,
+            completed,
+            &default_policy,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn finish_with_policy(
+        &self,
+        conversations: &crate::conversation::ConversationManager,
+        id: &str,
+        evidence: &str,
+        text: Option<&str>,
+        observed_at: DateTime<Utc>,
+        completed: bool,
+        notification_policy: &rushdino_common::config::NotificationPolicyConfig,
     ) -> Result<bool> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let enabled: bool = sqlx::query_scalar("SELECT enabled FROM heartbeat_settings WHERE id=1")
@@ -635,51 +798,159 @@ impl HeartbeatStore {
                 .fetch_one(&mut *tx)
                 .await?;
         let has_text = text.is_some_and(|s| !s.trim().is_empty());
+        let mut notified = false;
+        let mut next_notified = if has_text { previously_notified } else { false };
+        if let Some(body) = text.filter(|s| !s.trim().is_empty() && !previously_notified) {
+            let bot_id = match goal.chat_id.strip_prefix("desktop-peer:") {
+                Some(peer) => peer.to_owned(),
+                None => {
+                    sqlx::query_scalar::<_, String>("SELECT id FROM bots WHERE is_main=1")
+                        .fetch_one(&mut *tx)
+                        .await?
+                }
+            };
+            let target =
+                crate::safety::destination_target_in(&mut tx, &goal.chat_id, Some(&bot_id)).await?;
+            if let Some(target) = target {
+                let decision = crate::safety::evaluate_proactive_in(
+                    &mut tx,
+                    notification_policy,
+                    &goal.chat_id,
+                    "follow_up",
+                    &goal.id,
+                    &bot_id,
+                    body,
+                    observed_at,
+                )
+                .await?;
+                match decision {
+                    crate::safety::DeliveryDecision::DeliverNow { .. } => {
+                        let msg_id = format!("heartbeat:{}:{}", goal.id, goal.generation);
+                        crate::safety::deliver_proactive_in(
+                            &mut tx,
+                            conversations,
+                            &target,
+                            &goal.chat_id,
+                            &bot_id,
+                            &msg_id,
+                            body,
+                            peer_source.as_deref(),
+                            observed_at,
+                            false,
+                        )
+                        .await?;
+                        notified = true;
+                        next_notified = true;
+                    }
+                    crate::safety::DeliveryDecision::Deferred { .. } => {
+                        // Deferred into a quiet-hours digest: mark notified so we don't re-queue it.
+                        next_notified = true;
+                    }
+                    crate::safety::DeliveryDecision::SuppressedDedup
+                    | crate::safety::DeliveryDecision::SuppressedRate => {
+                        // Suppressed deliveries do not count as notified.
+                    }
+                }
+            }
+        }
         sqlx::query("UPDATE heartbeat_goals SET notified=? WHERE id=?")
-            .bind(has_text)
+            .bind(next_notified)
             .bind(&goal.id)
             .execute(&mut *tx)
             .await?;
-        let mut notified = false;
-        if let Some(body) = text.filter(|s| !s.trim().is_empty() && !previously_notified) {
-            let msg_id = format!("heartbeat:{}:{}", goal.id, goal.generation);
-            if let Some(peer) = goal.chat_id.strip_prefix("desktop-peer:") {
-                let source = peer_source.expect("peer source validated before completion");
-                insert_structured(
-                    &mut tx,
-                    SendMessageOptions {
-                        id: Some(msg_id.clone()),
-                        from: peer.to_owned(),
-                        to: "operator".into(),
-                        content: body.to_owned(),
-                        kind: Some("deliverable".into()),
-                        reply_to_message_id: Some(source),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-            } else {
-                let message = rushdino_common::models::Message::new(
-                    msg_id.clone(),
-                    rushdino_common::models::Role::Assistant,
-                    body,
-                );
-                conversations
-                    .insert_message(&mut tx, &goal.chat_id, &message, false)
-                    .await?;
-                rushdino_common::user_notifications::record_outcome(&mut tx, &msg_id).await?;
-            }
-            sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
-                .bind(&stamp)
-                .bind(&goal.chat_id)
-                .execute(&mut *tx)
-                .await?;
-            notified = true;
-        }
         tx.commit().await?;
         if notified {
             conversations.notify_commit(&goal.chat_id);
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use crate::conversation::ConversationManager;
+    use rushdino_common::config::NotificationPolicyConfig;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn suppressed_rate_does_not_mark_goal_notified() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let convs = ConversationManager::new(pool.clone());
+        let store = HeartbeatStore::new(pool.as_ref().clone());
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main = 1")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT OR IGNORE INTO conversations(id, title, kind, owner_id, source, created_at, updated_at) \
+             VALUES ('desktop', 'Desktop', 'user', 'local', 'desktop', ?1, ?1)",
+        )
+        .bind(&now_str)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO bot_tasks(id, title, status, assigned_agent, created_at, updated_at) \
+             VALUES ('t-1', 'Check', 'in_progress', ?1, ?2, ?2)",
+        )
+        .bind(&main_id)
+        .bind(&now_str)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO heartbeat_goals(id, request_key, task_id, chat_id, mode, condition, request, status, generation, wake_at, initial_wake_at, notified, created_at, updated_at) \
+             VALUES ('g-1', 'rk-1', 't-1', 'desktop', 'until_assigned', 'assigned', 'check', 'active', 1, ?1, ?1, 0, ?1, ?1)",
+        )
+        .bind(&now_str)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO heartbeat_checks(goal_id, generation, message_id, state, due_at, queued_at, updated_at) \
+             VALUES ('g-1', 1, 'm-1', 'queued', ?1, ?1, ?1)",
+        )
+        .bind(&now_str)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        // Saturate rate limit of 1/hour.
+        sqlx::query(
+            "INSERT INTO proactive_deliveries(id, destination, source_kind, source_id, bot_id, content_hash, body, state, created_at, delivered_at) \
+             VALUES ('pd-1', 'desktop', 'routine', 'other', ?1, 'hash-prior', 'prior', 'delivered', ?2, ?2)",
+        )
+        .bind(&main_id)
+        .bind(&now_str)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+
+        let policy = NotificationPolicyConfig {
+            max_proactive_per_hour: 1,
+            dedup_window_secs: 60,
+            ..Default::default()
+        };
+        let finished = store
+            .finish_with_policy(
+                &convs,
+                "m-1",
+                "ev",
+                Some("Should be rate-suppressed"),
+                now,
+                false,
+                &policy,
+            )
+            .await
+            .unwrap();
+        assert!(finished);
+        let notified: bool =
+            sqlx::query_scalar("SELECT notified FROM heartbeat_goals WHERE id = 'g-1'")
+                .fetch_one(pool.as_ref())
+                .await
+                .unwrap();
+        assert!(!notified);
     }
 }
