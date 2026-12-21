@@ -718,6 +718,30 @@ fn staged_memory_and_learning_helpers_format_cleanly() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, "sp-1");
 
+    // Exact flattened server payload from `GET /api/dreams/skill-proposals`.
+    let flattened: SkillProposalsResponse = serde_json::from_value(serde_json::json!({
+        "proposals": [{
+            "id": "prop-flat-1",
+            "dreamId": "dream-1",
+            "skill": "weekly-sync",
+            "baseHash": "",
+            "candidate": "---\nname: weekly-sync\ndescription: Sync.\n---\nSteps",
+            "diff": "+Steps",
+            "rationale": "Drafted passively",
+            "evidence": [],
+            "status": "proposed",
+            "createdAt": "2026-12-21T00:00:00Z",
+            "observations": []
+        }],
+        "skippedObservations": []
+    }))
+    .unwrap();
+    assert_eq!(flattened.proposals.len(), 1);
+    assert_eq!(flattened.proposals[0].proposal.id, "prop-flat-1");
+    assert_eq!(flattened.proposals[0].proposal.skill, "weekly-sync");
+    assert_eq!(flattened.proposals[0].proposal.base_hash, "");
+    assert_eq!(flattened.proposals[0].proposal.status, "proposed");
+
     let agenda = vec![
         LearningAgendaItem {
             id: "ag-1".to_owned(),

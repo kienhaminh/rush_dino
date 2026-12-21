@@ -42,6 +42,30 @@ impl ConversationManager {
         .await
     }
 
+    /// Creates an ephemeral child conversation owned by a subagent run, linked to
+    /// `parent_id` so ownership and cleanup stay anchored to the parent conversation.
+    pub async fn create_subagent_conversation(
+        &self,
+        id: &str,
+        title: &str,
+        parent_id: &str,
+    ) -> Result<Conversation> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT OR IGNORE INTO conversations \
+             (id, title, parent_id, created_at, updated_at, archived_at, kind, owner_id, source, background_kind) \
+             VALUES (?1, ?2, ?3, ?4, ?4, NULL, ?5, 'local', 'subagent', NULL)",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(parent_id)
+        .bind(now)
+        .bind(ConversationKind::Agent.as_str())
+        .execute(self.pool.as_ref())
+        .await?;
+        self.get_conversation(id).await
+    }
+
     pub async fn create_user_conversation_with_id(
         &self,
         id: &str,

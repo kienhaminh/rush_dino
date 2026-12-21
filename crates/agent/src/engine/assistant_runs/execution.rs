@@ -35,6 +35,7 @@ impl AgentEngine {
                     &model,
                     thinking_level_override.clone(),
                     job.mission_id.clone(),
+                    &job.ephemeral_context,
                     true,
                     persist_user_message,
                 ))

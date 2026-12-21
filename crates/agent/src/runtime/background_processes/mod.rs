@@ -38,6 +38,53 @@ pub use types::{
 };
 use types::{Entry, ProcessLog, ProcessTrace, Record, Status};
 
+/// Ensures any background processes started by a delegated run (peer inbox turn or subagent)
+/// are stopped on explicit [`Self::finish`] or unexpected drop.
+pub(crate) struct DelegationProcessGuard {
+    processes: Option<Arc<BackgroundProcesses>>,
+    run_id: String,
+    cleaned: bool,
+}
+
+impl DelegationProcessGuard {
+    pub(crate) fn new(processes: Option<Arc<BackgroundProcesses>>, run_id: String) -> Self {
+        Self {
+            processes,
+            run_id,
+            cleaned: false,
+        }
+    }
+
+    pub(crate) async fn finish(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        if let Some(processes) = self.processes.take() {
+            processes
+                .stop_run(&self.run_id, reason::DELEGATION_ENDED)
+                .await;
+        }
+    }
+}
+
+impl Drop for DelegationProcessGuard {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        if let Some(processes) = self.processes.take() {
+            let run_id = std::mem::take(&mut self.run_id);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    processes.stop_run(&run_id, reason::DELEGATION_ENDED).await;
+                });
+            }
+        }
+    }
+}
+
 /// How long a process runs when its start names no lifetime.
 pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(4 * 3600);
 /// The longest lifetime a start may name.

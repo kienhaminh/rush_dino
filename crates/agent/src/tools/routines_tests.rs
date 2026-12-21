@@ -433,3 +433,118 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
         }
     ));
 }
+
+#[tokio::test]
+async fn goal_tool_uses_snake_case_and_enforces_scope_and_quiet_mode() {
+    let (_dir, _pool, manager, tool) = setup_routines_tool().await;
+    let main_id = manager.get_main().id;
+    let main_ctx = ToolExecutionContext {
+        actor_id: main_id.clone(),
+        actor_is_main: true,
+        turn: Turn::Main,
+        ..Default::default()
+    };
+
+    // Create two goals using snake_case schema fields.
+    let raw_a = tool
+        .execute_with_context(
+            &main_ctx,
+            json!({
+                "action": "create",
+                "name": "Keep CI green",
+                "goal": {
+                    "desired_outcome": "CI stays green",
+                    "completion_criteria": "3 green builds",
+                    "next_step": "Check latest run",
+                    "max_checks": 4
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    let goal_a: Value = serde_json::from_str(&raw_a).unwrap();
+    let loop_a = goal_a["id"].as_str().unwrap().to_owned();
+    assert_eq!(goal_a["quiet_if_empty"], true);
+    assert_eq!(goal_a["goal"]["max_checks"], 4);
+
+    let raw_b = tool
+        .execute_with_context(
+            &main_ctx,
+            json!({
+                "action": "create",
+                "name": "Other goal",
+                "goal": { "desired_outcome": "Other" }
+            }),
+        )
+        .await
+        .unwrap();
+    let goal_b: Value = serde_json::from_str(&raw_b).unwrap();
+    let loop_b = goal_b["id"].as_str().unwrap().to_owned();
+
+    // Turning quiet_if_empty off on a goal is rejected.
+    assert!(tool
+        .execute_with_context(
+            &main_ctx,
+            json!({
+                "action": "update",
+                "id": loop_a,
+                "quiet_if_empty": false
+            }),
+        )
+        .await
+        .is_err());
+
+    // Inside a running goal turn, mutations are locked to ctx.loop_id.
+    let running_ctx = ToolExecutionContext {
+        actor_id: main_id,
+        actor_is_main: true,
+        turn: Turn::Agent,
+        loop_id: Some(loop_a.clone()),
+        ..Default::default()
+    };
+    let err = tool
+        .execute_with_context(
+            &running_ctx,
+            json!({
+                "action": "update_goal",
+                "id": loop_b,
+                "current_state": "hijack"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        AppError::Refused {
+            kind: RefusalKind::Forbidden,
+            ..
+        }
+    ));
+
+    let upd_raw = tool
+        .execute_with_context(
+            &running_ctx,
+            json!({
+                "action": "update_goal",
+                "current_state": "1/3 green",
+                "next_step": "Check again"
+            }),
+        )
+        .await
+        .unwrap();
+    let upd: Value = serde_json::from_str(&upd_raw).unwrap();
+    assert_eq!(upd["current_state"], "1/3 green");
+
+    let done_raw = tool
+        .execute_with_context(
+            &running_ctx,
+            json!({
+                "action": "complete_goal",
+                "summary": "All 3 builds green"
+            }),
+        )
+        .await
+        .unwrap();
+    let done: Value = serde_json::from_str(&done_raw).unwrap();
+    assert_eq!(done["goal_status"], "completed");
+}

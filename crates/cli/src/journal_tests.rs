@@ -18,7 +18,7 @@ fn record_retains_first_payload_and_reuses_matching_request() {
         Err(error) => error,
     };
     assert!(matches!(error, AppError::Conflict(_)));
-    let entries: Vec<_> = fs::read_dir(home.path().join("command-journal"))
+    let entries: Vec<_> = fs::read_dir(home.path().join("tmp/command-journal"))
         .unwrap()
         .collect();
     assert_eq!(entries.len(), 1);
@@ -78,7 +78,7 @@ fn concurrent_distinct_payloads_do_not_overwrite_each_other() {
             .count(),
         1
     );
-    let entry = fs::read_dir(home.path().join("command-journal"))
+    let entry = fs::read_dir(home.path().join("tmp/command-journal"))
         .unwrap()
         .next()
         .unwrap()

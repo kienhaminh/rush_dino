@@ -29,8 +29,15 @@ pub fn record(root: &Path, request_id: &str, payload: &Value, route: &str) -> Re
     if request_id.trim().is_empty() {
         return Err(AppError::Validation("requestId must not be blank".into()));
     }
-    let dir = root.join("command-journal");
+    let tmp_root = root.join("tmp");
+    let dir = tmp_root.join("command-journal");
     fs::create_dir_all(&dir).map_err(failure)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_root, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
     let name = rushdino_common::digest::sha256_hex(request_id);
     let path = dir.join(format!("{name}.json"));
     let digest = payload_digest(payload);

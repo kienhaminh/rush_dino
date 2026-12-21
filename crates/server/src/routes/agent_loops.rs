@@ -36,7 +36,17 @@ where
 pub struct CreateAgentLoopBody {
     pub agent_id: String,
     pub name: String,
+    #[serde(default)]
     pub prompt: String,
+    pub schedule_kind: Option<String>,
+    pub run_at: Option<String>,
+    pub after_seconds: Option<i64>,
+    pub delivery_mode: Option<String>,
+    pub skill_name: Option<String>,
+    pub playbook_settings: Option<serde_json::Value>,
+    pub parent_loop_id: Option<String>,
+    pub max_rearms: Option<i64>,
+    pub goal: Option<rushdino_agent::CreateAgentLoopGoalInput>,
     pub interval_secs: Option<i64>,
     pub cron_expr: Option<String>,
     pub enabled: Option<bool>,
@@ -51,6 +61,15 @@ impl From<CreateAgentLoopBody> for CreateAgentLoopInput {
             agent_id: body.agent_id,
             name: body.name,
             prompt: body.prompt,
+            schedule_kind: body.schedule_kind,
+            run_at: body.run_at,
+            after_seconds: body.after_seconds,
+            delivery_mode: body.delivery_mode,
+            skill_name: body.skill_name,
+            playbook_settings: body.playbook_settings,
+            parent_loop_id: body.parent_loop_id,
+            max_rearms: body.max_rearms,
+            goal: body.goal,
             interval_secs: body.interval_secs,
             cron_expr: body.cron_expr,
             enabled: body.enabled,
@@ -66,6 +85,14 @@ impl From<CreateAgentLoopBody> for CreateAgentLoopInput {
 pub struct UpdateAgentLoopBody {
     pub name: Option<String>,
     pub prompt: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub run_at: Option<Option<String>>,
+    pub delivery_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub skill_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub playbook_settings: Option<Option<serde_json::Value>>,
+    pub max_rearms: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub interval_secs: Option<Option<i64>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -83,6 +110,11 @@ impl From<UpdateAgentLoopBody> for UpdateAgentLoopInput {
         Self {
             name: body.name,
             prompt: body.prompt,
+            run_at: body.run_at,
+            delivery_mode: body.delivery_mode,
+            skill_name: body.skill_name,
+            playbook_settings: body.playbook_settings,
+            max_rearms: body.max_rearms,
             interval_secs: body.interval_secs,
             cron_expr: body.cron_expr,
             enabled: body.enabled,

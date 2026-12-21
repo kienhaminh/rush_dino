@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::model::{
-    Cadence, IntervalUnit, RoutineDraft, RoutineLoop, Timezone, detect_cadence, schedule_label,
-    status_label,
+    Cadence, IntervalUnit, PlaybookMeta, PlaybookOption, RoutineDraft, RoutineLoop, ScheduleKind,
+    Timezone, detect_cadence, schedule_label, status_label,
 };
 
 fn routine(value: serde_json::Value) -> RoutineLoop {
@@ -13,6 +13,9 @@ fn draft() -> RoutineDraft {
     RoutineDraft {
         name: "Morning briefing".to_owned(),
         prompt: "Summarize status.".to_owned(),
+        schedule_kind: ScheduleKind::Recurring,
+        skill_name: None,
+        playbook_settings: String::new(),
         model_tier: String::new(),
         cadence: Cadence::DailyMorning,
         timezone: Timezone::Local,
@@ -109,7 +112,7 @@ fn invalid_drafts_are_refused_before_sending() {
     d.prompt = String::new();
     assert_eq!(
         d.create_body("main").unwrap_err(),
-        "Write the routine's prompt."
+        "Write the routine's prompt or pick a playbook."
     );
     let mut d = draft();
     d.cadence = Cadence::Interval;
@@ -200,6 +203,12 @@ fn bodies_only_use_fields_the_server_requests_accept() {
         "agentId",
         "name",
         "prompt",
+        "scheduleKind",
+        "runAt",
+        "afterSeconds",
+        "deliveryMode",
+        "skillName",
+        "playbookSettings",
         "intervalSecs",
         "cronExpr",
         "enabled",
@@ -211,6 +220,10 @@ fn bodies_only_use_fields_the_server_requests_accept() {
     let update: BTreeSet<&str> = [
         "name",
         "prompt",
+        "runAt",
+        "deliveryMode",
+        "skillName",
+        "playbookSettings",
         "intervalSecs",
         "cronExpr",
         "enabled",
@@ -254,4 +267,57 @@ fn a_failed_read_keeps_the_list_already_shown() {
         list_after_read(Some(Ok(vec![1])), Ok(vec![2])),
         Some(Ok(vec![2]))
     );
+}
+
+#[test]
+fn playbook_selection_autofills_schedule_and_allows_empty_prompt() {
+    let mut d = draft();
+    d.prompt = String::new();
+    let option = PlaybookOption {
+        name: "morning-brief".to_owned(),
+        description: "Morning brief".to_owned(),
+        enabled: true,
+        playbook: Some(PlaybookMeta {
+            default_schedule: Some("0 9 * * 1-5".to_owned()),
+            needs: vec!["calendar".to_owned()],
+            read_only: true,
+            preferences: vec!["send_time".to_owned()],
+        }),
+    };
+    d.select_playbook(Some(&option), true);
+    assert_eq!(d.cadence, Cadence::Weekdays);
+    assert_eq!(d.cron_expr, "0 9 * * 1-5");
+    d.playbook_settings = r#"{"maxBullets": 5}"#.to_owned();
+    let body = d.create_body("main").expect("playbook draft valid");
+    assert_eq!(body["skillName"], json!("morning-brief"));
+    assert_eq!(body["playbookSettings"], json!({ "maxBullets": 5 }));
+    assert_eq!(body["prompt"], json!(""));
+
+    d.playbook_settings = "not json".to_owned();
+    assert!(d.create_body("main").is_err());
+}
+
+#[test]
+fn one_shot_checkin_builds_body_and_label() {
+    let mut d = draft();
+    d.schedule_kind = ScheduleKind::Once;
+    d.interval = "15".to_owned();
+    d.interval_unit = IntervalUnit::Minutes;
+    d.quiet_if_empty = true;
+    let body = d.create_body("main").expect("valid once check-in");
+    assert_eq!(body["scheduleKind"], json!("once"));
+    assert_eq!(body["afterSeconds"], json!(900));
+    assert_eq!(body["deliveryMode"], json!("same_thread"));
+    assert_eq!(body["quietIfEmpty"], json!(true));
+
+    let r = routine(json!({
+        "id": "c1",
+        "agentId": "main",
+        "name": "Check deploy",
+        "prompt": "Verify p95",
+        "scheduleKind": "once",
+        "runAt": "2026-12-21T09:15:00Z",
+        "enabled": true
+    }));
+    assert!(schedule_label(&r).starts_with("Once, "));
 }

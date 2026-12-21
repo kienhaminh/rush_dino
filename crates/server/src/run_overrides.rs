@@ -167,6 +167,7 @@ fn build_run_overrides(
         profile_id: Some(resolved.profile_id),
         thinking_level: thinking_mode,
         selected_skills: Vec::new(),
+        ephemeral_context: Vec::new(),
         mission_id: None,
         operator_source: None,
         recovery_attempt: 0,

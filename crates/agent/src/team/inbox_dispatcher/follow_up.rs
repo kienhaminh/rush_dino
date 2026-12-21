@@ -137,14 +137,16 @@ impl InboxDispatcher {
             task.id,
             observed.format("%Y-%m-%d %H:%M UTC")
         );
+        let policy = self.safety.notifications();
         goals
-            .finish(
+            .finish_with_policy(
                 &self.turn.conversation,
                 message,
                 &evidence.to_string(),
                 matches.then_some(notice.as_str()),
                 observed,
                 assigned,
+                &policy,
             )
             .await?;
         Ok(())

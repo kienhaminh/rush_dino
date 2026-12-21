@@ -227,6 +227,7 @@ mod recovery {
             model: "gpt-5".to_owned(),
             thinking_level_override: None,
             mission_id: None,
+            ephemeral_context: Vec::new(),
             recovery_attempt: 0,
             completion_tx: Some(tx),
         };
@@ -699,6 +700,7 @@ mod authority {
                     origin,
                     "openrouter",
                     "mock-model",
+                    &[],
                     &[],
                     false,
                     None,

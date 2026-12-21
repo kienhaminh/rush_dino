@@ -143,6 +143,245 @@ pub(crate) fn invariants_preserved(base: &str, candidate: &str) -> bool {
     extract_invariants_section(candidate).as_deref() == Some(expected.as_str())
 }
 
+use rushdino_common::skill_format::PLAYBOOK_METADATA_KEYS;
+
+/// Ensures Phase 1 playbook frontmatter metadata (`playbook`, `default_schedule`, `needs`,
+/// `preferences`, `read_only`) present on `base` is preserved verbatim in `candidate`.
+pub(crate) fn playbook_frontmatter_preserved(skill: &str, base: &str, candidate: &str) -> bool {
+    let Ok(base_doc) = rushdino_common::skill_format::parse_installed(skill, base) else {
+        return true;
+    };
+    let has_playbook_meta = base_doc.frontmatter.playbook().is_some()
+        || PLAYBOOK_METADATA_KEYS
+            .iter()
+            .any(|k| base_doc.frontmatter.metadata.contains_key(*k));
+    if !has_playbook_meta {
+        return true;
+    }
+    let Ok(cand_doc) = rushdino_common::skill_format::parse_installed(skill, candidate) else {
+        return false;
+    };
+    PLAYBOOK_METADATA_KEYS
+        .iter()
+        .all(|k| base_doc.frontmatter.metadata.get(*k) == cand_doc.frontmatter.metadata.get(*k))
+}
+
+fn playbook_slug(name: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in name.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
+            slug.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "routine-playbook".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn default_schedule_for_routine(cron_expr: Option<&str>, interval_secs: Option<i64>) -> String {
+    if let Some(expr) = cron_expr.map(str::trim).filter(|s| !s.is_empty()) {
+        return expr.to_owned();
+    }
+    match interval_secs.unwrap_or(3600) {
+        s if s >= 604_800 => "0 9 * * 1".to_owned(),
+        s if s >= 86_400 => "0 9 * * *".to_owned(),
+        s if s >= 3_600 => {
+            let h = (s / 3_600).clamp(1, 23);
+            if h == 1 {
+                "0 * * * *".to_owned()
+            } else {
+                format!("0 */{h} * * *")
+            }
+        }
+        s => {
+            let mins = (s / 60).clamp(15, 59);
+            format!("*/{mins} * * * *")
+        }
+    }
+}
+
+fn yaml_quote(value: &str) -> String {
+    serde_json::to_string(value.trim()).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+fn draft_playbook_markdown(slug: &str, name: &str, prompt: &str, schedule: &str) -> String {
+    let clean_name: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let description = format!(
+        "Playbook drafted from recurring routine \"{}\".",
+        clean_name.trim()
+    );
+    let description = if description.chars().count() > 240 {
+        format!("{}...", description.chars().take(237).collect::<String>())
+    } else {
+        description
+    };
+    format!(
+        "---\nname: {slug}\ndescription: {}\nmetadata:\n  playbook: \"true\"\n  default_schedule: {}\n---\n\n# Steps\n\n{}\n",
+        yaml_quote(&description),
+        yaml_quote(schedule),
+        prompt.trim(),
+    )
+}
+
+#[derive(sqlx::FromRow)]
+struct EligibleRoutineRow {
+    id: String,
+    agent_id: String,
+    name: String,
+    prompt: String,
+    interval_secs: Option<i64>,
+    cron_expr: Option<String>,
+    completed_runs: i64,
+}
+
+struct DraftedPlaybook {
+    row: EligibleRoutineRow,
+    slug: String,
+    candidate: String,
+}
+
+async fn draft_eligible_playbooks(pool: &SqlitePool, home: &Path) -> Result<Vec<DraftedPlaybook>> {
+    let rows: Vec<EligibleRoutineRow> = sqlx::query_as(
+        "SELECT l.id, l.agent_id, l.name, l.prompt, l.interval_secs, l.cron_expr, \
+                (SELECT COUNT(*) FROM agent_loop_runs r WHERE r.loop_id = l.id AND r.status = 'completed') AS completed_runs \
+         FROM agent_loops l \
+         WHERE l.skill_name IS NULL \
+           AND l.schedule_kind = 'recurring' \
+           AND l.enabled = 1 \
+           AND NOT EXISTS (SELECT 1 FROM agent_loop_goals g WHERE g.loop_id = l.id) \
+           AND (SELECT COUNT(*) FROM agent_loop_runs r WHERE r.loop_id = l.id AND r.status = 'completed') >= 3 \
+         ORDER BY l.created_at ASC \
+         LIMIT 20",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut drafted = Vec::new();
+    for row in rows {
+        if row.prompt.trim().is_empty() {
+            continue;
+        }
+        let slug = playbook_slug(&row.name);
+        if rushdino_common::skill_format::validate_name(&slug).is_err() {
+            continue;
+        }
+        if home.join("skills").join(&slug).join("SKILL.md").exists() {
+            continue;
+        }
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM dream_skill_proposals WHERE skill = ?1 \
+               AND status IN ('proposed', 'acknowledged', 'applied', 'dismissed'))",
+        )
+        .bind(&slug)
+        .fetch_one(pool)
+        .await?;
+        if exists {
+            continue;
+        }
+        let schedule = default_schedule_for_routine(row.cron_expr.as_deref(), row.interval_secs);
+        let candidate = draft_playbook_markdown(&slug, &row.name, &row.prompt, &schedule);
+        if candidate.len() > MAX_SKILL_BYTES
+            || rushdino_common::skill_format::parse_installed(&slug, &candidate).is_err()
+            || rushdino_security::validation::screen_agent_output(candidate.as_bytes(), None)
+                .is_err()
+        {
+            continue;
+        }
+        drafted.push(DraftedPlaybook {
+            row,
+            slug,
+            candidate,
+        });
+    }
+    Ok(drafted)
+}
+
+/// Returns true when at least one mature static recurring routine yields a valid, insertable
+/// passive playbook skill proposal and `max_operations > 0`.
+pub(super) async fn has_ready_playbook_proposals(
+    pool: &SqlitePool,
+    home: &Path,
+    max_operations: usize,
+) -> Result<bool> {
+    if max_operations == 0 {
+        return Ok(false);
+    }
+    Ok(!draft_eligible_playbooks(pool, home).await?.is_empty())
+}
+
+/// Passively proposes `SKILL.md` playbooks from mature static recurring routines (`>= 3`
+/// completed runs, no bound skill, no existing proposal/skill, not a goal loop). Zero LLM calls,
+/// never auto-applied.
+pub(super) async fn propose_playbooks_from_routines(
+    pool: &SqlitePool,
+    home: &Path,
+    dream_id: &str,
+    max_operations: usize,
+) -> Result<usize> {
+    if max_operations == 0 {
+        return Ok(0);
+    }
+    let drafted = draft_eligible_playbooks(pool, home).await?;
+    let mut created = 0usize;
+    for DraftedPlaybook {
+        row,
+        slug,
+        candidate,
+    } in drafted
+    {
+        if created >= max_operations {
+            break;
+        }
+        let diff = similar::TextDiff::from_lines("", &candidate)
+            .unified_diff()
+            .header("/dev/null", &format!("b/skills/{slug}/SKILL.md"))
+            .to_string();
+        let rationale = format!(
+            "Drafted passively from recurring routine \"{}\" ({}, agent {}) after {} completed runs.",
+            row.name.trim(),
+            row.id,
+            row.agent_id,
+            row.completed_runs
+        );
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        let inserted = sqlx::query(
+            "INSERT OR IGNORE INTO dream_skill_proposals \
+             (id,dream_id,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) \
+             VALUES (?1,?2,?3,'',?4,?5,?6,'[]',0,'proposed',?7)",
+        )
+        .bind(&id)
+        .bind(dream_id)
+        .bind(&slug)
+        .bind(&candidate)
+        .bind(&diff)
+        .bind(&rationale)
+        .bind(&now)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        if inserted > 0 {
+            created += 1;
+        }
+    }
+    Ok(created)
+}
+
 async fn evidence(
     pool: &SqlitePool,
     skill: &str,
@@ -509,7 +748,8 @@ impl Proposer<'_> {
                 && draft.candidate.len() <= MAX_SKILL_BYTES
                 && draft.candidate != base
                 && rushdino_common::skill_format::parse_installed(&skill, &draft.candidate).is_ok()
-                && invariants_preserved(&base, &draft.candidate);
+                && invariants_preserved(&base, &draft.candidate)
+                && playbook_frontmatter_preserved(&skill, &base, &draft.candidate);
             let safe = [&base, &draft.candidate, &draft.rationale].iter().all(|v| {
                 rushdino_security::validation::screen_agent_output(v.as_bytes(), None).is_ok()
             });
@@ -705,13 +945,19 @@ pub async fn decide(
         return Err(AppError::Conflict("skill proposal already decided".into()));
     }
     if decision == "acknowledged" {
-        let current = tokio::fs::read(skill_path(home, &proposal.skill)?)
-            .await
-            .map_err(|_| AppError::Conflict("skill base is unavailable".into()))?;
-        if sha256_hex(&current) != proposal.base_hash {
-            return Err(AppError::Conflict(
-                "skill base changed since proposal".into(),
-            ));
+        if proposal.base_hash.is_empty() {
+            if skill_path(home, &proposal.skill)?.exists() {
+                return Err(AppError::Conflict("skill already exists on disk".into()));
+            }
+        } else {
+            let current = tokio::fs::read(skill_path(home, &proposal.skill)?)
+                .await
+                .map_err(|_| AppError::Conflict("skill base is unavailable".into()))?;
+            if sha256_hex(&current) != proposal.base_hash {
+                return Err(AppError::Conflict(
+                    "skill base changed since proposal".into(),
+                ));
+            }
         }
     }
     sqlx::query("UPDATE dream_skill_proposals SET status=?2,decided_at=?3 WHERE id=?1")
@@ -811,5 +1057,200 @@ impl Attempt<'_> {
             "sourceCount": self.sources.len(), "schemaVersion":1
         })).await?;
         Ok(diff.unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playbook_frontmatter_preservation_checks_all_playbook_keys() {
+        let base = "---\nname: morning-brief\ndescription: Daily brief.\nmetadata:\n  playbook: \"true\"\n  default_schedule: \"0 9 * * 1-5\"\n  needs: \"github\"\n  read_only: \"true\"\n---\n\n# Steps\n\nCheck PRs.\n";
+        let kept = "---\nname: morning-brief\ndescription: Updated brief.\nmetadata:\n  playbook: \"true\"\n  default_schedule: \"0 9 * * 1-5\"\n  needs: \"github\"\n  read_only: \"true\"\n---\n\n# Steps\n\nCheck PRs and CI.\n";
+        let stripped = "---\nname: morning-brief\ndescription: Updated brief.\nmetadata:\n  playbook: \"true\"\n---\n\n# Steps\n\nCheck PRs.\n";
+        assert!(playbook_frontmatter_preserved("morning-brief", base, kept));
+        assert!(!playbook_frontmatter_preserved(
+            "morning-brief",
+            base,
+            stripped
+        ));
+    }
+
+    #[tokio::test]
+    async fn passive_playbook_proposals_gate_eligibility_and_deduplicate() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('d1','manual','running',?1)")
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_loops(id,agent_id,name,prompt,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
+             VALUES ('l-mature','main','Weekly Sync','Review weekly progress.','recurring',86400,1,?1,?1,?1), \
+                    ('l-goal','main','One Goal','Finish migration.','recurring',3600,1,?1,?1,?1), \
+                    ('l-young','main','Young Check','Too few runs.','recurring',3600,1,?1,?1,?1), \
+                    ('l-once','main','One Shot','Single check.','once',NULL,1,?1,?1,?1), \
+                    ('l-bound','main','Already Playbook','Has skill.','recurring',3600,1,?1,?1,?1)",
+        )
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_loop_goals(loop_id,desired_outcome,completion_criteria,current_state,next_step,goal_status,checks_done,max_checks,expires_at,updated_at) \
+             VALUES ('l-goal','Done','CI green','pending','check','active',0,5,NULL,?1)",
+        )
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE agent_loops SET skill_name = 'existing' WHERE id = 'l-bound'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for i in 0..3 {
+            sqlx::query(
+                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-goal','main','completed',?2)",
+            )
+            .bind(format!("r-g-{i}"))
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-mature','main','completed',?2)",
+            )
+            .bind(format!("r-m-{i}"))
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-once','main','completed',?2)",
+            )
+            .bind(format!("r-o-{i}"))
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-bound','main','completed',?2)",
+            )
+            .bind(format!("r-b-{i}"))
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES('r-y-1','l-young','main','completed',?1),('r-y-2','l-young','main','completed',?1)",
+        )
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // max_operations == 0 suppresses passive playbook proposals completely.
+        assert!(!has_ready_playbook_proposals(&pool, home.path(), 0)
+            .await
+            .unwrap());
+        assert_eq!(
+            propose_playbooks_from_routines(&pool, home.path(), "d1", 0)
+                .await
+                .unwrap(),
+            0
+        );
+
+        assert!(has_ready_playbook_proposals(&pool, home.path(), 5)
+            .await
+            .unwrap());
+        let created = propose_playbooks_from_routines(&pool, home.path(), "d1", 5)
+            .await
+            .unwrap();
+        assert_eq!(created, 1);
+
+        let list = list(&pool).await.unwrap();
+        assert_eq!(list.proposals.len(), 1);
+        let prop = &list.proposals[0].proposal;
+        assert_eq!(prop.skill, "weekly-sync");
+        assert_eq!(prop.base_hash, "");
+        assert_eq!(prop.status, "proposed");
+        assert!(prop.rationale.contains("l-mature"));
+        assert!(prop.rationale.contains("agent main"));
+        let parsed =
+            rushdino_common::skill_format::parse_installed("weekly-sync", &prop.candidate).unwrap();
+        let meta = parsed.frontmatter.playbook().unwrap();
+        assert_eq!(meta.default_schedule.as_deref(), Some("0 9 * * *"));
+
+        // Second pass skips existing proposal cleanly.
+        assert!(!has_ready_playbook_proposals(&pool, home.path(), 5)
+            .await
+            .unwrap());
+        assert_eq!(
+            propose_playbooks_from_routines(&pool, home.path(), "d1", 5)
+                .await
+                .unwrap(),
+            0
+        );
+
+        // Oversized (>32 KB) routine prompt is ignored by both `has_ready_playbook_proposals`
+        // and `propose_playbooks_from_routines` so idle dreaming cannot loop forever.
+        let huge_prompt = "x".repeat(MAX_SKILL_BYTES + 100);
+        sqlx::query(
+            "INSERT INTO agent_loops(id,agent_id,name,prompt,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
+             VALUES ('l-huge','main','Huge Routine',?1,'recurring',14400,1,?2,?2,?2)",
+        )
+        .bind(&huge_prompt)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for i in 0..3 {
+            sqlx::query(
+                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-huge','main','completed',?2)",
+            )
+            .bind(format!("r-h-{i}"))
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert!(!has_ready_playbook_proposals(&pool, home.path(), 5)
+            .await
+            .unwrap());
+        assert_eq!(
+            propose_playbooks_from_routines(&pool, home.path(), "d1", 5)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn default_schedule_preserves_weekly_daily_multi_hour_and_minute_cadences() {
+        assert_eq!(
+            default_schedule_for_routine(Some("30 8 * * 1-5"), Some(3600)),
+            "30 8 * * 1-5"
+        );
+        assert_eq!(
+            default_schedule_for_routine(None, Some(604_800)),
+            "0 9 * * 1"
+        );
+        assert_eq!(
+            default_schedule_for_routine(None, Some(86_400)),
+            "0 9 * * *"
+        );
+        assert_eq!(
+            default_schedule_for_routine(None, Some(14_400)),
+            "0 */4 * * *"
+        );
+        assert_eq!(default_schedule_for_routine(None, Some(3_600)), "0 * * * *");
+        assert_eq!(
+            default_schedule_for_routine(None, Some(1_800)),
+            "*/30 * * * *"
+        );
     }
 }

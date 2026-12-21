@@ -302,10 +302,54 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .items_center()
         .children(quota::quota_rings(app_state, cx))
         .child(div().flex_1())
+        .children(background_button(app_state, cx))
         .children(updates::footer_button(app_state, cx))
         .child(operator_avatar_button(app_state, cx))
         .child(settings_button(app_state, cx))
         .into_any_element()
+}
+
+fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
+    let count = app_state.read(cx).active_background_runs;
+    if count == 0 {
+        return None;
+    }
+    let rush = *cx.rush_theme();
+    let app_state = app_state.clone();
+    let tooltip = crate::views::settings::count_noun(
+        count,
+        "background task running",
+        "background tasks running",
+    );
+    Some(
+        div()
+            .relative()
+            .flex_shrink_0()
+            .size(px(FOOTER_BUTTON))
+            .rounded(RADIUS_SM)
+            .child(
+                icon_button("sidebar-background-active")
+                    .w(px(FOOTER_BUTTON))
+                    .h(px(FOOTER_BUTTON))
+                    .p_0()
+                    .rounded(RADIUS_SM)
+                    .tooltip(tooltip)
+                    .on_click(move |_, _, cx| {
+                        app_state.update(cx, |s, cx| {
+                            s.navigate_settings(SettingsSectionKind::Background, cx)
+                        });
+                    })
+                    .child(Icon::new(KitIcon::Activity).size(crate::theme::ICON_LG)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .right(px(4.0))
+                    .child(status_dot(DotTone::Live, &rush)),
+            )
+            .into_any_element(),
+    )
 }
 
 fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {

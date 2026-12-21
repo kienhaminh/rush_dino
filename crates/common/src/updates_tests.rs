@@ -188,15 +188,42 @@ fn staging_a_release_removes_superseded_staged_binaries_only() {
     for path in [&old, &keep] {
         std::fs::write(path, b"bin").unwrap();
     }
-    for name in ["rushdino-previous", "rollback.db", "staged.json"] {
+    for name in ["rushdino-previous", "rollback.db", "pending.json"] {
         std::fs::write(updates.join(name), b"x").unwrap();
     }
     remove_other_staged_binaries(&updates, &keep);
     assert!(!old.exists());
     assert!(keep.exists());
-    for name in ["rushdino-previous", "rollback.db", "staged.json"] {
+    for name in ["rushdino-previous", "rollback.db", "pending.json"] {
         assert!(updates.join(name).exists(), "{name} must be kept");
     }
+}
+
+#[test]
+fn reads_legacy_staged_json_and_migrates_to_pending_json() {
+    let home = tempfile::tempdir().unwrap();
+    let updates = directory(home.path()).unwrap();
+    let binary = staged_binary_path(home.path(), "2.0.0");
+    std::fs::write(&binary, b"bin").unwrap();
+    let record = StagedUpdate {
+        version: "2.0.0".into(),
+        path: binary,
+        sha256: "00".repeat(32),
+    };
+    let legacy = updates.join("staged.json");
+    let pending = updates.join("pending.json");
+    std::fs::write(&legacy, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    assert_eq!(staged_update(home.path()).as_ref(), Some(&record));
+
+    persist_staged(home.path(), &record).unwrap();
+    assert!(pending.is_file());
+    assert!(!legacy.exists());
+    assert_eq!(staged_update(home.path()).as_ref(), Some(&record));
+
+    remove_pending(home.path());
+    assert!(!pending.exists());
+    assert!(!legacy.exists());
 }
 
 #[tokio::test]
@@ -499,6 +526,12 @@ fn load_skipped_versions_reads_stored_list_or_empty_default() {
     let tmp = tempfile::tempdir().unwrap();
     assert!(load_skipped_versions(tmp.path()).is_empty());
 
+    // Legacy root file still readable as fallback.
+    std::fs::write(tmp.path().join("skipped_versions.json"), r#"["0.1.0"]"#).unwrap();
+    assert_eq!(load_skipped_versions(tmp.path()), vec!["0.1.0"]);
+
+    // New location under updates/ takes precedence.
+    directory(tmp.path()).unwrap();
     std::fs::write(skipped_versions_path(tmp.path()), r#"["0.2.0","0.3.0"]"#).unwrap();
     assert_eq!(load_skipped_versions(tmp.path()), vec!["0.2.0", "0.3.0"]);
 }

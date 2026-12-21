@@ -259,6 +259,23 @@ api_routes! {
     "/api/agent-loops/:id/runs" {
         GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
     }
+    "/api/background/status" {
+        GET routes::background::get_status => "Read live background worker concurrency, active runs, and proactive delivery counters",
+    }
+    "/api/background/flush-deferred" {
+        POST routes::background::flush_deferred => "Deliver queued quiet-hours digest notices immediately",
+    }
+    "/api/heartbeat/goals" {
+        GET routes::heartbeat::list_goals => "List Board assignment follow-ups",
+    }
+    "/api/heartbeat/goals/:id" {
+        PATCH routes::heartbeat::update_goal [body crate::routes::heartbeat::UpdateHeartbeatGoalBody] => "Update a Board assignment follow-up status",
+        DELETE routes::heartbeat::delete_goal => "Delete a Board assignment follow-up",
+    }
+    "/api/heartbeat/settings" {
+        GET routes::heartbeat::get_settings => "Read global heartbeat and reconciler settings",
+        PUT routes::heartbeat::update_settings [body crate::routes::heartbeat::UpdateHeartbeatSettingsBody] => "Update global heartbeat and reconciler settings",
+    }
     "/api/event-triggers" {
         GET routes::event_triggers::list_triggers => "List event triggers",
         POST routes::event_triggers::create_trigger [body rushdino_agent::CreateEventTriggerInput] => "Create an event trigger",
@@ -430,6 +447,12 @@ api_routes! {
     }
     "/api/dreams/records" {
         GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
+    }
+    "/api/dreams/collisions" {
+        GET routes::dreams::list_collisions => "List unresolved near-collision memory records",
+    }
+    "/api/dreams/collisions/:id/resolve" {
+        POST routes::dreams::resolve_collision => "Resolve a near-collision entry (keep_both, keep_new, keep_existing)",
     }
     "/api/dreams/sim" {
         GET routes::dreams::list_sim => "List Self-Improvement Memory (SIM) ledger entries",

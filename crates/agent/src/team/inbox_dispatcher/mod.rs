@@ -130,11 +130,10 @@ impl InboxDispatcher {
         let task = tokio::spawn(async move {
             let mut heartbeat = time::interval(HEARTBEAT_INTERVAL);
             heartbeat.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-            let limit = Arc::new(tokio::sync::Semaphore::new(4));
-            let follow_up_limit = Arc::new(tokio::sync::Semaphore::new(2));
             let mut workers = tokio::task::JoinSet::<(String, Result<()>)>::new();
             let mut active = HashSet::new();
             let mut worker_names = HashMap::<tokio::task::Id, String>::new();
+            let mut last_reconcile: Option<chrono::DateTime<chrono::Utc>> = None;
             loop {
                 let mut heartbeat_fired = false;
                 tokio::select! {
@@ -180,8 +179,61 @@ impl InboxDispatcher {
                     {
                         tracing::warn!(%error, "could not enqueue due follow-ups");
                     }
+                    let now = chrono::Utc::now();
+                    if let Ok(hb_settings) = goals.settings().await {
+                        if hb_settings.enabled && hb_settings.self_heal_enabled {
+                            let interval = chrono::Duration::seconds(
+                                hb_settings
+                                    .reconcile_interval_secs
+                                    .max(crate::heartbeat::MIN_RECONCILE_INTERVAL_SECS),
+                            );
+                            let due = last_reconcile.is_none_or(|prev| now - prev >= interval);
+                            if due {
+                                last_reconcile = Some(now);
+                                match crate::heartbeat::reconcile_runtime_and_tasks(
+                                    self.turn.conversation.pool().as_ref(),
+                                    &self.store,
+                                    self.runtime.as_deref(),
+                                    self.processes.as_deref(),
+                                    now,
+                                )
+                                .await
+                                {
+                                    Ok(report) => {
+                                        for failure in report.failed_messages {
+                                            if !self.turn.agent_manager.is_main(&failure.bot_id) {
+                                                if let Ok(Some(msg)) =
+                                                    self.store.get(&failure.message_id).await
+                                                {
+                                                    self.notify_of_teammate_failure(
+                                                        &failure.bot_id,
+                                                        &msg,
+                                                        &failure.reason,
+                                                    )
+                                                    .await;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(error) => {
+                                        tracing::warn!(%error, "runtime and task reconciler error");
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");
+                    }
+                    if let Err(error) = crate::safety::flush_due_deferred(
+                        self.turn.conversation.pool().as_ref(),
+                        &self.turn.conversation,
+                        now,
+                        false,
+                    )
+                    .await
+                    {
+                        tracing::warn!(%error, "failed to flush deferred proactive deliveries");
                     }
                 }
                 let queue_keys = match self.pending_agents().await {
@@ -196,8 +248,6 @@ impl InboxDispatcher {
                         continue;
                     }
                     let dispatcher = self.clone();
-                    let limit = limit.clone();
-                    let follow_up_limit = follow_up_limit.clone();
                     let worker_key = queue_key.clone();
                     let handle = workers.spawn(async move {
                         let result = async {
@@ -206,21 +256,11 @@ impl InboxDispatcher {
                                 .agent_manager
                                 .is_main(queue_key.split('@').next().unwrap_or_default());
                             let _permit = if queue_key.starts_with(crate::heartbeat::QUEUE_PREFIX) {
-                                Some(
-                                    follow_up_limit
-                                        .acquire_owned()
-                                        .await
-                                        .map_err(|e| AppError::Agent(e.to_string()))?,
-                                )
+                                Some(dispatcher.safety.follow_up_gate.acquire().await)
                             } else if is_main {
                                 None
                             } else {
-                                Some(
-                                    limit
-                                        .acquire_owned()
-                                        .await
-                                        .map_err(|error| AppError::Agent(error.to_string()))?,
-                                )
+                                Some(dispatcher.safety.inbox_gate.acquire().await)
                             };
                             dispatcher.process_agent(&queue_key).await
                         }

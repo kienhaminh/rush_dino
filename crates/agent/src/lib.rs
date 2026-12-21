@@ -116,7 +116,8 @@ mod web_page;
 mod web_search_client;
 
 pub use agent_loops::{
-    AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
+    AgentLoop, AgentLoopGoal, AgentLoopRun, AgentLoopStore, CreateAgentLoopGoalInput,
+    CreateAgentLoopInput, UpdateAgentLoopInput,
 };
 pub use agent_manager::{
     validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
@@ -144,6 +145,11 @@ pub use event_triggers::{
     ConditionTestResult, CreateEventTriggerInput, EventTrigger, EventTriggerDelivery,
     EventTriggerStore, FireEventTriggerInput, FireEventTriggerOutcome, TestEventTriggerInput,
     TestEventTriggerOutcome, UpdateEventTriggerInput,
+};
+pub use runtime::heartbeat::{
+    reconcile_runtime_and_tasks, Goal, HeartbeatSettings, HeartbeatStore, ReconcileReport,
+    StalledRunFailure, MAX_RECONCILE_INTERVAL_SECS, MAX_STALL_NUDGES, MIN_RECONCILE_INTERVAL_SECS,
+    STALL_TASK_HOURS, STUCK_RUN_MINUTES,
 };
 pub use runtime::trigger_condition::{ConditionJudge, ConditionVerdict, SharedConditionJudge};
 pub use runtime::{

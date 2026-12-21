@@ -10,63 +10,118 @@ use crate::{
 };
 
 use super::{
+    goals::{
+        insert_goal_in, load_goal, load_goals_map, transition_goal_terminal, update_goal_progress,
+        validate_goal_input, AgentLoopGoal, DEFAULT_GOAL_INTERVAL_SECS, GOAL_STATUS_ABANDONED,
+        GOAL_STATUS_ACTIVE, GOAL_STATUS_BLOCKED, GOAL_STATUS_COMPLETED,
+    },
     schedule::{
-        format_utc, normalize_timezone, stored_schedule, validate_schedule, MAX_ENABLED_ROUTINES,
+        format_utc, normalize_timezone, stored_schedule, validate_once_run_at,
+        validate_playbook_settings, validate_schedule, CHANNEL_MAX_ACTIVE_ONE_SHOTS,
+        CHANNEL_MAX_REARMS, CHANNEL_ONCE_MAX_DELAY_SECS, CHANNEL_ONCE_MIN_DELAY_SECS,
+        MAX_ACTIVE_ONE_SHOTS_PER_CHAT, MAX_ONCE_DELAY_SECS, MAX_REARMS_LIMIT, MIN_ONCE_DELAY_SECS,
     },
     AgentLoop, AgentLoopRun, AgentLoopStore, AgentLoopUsage, CreateAgentLoopInput,
-    UpdateAgentLoopInput,
+    UpdateAgentLoopInput, DELIVERY_MODE_NEW_THREAD, DELIVERY_MODE_SAME_THREAD, SCHEDULE_KIND_ONCE,
+    SCHEDULE_KIND_RECURRING,
 };
+
+const LOOP_COLUMNS: &str =
+    "id, agent_id, name, prompt, schedule_kind, run_at, delivery_mode, skill_name, \
+     playbook_settings_json, parent_loop_id, rearm_count, max_rearms, \
+     interval_secs, cron_expr, enabled, model_tier, timezone, quiet_if_empty, \
+     origin_chat_id, next_run_at, last_run_at, last_message_id, last_status, \
+     last_error, created_at, updated_at";
+
+fn normalize_schedule_kind(
+    raw: Option<&str>,
+    has_once_time: bool,
+    has_recurring_time: bool,
+) -> Result<&'static str> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(SCHEDULE_KIND_RECURRING) => Ok(SCHEDULE_KIND_RECURRING),
+        Some(SCHEDULE_KIND_ONCE) => Ok(SCHEDULE_KIND_ONCE),
+        Some(other) => Err(AppError::Validation(format!(
+            "invalid scheduleKind `{other}`: expected `recurring` or `once`"
+        ))),
+        None if has_once_time && !has_recurring_time => Ok(SCHEDULE_KIND_ONCE),
+        None => Ok(SCHEDULE_KIND_RECURRING),
+    }
+}
+
+fn normalize_delivery_mode(raw: Option<&str>, schedule_kind: &str) -> Result<&'static str> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(DELIVERY_MODE_NEW_THREAD) => Ok(DELIVERY_MODE_NEW_THREAD),
+        Some(DELIVERY_MODE_SAME_THREAD) => Ok(DELIVERY_MODE_SAME_THREAD),
+        Some(other) => Err(AppError::Validation(format!(
+            "invalid deliveryMode `{other}`: expected `new_thread` or `same_thread`"
+        ))),
+        None if schedule_kind == SCHEDULE_KIND_ONCE => Ok(DELIVERY_MODE_SAME_THREAD),
+        None => Ok(DELIVERY_MODE_NEW_THREAD),
+    }
+}
+
+fn normalize_skill_name(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    rushdino_common::skill_format::validate_name(trimmed)?;
+    Ok(Some(trimmed.to_owned()))
+}
 
 impl AgentLoopStore {
     pub async fn list(&self, agent_id: Option<&str>) -> Result<Vec<AgentLoop>> {
         let rows = match agent_id.map(normalize_agent_name).filter(|s| !s.is_empty()) {
             Some(agent_id) => {
-                sqlx::query(
-                    "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-                     model_tier, timezone, quiet_if_empty, origin_chat_id, next_run_at, last_run_at, last_message_id, last_status, \
-                     last_error, created_at, updated_at \
-                     FROM agent_loops WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC",
-                )
+                sqlx::query(&format!(
+                    "SELECT {LOOP_COLUMNS} FROM agent_loops WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC"
+                ))
                 .bind(agent_id)
                 .fetch_all(self.pool.as_ref())
                 .await?
             }
             None => {
-                sqlx::query(
-                    "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-                     model_tier, timezone, quiet_if_empty, origin_chat_id, next_run_at, last_run_at, last_message_id, last_status, \
-                     last_error, created_at, updated_at \
-                     FROM agent_loops ORDER BY created_at DESC, name ASC",
-                )
+                sqlx::query(&format!(
+                    "SELECT {LOOP_COLUMNS} FROM agent_loops ORDER BY created_at DESC, name ASC"
+                ))
                 .fetch_all(self.pool.as_ref())
                 .await?
             }
         };
-        rows.into_iter().map(Self::map_row).collect()
+        let mut items: Vec<AgentLoop> = rows
+            .into_iter()
+            .map(Self::map_row)
+            .collect::<Result<Vec<_>>>()?;
+        let mut goals = load_goals_map(self.pool.as_ref()).await?;
+        for item in &mut items {
+            item.goal = goals.remove(&item.id);
+        }
+        Ok(items)
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<AgentLoop>> {
-        let row = sqlx::query(
-            "SELECT id, agent_id, name, prompt, interval_secs, cron_expr, enabled, \
-             model_tier, timezone, quiet_if_empty, origin_chat_id, next_run_at, last_run_at, last_message_id, last_status, \
-             last_error, created_at, updated_at \
-             FROM agent_loops WHERE id = ?1",
-        )
+        let row = sqlx::query(&format!(
+            "SELECT {LOOP_COLUMNS} FROM agent_loops WHERE id = ?1"
+        ))
         .bind(id)
         .fetch_optional(self.pool.as_ref())
         .await?;
-        row.map(Self::map_row).transpose()
+        let Some(mut item) = row.map(Self::map_row).transpose()? else {
+            return Ok(None);
+        };
+        item.goal = load_goal(self.pool.as_ref(), &item.id).await?;
+        Ok(Some(item))
     }
 
-    /// Whether `chat_id` is a live desktop chat a routine may report to.
+    /// Whether `chat_id` is a live desktop chat, paired Telegram DM, or active channel a routine
+    /// or check-in may report to.
     pub(crate) async fn origin_chat_available(&self, chat_id: &str) -> Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
-             AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)",
+        let mut conn = self.pool.acquire().await?;
+        Ok(
+            crate::safety::destination_target_in(&mut conn, chat_id, None)
+                .await?
+                .is_some(),
         )
-        .bind(chat_id)
-        .fetch_one(self.pool.as_ref())
-        .await?)
     }
 
     pub async fn create(
@@ -86,6 +141,18 @@ impl AgentLoopStore {
         now: DateTime<Utc>,
         origin_chat_id: Option<&str>,
     ) -> Result<AgentLoop> {
+        self.create_with_bounds(agent_manager, input, now, origin_chat_id, false)
+            .await
+    }
+
+    pub(crate) async fn create_with_bounds(
+        &self,
+        agent_manager: &AgentManager,
+        input: CreateAgentLoopInput,
+        now: DateTime<Utc>,
+        origin_chat_id: Option<&str>,
+        channel_bounded: bool,
+    ) -> Result<AgentLoop> {
         let agent_id = normalize_agent_name(&input.agent_id);
         if agent_id.is_empty() {
             return Err(AppError::Validation("agentId is required".to_owned()));
@@ -98,10 +165,30 @@ impl AgentLoopStore {
         if name.is_empty() {
             return Err(AppError::Validation("loop name is required".to_owned()));
         }
-        let prompt = input.prompt.trim().to_owned();
-        if prompt.is_empty() {
-            return Err(AppError::Validation("loop prompt is required".to_owned()));
+        let validated_goal = input
+            .goal
+            .as_ref()
+            .map(|g| validate_goal_input(g, now))
+            .transpose()?;
+        let skill_name = normalize_skill_name(input.skill_name.as_deref())?;
+        let prompt = {
+            let trimmed = input.prompt.trim().to_owned();
+            if trimmed.is_empty() {
+                if let Some(goal) = &validated_goal {
+                    goal.desired_outcome.clone()
+                } else {
+                    trimmed
+                }
+            } else {
+                trimmed
+            }
+        };
+        if prompt.is_empty() && skill_name.is_none() {
+            return Err(AppError::Validation(
+                "loop prompt, skillName, or goal is required".to_owned(),
+            ));
         }
+        let playbook_settings_json = validate_playbook_settings(input.playbook_settings.as_ref())?;
 
         let cron_expr = input
             .cron_expr
@@ -109,7 +196,33 @@ impl AgentLoopStore {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let schedule = validate_schedule(input.interval_secs, cron_expr.as_deref())?;
+        let has_once_time = input
+            .run_at
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || input.after_seconds.is_some();
+        let has_recurring_time = input.interval_secs.is_some() || cron_expr.is_some();
+        let schedule_kind = normalize_schedule_kind(
+            input.schedule_kind.as_deref(),
+            has_once_time,
+            has_recurring_time,
+        )?;
+        if validated_goal.is_some() && schedule_kind != SCHEDULE_KIND_RECURRING {
+            return Err(AppError::Validation(
+                "goals must use scheduleKind `recurring` with bounded maxChecks or expiresAt"
+                    .to_owned(),
+            ));
+        }
+        if channel_bounded && schedule_kind != SCHEDULE_KIND_ONCE {
+            return Err(AppError::Validation(
+                "outside channels may only schedule one-shot check-ins".to_owned(),
+            ));
+        }
+        let delivery_mode = if channel_bounded {
+            DELIVERY_MODE_SAME_THREAD
+        } else {
+            normalize_delivery_mode(input.delivery_mode.as_deref(), schedule_kind)?
+        };
         let model_tier = input
             .model_tier
             .as_deref()
@@ -118,28 +231,153 @@ impl AgentLoopStore {
             .map(validate_model_tier)
             .transpose()?;
         let timezone = normalize_timezone(input.timezone.as_deref())?;
-        let quiet_if_empty = input.quiet_if_empty.unwrap_or(false);
-
+        let quiet_if_empty = if channel_bounded || validated_goal.is_some() {
+            true
+        } else {
+            input
+                .quiet_if_empty
+                .unwrap_or(schedule_kind == SCHEDULE_KIND_ONCE)
+        };
         let enabled = input.enabled.unwrap_or(true);
-        if enabled {
-            self.ensure_room_for_enabled().await?;
-        }
-        let next_run_at =
-            enabled.then(|| format_utc(schedule.next_after_in_tz(now, timezone.as_deref())));
+        let effective_interval_secs =
+            if validated_goal.is_some() && input.interval_secs.is_none() && cron_expr.is_none() {
+                Some(DEFAULT_GOAL_INTERVAL_SECS)
+            } else {
+                input.interval_secs
+            };
+
+        let (
+            interval_secs,
+            cron_expr,
+            run_at,
+            next_run_at,
+            parent_loop_id,
+            rearm_count,
+            max_rearms,
+        ) = if schedule_kind == SCHEDULE_KIND_ONCE {
+            if has_recurring_time {
+                return Err(AppError::Validation(
+                    "one-shot check-ins cannot specify intervalSecs or cronExpr".to_owned(),
+                ));
+            }
+            let (min_delay, max_delay, per_chat_cap, rearm_cap) = if channel_bounded {
+                (
+                    CHANNEL_ONCE_MIN_DELAY_SECS,
+                    CHANNEL_ONCE_MAX_DELAY_SECS,
+                    CHANNEL_MAX_ACTIVE_ONE_SHOTS,
+                    CHANNEL_MAX_REARMS,
+                )
+            } else {
+                (
+                    MIN_ONCE_DELAY_SECS,
+                    MAX_ONCE_DELAY_SECS,
+                    MAX_ACTIVE_ONE_SHOTS_PER_CHAT,
+                    MAX_REARMS_LIMIT,
+                )
+            };
+            let due = validate_once_run_at(
+                input.run_at.as_deref(),
+                input.after_seconds,
+                now,
+                min_delay,
+                max_delay,
+            )?;
+            let requested_max_rearms = input.max_rearms.unwrap_or(if channel_bounded {
+                CHANNEL_MAX_REARMS
+            } else {
+                0
+            });
+            if !(0..=rearm_cap).contains(&requested_max_rearms) {
+                return Err(AppError::Validation(format!(
+                    "maxRearms must be between 0 and {rearm_cap}"
+                )));
+            }
+            let parent_loop_id = input
+                .parent_loop_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let (rearm_count, effective_max_rearms) = if let Some(parent_id) = &parent_loop_id {
+                let parent = self.get(parent_id).await?.ok_or_else(|| {
+                    AppError::NotFound(format!("unknown parent loop: {parent_id}"))
+                })?;
+                if parent.rearm_count >= parent.max_rearms {
+                    return Err(AppError::Validation(format!(
+                        "one-shot check-in reached its re-arm limit ({})",
+                        parent.max_rearms
+                    )));
+                }
+                (parent.rearm_count + 1, parent.max_rearms.min(rearm_cap))
+            } else {
+                (0, requested_max_rearms)
+            };
+            if enabled {
+                self.ensure_room_for_one_shot(
+                    origin_chat_id,
+                    per_chat_cap,
+                    channel_bounded.then_some(agent_id.as_str()),
+                )
+                .await?;
+            }
+            let due_str = format_utc(due);
+            (
+                None,
+                None,
+                Some(due_str.clone()),
+                enabled.then_some(due_str),
+                parent_loop_id,
+                rearm_count,
+                effective_max_rearms,
+            )
+        } else {
+            if has_once_time {
+                return Err(AppError::Validation(
+                    "recurring routines cannot specify runAt or afterSeconds".to_owned(),
+                ));
+            }
+            let schedule = validate_schedule(effective_interval_secs, cron_expr.as_deref())?;
+            if enabled {
+                self.ensure_room_for_enabled().await?;
+            }
+            let next_run_at =
+                enabled.then(|| format_utc(schedule.next_after_in_tz(now, timezone.as_deref())));
+            (
+                effective_interval_secs,
+                cron_expr,
+                None,
+                next_run_at,
+                None,
+                0,
+                0,
+            )
+        };
+
         let now_str = format_utc(now);
         let id = Uuid::new_v4().to_string();
 
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "INSERT INTO agent_loops \
-             (id, agent_id, name, prompt, interval_secs, cron_expr, enabled, model_tier, \
+             (id, agent_id, name, prompt, schedule_kind, run_at, delivery_mode, skill_name, \
+              playbook_settings_json, parent_loop_id, rearm_count, max_rearms, \
+              interval_secs, cron_expr, enabled, model_tier, \
               timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, last_error, created_at, updated_at, origin_chat_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, NULL, NULL, NULL, ?12, ?12, ?13)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, NULL, NULL, NULL, NULL, ?20, ?20, ?21)",
         )
         .bind(&id)
         .bind(&agent_id)
         .bind(&name)
         .bind(&prompt)
-        .bind(input.interval_secs)
+        .bind(schedule_kind)
+        .bind(&run_at)
+        .bind(delivery_mode)
+        .bind(&skill_name)
+        .bind(&playbook_settings_json)
+        .bind(&parent_loop_id)
+        .bind(rearm_count)
+        .bind(max_rearms)
+        .bind(interval_secs)
         .bind(&cron_expr)
         .bind(i64::from(enabled))
         .bind(&model_tier)
@@ -148,8 +386,12 @@ impl AgentLoopStore {
         .bind(&next_run_at)
         .bind(&now_str)
         .bind(origin_chat_id)
-        .execute(self.pool.as_ref())
+        .execute(&mut *tx)
         .await?;
+        if let Some(goal) = &validated_goal {
+            insert_goal_in(&mut tx, &id, goal, &now_str).await?;
+        }
+        tx.commit().await?;
 
         self.get(&id)
             .await?
@@ -177,36 +419,40 @@ impl AgentLoopStore {
             }
             None => current.name,
         };
+        let skill_name = match input.skill_name {
+            Some(val) => normalize_skill_name(val.as_deref())?,
+            None => current.skill_name,
+        };
         let prompt = match input.prompt {
             Some(raw) => {
                 let trimmed = raw.trim().to_owned();
-                if trimmed.is_empty() {
-                    return Err(AppError::Validation("loop prompt is required".to_owned()));
+                if trimmed.is_empty() && skill_name.is_none() {
+                    return Err(AppError::Validation(
+                        "loop prompt or skillName is required".to_owned(),
+                    ));
                 }
                 trimmed
             }
             None => current.prompt,
         };
-        let interval_secs = match input.interval_secs {
-            Some(val) => val,
-            None => current.interval_secs,
+        let playbook_settings_json = match input.playbook_settings {
+            Some(val) => validate_playbook_settings(val.as_ref())?,
+            None => validate_playbook_settings(current.playbook_settings.as_ref())?,
         };
-        let previous_cron_expr = current.cron_expr.clone();
-        let cron_expr = match input.cron_expr {
-            Some(val) => val
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned),
-            None => current.cron_expr,
+        let delivery_mode = match input.delivery_mode {
+            Some(val) => normalize_delivery_mode(Some(&val), &current.schedule_kind)?.to_owned(),
+            None => current.delivery_mode,
         };
-        // A schedule saved before the 15-minute floor may stay as it is (it runs at the floor);
-        // a changed one must meet it.
-        let schedule = if interval_secs == current.interval_secs && cron_expr == previous_cron_expr
-        {
-            stored_schedule(interval_secs, cron_expr.as_deref())?
-        } else {
-            validate_schedule(interval_secs, cron_expr.as_deref())?
+        let max_rearms = match input.max_rearms {
+            Some(val) if current.schedule_kind == SCHEDULE_KIND_ONCE => {
+                if !(0..=MAX_REARMS_LIMIT).contains(&val) {
+                    return Err(AppError::Validation(format!(
+                        "maxRearms must be between 0 and {MAX_REARMS_LIMIT}"
+                    )));
+                }
+                val
+            }
+            _ => current.max_rearms,
         };
         let model_tier = match input.model_tier {
             Some(val) => val
@@ -222,35 +468,111 @@ impl AgentLoopStore {
             Some(val) => normalize_timezone(val.as_deref())?,
             None => current.timezone,
         };
-        let quiet_if_empty = input.quiet_if_empty.unwrap_or(current.quiet_if_empty);
+        let quiet_if_empty = if current.goal.is_some() {
+            if input.quiet_if_empty == Some(false) {
+                return Err(AppError::Validation(
+                    "goal loops must keep quietIfEmpty enabled".to_owned(),
+                ));
+            }
+            true
+        } else {
+            input.quiet_if_empty.unwrap_or(current.quiet_if_empty)
+        };
         let enabled = input.enabled.unwrap_or(current.enabled);
         if enabled && !current.enabled {
-            self.ensure_room_for_enabled().await?;
+            if let Some(goal) = &current.goal {
+                if goal.goal_status != GOAL_STATUS_ACTIVE {
+                    return Err(AppError::Conflict(format!(
+                        "cannot re-enable a {} goal",
+                        goal.goal_status
+                    )));
+                }
+            }
         }
-        let schedule_changed = interval_secs != current.interval_secs
-            || cron_expr != previous_cron_expr
-            || timezone != previous_timezone
-            || (enabled && !current.enabled);
-        let next_run_at = if !enabled {
-            None
-        } else if schedule_changed || current.next_run_at.is_none() {
-            Some(format_utc(
-                schedule.next_after_in_tz(now, timezone.as_deref()),
-            ))
-        } else {
-            current.next_run_at
-        };
+
+        let (interval_secs, cron_expr, run_at, next_run_at) =
+            if current.schedule_kind == SCHEDULE_KIND_ONCE {
+                let run_at = match input.run_at {
+                    Some(val) => {
+                        let due = validate_once_run_at(
+                            val.as_deref(),
+                            None,
+                            now,
+                            MIN_ONCE_DELAY_SECS,
+                            MAX_ONCE_DELAY_SECS,
+                        )?;
+                        Some(format_utc(due))
+                    }
+                    None => current.run_at.clone(),
+                };
+                if enabled && !current.enabled {
+                    self.ensure_room_for_one_shot(
+                        current.origin_chat_id.as_deref(),
+                        MAX_ACTIVE_ONE_SHOTS_PER_CHAT,
+                        None,
+                    )
+                    .await?;
+                }
+                let next_run_at = if enabled { run_at.clone() } else { None };
+                (None, None, run_at, next_run_at)
+            } else {
+                let interval_secs = match input.interval_secs {
+                    Some(val) => val,
+                    None => current.interval_secs,
+                };
+                let previous_cron_expr = current.cron_expr.clone();
+                let cron_expr = match input.cron_expr {
+                    Some(val) => val
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    None => current.cron_expr,
+                };
+                // A schedule saved before the 15-minute floor may stay as it is (it runs at the floor);
+                // a changed one must meet it.
+                let schedule =
+                    if interval_secs == current.interval_secs && cron_expr == previous_cron_expr {
+                        stored_schedule(interval_secs, cron_expr.as_deref())?
+                    } else {
+                        validate_schedule(interval_secs, cron_expr.as_deref())?
+                    };
+                if enabled && !current.enabled {
+                    self.ensure_room_for_enabled().await?;
+                }
+                let schedule_changed = interval_secs != current.interval_secs
+                    || cron_expr != previous_cron_expr
+                    || timezone != previous_timezone
+                    || (enabled && !current.enabled);
+                let next_run_at = if !enabled {
+                    None
+                } else if schedule_changed || current.next_run_at.is_none() {
+                    Some(format_utc(
+                        schedule.next_after_in_tz(now, timezone.as_deref()),
+                    ))
+                } else {
+                    current.next_run_at
+                };
+                (interval_secs, cron_expr, None, next_run_at)
+            };
         let now_str = format_utc(now);
 
         sqlx::query(
             "UPDATE agent_loops \
-             SET name = ?2, prompt = ?3, interval_secs = ?4, cron_expr = ?5, enabled = ?6, \
-                 model_tier = ?7, timezone = ?8, quiet_if_empty = ?9, next_run_at = ?10, updated_at = ?11 \
+             SET name = ?2, prompt = ?3, run_at = ?4, delivery_mode = ?5, skill_name = ?6, \
+                 playbook_settings_json = ?7, max_rearms = ?8, \
+                 interval_secs = ?9, cron_expr = ?10, enabled = ?11, \
+                 model_tier = ?12, timezone = ?13, quiet_if_empty = ?14, next_run_at = ?15, updated_at = ?16 \
              WHERE id = ?1",
         )
         .bind(id)
         .bind(&name)
         .bind(&prompt)
+        .bind(&run_at)
+        .bind(&delivery_mode)
+        .bind(&skill_name)
+        .bind(&playbook_settings_json)
+        .bind(max_rearms)
         .bind(interval_secs)
         .bind(&cron_expr)
         .bind(i64::from(enabled))
@@ -267,18 +589,129 @@ impl AgentLoopStore {
             .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))
     }
 
-    /// Refuses to turn on one more routine once [`MAX_ENABLED_ROUTINES`] are on.
+    /// Refuses to turn on one more recurring routine once the configured limit is reached.
     async fn ensure_room_for_enabled(&self) -> Result<()> {
-        let enabled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_loops WHERE enabled = 1")
-            .fetch_one(self.pool.as_ref())
-            .await?;
-        if enabled >= MAX_ENABLED_ROUTINES {
+        let max_routines = self.max_enabled_routines();
+        let enabled: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'recurring'",
+        )
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        if enabled >= max_routines {
             return Err(AppError::Validation(format!(
-                "{enabled} routines are already on, and at most {MAX_ENABLED_ROUTINES} can be; \
+                "{enabled} routines are already on, and at most {max_routines} can be; \
                  turn one off or delete one first"
             )));
         }
         Ok(())
+    }
+
+    async fn ensure_room_for_one_shot(
+        &self,
+        origin_chat_id: Option<&str>,
+        per_chat_cap: i64,
+        scoped_agent_id: Option<&str>,
+    ) -> Result<()> {
+        let max_one_shots = self.max_active_one_shots();
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'once'",
+        )
+        .fetch_one(self.pool.as_ref())
+        .await?;
+        if total >= max_one_shots {
+            return Err(AppError::Validation(format!(
+                "{total} one-shot check-ins are already pending, and at most {max_one_shots} can be"
+            )));
+        }
+        if let Some(chat_id) = origin_chat_id {
+            let active_in_chat: i64 = match scoped_agent_id {
+                Some(agent_id) => {
+                    sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM agent_loops \
+                         WHERE enabled = 1 AND schedule_kind = 'once' \
+                           AND origin_chat_id = ?1 AND agent_id = ?2",
+                    )
+                    .bind(chat_id)
+                    .bind(agent_id)
+                    .fetch_one(self.pool.as_ref())
+                    .await?
+                }
+                None => {
+                    sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM agent_loops \
+                         WHERE enabled = 1 AND schedule_kind = 'once' \
+                           AND origin_chat_id = ?1",
+                    )
+                    .bind(chat_id)
+                    .fetch_one(self.pool.as_ref())
+                    .await?
+                }
+            };
+            if active_in_chat >= per_chat_cap {
+                return Err(AppError::Validation(format!(
+                    "this chat already has {active_in_chat} pending check-in(s) (limit: {per_chat_cap})"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn update_goal_progress(
+        &self,
+        loop_id: &str,
+        current_state: Option<&str>,
+        next_step: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<AgentLoopGoal> {
+        update_goal_progress(self.pool.as_ref(), loop_id, current_state, next_step, now).await
+    }
+
+    pub async fn complete_goal(
+        &self,
+        loop_id: &str,
+        summary: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<AgentLoopGoal> {
+        transition_goal_terminal(
+            self.pool.as_ref(),
+            loop_id,
+            GOAL_STATUS_COMPLETED,
+            summary,
+            now,
+        )
+        .await
+    }
+
+    pub async fn block_goal(
+        &self,
+        loop_id: &str,
+        reason: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<AgentLoopGoal> {
+        transition_goal_terminal(
+            self.pool.as_ref(),
+            loop_id,
+            GOAL_STATUS_BLOCKED,
+            reason,
+            now,
+        )
+        .await
+    }
+
+    pub async fn abandon_goal(
+        &self,
+        loop_id: &str,
+        reason: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<AgentLoopGoal> {
+        transition_goal_terminal(
+            self.pool.as_ref(),
+            loop_id,
+            GOAL_STATUS_ABANDONED,
+            reason,
+            now,
+        )
+        .await
     }
 
     pub async fn delete(&self, id: &str) -> Result<()> {
@@ -427,15 +860,17 @@ impl AgentLoopStore {
         error: Option<&str>,
         now: DateTime<Utc>,
     ) -> Result<AgentLoop> {
-        let next_run_at = if loop_item.enabled {
+        let is_once = loop_item.schedule_kind == SCHEDULE_KIND_ONCE;
+        let next_run_at = if is_once || !loop_item.enabled {
+            None
+        } else {
             stored_schedule(loop_item.interval_secs, loop_item.cron_expr.as_deref())
                 .ok()
                 .map(|schedule| {
                     format_utc(schedule.next_after_in_tz(now, loop_item.timezone.as_deref()))
                 })
-        } else {
-            None
         };
+        let next_enabled = if is_once { false } else { loop_item.enabled };
         let last_run_at = ran_at
             .map(format_utc)
             .or_else(|| loop_item.last_run_at.clone());
@@ -446,7 +881,7 @@ impl AgentLoopStore {
 
         sqlx::query(
             "UPDATE agent_loops \
-             SET next_run_at = ?2, last_run_at = ?3, last_message_id = ?4, \
+             SET enabled = ?20, next_run_at = ?2, last_run_at = ?3, last_message_id = ?4, \
                  last_status = ?5, last_error = ?6, updated_at = ?7 \
              WHERE id = ?1 AND next_run_at IS ?8 AND enabled = ?9 AND updated_at = ?10 \
                AND agent_id = ?11 AND name = ?12 AND prompt = ?13 AND interval_secs IS ?14 \
@@ -472,6 +907,7 @@ impl AgentLoopStore {
         .bind(&loop_item.timezone)
         .bind(loop_item.quiet_if_empty)
         .bind(&loop_item.origin_chat_id)
+        .bind(i64::from(next_enabled))
         .execute(self.pool.as_ref())
         .await?;
 

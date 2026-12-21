@@ -1,7 +1,12 @@
 name: routines
 description: >-
-  List, inspect, create, update, or delete recurring scheduled routines (`agent_loops`) and check their
-  run history (`list_runs`).
+  List, inspect, create, update, or delete recurring routines, scheduled playbooks (bound to an
+  installed skill via `skill_name` + optional `playbook_settings`), long-horizon goals (via `goal`
+  on `create`, quiet by default with bounded `max_checks` / `expires_at`), and one-shot check-ins
+  (`schedule_kind: once` with `after_seconds` or `run_at`, defaulting to `same_thread` and
+  `quiet_if_empty: true`). Inside a running goal turn, use `update_goal`, `complete_goal`,
+  `block_goal`, or `abandon_goal` scoped strictly to that goal. Check run history with `list_runs`.
+  In outside channels, only bounded one-shot check-ins for the current channel and bot are permitted.
 parameters:
   additionalProperties: false
   properties:
@@ -14,7 +19,17 @@ parameters:
         - create
         - update
         - delete
+        - update_goal
+        - complete_goal
+        - block_goal
+        - abandon_goal
       type: string
+    after_seconds:
+      description: Relative delay in seconds for a one-shot check-in (`create`, mutually exclusive with `run_at`)
+      format: int64
+      type:
+        - integer
+        - 'null'
     agent_id:
       description: Target bot id (`list`, `create`; peer bots are scoped to themselves)
       type:
@@ -26,11 +41,57 @@ parameters:
       type:
         - string
         - 'null'
+    current_state:
+      description: Latest observed state (`update_goal`)
+      type:
+        - string
+        - 'null'
+    delivery_mode:
+      anyOf:
+        - enum:
+            - new_thread
+            - same_thread
+          type: string
+        - type: 'null'
+      description: Delivery mode (`new_thread` default for recurring, `same_thread` default for once)
     enabled:
-      description: Whether the recurring schedule is active
+      description: Whether the schedule is active
       type:
         - boolean
         - 'null'
+    goal:
+      anyOf:
+        - additionalProperties: false
+          properties:
+            completion_criteria:
+              description: Concrete condition that proves the goal is done.
+              type:
+                - string
+                - 'null'
+            desired_outcome:
+              description: Target outcome the bot should quietly verify or advance until met.
+              type: string
+            expires_at:
+              description: Optional RFC 3339 expiration timestamp with timezone.
+              type:
+                - string
+                - 'null'
+            max_checks:
+              description: Maximum number of scheduled checks before automatic expiry (1..=168, default 168).
+              format: int64
+              type:
+                - integer
+                - 'null'
+            next_step:
+              description: Initial concrete step to check on the first wake.
+              type:
+                - string
+                - 'null'
+          required:
+            - desired_outcome
+          type: object
+        - type: 'null'
+      description: Optional long-horizon goal configuration (`create`; enforces recurring bounded checks)
     id:
       description: Routine id (`get`, `list_runs`, `update`, `delete`)
       type:
@@ -45,6 +106,12 @@ parameters:
         - 'null'
     limit:
       description: Maximum run history rows to return (`list_runs`, default 20)
+      format: int64
+      type:
+        - integer
+        - 'null'
+    max_rearms:
+      description: Maximum follow-up check-ins allowed in a one-shot chain (0..=3)
       format: int64
       type:
         - integer
@@ -65,19 +132,66 @@ parameters:
         - type: 'null'
       description: Model tier for the routine's runs; null clears on update
     name:
-      description: Routine display name (`create`, `update`)
+      description: Routine or check-in display name (`create`, `update`)
       type:
         - string
         - 'null'
+    next_step:
+      description: Next concrete action to check on the following wake (`update_goal`)
+      type:
+        - string
+        - 'null'
+    parent_loop_id:
+      description: Optional previous one-shot check-in ID when chaining a follow-up check-in
+      type:
+        - string
+        - 'null'
+    playbook_settings:
+      additionalProperties: true
+      default: null
+      description: Optional JSON object of user-specific playbook settings (max 8 KiB); pass null to clear on update
+      type:
+        - object
+        - 'null'
     prompt:
-      description: Prompt dispatched into the bot inbox on each run (`create`, `update`)
+      description: Prompt dispatched on each run (required unless `skill_name` is set)
       type:
         - string
         - 'null'
     quiet_if_empty:
-      description: Suppress delivery when reply is `[NO_UPDATE]` or empty
+      description: Suppress delivery when reply is `[NO_UPDATE]`, `[NO_REPLY]`, `[quiet]`, or empty
       type:
         - boolean
+        - 'null'
+    reason:
+      description: Reason when marking a goal blocked or abandoned (`block_goal`, `abandon_goal`)
+      type:
+        - string
+        - 'null'
+    summary:
+      description: Final outcome summary (`complete_goal`)
+      type:
+        - string
+        - 'null'
+    run_at:
+      default: null
+      description: RFC 3339 timestamp with timezone for a one-shot check-in; pass null to clear on update
+      type:
+        - string
+        - 'null'
+    schedule_kind:
+      anyOf:
+        - enum:
+            - recurring
+            - once
+          type: string
+        - type: 'null'
+      description: Schedule kind (`recurring` default, or `once` for a one-shot check-in)
+    skill_name:
+      default: null
+      description: Optional installed skill name to bind as a live playbook; pass null to clear on update
+      type:
+        - string
         - 'null'
     timezone:
       anyOf:
@@ -94,12 +208,16 @@ parameters:
     - action
   type: object
 discovery:
-  summary: Manage recurring scheduled routines and their run history.
+  summary: Manage recurring routines, playbooks, and one-shot check-ins.
   aliases:
     - recurring routine
     - scheduled routine
+    - scheduled playbook
+    - check-in
   keywords: >-
     schedule recurring periodic automation cron every weekday weekly daily morning history loops runs
+    playbook skill check-in once follow-up watch mode
   examples:
     - create a recurring routine
-    - schedule a task every morning
+    - schedule a playbook skill every morning
+    - set a one-shot check-in in 15 minutes

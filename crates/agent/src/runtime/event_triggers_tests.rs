@@ -355,6 +355,7 @@ async fn scheduled_occurrence_is_single_and_manual_runs_are_distinct() {
                 model_tier: None,
                 timezone: None,
                 quiet_if_empty: None,
+                ..Default::default()
             },
             now,
         )
@@ -612,6 +613,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
                 model_tier: None,
                 timezone: None,
                 quiet_if_empty: None,
+                ..Default::default()
             },
             now,
         )

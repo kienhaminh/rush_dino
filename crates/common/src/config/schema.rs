@@ -290,10 +290,45 @@ pub struct LimitsConfig {
     /// When true, exceeding a configured budget logs an alert instead of blocking runs.
     #[serde(default)]
     pub allow_over_budget: bool,
+    /// Maximum concurrent teammate inbox workers (1..=16).
+    #[serde(default = "default_max_concurrent_inbox_workers")]
+    pub max_concurrent_inbox_workers: usize,
+    /// Maximum concurrent isolated Board follow-up checks (1..=8).
+    #[serde(default = "default_max_concurrent_follow_ups")]
+    pub max_concurrent_follow_ups: usize,
+    /// Maximum concurrent async subagents (`fresh` and `fork`) across all conversations (1..=16).
+    #[serde(default = "default_max_concurrent_subagents")]
+    pub max_concurrent_subagents: usize,
+    /// Maximum enabled recurring routines / goals across all bots (1..=100).
+    #[serde(default = "default_max_active_routines")]
+    pub max_active_routines: usize,
+    /// Maximum pending one-shot check-ins across all bots (1..=50).
+    #[serde(default = "default_max_active_one_shots")]
+    pub max_active_one_shots: usize,
 }
 
 fn default_consecutive_failures_before_pause() -> u32 {
     6
+}
+
+fn default_max_concurrent_inbox_workers() -> usize {
+    4
+}
+
+fn default_max_concurrent_follow_ups() -> usize {
+    2
+}
+
+fn default_max_concurrent_subagents() -> usize {
+    4
+}
+
+fn default_max_active_routines() -> usize {
+    20
+}
+
+fn default_max_active_one_shots() -> usize {
+    10
 }
 
 impl LimitsConfig {
@@ -310,6 +345,44 @@ impl LimitsConfig {
                 }
             }
         }
+        for (label, value, min, max) in [
+            (
+                "limits.max_concurrent_inbox_workers",
+                self.max_concurrent_inbox_workers,
+                1,
+                16,
+            ),
+            (
+                "limits.max_concurrent_follow_ups",
+                self.max_concurrent_follow_ups,
+                1,
+                8,
+            ),
+            (
+                "limits.max_concurrent_subagents",
+                self.max_concurrent_subagents,
+                1,
+                16,
+            ),
+            (
+                "limits.max_active_routines",
+                self.max_active_routines,
+                1,
+                100,
+            ),
+            (
+                "limits.max_active_one_shots",
+                self.max_active_one_shots,
+                1,
+                50,
+            ),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(crate::AppError::Validation(format!(
+                    "{label} must be between {min} and {max}"
+                )));
+            }
+        }
         Ok(())
     }
 }
@@ -322,6 +395,129 @@ impl Default for LimitsConfig {
             daily_budget_usd: None,
             weekly_budget_usd: None,
             allow_over_budget: false,
+            max_concurrent_inbox_workers: default_max_concurrent_inbox_workers(),
+            max_concurrent_follow_ups: default_max_concurrent_follow_ups(),
+            max_concurrent_subagents: default_max_concurrent_subagents(),
+            max_active_routines: default_max_active_routines(),
+            max_active_one_shots: default_max_active_one_shots(),
+        }
+    }
+}
+
+/// Zero-distraction notification policy enforced by `AttentionGuard` on proactive deliveries
+/// (routines, goals, and Board follow-ups). Never gates direct chat answers, input requests,
+/// or `needs_you` escalations.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct NotificationPolicyConfig {
+    /// Quiet-hours start in 24h `HH:MM` format (paired with `quiet_hours_end`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_hours_start: Option<String>,
+    /// Quiet-hours end in 24h `HH:MM` format (paired with `quiet_hours_start`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_hours_end: Option<String>,
+    /// Optional IANA timezone (or `"UTC"` / `"local"`). Defaults to UTC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    /// Maximum proactive deliveries per destination per rolling hour (1..=60).
+    #[serde(default = "default_max_proactive_per_hour")]
+    pub max_proactive_per_hour: u32,
+    /// Suppress identical proactive messages within this window in seconds (60..=86400).
+    #[serde(default = "default_dedup_window_secs")]
+    pub dedup_window_secs: u64,
+    /// When true, defer proactive deliveries during quiet hours into a single end-of-window
+    /// digest; when false, suppress them.
+    #[serde(default = "default_batch_digest_during_quiet_hours")]
+    pub batch_digest_during_quiet_hours: bool,
+}
+
+fn default_max_proactive_per_hour() -> u32 {
+    6
+}
+
+fn default_dedup_window_secs() -> u64 {
+    3600
+}
+
+fn default_batch_digest_during_quiet_hours() -> bool {
+    true
+}
+
+/// Parses a strict 24-hour `"HH:MM"` string.
+pub fn parse_hhmm(raw: &str) -> Option<(u32, u32)> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 5 || trimmed.as_bytes()[2] != b':' {
+        return None;
+    }
+    let hour: u32 = trimmed[..2].parse().ok()?;
+    let min: u32 = trimmed[3..].parse().ok()?;
+    if hour < 24 && min < 60 {
+        Some((hour, min))
+    } else {
+        None
+    }
+}
+
+impl NotificationPolicyConfig {
+    pub fn validate(&self) -> crate::Result<()> {
+        let start = self
+            .quiet_hours_start
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let end = self
+            .quiet_hours_end
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match (start, end) {
+            (None, None) => {}
+            (Some(s), Some(e)) => {
+                let parsed_start = parse_hhmm(s).ok_or_else(|| {
+                    crate::AppError::Validation(
+                        "notifications.quiet_hours_start must use 24h HH:MM format".to_owned(),
+                    )
+                })?;
+                let parsed_end = parse_hhmm(e).ok_or_else(|| {
+                    crate::AppError::Validation(
+                        "notifications.quiet_hours_end must use 24h HH:MM format".to_owned(),
+                    )
+                })?;
+                if parsed_start == parsed_end {
+                    return Err(crate::AppError::Validation(
+                        "notifications quiet hours start and end must differ".to_owned(),
+                    ));
+                }
+            }
+            _ => {
+                return Err(crate::AppError::Validation(
+                    "notifications.quiet_hours_start and quiet_hours_end must both be set or both omitted".to_owned(),
+                ));
+            }
+        }
+        if !(1..=60).contains(&self.max_proactive_per_hour) {
+            return Err(crate::AppError::Validation(
+                "notifications.max_proactive_per_hour must be between 1 and 60".to_owned(),
+            ));
+        }
+        if !(60..=86_400).contains(&self.dedup_window_secs) {
+            return Err(crate::AppError::Validation(
+                "notifications.dedup_window_secs must be between 60 and 86400".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for NotificationPolicyConfig {
+    fn default() -> Self {
+        Self {
+            quiet_hours_start: None,
+            quiet_hours_end: None,
+            timezone: None,
+            max_proactive_per_hour: default_max_proactive_per_hour(),
+            dedup_window_secs: default_dedup_window_secs(),
+            batch_digest_during_quiet_hours: default_batch_digest_during_quiet_hours(),
         }
     }
 }
@@ -529,6 +725,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub limits: LimitsConfig,
     #[serde(default)]
+    pub notifications: NotificationPolicyConfig,
+    #[serde(default)]
     pub prompt: PromptConfig,
     #[serde(default)]
     pub dreaming: DreamingConfig,
@@ -569,6 +767,7 @@ impl Default for AppConfig {
             browser: BrowserConfig::default(),
             tracing: TracingConfig::default(),
             limits: LimitsConfig::default(),
+            notifications: NotificationPolicyConfig::default(),
             prompt: PromptConfig::default(),
             dreaming: DreamingConfig::default(),
             capabilities: CapabilitiesConfig::default(),
@@ -586,5 +785,66 @@ impl AppConfig {
             .filter(|choice| choice.profile_id == profile_id)
             .map(|choice| choice.model.trim())
             .filter(|model| !model.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod runtime_limits_tests {
+    use super::*;
+
+    #[test]
+    fn limits_config_validates_bounds() {
+        assert!(LimitsConfig::default().validate().is_ok());
+
+        let mut bad = LimitsConfig {
+            max_concurrent_inbox_workers: 0,
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+
+        bad.max_concurrent_inbox_workers = 4;
+        bad.max_concurrent_follow_ups = 9;
+        assert!(bad.validate().is_err());
+
+        bad.max_concurrent_follow_ups = 2;
+        bad.max_active_routines = 101;
+        assert!(bad.validate().is_err());
+
+        bad.max_active_routines = 20;
+        bad.max_active_one_shots = 0;
+        assert!(bad.validate().is_err());
+
+        bad.max_active_one_shots = 10;
+        bad.max_concurrent_subagents = 0;
+        assert!(bad.validate().is_err());
+        bad.max_concurrent_subagents = 17;
+        assert!(bad.validate().is_err());
+        bad.max_concurrent_subagents = 4;
+        assert!(bad.validate().is_ok());
+    }
+
+    #[test]
+    fn notification_policy_validates_hhmm_and_bounds() {
+        assert!(NotificationPolicyConfig::default().validate().is_ok());
+        assert_eq!(parse_hhmm("22:30"), Some((22, 30)));
+        assert_eq!(parse_hhmm("24:00"), None);
+        assert_eq!(parse_hhmm("9:00"), None);
+
+        let mut p = NotificationPolicyConfig {
+            quiet_hours_start: Some("22:00".into()),
+            quiet_hours_end: None,
+            ..Default::default()
+        };
+        assert!(p.validate().is_err());
+
+        p.quiet_hours_end = Some("08:00".into());
+        assert!(p.validate().is_ok());
+
+        p.max_proactive_per_hour = 0;
+        assert!(p.validate().is_err());
+
+        p.max_proactive_per_hour = 6;
+        p.dedup_window_secs = 30;
+        assert!(p.validate().is_err());
     }
 }

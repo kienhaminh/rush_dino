@@ -20,6 +20,7 @@ impl AppState {
             async move {
                 tokio::join!(
                     api.brain_records(),
+                    api.brain_collisions(),
                     api.brain_pins(),
                     api.brain_changes(),
                     api.brain_skills(),
@@ -33,6 +34,7 @@ impl AppState {
             move |s,
                   (
                 records,
+                collisions,
                 pins,
                 changes,
                 skills,
@@ -47,6 +49,8 @@ impl AppState {
                     return;
                 }
                 s.brain.records = into_load(records);
+                s.brain.collisions =
+                    keep_loaded(std::mem::take(&mut s.brain.collisions), collisions);
                 s.brain.pins = into_load(pins);
                 s.brain.changes = into_load(changes);
                 s.brain.skills = into_load(skills);
@@ -55,6 +59,52 @@ impl AppState {
                 s.brain.sim = into_load(sim);
                 s.brain.agenda = into_load(agenda);
                 s.brain.briefs = into_load(briefs);
+            },
+        );
+    }
+
+    /// Resolves an unresolved near-collision entry and reloads Brain.
+    pub fn resolve_brain_collision(
+        &mut self,
+        change_id: String,
+        resolution: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else {
+            self.brain.collision_action.insert(
+                change_id,
+                UndoState::Failed("The server is not connected yet.".to_owned()),
+            );
+            cx.notify();
+            return;
+        };
+        if matches!(
+            self.brain.collision_action.get(&change_id),
+            Some(UndoState::Pending)
+        ) {
+            return;
+        }
+        self.brain
+            .collision_action
+            .insert(change_id.clone(), UndoState::Pending);
+        cx.notify();
+        let req_id = change_id.clone();
+        self.spawn_tokio(
+            cx,
+            async move { api.resolve_brain_collision(&req_id, resolution).await },
+            move |s, result, cx| match result {
+                Ok(()) => {
+                    if let BrainLoad::Ready(items) = &mut s.brain.collisions {
+                        items.retain(|col| col.change_id != change_id);
+                    }
+                    s.brain.collision_action.insert(change_id, UndoState::Done);
+                    s.load_brain(cx);
+                }
+                Err(err) => {
+                    s.brain
+                        .collision_action
+                        .insert(change_id, UndoState::Failed(err.message));
+                }
             },
         );
     }
@@ -265,5 +315,16 @@ fn into_load<T>(result: Result<T, crate::client::ApiError>) -> BrainLoad<T> {
     match result {
         Ok(value) => BrainLoad::Ready(value),
         Err(err) => BrainLoad::Failed(err.message),
+    }
+}
+
+fn keep_loaded<T>(
+    previous: BrainLoad<T>,
+    result: Result<T, crate::client::ApiError>,
+) -> BrainLoad<T> {
+    match (previous, result) {
+        (_, Ok(value)) => BrainLoad::Ready(value),
+        (BrainLoad::Ready(value), Err(_)) => BrainLoad::Ready(value),
+        (_, Err(err)) => BrainLoad::Failed(err.message),
     }
 }

@@ -155,7 +155,7 @@ impl SendMessageOptions {
 }
 
 /// A server-created receipt, distinct from every valid agent or operator identity.
-pub(crate) const TELEGRAM_CARD_SENDER: &str = ".telegram-card";
+pub const TELEGRAM_CARD_SENDER: &str = ".telegram-card";
 
 pub(crate) fn telegram_card_input(text: &str) -> String {
     format!(chat_prompt!(telegram.card), text = text)

@@ -339,6 +339,7 @@ impl super::AgentEngine {
 
     pub async fn create_agent_loop(&self, input: CreateAgentLoopInput) -> Result<AgentLoop> {
         AgentLoopStore::new(self.pool.clone())
+            .with_safety(self.safety.clone())
             .create(&self.agent_manager, input, chrono::Utc::now())
             .await
     }
@@ -349,6 +350,7 @@ impl super::AgentEngine {
         input: UpdateAgentLoopInput,
     ) -> Result<AgentLoop> {
         AgentLoopStore::new(self.pool.clone())
+            .with_safety(self.safety.clone())
             .update(id, input, chrono::Utc::now())
             .await
     }

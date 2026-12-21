@@ -116,7 +116,7 @@ async fn chat_attachments_arrive_in_pieces_in_the_work_folder() {
     // The upload is over; its pieces are gone.
     let (status, _) = put_piece(&api, &id, 0, 0, b"hello").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let staging = home.path().join("upload-staging");
+    let staging = home.path().join("tmp/uploads");
     assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
 
     // The same name again keeps the first file.

@@ -11,7 +11,7 @@ use rushdino_common::{
 use super::InboxDispatcher;
 use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, SendMessageOptions},
-    background_processes::{reason, BackgroundProcesses},
+    background_processes::DelegationProcessGuard,
     engine::{
         assistant_runs::forward_runtime_events_with_live_stream,
         bootstrap::{title_from, Audience, TurnContext, TurnScope},
@@ -65,12 +65,18 @@ fn kind_guidance(kind: &str) -> &'static str {
 
 // A channel lane restricts the audience even when the sender is a teammate.
 // Only the channel's own receipt posts the final answer publicly.
-fn peer_turn_input(message: &AgentMessage, channel: Option<&str>, provisional: bool) -> String {
+fn peer_turn_input(
+    message: &AgentMessage,
+    channel: Option<&str>,
+    provisional: bool,
+    same_thread: bool,
+) -> String {
     if message.loop_id.is_some() {
         crate::agent_loops::routine_input(
             &message.content,
             message.root_chat_conversation_id.is_some(),
             provisional,
+            same_thread,
         )
     } else if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
         crate::channel_turn::channel_turn_input(message.channel_card.as_deref(), &message.content)
@@ -284,8 +290,52 @@ impl InboxDispatcher {
             ),
             ..child_config
         };
+        let routine_ctx = if let Some(loop_id) = message.loop_id.as_deref() {
+            match crate::agent_loops::prepare_routine_execution(
+                pool.as_ref(),
+                self.turn.skills.as_ref(),
+                loop_id,
+            )
+            .await
+            {
+                Ok(ctx) => Some(ctx),
+                Err(err) => {
+                    let store = crate::agent_loops::AgentLoopStore::new(pool.clone());
+                    let _ = store
+                        .finish_run_by_message(
+                            loop_id,
+                            &message.id,
+                            "blocked",
+                            None,
+                            Some(&err.to_string()),
+                            chrono::Utc::now(),
+                        )
+                        .await;
+                    self.store.mark_processed(&message.id).await?;
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        let routine_skills = routine_ctx
+            .as_ref()
+            .map(|ctx| ctx.selected_skills.clone())
+            .unwrap_or_default();
+        let scoped_ctx = if routine_ctx.as_ref().is_some_and(|ctx| ctx.read_only) {
+            Arc::new(
+                scoped_ctx
+                    .restricted_to(crate::engine::subagents::READ_ONLY_TOOLS)
+                    .inherit_tool_metrics(&scoped_ctx),
+            )
+        } else {
+            scoped_ctx
+        };
         let mut prior_history = prior_res?;
         prior_history.extend(other_channel?);
+        if let Some(ctx) = &routine_ctx {
+            prior_history.extend(ctx.ephemeral_messages.iter().cloned());
+        }
         // Channel inbox receipts identify their own public conversation. Never inherit an
         // unrelated root chat for an outside-channel delivery.
         let channel_chat = crate::channel_turn::channel_of_sender(&message.from_agent)
@@ -323,7 +373,7 @@ impl InboxDispatcher {
             } else {
                 None
             },
-            selected: &[],
+            selected: &routine_skills,
             project: workspace_fenced.then_some(agent_workspace.as_path()),
         }
         .prepare(
@@ -336,11 +386,8 @@ impl InboxDispatcher {
         )
         .await?;
 
-        let provisional = if message.loop_id.is_some() {
-            crate::agent_loops::quiet_for_message(pool.as_ref(), &message.id).await?
-        } else {
-            false
-        };
+        let provisional = routine_ctx.as_ref().is_some_and(|ctx| ctx.quiet);
+        let same_thread = routine_ctx.as_ref().is_some_and(|ctx| ctx.same_thread);
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
         let mut user_content = if is_operator_direct {
             message.content.clone()
@@ -356,7 +403,7 @@ impl InboxDispatcher {
                 &message.content,
             )
         } else {
-            peer_turn_input(&message, channel, provisional)
+            peer_turn_input(&message, channel, provisional, same_thread)
         };
         let group_task = !outside
             && group_input.is_none()
@@ -477,7 +524,7 @@ impl InboxDispatcher {
                         },
                         parent_session_id: message.root_chat_conversation_id.as_deref(),
                         parent_run_id: message.root_run_id.as_deref(),
-                        selected_skills: &[],
+                        selected_skills: &routine_skills,
                     },
                     trace.trace_id.clone(),
                 )
@@ -622,6 +669,7 @@ impl InboxDispatcher {
                 .is_some()
                 .then(|| self.turn.operator.clone())
                 .flatten(),
+            loop_id: message.loop_id.clone(),
             ..Default::default()
         };
         child_ctx.channel_group = crate::channel_turn::serves_channel_group(
@@ -712,6 +760,8 @@ impl InboxDispatcher {
                     self.publish_routine_result(
                         destination,
                         &message.id,
+                        Some(loop_id),
+                        agent_name,
                         (!quiet).then_some(response.content.as_str()),
                     )
                     .await?
@@ -859,8 +909,38 @@ impl InboxDispatcher {
     }
 
     pub(super) async fn process_main_messages(&self, messages: Vec<AgentMessage>) -> Result<()> {
-        if messages.len() == 1 && self.block_unavailable_routine(&messages[0]).await? {
-            return Ok(());
+        let mut preloaded_routine = None;
+        if messages.len() == 1 {
+            if self.block_unavailable_routine(&messages[0]).await? {
+                return Ok(());
+            }
+            if let Some(loop_id) = messages[0].loop_id.as_deref() {
+                match crate::agent_loops::prepare_routine_execution(
+                    self.turn.conversation.pool().as_ref(),
+                    self.turn.skills.as_ref(),
+                    loop_id,
+                )
+                .await
+                {
+                    Ok(ctx) => preloaded_routine = Some(ctx),
+                    Err(err) => {
+                        crate::agent_loops::AgentLoopStore::new(
+                            self.turn.conversation.pool().clone(),
+                        )
+                        .finish_run_by_message(
+                            loop_id,
+                            &messages[0].id,
+                            "blocked",
+                            None,
+                            Some(&err.to_string()),
+                            chrono::Utc::now(),
+                        )
+                        .await?;
+                        self.store.mark_processed(&messages[0].id).await?;
+                        return Ok(());
+                    }
+                }
+            }
         }
         if messages.len() == 1
             && crate::groups::wakes::is_group_sender(&messages[0].from_agent)
@@ -879,7 +959,9 @@ impl InboxDispatcher {
                 "main engine unavailable; message requeued".to_owned(),
             ));
         };
-        let (reply, provisional) = engine.wake_main_from_inbox_batch(&messages).await?;
+        let (reply, provisional) = engine
+            .wake_main_from_inbox_batch(&messages, preloaded_routine)
+            .await?;
         let pool = self.turn.conversation.pool();
         for message in &messages {
             // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
@@ -917,6 +999,8 @@ impl InboxDispatcher {
                     .publish_routine_result(
                         destination,
                         &message.id,
+                        Some(loop_id),
+                        &self.turn.agent_manager.get_main().id,
                         (!quiet).then_some(reply.as_str()),
                     )
                     .await?;
@@ -965,7 +1049,13 @@ impl InboxDispatcher {
             return Ok(false);
         };
         if self
-            .publish_routine_result(destination, &message.id, None)
+            .publish_routine_result(
+                destination,
+                &message.id,
+                message.loop_id.as_deref(),
+                &message.to_agent,
+                None,
+            )
             .await?
         {
             return Ok(false);
@@ -988,42 +1078,82 @@ impl InboxDispatcher {
         &self,
         destination: &str,
         receipt: &str,
+        loop_id: Option<&str>,
+        bot_id: &str,
         text: Option<&str>,
     ) -> Result<bool> {
         let pool = self.turn.conversation.pool();
+        let policy = self.safety.notifications();
+        let now = chrono::Utc::now();
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)")
-            .bind(destination).fetch_one(&mut *tx).await?;
+        let is_goal = match loop_id {
+            Some(id) => {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM agent_loop_goals WHERE loop_id = ?1)",
+                )
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+            None => false,
+        };
+        let source_kind = if is_goal { "goal" } else { "routine" };
+        let source_id = loop_id.unwrap_or(receipt);
+        let target =
+            crate::safety::destination_target_in(&mut tx, destination, Some(bot_id)).await?;
+        let allowed = target.is_some();
         let mut inserted = false;
-        if let Some(text) = text.filter(|_| allowed) {
-            let message = Message::new(
-                format!("routine-result:{receipt}"),
-                Role::Assistant,
-                text.to_owned(),
-            );
-            inserted = self
-                .turn
-                .conversation
-                .insert_message(&mut tx, destination, &message, true)
+        if let (Some(target), Some(text)) = (target, text.filter(|t| !t.trim().is_empty())) {
+            let decision = crate::safety::evaluate_proactive_in(
+                &mut tx,
+                &policy,
+                destination,
+                source_kind,
+                source_id,
+                bot_id,
+                text,
+                now,
+            )
+            .await?;
+            if matches!(decision, crate::safety::DeliveryDecision::DeliverNow { .. }) {
+                let msg_id = format!("routine-result:{receipt}");
+                inserted = crate::safety::deliver_proactive_in(
+                    &mut tx,
+                    &self.turn.conversation,
+                    &target,
+                    destination,
+                    bot_id,
+                    &msg_id,
+                    text,
+                    None,
+                    now,
+                    true,
+                )
                 .await?;
-            if inserted {
-                let run_id: Option<String> = sqlx::query_scalar("SELECT id FROM runtime_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
-                    .bind(format!("routine:{receipt}"))
-                    .fetch_optional(&mut *tx).await?;
-                if let Some(run_id) = run_id {
-                    rushdino_common::user_notifications::link_progress_final(
-                        &mut tx,
-                        destination,
-                        &run_id,
-                        &message,
+                if inserted
+                    && matches!(
+                        target,
+                        crate::safety::DestinationTarget::UserChat
+                            | crate::safety::DestinationTarget::TelegramDm { .. }
                     )
+                {
+                    let run_id: Option<String> = sqlx::query_scalar(
+                        "SELECT id FROM runtime_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1",
+                    )
+                    .bind(format!("routine:{receipt}"))
+                    .fetch_optional(&mut *tx)
                     .await?;
+                    if let Some(run_id) = run_id {
+                        let message = Message::new(msg_id, Role::Assistant, text.to_owned());
+                        rushdino_common::user_notifications::link_progress_final(
+                            &mut tx,
+                            destination,
+                            &run_id,
+                            &message,
+                        )
+                        .await?;
+                    }
                 }
-                sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
-                    .bind(chrono::Utc::now().to_rfc3339())
-                    .bind(destination)
-                    .execute(&mut *tx)
-                    .await?;
             }
         }
         tx.commit().await?;
@@ -1031,51 +1161,6 @@ impl InboxDispatcher {
             self.turn.conversation.notify_commit(destination);
         }
         Ok(allowed)
-    }
-}
-
-struct DelegationProcessGuard {
-    processes: Option<Arc<BackgroundProcesses>>,
-    run_id: String,
-    cleaned: bool,
-}
-
-impl DelegationProcessGuard {
-    fn new(processes: Option<Arc<BackgroundProcesses>>, run_id: String) -> Self {
-        Self {
-            processes,
-            run_id,
-            cleaned: false,
-        }
-    }
-
-    async fn finish(&mut self) {
-        if self.cleaned {
-            return;
-        }
-        self.cleaned = true;
-        if let Some(processes) = self.processes.take() {
-            processes
-                .stop_run(&self.run_id, reason::DELEGATION_ENDED)
-                .await;
-        }
-    }
-}
-
-impl Drop for DelegationProcessGuard {
-    fn drop(&mut self) {
-        if self.cleaned {
-            return;
-        }
-        self.cleaned = true;
-        if let Some(processes) = self.processes.take() {
-            let run_id = std::mem::take(&mut self.run_id);
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    processes.stop_run(&run_id, reason::DELEGATION_ENDED).await;
-                });
-            }
-        }
     }
 }
 
@@ -1184,7 +1269,7 @@ mod direct_desktop_tests {
         }))
         .unwrap();
 
-        let prompt = peer_turn_input(&message, None, false);
+        let prompt = peer_turn_input(&message, None, false, false);
         assert!(prompt.contains(chat_prompt!(inbox.kind_review_request)));
         assert!(prompt.contains("## Expected Proof\n\ntest output"));
         assert!(prompt.contains("## Task Boundaries\n\ncrates/agent only"));
@@ -1236,16 +1321,16 @@ mod direct_desktop_tests {
         }))
         .unwrap();
 
-        let follow_up_relay = peer_turn_input(&message, Some("slack:c1"), false);
+        let follow_up_relay = peer_turn_input(&message, Some("slack:c1"), false, false);
         assert!(follow_up_relay.contains(chat_prompt!(channel.relay)));
         assert!(follow_up_relay.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
 
-        let non_channel_follow_up = peer_turn_input(&message, None, false);
+        let non_channel_follow_up = peer_turn_input(&message, None, false, false);
         assert!(!non_channel_follow_up.contains(chat_prompt!(channel.relay)));
         assert!(non_channel_follow_up.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
 
         message.reply_to_message_id = None;
-        let initial_relay = peer_turn_input(&message, Some("slack:c1"), false);
+        let initial_relay = peer_turn_input(&message, Some("slack:c1"), false, false);
         assert!(initial_relay.contains(chat_prompt!(channel.relay)));
         assert!(!initial_relay.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
     }

@@ -1,6 +1,7 @@
 //! Files a desktop sends to a server on another machine, in pieces small enough to sign: a chat
 //! attachment lands in the bots' work folder (`work/uploads`), Space uploads are refused. The
-//! server stages the pieces in its runtime home until the last one arrives.
+//! server keeps the incoming pieces under `tmp/uploads` in its runtime home until the last one
+//! arrives.
 
 use std::{
     collections::HashMap,
@@ -19,8 +20,8 @@ const MAX_FILES: usize = 10_000;
 const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_OPEN: usize = 8;
 const IDLE_TTL: Duration = Duration::from_secs(60 * 60);
-/// Where pieces wait, in the runtime home.
-const STAGING_DIR: &str = "upload-staging";
+/// Where incoming pieces wait, under the private `tmp/` folder in the runtime home.
+pub(crate) const UPLOADS_TMP_DIR: &str = "tmp/uploads";
 /// Chat attachments' folder inside the bots' work folder.
 pub const CHAT_UPLOADS_DIR: &str = "uploads";
 
@@ -57,7 +58,7 @@ pub struct StartedUpload {
     pub chunk_bytes: usize,
 }
 
-struct StagedFile {
+struct IncomingFile {
     rel: String,
     size: u64,
     written: u64,
@@ -66,7 +67,7 @@ struct StagedFile {
 struct Upload {
     state_import: bool,
     dir: PathBuf,
-    files: Vec<StagedFile>,
+    files: Vec<IncomingFile>,
     folders: Vec<String>,
     /// First steps of every path, in order: what lands at the target.
     tops: Vec<String>,
@@ -97,7 +98,7 @@ fn not_found() -> AppError {
 }
 
 /// Checks the request's paths: clean, distinct, no file where another needs a folder.
-fn plan(request: &StartUploadRequest) -> Result<(Vec<StagedFile>, Vec<String>, Vec<String>)> {
+fn plan(request: &StartUploadRequest) -> Result<(Vec<IncomingFile>, Vec<String>, Vec<String>)> {
     if request.files.is_empty() && request.folders.is_empty() {
         return Err(AppError::Validation("no files to upload".into()));
     }
@@ -147,7 +148,7 @@ fn plan(request: &StartUploadRequest) -> Result<(Vec<StagedFile>, Vec<String>, V
     for file in &request.files {
         let rel = crate::spaces::clean_path(&file.path)?;
         note(&rel, true, &mut tops)?;
-        files.push(StagedFile {
+        files.push(IncomingFile {
             rel,
             size: file.size,
             written: 0,
@@ -183,10 +184,10 @@ impl UploadRegistry {
             ));
         }
         let (files, folders, tops) = plan(&request)?;
-        let staging = home.join(STAGING_DIR);
-        self.sweep(&staging).await;
+        let uploads_tmp = ensure_private_uploads_dir(home)?;
+        self.sweep(&uploads_tmp).await;
         let id = format!("upl_{}", Uuid::new_v4().simple());
-        let dir = staging.join(&id);
+        let dir = uploads_tmp.join(&id);
         tokio::fs::create_dir_all(&dir).await?;
         let upload = Upload {
             state_import: request.state_import,
@@ -217,8 +218,13 @@ impl UploadRegistry {
         })
     }
 
-    /// Drops uploads idle past [`IDLE_TTL`] and staged folders no open upload owns.
-    async fn sweep(&self, staging: &Path) {
+    /// Drops uploads idle past [`IDLE_TTL`] and `tmp/uploads` entries no open upload owns.
+    pub(crate) async fn sweep_home(&self, home: &Path) -> usize {
+        self.sweep(&home.join(UPLOADS_TMP_DIR)).await
+    }
+
+    /// Drops uploads idle past [`IDLE_TTL`] and incoming folders no open upload owns.
+    async fn sweep(&self, uploads_tmp: &Path) -> usize {
         let now = Instant::now();
         let live: Vec<String> = {
             let mut open = self.lock();
@@ -229,15 +235,29 @@ impl UploadRegistry {
             });
             open.keys().cloned().collect()
         };
-        let Ok(mut entries) = tokio::fs::read_dir(staging).await else {
-            return;
+        let Ok(mut entries) = tokio::fs::read_dir(uploads_tmp).await else {
+            return 0;
         };
+        let mut removed = 0usize;
         while let Ok(Some(entry)) = entries.next_entry().await {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !live.contains(&name) {
-                let _ = tokio::fs::remove_dir_all(entry.path()).await;
+            if live.contains(&name) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
+                continue;
+            };
+            let result = if meta.file_type().is_symlink() || !meta.is_dir() {
+                tokio::fs::remove_file(&path).await
+            } else {
+                tokio::fs::remove_dir_all(&path).await
+            };
+            if result.is_ok() {
+                removed += 1;
             }
         }
+        removed
     }
 
     /// Writes one piece of file `index` at `offset`; a piece already written is accepted again.
@@ -354,6 +374,19 @@ impl UploadRegistry {
         let _ = tokio::fs::remove_dir_all(dir).await;
         Ok(())
     }
+}
+
+fn ensure_private_uploads_dir(home: &Path) -> std::io::Result<PathBuf> {
+    let tmp_root = home.join("tmp");
+    let uploads_dir = home.join(UPLOADS_TMP_DIR);
+    std::fs::create_dir_all(&uploads_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp_root, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&uploads_dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(uploads_dir)
 }
 
 /// Moves the staged entries into `home`'s `work/uploads`, renamed on a clash; returns their

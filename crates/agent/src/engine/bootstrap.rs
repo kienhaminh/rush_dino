@@ -211,7 +211,7 @@ impl TurnContext<'_> {
         let direct_desktop =
             matches!(scope.audience, Audience::DesktopMain) || self.source == Some("desktop_peer");
         let is_group_turn = self.source == Some("group");
-        let is_background = self.source == Some("background");
+        let is_background = matches!(self.source, Some("background" | "subagent"));
         let internal_work_turn =
             !matches!(scope.audience, Audience::Outside) && !is_group_turn && !is_background;
         let mut prefix_ephemeral = Vec::new();

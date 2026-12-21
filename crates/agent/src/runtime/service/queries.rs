@@ -105,6 +105,29 @@ impl AgentRuntime {
         lane.active_run_id.as_deref() == Some(run_id) || lane.queue.iter().any(|id| id == run_id)
     }
 
+    /// True when the in-process runtime still holds a cancellation token or lane slot for `run_id`.
+    pub async fn has_live_run(&self, conversation_id: Option<&str>, run_id: &str) -> bool {
+        if self
+            .run_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(run_id)
+        {
+            return true;
+        }
+        if let Some(conv_id) = conversation_id {
+            if let Some(lane) = self.existing_lane(conv_id) {
+                let guard = lane.lock().await;
+                if guard.active_run_id.as_deref() == Some(run_id)
+                    || guard.queue.iter().any(|id| id == run_id)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     async fn waiter_for(&self, run_id: &str) -> Arc<Notify> {
         let mut waiters = self.waiters.lock().await;
         waiters

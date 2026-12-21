@@ -1,5 +1,7 @@
-//! Observations: immutable, append-only records a dream extracts from a turn that carries
-//! feedback (ADR 0035); foreground work appends none.
+//! Observations: immutable, append-only records extracted from feedback (ADR 0035) or recorded
+//! explicitly via `memory.note_observation` (`AgentNote`, capped per run; outside-tainted,
+//! channel, group, and card contexts always degrade to `ThirdParty`). Only `User` and `System`
+//! provenance may support Guidance.
 //! Appending is idempotent on `source_id`: reprocessing a source returns the record it already produced.
 //! Records at or below `dream_checkpoints.observation_sequence` are consolidated; records past it
 //! remain unconsolidated and recallable within their scope.
@@ -168,6 +170,49 @@ impl ObservationStore {
         let obs = map_row(&row)?;
         tx.commit().await?;
         Ok(obs)
+    }
+
+    /// Atomically appends a bot-authored `AgentNote` observation with per-run rate limiting
+    /// and idempotency on `source_id`.
+    pub async fn append_agent_note(
+        &self,
+        observation: NewObservation,
+        run_prefix: &str,
+        max_per_run: i64,
+    ) -> Result<(Observation, bool)> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(existing) = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
+        ))
+        .bind(&observation.source_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            let obs = map_row(&existing)?;
+            tx.commit().await?;
+            return Ok((obs, false));
+        }
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM observations WHERE kind='agent_note' AND instr(source_id, ?1) = 1",
+        )
+        .bind(run_prefix)
+        .fetch_one(&mut *tx)
+        .await?;
+        if count >= max_per_run {
+            return Err(AppError::Validation(format!(
+                "note_observation limit reached ({max_per_run} per run)"
+            )));
+        }
+        insert(&mut tx, &observation, None).await?;
+        let row = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
+        ))
+        .bind(&observation.source_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let obs = map_row(&row)?;
+        tx.commit().await?;
+        Ok((obs, true))
     }
 
     /// The records `dream_id` extracted, oldest first.

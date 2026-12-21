@@ -49,7 +49,7 @@ pub(super) async fn prepare_preflight_candidate(
         .await
         .is_some_and(|active| version_at_least(&active, &staged.version))
     {
-        let _ = tokio::fs::remove_file(home.join("updates/staged.json")).await;
+        updates::remove_pending(home);
         let _ = tokio::fs::remove_file(home.join("updates/apply-request")).await;
         return Ok(None);
     }
@@ -285,14 +285,10 @@ pub(super) async fn install_and_restart_at(
             "new server failed activation; retained database and binary backups for repair".into(),
         ));
     }
-    for name in [
-        "failure.json",
-        "installing.json",
-        "apply-request",
-        "staged.json",
-    ] {
+    for name in ["failure.json", "installing.json", "apply-request"] {
         let _ = std::fs::remove_file(home.join("updates").join(name));
     }
+    updates::remove_pending(home);
     if let Ok(mut settings) = read_settings(home) {
         if settings.held_version.take().is_some() {
             updates::write_settings(home, &settings)?;

@@ -32,6 +32,7 @@ impl AgentEngine {
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         mission_id: Option<String>,
+        ephemeral_context: &[rushdino_common::models::Message],
         _recoverable: bool,
         persist_user_message: bool,
     ) -> Result<ChatResponse> {
@@ -73,31 +74,37 @@ impl AgentEngine {
         let prepare = Stage::new("prepare", "context");
         let prepared = crate::tracing::scope::within(Some(&trace), async {
             let selected_skills = self.runtime.get_selected_skills(run_id).await?;
-            self.prepare_assistant_turn(
-                run_id,
-                conversation_id,
-                user_input,
-                origin,
-                provider_name,
-                model,
-                &selected_skills,
-                persist_user_message,
-                mission_id.as_deref(),
-            )
-            .await
+            let prepared = self
+                .prepare_assistant_turn(
+                    run_id,
+                    conversation_id,
+                    user_input,
+                    origin,
+                    provider_name,
+                    model,
+                    &selected_skills,
+                    ephemeral_context,
+                    persist_user_message,
+                    mission_id.as_deref(),
+                )
+                .await?;
+            Ok::<_, rushdino_common::AppError>((prepared, selected_skills))
         })
         .await;
         prepare.finish();
-        let PreparedTurn {
-            messages,
-            opening_ids,
-            user_msg_id,
-            session_ctx,
-            project_folder,
-            turn,
-            desktop_turn,
-            operator_chat_id,
-        } = match prepared {
+        let (
+            PreparedTurn {
+                messages,
+                opening_ids,
+                user_msg_id,
+                session_ctx,
+                project_folder,
+                turn,
+                desktop_turn,
+                operator_chat_id,
+            },
+            selected_skills,
+        ) = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
                 trace.finish_error(Some(&err.to_string()));
@@ -132,6 +139,15 @@ impl AgentEngine {
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
         let provisional = matches!(origin, AdmissionOrigin::Routine(true));
+        let routine_loop_id = if routine {
+            sqlx::query_scalar::<_, Option<String>>("SELECT loop_id FROM agent_messages WHERE id=?")
+                .bind(conversation_id.strip_prefix("routine:").unwrap_or_default())
+                .fetch_optional(self.pool.as_ref())
+                .await?
+                .flatten()
+        } else {
+            None
+        };
         let routine_destination = if routine && !provisional {
             sqlx::query_scalar::<_, Option<String>>(
                 "SELECT root_chat_conversation_id FROM agent_messages WHERE id=?",
@@ -174,6 +190,19 @@ impl AgentEngine {
                 .collect()
         } else {
             Vec::new()
+        };
+        let routine_read_only = routine
+            && selected_skills
+                .iter()
+                .any(|s| self.skill_manager.is_read_only_playbook(&s.name));
+        let session_ctx = if routine_read_only {
+            Arc::new(
+                session_ctx
+                    .restricted_to(crate::engine::subagents::READ_ONLY_TOOLS)
+                    .inherit_tool_metrics(&session_ctx),
+            )
+        } else {
+            session_ctx
         };
         let mut tool_context = ToolExecutionContext {
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
@@ -225,6 +254,7 @@ impl AgentEngine {
             pause_operator: (routine && !provisional)
                 .then(|| self.operator.clone())
                 .flatten(),
+            loop_id: routine_loop_id,
             ..Default::default()
         };
         tool_context.channel_group =

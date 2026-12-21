@@ -19,6 +19,23 @@ RushDino ships with built-in skills covering common workflows, including:
 - **Frontend engineering:** `frontend-design`, `emil-design-eng`, `modern-web-guidance`
 - **Product & marketing:** `product-marketing`
 
+## Scheduled playbook metadata
+
+Any skill can act as a scheduled playbook for [Routines](routines.md) by adding optional keys under `metadata` in its `SKILL.md` frontmatter:
+
+```yaml
+metadata:
+  playbook: "true"
+  default_schedule: "30 7 * * 1-5"
+  needs: "calendar, gmail"
+  read_only: "true"
+  preferences: "send_time, skip_meetings"
+```
+
+- `playbook` (`"true"`) or `default_schedule` marks the skill as a schedulable playbook in the Desktop **Routines** picker and `skill_search`.
+- `default_schedule` pre-fills a 5-field cron schedule when creating a new routine from the skill.
+- `needs`, `read_only`, and `preferences` document prerequisites and per-routine settings keys stored separately in each routine's `playbookSettings`, so updating the skill (including via [Dreaming](dreaming.md)) upgrades every bound routine without overwriting personal settings.
+
 ## Customizing & safety
 
 - **Your edits are preserved:** When RushDino updates bundled skills, any skill file you customized or added yourself is never overwritten.

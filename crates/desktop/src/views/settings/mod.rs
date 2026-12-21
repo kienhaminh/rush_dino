@@ -1,4 +1,5 @@
 mod app;
+pub(crate) mod background;
 mod components;
 pub use components::{settings_group, settings_row};
 mod connectors;
@@ -131,6 +132,9 @@ pub struct SettingsView {
 
     // Evals: golden eval suites, hill-climb optimization, and prompt version rollback
     pub(crate) evals: evals::EvalsState,
+
+    // Background: heartbeat, deterministic watchdog, goals, and Board follow-ups
+    pub(crate) background: background::BackgroundState,
 
     // Server -> Move data: the dialog, while it is open
     pub(crate) move_data: Option<move_data::MoveData>,
@@ -271,6 +275,7 @@ impl SettingsView {
             retention: Default::default(),
             sandbox: Default::default(),
             evals: Default::default(),
+            background: Default::default(),
             move_data: None,
             export_chats: None,
             cli_providers: None,
@@ -510,6 +515,7 @@ impl SettingsView {
         self.devices = Default::default();
         self.retention = Default::default();
         self.evals = Default::default();
+        self.background = Default::default();
         self.cli_providers = None;
         self.cli_providers_loading = false;
         self.cli_providers_again = false;
@@ -539,6 +545,7 @@ impl SettingsView {
         }
         self.refresh_sandbox(cx);
         self.refresh_evals(cx);
+        self.refresh_background(cx);
         self.load_retention(cx);
 
         self.spawn_api(
@@ -925,6 +932,7 @@ impl SettingsView {
             }
             SettingsSectionKind::Sandbox => self.refresh_sandbox(cx),
             SettingsSectionKind::Evals => self.refresh_evals(cx),
+            SettingsSectionKind::Background => self.refresh_background(cx),
             _ => {}
         }
         self.connectors.panel = None;
@@ -944,7 +952,7 @@ impl SettingsView {
         } else {
             0
         };
-        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 7] = [
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 8] = [
             (
                 SettingsSectionKind::Providers,
                 "settings-nav-providers",
@@ -964,6 +972,13 @@ impl SettingsView {
                 "settings-nav-usage",
                 "Usage",
                 Icon::new(IconName::ChartPie),
+                0,
+            ),
+            (
+                SettingsSectionKind::Background,
+                "settings-nav-background",
+                "Background",
+                Icon::new(KitIcon::Activity),
                 0,
             ),
             (
@@ -1081,6 +1096,9 @@ impl Render for SettingsView {
             SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
             SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),
             SettingsSectionKind::Evals => evals::render_evals_section(self, &rush, cx),
+            SettingsSectionKind::Background => {
+                background::render_background_section(self, &rush, cx)
+            }
         };
 
         #[cfg(feature = "visual-snapshot")]
