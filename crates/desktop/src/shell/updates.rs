@@ -22,8 +22,11 @@ use crate::updates::decide::{
 };
 
 const FOOTER_BUTTON: f32 = 28.0;
-/// The popover is a little narrower than the 256px sidebar so it never reaches past it.
-const POPOVER_WIDTH: f32 = 244.0;
+/// Wide enough that a part's name, its versions and its own button sit side by side and the
+/// note stays on one line; the popover may reach a little past the 296px sidebar.
+const POPOVER_WIDTH: f32 = 320.0;
+/// Title, note and part names line up after the 16px state icon and its 8px gap.
+const TEXT_INSET: f32 = 24.0;
 
 /// The update button for the sidebar footer (28px, between the spacer and the Settings
 /// button), or `None` when there is nothing to do. The footer calls this on every render.
@@ -110,11 +113,11 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
         Tone::Accent => state_icon(FooterState::Ready, &rush),
     };
 
-    let mut card = v_flex()
-        .id("sidebar-updates-card")
-        .w(px(POPOVER_WIDTH))
-        .gap_3()
-        .p_3()
+    // What this is about first: the state and what the main button does; then one row per
+    // part; then the buttons.
+    let header = v_flex()
+        .w_full()
+        .gap_1()
         .child(
             h_flex()
                 .w_full()
@@ -130,33 +133,48 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
                         .text_color(rush.text)
                         .child(spec.title.clone()),
                 ),
-        );
-    for (ix, row) in spec.rows.iter().enumerate() {
-        card = card.child(update_row(app_state, ix, row, &rush));
-    }
-    if let Some(note) = spec.note.clone() {
-        card = card.child(
-            div()
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text_muted)
-                .child(note),
-        );
-    }
-    card = card.child(h_flex().w_full().gap_1p5().justify_end().children(
-        spec.buttons.iter().enumerate().map(|(ix, spec)| {
-            action_button(
-                app_state,
-                SharedString::from(format!("update-action-{ix}")),
-                spec,
+        )
+        .when_some(spec.note.clone(), |this, note| {
+            this.child(
+                div()
+                    .pl(px(TEXT_INSET))
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_muted)
+                    .child(note),
             )
-        }),
-    ));
+        });
+    let rows = v_flex().w_full().gap_3().children(
+        spec.rows
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| update_row(app_state, ix, row, &rush)),
+    );
+    let buttons =
+        h_flex()
+            .w_full()
+            .gap_1p5()
+            .justify_end()
+            .children(spec.buttons.iter().enumerate().map(|(ix, spec)| {
+                action_button(
+                    app_state,
+                    SharedString::from(format!("update-action-{ix}")),
+                    spec,
+                )
+            }));
+    let card = v_flex()
+        .id("sidebar-updates-card")
+        .w(px(POPOVER_WIDTH))
+        .gap_4()
+        .p_4()
+        .child(header)
+        .when(!spec.rows.is_empty(), |this| this.child(rows))
+        .child(buttons);
     // A floating layer in the app's one raised surface.
     crate::theme::floating_surface(card, &rush).into_any_element()
 }
 
-/// One part: its icon, name, `from → to`, an optional hint, and its own button when two
-/// parts update.
+/// One part: its icon, its name over `from → to` and an optional hint, and on the right its own
+/// button when it has one (two parts to update, or a hosted server's Update now).
 fn update_row(
     app_state: &Entity<AppState>,
     ix: usize,
@@ -180,42 +198,49 @@ fn update_row(
     };
     h_flex()
         .w_full()
-        .gap_2()
-        .items_start()
+        .gap_3()
+        .items_center()
         .child(
-            div().flex_shrink_0().pt(px(1.0)).child(
-                Icon::new(icon)
-                    .size(crate::theme::ICON_LG)
-                    .text_color(rush.icon),
-            ),
-        )
-        .child(
-            v_flex()
+            h_flex()
                 .flex_1()
                 .min_w_0()
+                .gap_2()
+                .items_start()
                 .child(
-                    div()
-                        .type_size(TYPE_SECONDARY)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(row.title.clone()),
+                    div().flex_shrink_0().pt(px(1.0)).child(
+                        Icon::new(icon)
+                            .size(crate::theme::ICON_LG)
+                            .text_color(rush.icon),
+                    ),
                 )
-                .when_some(versions, |this, versions| {
-                    this.child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .child(versions),
-                    )
-                })
-                .when_some(row.hint.clone(), |this, hint| {
-                    this.child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(hint_color)
-                            .child(hint),
-                    )
-                }),
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .type_size(TYPE_SECONDARY)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(row.title.clone()),
+                        )
+                        .when_some(versions, |this, versions| {
+                            this.child(
+                                div()
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(rush.text_muted)
+                                    .child(versions),
+                            )
+                        })
+                        .when_some(row.hint.clone(), |this, hint| {
+                            this.child(
+                                div()
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(hint_color)
+                                    .child(hint),
+                            )
+                        }),
+                ),
         )
         .when_some(row.action.as_ref(), |this, action| {
             this.child(div().flex_shrink_0().child(action_button(

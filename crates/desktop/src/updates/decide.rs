@@ -558,8 +558,17 @@ pub fn decide(inputs: &Inputs) -> Option<UpdateView> {
                     Some(note),
                     Some(button("Update both", Action::UpdateBoth, true)),
                 )
-            } else {
+            } else if hosted_copy.is_some() {
                 (None, hosted_copy.clone())
+            } else {
+                // Only the app installs from here (its host deploys the server, or nothing
+                // can): the app's update is the main button, not a lone row button.
+                for row in &mut rows {
+                    if row.part == Part::App {
+                        row.action = None;
+                    }
+                }
+                (None, Some(button("Update app", Action::UpdateApp, true)))
             };
             let mut buttons = vec![button("Later", Action::Later, false)];
             buttons.extend(last);
@@ -744,20 +753,18 @@ fn server_behind(inputs: &Inputs) -> UpdateView {
 }
 
 /// [`decide`], plus the two quiet states that only show while the popover is open after
-/// Check for Updates…: a check running, and "up to date".
+/// Check for Updates…: a check running, and "up to date". A server with a deploy integration
+/// (Railway with a deploy token) never moves the footer on its own, since its host follows the
+/// image anyway; the open popover offers Update now only while a newer release is out.
 pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView> {
+    let deploy_to = (open && !checking && !inputs.server_installing)
+        .then(|| hosted_deploy_target(inputs))
+        .flatten();
     if let Some(mut view) = decide(inputs) {
-        if open
-            && !checking
-            && !view.popover.rows.iter().any(|r| r.part == Part::Server)
-            && inputs
-                .server_status
-                .as_ref()
-                .and_then(|s| s.hosted_update.as_ref())
-                .is_some_and(|h| !h.pending)
-            && !inputs.server_installing
+        if !view.popover.rows.iter().any(|r| r.part == Part::Server)
+            && let Some(to) = deploy_to
         {
-            let mut row = server_row(inputs, None, None, RowStatus::Ready);
+            let mut row = server_row(inputs, Some(to), None, RowStatus::Ready);
             row.action = Some(button("Update now", Action::DeployServer, false));
             view.popover.rows.push(row);
         }
@@ -766,16 +773,10 @@ pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView
     if !open {
         return None;
     }
-    let hosted = inputs
-        .server_status
-        .as_ref()
-        .and_then(|s| s.hosted_update.as_ref());
-    let (footer, title) = if checking {
-        (FooterState::Checking, "Checking for updates")
-    } else if hosted.is_some() {
-        (FooterState::UpToDate, "Updates")
-    } else {
-        (FooterState::UpToDate, "RushDino is up to date")
+    let (footer, title) = match &deploy_to {
+        _ if checking => (FooterState::Checking, "Checking for updates".to_owned()),
+        Some(to) => (FooterState::Ready, format!("Server {to} is available")),
+        None => (FooterState::UpToDate, "RushDino is up to date".to_owned()),
     };
     let mut rows = vec![RowSpec {
         part: Part::App,
@@ -793,24 +794,46 @@ pub fn present(inputs: &Inputs, open: bool, checking: bool) -> Option<UpdateView
             part: Part::Server,
             title: server_title(inputs),
             from: Some(version),
-            to: None,
+            to: deploy_to.clone(),
             hint: None,
             status: RowStatus::Ready,
-            action: hosted
-                .filter(|h| !h.pending && !checking)
+            action: deploy_to
+                .as_ref()
                 .map(|_| button("Update now", Action::DeployServer, false)),
         });
     }
+    let tone = if deploy_to.is_some() {
+        Tone::Accent
+    } else {
+        Tone::Neutral
+    };
     Some(UpdateView {
         footer,
         popover: PopoverSpec {
-            tone: Tone::Neutral,
-            title: title.to_owned(),
+            tone,
+            title,
             rows,
             note: None,
             buttons: vec![button("Close", Action::Later, false)],
         },
     })
+}
+
+/// The newer release a server with a deploy integration can be moved to now, or `None` when it
+/// already runs the latest release, has no integration, or is deploying.
+fn hosted_deploy_target(inputs: &Inputs) -> Option<String> {
+    let hosted = inputs.server_status.as_ref()?.hosted_update.as_ref()?;
+    if hosted.pending {
+        return None;
+    }
+    server_offer(inputs)
+        .filter(|offer| {
+            offer
+                .action
+                .as_ref()
+                .is_some_and(|a| a.action == Action::DeployServer)
+        })
+        .map(|offer| offer.to)
 }
 
 #[cfg(test)]
@@ -886,10 +909,10 @@ mod tests {
     }
 
     #[test]
-    fn configured_hosted_update_is_available_without_claiming_a_release() {
+    fn hosted_deploy_offers_update_now_only_for_a_newer_release() {
         use crate::models::chat::HostedUpdateInfo;
         let mut i = base();
-        let mut s = status(false, Some("9.0.0"));
+        let mut s = status(false, None);
         s.failure = Some(UpdateFailureReceipt {
             version: "9.0.0".into(),
             message: "old failure".into(),
@@ -901,10 +924,28 @@ mod tests {
         });
         i.server_status = Some(s);
         i.placement = Some(ServerPlacement::Hosted { image: true });
-        set_latest(&mut i, None, Some("9.0.0"));
+
+        // The server already runs the latest release: up to date, and no Update now…
+        set_latest(&mut i, None, Some("0.2.0"));
         assert_eq!(decide(&i), None);
         let view = present(&i, true, false).unwrap();
-        assert_eq!(view.popover.title, "Updates");
+        assert_eq!(view.footer, FooterState::UpToDate);
+        assert_eq!(view.popover.title, "RushDino is up to date");
+        assert!(view.popover.rows.iter().all(|r| r.action.is_none()));
+        // …not even beside an app update.
+        set_latest(&mut i, Some("0.3.0"), Some("0.2.0"));
+        let view = present(&i, true, false).unwrap();
+        assert_eq!(view.popover.rows.len(), 1);
+        assert_eq!(view.popover.rows[0].part, Part::App);
+
+        // A newer release: the footer stays quiet (the host follows the image), and the open
+        // popover offers Update now for that release.
+        set_latest(&mut i, None, Some("9.0.0"));
+        assert_eq!(decide(&i), None);
+        assert_eq!(present(&i, false, false), None);
+        let view = present(&i, true, false).unwrap();
+        assert_eq!(view.footer, FooterState::Ready);
+        assert_eq!(view.popover.title, "Server 9.0.0 is available");
         let row = view
             .popover
             .rows
@@ -912,8 +953,19 @@ mod tests {
             .find(|r| r.part == Part::Server)
             .unwrap();
         assert_eq!(row.from.as_deref(), Some("0.2.0"));
-        assert_eq!(row.to, None);
+        assert_eq!(row.to.as_deref(), Some("9.0.0"));
         assert_eq!(row.action.as_ref().unwrap().action, Action::DeployServer);
+        // Beside an app update it joins the app's row.
+        set_latest(&mut i, Some("0.3.0"), Some("9.0.0"));
+        let view = present(&i, true, false).unwrap();
+        assert_eq!(view.popover.rows.len(), 2);
+        assert_eq!(
+            view.popover.rows[1].action.as_ref().unwrap().action,
+            Action::DeployServer
+        );
+
+        // While it deploys: no button.
+        set_latest(&mut i, None, Some("9.0.0"));
         i.server_status
             .as_mut()
             .unwrap()
@@ -1010,11 +1062,10 @@ mod tests {
         // Its host deploys the image (Railway follows `latest`): no tag to copy, no place.
         assert_eq!(server.hint, None);
         assert_eq!(server.action, None);
-        assert_eq!(
-            view.popover.rows[0].action.as_ref().unwrap().action,
-            Action::UpdateApp
-        );
-        assert_eq!(labels(&view), ["Later"]);
+        // The app is the one thing to install here: its update is the main button.
+        assert_eq!(view.popover.rows[0].action, None);
+        assert_eq!(labels(&view), ["Later", "Update app"]);
+        assert_eq!(view.popover.buttons[1].action, Action::UpdateApp);
     }
 
     #[test]
