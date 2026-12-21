@@ -286,6 +286,8 @@ fn scenes() -> Vec<Scene> {
             ..click_scene("composer_long", setup_home, COMPOSER)
         },
         scene("home_table", setup_home_table, false),
+        // A research reply: a two-column table, then sources as links on lines of their own.
+        scene("home_sources", setup_home_sources, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
         scene("home_web_image", setup_home_web_image, false),
         scene("home_running", setup_home_running, false),
@@ -2452,6 +2454,36 @@ Các bot đang chạy:\n\n\
 | Architect | claude-opus-5-5 | 3 | 05:12 | 182,340 | 12,904 | $4.21 |\n\
 | Builder | gpt-5.5-codex | 7 | 05:20 | 96,118 | 30,552 | $1.87 |",
             "2026-12-13T05:40:20Z",
+        ),
+    ]);
+}
+
+fn setup_home_sources(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "s1",
+            ChatRole::User,
+            "VAI-1.3 có gì đặc biệt?",
+            "2026-12-21T08:30:00Z",
+        ),
+        message(
+            "s2",
+            ChatRole::Assistant,
+            "**1. VAI-1.3 có gì đặc biệt?**\n\n\
+| Thông số | VAI-1.3 |\n\
+| --- | --- |\n\
+| Nhà phát triển | Viettel AI phối hợp NVIDIA |\n\
+| Mô hình nền | Nemotron 3 Super 120B-A12B Base |\n\
+| Tổng tham số | 120 tỷ |\n\
+| Tham số kích hoạt mỗi token | 12 tỷ |\n\
+| Ngữ cảnh trong giai đoạn huấn luyện | 128K |\n\n\
+Điểm đáng ghi nhận là họ lấy mô hình Base rồi xây lại quy trình huấn luyện tiếp theo.\n\n\
+**Nguồn tham khảo:**\n\n\
+[Viettel AI & NVIDIA – VAI-1.3: Sovereign Vietnamese LLMs](https://arxiv.org/abs/2612.05507)\n\n\
+[NVIDIA Nemotron 3 Super – Model Card](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16)\n\n\
+[So sánh sáu benchmark với các mô hình quốc tế](https://asiadaily.org/news/22305)\n\n\
+[Đánh giá VAI-1.3 trên dữ liệu pháp luật Việt Nam](https://asiadaily.org/news/23183)",
+            "2026-12-21T08:30:20Z",
         ),
     ]);
 }

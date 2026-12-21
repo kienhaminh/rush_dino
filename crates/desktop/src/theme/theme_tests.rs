@@ -823,3 +823,61 @@ fn a_choice_card_is_one_unfilled_frame_whose_rows_fill_only_when_ticked() {
         }
     }
 }
+
+// Failure cases: every column gets the same share however long its text, numbers sit on the
+// left, a word must break before the table scrolls, or the table is framed or filled.
+#[test]
+fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
+    use super::{data_table, table_columns};
+    let owned = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+    let headers = owned(&["Hạng mục", "Kết quả", "Chi phí", "Bắt đầu"]);
+    let rows = vec![
+        owned(&[
+            "CPU",
+            "Giới hạn tương đương 8 core, chưa bị throttling",
+            "$4.21",
+            "05:12",
+        ]),
+        owned(&[
+            "API xác thực qua CLI",
+            "`401 Invalid signature`",
+            "-12%",
+            "05:20",
+        ]),
+        owned(&[
+            "RAM",
+            "[318 MB / 8 GB](https://example.com/ram)",
+            "",
+            "128K",
+        ]),
+    ];
+    let columns = table_columns(&headers, &rows);
+    assert_eq!(columns.len(), 4);
+    for column in &columns {
+        assert!(column.min <= column.max, "{column:?}");
+    }
+    assert!(
+        columns[1].max > columns[0].max,
+        "the long column gets more room"
+    );
+    assert!(columns[0].max > columns[2].max);
+    assert_eq!(
+        columns.iter().map(|c| c.numeric).collect::<Vec<_>>(),
+        [false, false, true, true],
+        "amounts, shares and times line up right; an empty cell does not count"
+    );
+    // A link's address and code markers take no room.
+    let link_only = table_columns(
+        &owned(&["A"]),
+        &[owned(&["[ok](https://example.com/a/long/path)"])],
+    );
+    assert!(link_only[0].max < gpui::px(60.0), "{:?}", link_only[0]);
+
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut table = data_table("probe-table", &columns, Vec::new(), Vec::new(), &rush);
+        let style = table.style();
+        assert!(style.background.is_none(), "the table sits on the page");
+        assert!(style.border_color.is_none(), "the table has no frame");
+        assert_eq!(style.overflow.x, Some(gpui::Overflow::Scroll));
+    }
+}

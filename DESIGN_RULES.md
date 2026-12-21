@@ -49,7 +49,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 ## Desktop (`crates/desktop/`)
 
 - **Theme**: List exports (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read doc comments, and add new components to `crates/desktop/src/theme/` with a test and `crates/desktop/examples/gallery/` entry.
-- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`.
+- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`.
 - **Animation**: Define all durations, easings, and springs in `crates/desktop/src/theme/animation.rs`.
 - **Desktop specifics**: Chat inspector puts the click target and visible verb on the trailing control. Server switching connects in the dialog first (showing attempt and error) and switches the window only once the new server answers.
 - **Automated gates**: `crates/desktop/clippy.toml` and `crates/desktop/src/design_rules_tests.rs`.

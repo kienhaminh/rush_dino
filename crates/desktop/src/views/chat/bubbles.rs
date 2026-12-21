@@ -23,7 +23,7 @@ use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ICON_LG, ICON_SM, RADIUS_LG, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, transition_f32,
+    TYPE_SECONDARY, action_icon, data_table, table_columns, transition_f32,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,7 +150,12 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
         }
 
         if let Some(items) = parse_link_attachment_block(block) {
-            out.push(MessageBubble::LinkAttachment { items });
+            // Links on lines of their own with blank lines between them are one list.
+            if let Some(MessageBubble::LinkAttachment { items: list }) = out.last_mut() {
+                list.extend(items);
+            } else {
+                out.push(MessageBubble::LinkAttachment { items });
+            }
             i = block_end;
             continue;
         }
@@ -880,83 +885,38 @@ fn render_data_table_bubble(
     rush: RushTheme,
     md_style: TextViewStyle,
 ) -> AnyElement {
-    let row_count = rows.len();
     let card_id = SharedString::from(format!("{element_id}-card"));
     let menu_id = SharedString::from(format!("{copy_prefix}-table-menu"));
     let scroll_id = SharedString::from(format!("{element_id}-table-scroll"));
-    let col_count = headers.len().max(1);
-    let min_table_width = px((col_count as f32) * 120.0);
     let csv = table_to_csv(&headers, &rows);
     let tsv = table_to_tsv(&headers, &rows);
     let json = table_to_json(&headers, &rows);
-
-    let card = div()
-        .id(scroll_id)
-        .w_full()
-        .rounded(RADIUS_LG)
-        .bg(rush.sunken)
-        .border_1()
-        .border_color(rush.border)
-        .overflow_hidden()
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
-        .px_3()
-        .py_2()
-        .child(
-            v_flex()
-                .w_full()
-                .min_w(min_table_width)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .border_b_1()
-                        .border_color(rush.border_strong)
-                        .children(headers.iter().enumerate().map(|(col_ix, header)| {
-                            let cell_id = SharedString::from(format!("{element_id}-th-{col_ix}"));
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_2p5()
-                                .py_1p5()
-                                .type_size(TYPE_SECONDARY)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rush.text)
-                                .child(render_table_cell_content(
-                                    cell_id,
-                                    header,
-                                    rush,
-                                    md_style.clone(),
-                                ))
-                        })),
-                )
-                .children(rows.iter().enumerate().map(|(row_ix, row)| {
-                    let has_bottom_rule = row_ix + 1 < row_count;
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .when(has_bottom_rule, |r| r.border_b_1().border_color(rush.hair))
-                        .children((0..col_count).map(|col_ix| {
-                            let cell_id =
-                                SharedString::from(format!("{element_id}-td-{row_ix}-{col_ix}"));
-                            let cell_value = row.get(col_ix).map(String::as_str).unwrap_or("");
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_2p5()
-                                .py_1p5()
-                                .type_size(TYPE_SECONDARY)
-                                .text_color(rush.text)
-                                .child(render_table_cell_content(
-                                    cell_id,
-                                    cell_value,
-                                    rush,
-                                    md_style.clone(),
-                                ))
-                        }))
-                })),
-        )
-        .into_any_element();
+    let columns = table_columns(&headers, &rows);
+    let cell = |id: String, value: &str| -> AnyElement {
+        if value.contains(['*', '`', '[', '_', '~', '<']) {
+            render_table_cell_content(SharedString::from(id), value, rush, md_style.clone())
+        } else {
+            div().child(value.to_owned()).into_any_element()
+        }
+    };
+    let header = headers
+        .iter()
+        .enumerate()
+        .map(|(ix, value)| cell(format!("{element_id}-th-{ix}"), value))
+        .collect();
+    let body = rows
+        .iter()
+        .enumerate()
+        .map(|(row_ix, row)| {
+            (0..columns.len())
+                .map(|ix| {
+                    let value = row.get(ix).map(String::as_str).unwrap_or("");
+                    cell(format!("{element_id}-td-{row_ix}-{ix}"), value)
+                })
+                .collect()
+        })
+        .collect();
+    let card = data_table(scroll_id, &columns, header, body, &rush).into_any_element();
 
     HoverMenuBubble::new(card_id, menu_id, rush, true, card, move |menu, _, _| {
         let raw_markdown = raw_markdown.clone();
@@ -1387,34 +1347,49 @@ fn render_image_fallback(source: &str, rush: RushTheme) -> AnyElement {
         .into_any_element()
 }
 
+/// Links on lines of their own (a reply's sources, say) as one flat list: each row is the
+/// link's title over its address, opened by a click. No frame: the rows sit in the reply.
 fn render_link_attachment_bubble(
     element_id: SharedString,
     items: Vec<(String, String)>,
     rush: RushTheme,
 ) -> AnyElement {
+    let text = |label: String, address: String| {
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .type_size(TYPE_SECONDARY)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rush.text)
+                    .truncate()
+                    .child(label),
+            )
+            .child(
+                div()
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_muted)
+                    .truncate()
+                    .child(address),
+            )
+    };
     v_flex()
         .w_full()
         .min_w_0()
-        .rounded(RADIUS_LG)
-        .bg(rush.item)
-        .border_1()
-        .border_color(rush.border)
-        .p_2()
-        .gap_1()
         .children(items.into_iter().enumerate().map(|(ix, (label, url))| {
             let row_id = SharedString::from(format!("{element_id}-link-{ix}"));
-            let copy_id = SharedString::from(format!("{element_id}-link-copy-{ix}"));
+            let row = h_flex()
+                .id(row_id)
+                .w_full()
+                .items_center()
+                .gap_2()
+                .rounded(RADIUS_MD)
+                .px_2()
+                .py_1();
             if is_openable_message_link(&url) {
                 let href = url.clone();
-                h_flex()
-                    .id(row_id)
-                    .w_full()
-                    .items_center()
-                    .gap_2()
-                    .rounded(RADIUS_MD)
-                    .px_2p5()
-                    .py_1p5()
-                    .smooth()
+                row.smooth()
                     .hover_bg(rush.fill)
                     .active_bg(rush.selection)
                     .cursor_pointer()
@@ -1426,71 +1401,31 @@ fn render_link_attachment_bubble(
                             .size(ICON_SM)
                             .text_color(rush.text_muted),
                     )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .truncate()
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_muted)
-                                    .truncate()
-                                    .child(url),
-                            ),
-                    )
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(ICON_SM)
-                            .text_color(rush.text_subtle),
-                    )
+                    .child(text(label, link_address(&url)))
                     .into_any_element()
             } else {
-                h_flex()
-                    .id(row_id)
-                    .w_full()
-                    .items_center()
-                    .gap_2()
-                    .rounded(RADIUS_MD)
-                    .px_2p5()
-                    .py_1p5()
-                    .child(
-                        Icon::new(IconName::FileText)
-                            .size(ICON_SM)
-                            .text_color(rush.text_muted),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .truncate()
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_muted)
-                                    .truncate()
-                                    .child(url.clone()),
-                            ),
-                    )
-                    .child(Clipboard::new(copy_id).value(url).tooltip("Copy path"))
-                    .into_any_element()
+                let copy_id = SharedString::from(format!("{element_id}-link-copy-{ix}"));
+                row.child(
+                    Icon::new(IconName::FileText)
+                        .size(ICON_SM)
+                        .text_color(rush.text_muted),
+                )
+                .child(text(label, url.clone()))
+                .child(Clipboard::new(copy_id).value(url).tooltip("Copy path"))
+                .into_any_element()
             }
         }))
         .into_any_element()
+}
+
+/// A web address as a person reads it: no scheme, `www.` or trailing slash.
+fn link_address(url: &str) -> String {
+    let bare = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let bare = bare.strip_prefix("www.").unwrap_or(bare);
+    bare.strip_suffix('/').unwrap_or(bare).to_owned()
 }
 
 type ActionHandler = crate::native_ui::renderer::ActionHandler;
@@ -2022,6 +1957,48 @@ mod tests {
                     "[![badge](https://img.shields.io/badge/ci-pass.svg)](https://example.com/ci)\n\nMixed:\n- [One](https://example.com)\n- Plain bullet".to_owned()
                 ),
             ]
+        );
+    }
+
+    // Failure cases: sources with blank lines between them become one framed card each, a
+    // link list run on past the prose after it, or an address keeps its scheme and `www.`.
+    #[test]
+    fn links_on_their_own_lines_are_one_list_whatever_the_blank_lines_between() {
+        let md = "**Sources:**\n\n[Paper](https://arxiv.org/abs/2612.05507)\n\n[Card](https://www.huggingface.co/nvidia/)\n\nThat is all.\n\n[Later](https://example.com)";
+        let bubbles = segment_message_bubbles(md);
+        assert_eq!(
+            bubbles,
+            vec![
+                MessageBubble::Prose("**Sources:**".to_owned()),
+                MessageBubble::LinkAttachment {
+                    items: vec![
+                        (
+                            "Paper".to_owned(),
+                            "https://arxiv.org/abs/2612.05507".to_owned()
+                        ),
+                        (
+                            "Card".to_owned(),
+                            "https://www.huggingface.co/nvidia/".to_owned()
+                        ),
+                    ],
+                },
+                MessageBubble::Prose("That is all.".to_owned()),
+                MessageBubble::LinkAttachment {
+                    items: vec![("Later".to_owned(), "https://example.com".to_owned())],
+                },
+            ]
+        );
+        assert_eq!(
+            link_address("https://arxiv.org/abs/2612.05507"),
+            "arxiv.org/abs/2612.05507"
+        );
+        assert_eq!(
+            link_address("https://www.huggingface.co/nvidia/"),
+            "huggingface.co/nvidia"
+        );
+        assert_eq!(
+            link_address("rushdino://space/s1/a.md"),
+            "rushdino://space/s1/a.md"
         );
     }
 

@@ -297,6 +297,27 @@ impl Gallery {
                         )),
                 ),
             )
+            .child(row("Table", r).child({
+                let headers: Vec<String> =
+                    ["Bot", "Model", "Runs", "Cost"].map(String::from).to_vec();
+                let rows: Vec<Vec<String>> = [
+                    ["Architect", "claude-opus-5-5", "3", "$4.21"],
+                    ["Builder", "gpt-5.5-codex", "17", "$12.80"],
+                ]
+                .map(|row| row.map(String::from).to_vec())
+                .to_vec();
+                let columns = t::table_columns(&headers, &rows);
+                let cell = |text: &String| gpui::div().child(text.clone()).into_any_element();
+                t::data_table(
+                    "table",
+                    &columns,
+                    headers.iter().map(cell).collect(),
+                    rows.iter()
+                        .map(|row| row.iter().map(cell).collect())
+                        .collect(),
+                    r,
+                )
+            }))
             .child(
                 row("Pick several", r).child(
                     t::choice_card("ticks", r)

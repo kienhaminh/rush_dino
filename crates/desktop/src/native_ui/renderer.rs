@@ -29,7 +29,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
     SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    ghost_button, primary_button, secondary_button,
+    data_table, ghost_button, primary_button, secondary_button, table_columns,
 };
 
 /// Sends a text as the user's next message: what a `send` button does.
@@ -1162,89 +1162,58 @@ fn render_table(
                     ),
             )
         })
-        .child(
-            div()
-                .id(SharedString::from(format!(
-                    "{}-{path}-tbl-scroll",
-                    ctx.root_id
-                )))
-                .w_full()
-                .rounded(RADIUS_MD)
-                .bg(rush.canvas)
-                .border_1()
-                .border_color(rush.border)
-                .overflow_hidden()
-                .overflow_x_scroll()
-                .restrict_scroll_to_axis()
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w(px((columns.len().max(1) as f32) * 110.0))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .bg(rush.sunken)
-                                .border_b_1()
-                                .border_color(rush.border)
-                                .children(columns.iter().enumerate().map(|(c_idx, col_name)| {
-                                    let indicator = match sort {
-                                        Some((idx, true)) if idx == c_idx => " ▲",
-                                        Some((idx, false)) if idx == c_idx => " ▼",
-                                        _ => "",
-                                    };
-                                    let se = ctx.state_entity.clone();
-                                    let key = path.to_owned();
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "{}-{path}-th-{c_idx}",
-                                            ctx.root_id
-                                        )))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .when(sortable, |d| {
-                                            d.cursor_pointer().hover(|s| s.bg(rush.fill)).on_click(
-                                                move |_, _, cx| {
-                                                    se.update(cx, |s, cx| {
-                                                        let next = match s.table_sorts.get(&key) {
-                                                            Some((idx, asc)) if *idx == c_idx => {
-                                                                (c_idx, !asc)
-                                                            }
-                                                            _ => (c_idx, true),
-                                                        };
-                                                        s.table_sorts.insert(key.clone(), next);
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            )
-                                        })
-                                        .truncate()
-                                        .type_size(TYPE_MICRO)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rush.text_muted)
-                                        .child(format!("{col_name}{indicator}"))
-                                })),
-                        )
-                        .children(row_strings.into_iter().enumerate().map(|(r_idx, row)| {
-                            h_flex()
-                                .w_full()
-                                .when(r_idx > 0, |r| r.border_t_1().border_color(rush.hair))
-                                .children(row.into_iter().map(|cell| {
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .truncate()
-                                        .type_size(TYPE_MICRO)
-                                        .tabular_nums()
-                                        .text_color(rush.text)
-                                        .child(cell)
-                                }))
-                        })),
-                ),
-        )
+        .child({
+            let column_sizes = table_columns(columns, &row_strings);
+            let header = columns
+                .iter()
+                .enumerate()
+                .map(|(c_idx, col_name)| {
+                    let indicator = match sort {
+                        Some((idx, true)) if idx == c_idx => " ▲",
+                        Some((idx, false)) if idx == c_idx => " ▼",
+                        _ => "",
+                    };
+                    let se = ctx.state_entity.clone();
+                    let key = path.to_owned();
+                    div()
+                        .id(SharedString::from(format!(
+                            "{}-{path}-th-{c_idx}",
+                            ctx.root_id
+                        )))
+                        .when(sortable, |d| {
+                            d.cursor_pointer()
+                                .hover(|s| s.text_color(rush.accent_text))
+                                .on_click(move |_, _, cx| {
+                                    se.update(cx, |s, cx| {
+                                        let next = match s.table_sorts.get(&key) {
+                                            Some((idx, asc)) if *idx == c_idx => (c_idx, !asc),
+                                            _ => (c_idx, true),
+                                        };
+                                        s.table_sorts.insert(key.clone(), next);
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .child(format!("{col_name}{indicator}"))
+                        .into_any_element()
+                })
+                .collect();
+            let body = row_strings
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|cell| div().tabular_nums().child(cell).into_any_element())
+                        .collect()
+                })
+                .collect();
+            data_table(
+                SharedString::from(format!("{}-{path}-tbl-scroll", ctx.root_id)),
+                &column_sizes,
+                header,
+                body,
+                &rush,
+            )
+        })
         .when_some(cut_note, |col, note| col.child(muted_note(note, rush)))
         .into_any_element()
 }
