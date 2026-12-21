@@ -26,7 +26,9 @@ use crate::theme::{
     ghost_button, hover_scope,
 };
 use crate::views::chat::avatar::bot_accent;
-use crate::views::chat::bubbles::{MessageBubble, segment_message_bubbles};
+use crate::views::chat::bubbles::{
+    MessageBubble, message_menu, part_actions, segment_message_bubbles, widget_actions,
+};
 use crate::views::chat::helpers::{
     BotOption, TranscriptTurn, active_bot_option, build_bot_options, format_day_label_with_today,
     group_agent_notes_by_turn_index, group_messages_into_turns, is_human, is_main_actor,
@@ -1030,6 +1032,7 @@ fn render_transcript_row(
             let plain = crate::models::spaces::tags_as_text(content);
             let copy_text = parse_operator_message(&plain).text;
             let mut actions = Vec::new();
+            let copy = (!copy_text.trim().is_empty()).then(|| copy_text.clone());
             if !copy_text.trim().is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-main-user-{id}")),
@@ -1058,6 +1061,7 @@ fn render_transcript_row(
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .actions(actions)
+            .menu(message_menu(copy, Vec::new()), false)
             .into_any_element()
         }
         TranscriptRow::MainAgentTurn {
@@ -1083,12 +1087,25 @@ fn render_transcript_row(
                 .collect::<Vec<_>>()
                 .join("\n\n");
             let mut actions = Vec::new();
+            let copy = (!copy_text.is_empty()).then(|| copy_text.clone());
             if !copy_text.is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-main-agent-{turn_id}")),
                     copy_text,
                 ));
             }
+            let mut parts = Vec::new();
+            for reply in replies {
+                parts.extend(reply.bubbles.iter().filter_map(part_actions));
+                parts.extend(reply.ui_widgets.iter().map(|widget| {
+                    widget_actions(
+                        widget,
+                        view.widget_code_views.contains(&widget.id),
+                        cx.entity(),
+                    )
+                }));
+            }
+            let more = !parts.is_empty();
             if let Some((trace, el_id)) = trace_id.as_ref().zip(trace_element_id.as_ref()) {
                 actions.push(trace_button_id(el_id.clone(), trace.clone(), cx));
             }
@@ -1120,6 +1137,7 @@ fn render_transcript_row(
             .header_aside(team_summary)
             .meta_line(team_open)
             .actions(actions)
+            .menu(message_menu(copy, parts), more)
             .into_any_element()
         }
         TranscriptRow::TeamNote { activity, .. } => render_team_note(
@@ -1139,6 +1157,7 @@ fn render_transcript_row(
             let plain = crate::models::spaces::tags_as_text(content);
             let copy_text = parse_operator_message(&plain).text;
             let mut actions = Vec::new();
+            let copy = (!copy_text.trim().is_empty()).then(|| copy_text.clone());
             if !copy_text.trim().is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-peer-op-{id}")),
@@ -1164,6 +1183,7 @@ fn render_transcript_row(
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .actions(actions)
+            .menu(message_menu(copy, Vec::new()), false)
             .into_any_element()
         }
         TranscriptRow::PeerBotReply {
@@ -1187,12 +1207,22 @@ fn render_transcript_row(
             let peer_agent = agents.iter().find(|a| a.matches_id(&active_bot_id));
             let peer_name = crate::models::agent_display_name(&active_bot_id, agents).to_owned();
             let mut actions = Vec::new();
+            let copy = (!content.trim().is_empty()).then(|| content.to_string());
             if !content.trim().is_empty() {
                 actions.push(copy_action_button(
                     SharedString::from(format!("copy-peer-bot-{id}")),
                     content.to_string(),
                 ));
             }
+            let mut parts: Vec<_> = bubbles.iter().filter_map(part_actions).collect();
+            parts.extend(ui_widgets.iter().map(|widget| {
+                widget_actions(
+                    widget,
+                    view.widget_code_views.contains(&widget.id),
+                    cx.entity(),
+                )
+            }));
+            let more = !parts.is_empty();
             let body = render_peer_bot_reply(
                 element_id.clone(),
                 copy_prefix.clone(),
@@ -1221,6 +1251,7 @@ fn render_transcript_row(
             .header_aside(team_summary)
             .meta_line(team_open)
             .actions(actions)
+            .menu(message_menu(copy, parts), more)
             .into_any_element()
         }
         TranscriptRow::FailedRun { error, .. } => render_failed_run_notice(error.as_deref(), rush),
