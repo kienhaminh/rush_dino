@@ -11,7 +11,7 @@ use rushdino_common::{
 use super::InboxDispatcher;
 use crate::{
     agent_message_store::{AgentMessage, AgentMessageState, SendMessageOptions},
-    background_processes::{reason, BackgroundProcesses},
+    background_processes::DelegationProcessGuard,
     engine::{
         assistant_runs::forward_runtime_events_with_live_stream,
         bootstrap::{title_from, Audience, TurnContext, TurnScope},
@@ -322,6 +322,15 @@ impl InboxDispatcher {
             .as_ref()
             .map(|ctx| ctx.selected_skills.clone())
             .unwrap_or_default();
+        let scoped_ctx = if routine_ctx.as_ref().is_some_and(|ctx| ctx.read_only) {
+            Arc::new(
+                scoped_ctx
+                    .restricted_to(crate::engine::subagents::READ_ONLY_TOOLS)
+                    .inherit_tool_metrics(&scoped_ctx),
+            )
+        } else {
+            scoped_ctx
+        };
         let mut prior_history = prior_res?;
         prior_history.extend(other_channel?);
         if let Some(ctx) = &routine_ctx {
@@ -900,19 +909,24 @@ impl InboxDispatcher {
     }
 
     pub(super) async fn process_main_messages(&self, messages: Vec<AgentMessage>) -> Result<()> {
+        let mut preloaded_routine = None;
         if messages.len() == 1 {
             if self.block_unavailable_routine(&messages[0]).await? {
                 return Ok(());
             }
             if let Some(loop_id) = messages[0].loop_id.as_deref() {
-                if let Err(err) = crate::agent_loops::prepare_routine_execution(
+                match crate::agent_loops::prepare_routine_execution(
                     self.turn.conversation.pool().as_ref(),
                     self.turn.skills.as_ref(),
                     loop_id,
                 )
                 .await
                 {
-                    crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone())
+                    Ok(ctx) => preloaded_routine = Some(ctx),
+                    Err(err) => {
+                        crate::agent_loops::AgentLoopStore::new(
+                            self.turn.conversation.pool().clone(),
+                        )
                         .finish_run_by_message(
                             loop_id,
                             &messages[0].id,
@@ -922,8 +936,9 @@ impl InboxDispatcher {
                             chrono::Utc::now(),
                         )
                         .await?;
-                    self.store.mark_processed(&messages[0].id).await?;
-                    return Ok(());
+                        self.store.mark_processed(&messages[0].id).await?;
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -944,7 +959,9 @@ impl InboxDispatcher {
                 "main engine unavailable; message requeued".to_owned(),
             ));
         };
-        let (reply, provisional) = engine.wake_main_from_inbox_batch(&messages).await?;
+        let (reply, provisional) = engine
+            .wake_main_from_inbox_batch(&messages, preloaded_routine)
+            .await?;
         let pool = self.turn.conversation.pool();
         for message in &messages {
             // Main's answer to an outside chat goes back to it, like a teammate's (channels.md).
@@ -1067,6 +1084,7 @@ impl InboxDispatcher {
     ) -> Result<bool> {
         let pool = self.turn.conversation.pool();
         let policy = self.safety.notifications();
+        let now = chrono::Utc::now();
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let is_goal = match loop_id {
             Some(id) => {
@@ -1081,60 +1099,11 @@ impl InboxDispatcher {
         };
         let source_kind = if is_goal { "goal" } else { "routine" };
         let source_id = loop_id.unwrap_or(receipt);
-        if let Some(channel_id) = crate::channel_turn::channel_of_conversation(destination) {
-            let allowed: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM channels WHERE id=?1 AND state='active')",
-            )
-            .bind(channel_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            let mut inserted = false;
-            if let Some(text) = text.filter(|t| allowed && !t.trim().is_empty()) {
-                let decision = crate::safety::evaluate_proactive_in(
-                    &mut tx,
-                    &policy,
-                    destination,
-                    source_kind,
-                    source_id,
-                    bot_id,
-                    text,
-                    chrono::Utc::now(),
-                )
-                .await?;
-                if matches!(decision, crate::safety::DeliveryDecision::DeliverNow { .. }) {
-                    let source_ref = format!("routine-result:{receipt}");
-                    let now = chrono::Utc::now().to_rfc3339();
-                    let res = sqlx::query(
-                        "INSERT OR IGNORE INTO channel_messages \
-                         (id, channel_id, direction, bot_id, text, state, source_ref, created_at, updated_at) \
-                         VALUES (?1, ?2, 'out', ?3, ?4, 'pending', ?5, ?6, ?6)",
-                    )
-                    .bind(Uuid::new_v4().to_string())
-                    .bind(channel_id)
-                    .bind(bot_id)
-                    .bind(text)
-                    .bind(&source_ref)
-                    .bind(&now)
-                    .execute(&mut *tx)
-                    .await?;
-                    inserted = res.rows_affected() > 0;
-                }
-            }
-            tx.commit().await?;
-            if inserted {
-                self.turn.conversation.notify_commit(destination);
-            }
-            return Ok(allowed);
-        }
-        let allowed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
-             AND source IN ('desktop','session','desktop_peer','telegram_dm') AND archived_at IS NULL)",
-        )
-        .bind(destination)
-        .fetch_one(&mut *tx)
-        .await?;
+        let target =
+            crate::safety::destination_target_in(&mut tx, destination, Some(bot_id)).await?;
+        let allowed = target.is_some();
         let mut inserted = false;
-        if let Some(text) = text.filter(|t| allowed && !t.trim().is_empty()) {
+        if let (Some(target), Some(text)) = (target, text.filter(|t| !t.trim().is_empty())) {
             let decision = crate::safety::evaluate_proactive_in(
                 &mut tx,
                 &policy,
@@ -1143,25 +1112,39 @@ impl InboxDispatcher {
                 source_id,
                 bot_id,
                 text,
-                chrono::Utc::now(),
+                now,
             )
             .await?;
             if matches!(decision, crate::safety::DeliveryDecision::DeliverNow { .. }) {
-                let message = Message::new(
-                    format!("routine-result:{receipt}"),
-                    Role::Assistant,
-                    text.to_owned(),
-                );
-                inserted = self
-                    .turn
-                    .conversation
-                    .insert_message(&mut tx, destination, &message, true)
+                let msg_id = format!("routine-result:{receipt}");
+                inserted = crate::safety::deliver_proactive_in(
+                    &mut tx,
+                    &self.turn.conversation,
+                    &target,
+                    destination,
+                    bot_id,
+                    &msg_id,
+                    text,
+                    None,
+                    now,
+                    true,
+                )
+                .await?;
+                if inserted
+                    && matches!(
+                        target,
+                        crate::safety::DestinationTarget::UserChat
+                            | crate::safety::DestinationTarget::TelegramDm { .. }
+                    )
+                {
+                    let run_id: Option<String> = sqlx::query_scalar(
+                        "SELECT id FROM runtime_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1",
+                    )
+                    .bind(format!("routine:{receipt}"))
+                    .fetch_optional(&mut *tx)
                     .await?;
-                if inserted {
-                    let run_id: Option<String> = sqlx::query_scalar("SELECT id FROM runtime_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1")
-                        .bind(format!("routine:{receipt}"))
-                        .fetch_optional(&mut *tx).await?;
                     if let Some(run_id) = run_id {
+                        let message = Message::new(msg_id, Role::Assistant, text.to_owned());
                         rushdino_common::user_notifications::link_progress_final(
                             &mut tx,
                             destination,
@@ -1170,11 +1153,6 @@ impl InboxDispatcher {
                         )
                         .await?;
                     }
-                    sqlx::query("UPDATE conversations SET updated_at=? WHERE id=?")
-                        .bind(chrono::Utc::now().to_rfc3339())
-                        .bind(destination)
-                        .execute(&mut *tx)
-                        .await?;
                 }
             }
         }
@@ -1183,51 +1161,6 @@ impl InboxDispatcher {
             self.turn.conversation.notify_commit(destination);
         }
         Ok(allowed)
-    }
-}
-
-struct DelegationProcessGuard {
-    processes: Option<Arc<BackgroundProcesses>>,
-    run_id: String,
-    cleaned: bool,
-}
-
-impl DelegationProcessGuard {
-    fn new(processes: Option<Arc<BackgroundProcesses>>, run_id: String) -> Self {
-        Self {
-            processes,
-            run_id,
-            cleaned: false,
-        }
-    }
-
-    async fn finish(&mut self) {
-        if self.cleaned {
-            return;
-        }
-        self.cleaned = true;
-        if let Some(processes) = self.processes.take() {
-            processes
-                .stop_run(&self.run_id, reason::DELEGATION_ENDED)
-                .await;
-        }
-    }
-}
-
-impl Drop for DelegationProcessGuard {
-    fn drop(&mut self) {
-        if self.cleaned {
-            return;
-        }
-        self.cleaned = true;
-        if let Some(processes) = self.processes.take() {
-            let run_id = std::mem::take(&mut self.run_id);
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    processes.stop_run(&run_id, reason::DELEGATION_ENDED).await;
-                });
-            }
-        }
     }
 }
 

@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::{
     agent_manager::AgentManager,
-    background_processes::{reason, BackgroundProcesses},
+    background_processes::{BackgroundProcesses, DelegationProcessGuard},
     caller::Turn,
     conversation::ConversationManager,
     engine::{
@@ -66,7 +66,7 @@ pub const MAX_SUBAGENT_TIMEOUT_SECS: u64 = 600;
 
 pub const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 120;
 pub const MIN_WAIT_TIMEOUT_SECS: u64 = 1;
-pub const MAX_WAIT_TIMEOUT_SECS: u64 = 300;
+pub const MAX_WAIT_TIMEOUT_SECS: u64 = MAX_SUBAGENT_TIMEOUT_SECS;
 
 const MAX_TASK_CHARS: usize = 16_000;
 
@@ -173,20 +173,41 @@ pub struct SubagentSpawnResult {
     pub error: Option<String>,
 }
 
-/// Ensures any background processes started by the subagent are stopped on finish, timeout,
-/// abort, or task drop.
-struct SubagentProcessGuard {
-    processes: Arc<BackgroundProcesses>,
+/// Fails the `runtime_runs` row if the spawned subagent task panics or is dropped before
+/// reaching a terminal state, preventing leaked `run_tokens` zombies.
+struct SubagentRunGuard {
+    runtime: Arc<AgentRuntime>,
     run_id: String,
+    armed: bool,
 }
 
-impl Drop for SubagentProcessGuard {
+impl SubagentRunGuard {
+    fn new(runtime: Arc<AgentRuntime>, run_id: String) -> Self {
+        Self {
+            runtime,
+            run_id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SubagentRunGuard {
     fn drop(&mut self) {
-        let processes = self.processes.clone();
-        let run_id = self.run_id.clone();
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        let runtime = self.runtime.clone();
+        let run_id = std::mem::take(&mut self.run_id);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
-                processes.stop_run(&run_id, reason::DELEGATION_ENDED).await;
+                let _ = runtime
+                    .mark_failed(&run_id, "Subagent task terminated unexpectedly.")
+                    .await;
             });
         }
     }
@@ -391,6 +412,8 @@ impl SubagentRunner {
             pause_operator: None,
             loop_id: None,
             turn_prefix_snapshot: Arc::new(RwLock::new(None)),
+            prompt_cache_key_override: (mode == SubagentMode::Fork).then(|| parent_conv.to_owned()),
+            subagent_read_only: read_only,
         }
     }
 
@@ -522,10 +545,17 @@ impl SubagentRunner {
             .get()
             .and_then(Weak::upgrade)
             .ok_or_else(|| AppError::Agent("subagent session context unavailable".to_owned()))?;
-        let child_session_ctx = Arc::new(Self::build_child_session_ctx(
-            &base_session_ctx,
-            params.read_only,
-        ));
+        let child_session_ctx = if params.mode == SubagentMode::Fork {
+            // Preserve the parent's exact tool definitions so provider prefix caching matches
+            // byte-for-byte; `tool_orchestrator` enforces `DENIED_SUBAGENT_TOOLS` and
+            // `subagent_read_only` (`READ_ONLY_TOOLS`) at dispatch time.
+            Arc::clone(&base_session_ctx)
+        } else {
+            Arc::new(Self::build_child_session_ctx(
+                &base_session_ctx,
+                params.read_only,
+            ))
+        };
 
         let provider = parent_ctx
             .turn_provider
@@ -636,10 +666,10 @@ impl SubagentRunner {
         let timeout_secs = params.timeout_secs;
         let mode = params.mode;
         tokio::spawn(async move {
-            let _process_guard = SubagentProcessGuard {
-                processes: runner.processes.clone(),
-                run_id: spawned_run_id.clone(),
-            };
+            let mut process_guard =
+                DelegationProcessGuard::new(Some(runner.processes.clone()), spawned_run_id.clone());
+            let mut run_guard =
+                SubagentRunGuard::new(runner.runtime.clone(), spawned_run_id.clone());
             let abort_cancelled = |runtime: Arc<AgentRuntime>, run_id: String| async move {
                 if let Ok(outcome) = runtime.abort_run(&run_id).await {
                     if !outcome.snapshot.state.is_terminal() {
@@ -651,6 +681,8 @@ impl SubagentRunner {
                 () = cancel_token.cancelled() => {
                     trace.finish_error(Some("Subagent cancelled before starting."));
                     abort_cancelled(runner.runtime.clone(), spawned_run_id.clone()).await;
+                    run_guard.disarm();
+                    process_guard.finish().await;
                     return;
                 }
                 permit = runner.safety.subagent_gate.acquire() => permit,
@@ -659,6 +691,8 @@ impl SubagentRunner {
                 drop(permit);
                 trace.finish_error(Some("Subagent cancelled before starting."));
                 abort_cancelled(runner.runtime.clone(), spawned_run_id.clone()).await;
+                run_guard.disarm();
+                process_guard.finish().await;
                 return;
             }
             if let Err(err) = runner.safety.check_spend_budget().await {
@@ -668,6 +702,8 @@ impl SubagentRunner {
                     .runtime
                     .mark_failed(&spawned_run_id, &err.to_string())
                     .await;
+                run_guard.disarm();
+                process_guard.finish().await;
                 return;
             }
             let _ = runner
@@ -734,10 +770,12 @@ impl SubagentRunner {
                     let _ = runner.runtime.mark_failed(&spawned_run_id, &error).await;
                 }
                 SubagentOutcome::Failed(error) => {
-                    trace.finish_error(Some(&error));
+                    // `run_and_complete_turn` already called `trace.finish_error`.
                     let _ = runner.runtime.mark_failed(&spawned_run_id, &error).await;
                 }
             }
+            run_guard.disarm();
+            process_guard.finish().await;
         });
 
         if wait {

@@ -227,6 +227,12 @@ impl Dreamer {
                 settings.max_operations,
             )
             .await?
+            || skill_proposals::has_ready_playbook_proposals(
+                &self.pool,
+                &self.home,
+                settings.max_operations,
+            )
+            .await?
             || sim::has_stale_model(&self.pool).await?
             || (settings.web_research_enabled && research::has_queued_agenda(&self.pool).await?);
         let skipped = || {
@@ -417,6 +423,16 @@ impl Dreamer {
                 }
             }
             let spent = runs::spent(&self.pool, id).await?;
+            if let Err(error) = skill_proposals::propose_playbooks_from_routines(
+                &self.pool,
+                &self.home,
+                id,
+                settings.max_operations,
+            )
+            .await
+            {
+                tracing::warn!(dream = id, %error, "passive playbook proposal stage failed");
+            }
             let skill_failure = match routes.get(MAIN_BOT_SLUG) {
                 Ok(main) => (skill_proposals::Proposer {
                     pool: &self.pool,

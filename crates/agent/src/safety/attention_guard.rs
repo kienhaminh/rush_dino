@@ -15,7 +15,6 @@ use chrono_tz::Tz;
 use rushdino_common::{
     config::{parse_hhmm, NotificationPolicyConfig},
     digest::sha256_null_delimited,
-    models::{Message, Role},
     AppError, Result,
 };
 use serde::Serialize;
@@ -359,47 +358,31 @@ pub async fn flush_due_deferred(
         return Ok(0);
     }
 
-    let mut by_dest: BTreeMap<String, Vec<DeferredRow>> = BTreeMap::new();
+    let mut by_key: BTreeMap<(String, String), Vec<DeferredRow>> = BTreeMap::new();
     for row in rows {
         let dest: String = row.get("destination");
-        by_dest.entry(dest).or_default().push(DeferredRow {
-            id: row.get("id"),
-            bot_id: row.get("bot_id"),
-            body: row.get("body"),
-        });
+        let bot_id: String = row.get("bot_id");
+        // Keep channel digests strictly per (channel, bot) so multi-bot seats never mix senders.
+        let group_bot = if crate::channel_turn::channel_of_conversation(&dest).is_some() {
+            bot_id.clone()
+        } else {
+            String::new()
+        };
+        by_key
+            .entry((dest, group_bot))
+            .or_default()
+            .push(DeferredRow {
+                id: row.get("id"),
+                bot_id,
+                body: row.get("body"),
+            });
     }
 
     let mut flushed = 0usize;
     let mut notify_destinations = Vec::new();
-    for (dest, items) in by_dest {
-        let is_channel = crate::channel_turn::channel_of_conversation(&dest);
-        let eligible: bool = if let Some(channel_id) = is_channel {
-            sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM channels WHERE id = ?1 AND state = 'active')",
-            )
-            .bind(channel_id)
-            .fetch_one(&mut *tx)
-            .await?
-        } else {
-            sqlx::query_scalar(
-                "SELECT EXISTS( \
-                     SELECT 1 FROM conversations c \
-                     WHERE c.id = ?1 AND c.owner_id = 'local' AND c.archived_at IS NULL \
-                       AND ( \
-                           c.source IN ('desktop', 'session', 'telegram_dm') \
-                           OR (c.source = 'desktop_peer' AND EXISTS ( \
-                               SELECT 1 FROM bots b \
-                               WHERE c.id = 'desktop-peer:' || b.id \
-                                 AND b.is_main = 0 AND b.inbox_enabled = 1 \
-                           )) \
-                       ) \
-                 )",
-            )
-            .bind(&dest)
-            .fetch_one(&mut *tx)
-            .await?
-        };
-        if !eligible {
+    for ((dest, group_bot), items) in by_key {
+        let bot_check = (!group_bot.is_empty()).then_some(group_bot.as_str());
+        let Some(target) = super::destination_target_in(&mut tx, &dest, bot_check).await? else {
             for item in &items {
                 sqlx::query("DELETE FROM proactive_deliveries WHERE id = ?1")
                     .bind(&item.id)
@@ -407,7 +390,7 @@ pub async fn flush_due_deferred(
                     .await?;
             }
             continue;
-        }
+        };
 
         let digest = if items.len() == 1 {
             items[0].body.clone()
@@ -420,32 +403,26 @@ pub async fn flush_due_deferred(
             format!("Quiet-hours digest ({} updates):\n\n{bullets}", items.len())
         };
         let digest_id = format!("digest:{}", Uuid::new_v4());
-        if let Some(channel_id) = is_channel {
-            let bot_id = items[0].bot_id.as_str();
-            sqlx::query(
-                "INSERT INTO channel_messages \
-                 (id, channel_id, direction, bot_id, text, state, source_ref, created_at, updated_at) \
-                 VALUES (?1, ?2, 'out', ?3, ?4, 'pending', ?5, ?6, ?6)",
-            )
-            .bind(Uuid::new_v4().to_string())
-            .bind(channel_id)
-            .bind(bot_id)
-            .bind(&digest)
-            .bind(&digest_id)
-            .bind(&now_str)
-            .execute(&mut *tx)
-            .await?;
+        let sender_bot = if !group_bot.is_empty() {
+            group_bot.as_str()
         } else {
-            let msg = Message::new(digest_id.clone(), Role::Assistant, digest);
-            conversations
-                .insert_message(&mut tx, &dest, &msg, true)
-                .await?;
+            items[0].bot_id.as_str()
+        };
+        super::deliver_proactive_in(
+            &mut tx,
+            conversations,
+            &target,
+            &dest,
+            sender_bot,
+            &digest_id,
+            &digest,
+            None,
+            now,
+            true,
+        )
+        .await?;
+        if matches!(target, super::DestinationTarget::UserChat) {
             rushdino_common::user_notifications::record_outcome(&mut tx, &digest_id).await?;
-            sqlx::query("UPDATE conversations SET updated_at = ?2 WHERE id = ?1")
-                .bind(&dest)
-                .bind(&now_str)
-                .execute(&mut *tx)
-                .await?;
         }
 
         for item in &items {
@@ -514,24 +491,9 @@ pub async fn background_status(
     .bind(&since_24h)
     .fetch_one(pool)
     .await?;
-    let delivery_rows = sqlx::query(
-        "SELECT id, source_kind, bot_id, state, created_at, delivered_at \
-         FROM proactive_deliveries \
-         ORDER BY created_at DESC LIMIT 10",
-    )
-    .fetch_all(pool)
-    .await?;
-    let recent_deliveries = delivery_rows
-        .into_iter()
-        .map(|r| ProactiveDeliverySummary {
-            id: r.get("id"),
-            source_kind: r.get("source_kind"),
-            bot_id: r.get("bot_id"),
-            state: r.get("state"),
-            created_at: r.get("created_at"),
-            delivered_at: r.get("delivered_at"),
-        })
-        .collect();
+    // `recent_deliveries` is retained empty for `[level 3]` wire compatibility without querying
+    // every 5s poll (the Desktop UI does not render it).
+    let recent_deliveries = Vec::new();
 
     Ok(BackgroundStatus {
         inbox_workers_active,
@@ -563,6 +525,9 @@ mod tests {
         assert!(validate_notification_policy(&p).is_ok());
 
         p.timezone = Some("Mars/Olympus".into());
+        assert!(validate_notification_policy(&p).is_err());
+
+        p.timezone = Some("America/NewYork".into());
         assert!(validate_notification_policy(&p).is_err());
 
         p.timezone = Some("UTC".into());
@@ -859,5 +824,191 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(peer_deferred, 0);
+    }
+
+    #[tokio::test]
+    async fn unified_delivery_desktop_peer_telegram_dm_and_multibot_channel_flush() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        let convs = ConversationManager::new(Arc::new(pool.clone()));
+        let night = DateTime::parse_from_rfc3339("2026-12-21T23:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let morning = DateTime::parse_from_rfc3339("2026-12-22T08:01:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let q_policy = NotificationPolicyConfig {
+            quiet_hours_start: Some("22:00".into()),
+            quiet_hours_end: Some("08:00".into()),
+            timezone: Some("UTC".into()),
+            batch_digest_during_quiet_hours: true,
+            ..Default::default()
+        };
+
+        // 1. desktop-peer:<peer> with enabled inbox_enabled bot.
+        let peer_id = Uuid::new_v4().to_string();
+        let peer_conv = format!("desktop-peer:{peer_id}");
+        sqlx::query(
+            "INSERT INTO bots(id, slug, display_name, description, system_prompt, inbox_enabled, is_main, created_at) \
+             VALUES (?1, 'peer-alpha', 'Alpha', 'd', 'sys', 1, 0, ?2)",
+        )
+        .bind(&peer_id)
+        .bind(night.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO conversations(id, title, kind, owner_id, source, created_at, updated_at) \
+             VALUES (?1, 'Alpha', 'user', 'local', 'desktop_peer', ?2, ?2)",
+        )
+        .bind(&peer_conv)
+        .bind(night.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 2. telegram-dm:<bot>:<account>:<chat_id> with active pairing.
+        let tg_conv = format!("telegram-dm:{peer_id}:123456:987654");
+        sqlx::query(
+            "INSERT INTO bot_telegram_connections(agent_id, enabled, bot_username, allowed_chat_id, state, created_at, updated_at) \
+             VALUES (?1, 1, 'alpha_bot', 987654, 'connected', ?2, ?2)",
+        )
+        .bind(&peer_id)
+        .bind(night.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO conversations(id, title, kind, owner_id, source, created_at, updated_at) \
+             VALUES (?1, 'TG', 'user', 'local', 'telegram_dm', ?2, ?2)",
+        )
+        .bind(&tg_conv)
+        .bind(night.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 3. Multi-bot channel-<id> with two seated bots (and one unseated bot).
+        let bot_b = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO bots(id, slug, display_name, description, system_prompt, inbox_enabled, is_main, created_at) \
+             VALUES (?1, 'peer-beta', 'Beta', 'd', 'sys', 1, 0, ?2)",
+        )
+        .bind(&bot_b)
+        .bind(night.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO channels(id, platform, external_chat_id, kind, title, state, conversation_id, created_at, updated_at) \
+             VALUES ('chan-1', 'telegram', 'ext-1', 'group', 'Team', 'active', 'channel-chan-1', ?1, ?1)",
+        )
+        .bind(night.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO channel_seats(channel_id, bot_id, role, created_at) \
+             VALUES ('chan-1', ?1, 'lead', ?3), ('chan-1', ?2, 'member', ?3)",
+        )
+        .bind(&peer_id)
+        .bind(&bot_b)
+        .bind(night.to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        for (dest, bot, src_id, text) in [
+            (&peer_conv, peer_id.as_str(), "s1", "Peer update"),
+            (&tg_conv, peer_id.as_str(), "s2", "TG update"),
+            (
+                &"channel-chan-1".to_owned(),
+                peer_id.as_str(),
+                "s3",
+                "From alpha",
+            ),
+            (
+                &"channel-chan-1".to_owned(),
+                bot_b.as_str(),
+                "s4",
+                "From beta",
+            ),
+            (
+                &"channel-chan-1".to_owned(),
+                "unseated-bot",
+                "s5",
+                "Should drop",
+            ),
+        ] {
+            let dec = evaluate_proactive_in(
+                &mut tx, &q_policy, dest, "routine", src_id, bot, text, night,
+            )
+            .await
+            .unwrap();
+            assert!(matches!(dec, DeliveryDecision::Deferred { .. }));
+        }
+        tx.commit().await.unwrap();
+
+        let flushed = flush_due_deferred(&pool, &convs, morning, false)
+            .await
+            .unwrap();
+        assert_eq!(flushed, 4);
+
+        // desktop-peer must land in agent_messages as deliverable from peer -> operator.
+        let (from, to, kind): (String, String, String) = sqlx::query_as(
+            "SELECT from_agent, to_agent, kind FROM agent_messages WHERE content LIKE '%Peer update%'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(from, peer_id);
+        assert_eq!(to, "operator");
+        assert_eq!(kind, "deliverable");
+        let peer_msgs: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = ?1")
+                .bind(&peer_conv)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(peer_msgs, 0);
+
+        // telegram_dm must insert into messages AND enqueue a due pending row in telegram_scheduled_messages (ms).
+        let tg_msgs: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = ?1")
+                .bind(&tg_conv)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(tg_msgs, 1);
+        let (tg_state, tg_due_ms, tg_chat): (String, i64, i64) = sqlx::query_as(
+            "SELECT state, due_at, chat_id FROM telegram_scheduled_messages WHERE bot_id = ?1",
+        )
+        .bind(&peer_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(tg_state, "pending");
+        assert_eq!(tg_due_ms, morning.timestamp_millis());
+        assert_eq!(tg_chat, 987654);
+
+        // channel-chan-1 must keep each bot's digest attributed separately and drop unseated bots.
+        let chan_rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT bot_id, text FROM channel_messages WHERE channel_id = 'chan-1' AND direction = 'out'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(chan_rows.len(), 2);
+        let alpha_msg = chan_rows
+            .iter()
+            .find(|(b, _)| b == &peer_id)
+            .expect("alpha channel digest");
+        assert!(alpha_msg.1.contains("From alpha"));
+        assert!(!alpha_msg.1.contains("From beta"));
+        let beta_msg = chan_rows
+            .iter()
+            .find(|(b, _)| b == &bot_b)
+            .expect("beta channel digest");
+        assert!(beta_msg.1.contains("From beta"));
     }
 }

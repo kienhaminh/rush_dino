@@ -19,6 +19,7 @@ pub(crate) struct RoutineExecutionContext {
     pub ephemeral_messages: Vec<Message>,
     pub quiet: bool,
     pub same_thread: bool,
+    pub read_only: bool,
 }
 
 fn clip_text(text: &str, max_chars: usize) -> String {
@@ -79,6 +80,7 @@ pub(crate) async fn prepare_routine_execution(
         .ok_or_else(|| AppError::NotFound(format!("unknown routine: {loop_id}")))?;
 
     let mut selected_skills = Vec::new();
+    let mut read_only = false;
     if let Some(skill_name) = loop_item
         .skill_name
         .as_deref()
@@ -90,6 +92,7 @@ pub(crate) async fn prepare_routine_execution(
                 "playbook skill `{skill_name}` is unavailable or disabled: {err}"
             ))
         })?;
+        read_only = skill_manager.is_read_only_playbook(skill_name);
         selected_skills.push(snapshot);
     }
 
@@ -196,7 +199,58 @@ pub(crate) async fn prepare_routine_execution(
     Ok(RoutineExecutionContext {
         quiet: loop_item.quiet_if_empty || loop_item.goal.is_some(),
         same_thread,
+        read_only,
         selected_skills,
         ephemeral_messages,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn prepare_routine_execution_extracts_playbook_read_only_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let ro_dir = dir.path().join("ro-playbook");
+        let rw_dir = dir.path().join("rw-playbook");
+        std::fs::create_dir_all(&ro_dir).unwrap();
+        std::fs::create_dir_all(&rw_dir).unwrap();
+        std::fs::write(
+            ro_dir.join("SKILL.md"),
+            "---\nname: ro-playbook\ndescription: Read-only audit.\nmetadata:\n  playbook: \"true\"\n  read_only: \"true\"\n---\n\nInspect status.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            rw_dir.join("SKILL.md"),
+            "---\nname: rw-playbook\ndescription: Normal playbook.\nmetadata:\n  playbook: \"true\"\n---\n\nRun checks.\n",
+        )
+        .unwrap();
+
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO agent_loops(id,agent_id,name,prompt,skill_name,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
+             VALUES ('l-ro','main','RO','Inspect','ro-playbook','recurring',3600,1,?1,?1,?1), \
+                    ('l-rw','main','RW','Run','rw-playbook','recurring',3600,1,?1,?1,?1)",
+        )
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let skills = SkillManager::new(dir.path().to_path_buf());
+        assert!(
+            prepare_routine_execution(&pool, &skills, "l-ro")
+                .await
+                .unwrap()
+                .read_only
+        );
+        assert!(
+            !prepare_routine_execution(&pool, &skills, "l-rw")
+                .await
+                .unwrap()
+                .read_only
+        );
+    }
 }

@@ -252,19 +252,24 @@ fn render_proposal_inspector(
     let busy = matches!(action_state, Some(UndoState::Pending));
     let can_act = matches!(proposal.status.as_str(), "proposed" | "acknowledged");
 
-    let rows = vec![
-        parts::kv_row(
-            "Status",
-            proposal_status_label(&proposal.status).to_owned(),
-            rush,
-        ),
-        parts::kv_row(
+    let is_new_playbook = proposal.base_hash.is_empty();
+    let mut rows = vec![parts::kv_row(
+        "Status",
+        proposal_status_label(&proposal.status).to_owned(),
+        rush,
+    )];
+    if !proposal.evidence.is_empty() {
+        rows.push(parts::kv_row(
             "Evidence",
             plural(proposal.evidence.len(), "observation", "observations"),
             rush,
-        ),
-        parts::kv_row("Created", format_day(&proposal.created_at, &now), rush),
-    ];
+        ));
+    }
+    rows.push(parts::kv_row(
+        "Created",
+        format_day(&proposal.created_at, &now),
+        rush,
+    ));
 
     let mut body = vec![parts::quote(proposal.skill.clone(), rush)];
     if !proposal.rationale.trim().is_empty() {
@@ -310,7 +315,17 @@ fn render_proposal_inspector(
                 .pt_1()
                 .child(
                     primary_button("brain-proposal-apply")
-                        .label(if busy { "Applying…" } else { "Apply update" })
+                        .label(if busy {
+                            if is_new_playbook {
+                                "Installing…"
+                            } else {
+                                "Applying…"
+                            }
+                        } else if is_new_playbook {
+                            "Install playbook"
+                        } else {
+                            "Apply update"
+                        })
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
                             let id = apply_id.clone();

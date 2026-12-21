@@ -1572,6 +1572,25 @@ field ActiveBackgroundRunEntry.parent_session_id
 field BackgroundStatusEntry.subagents_active
 field BackgroundStatusEntry.subagents_limit
 
+[level 5]
+field CollisionRecordView.attribute
+field CollisionRecordView.claim_scope
+field CollisionRecordView.created_at
+field CollisionRecordView.id
+field CollisionRecordView.kind
+field CollisionRecordView.status
+field CollisionRecordView.subject
+field CollisionRecordView.text
+field CollisionsResponse.collisions
+field NearCollision.change_id
+field NearCollision.created_at
+field NearCollision.differs
+field NearCollision.dream_id
+field NearCollision.existing_record
+field NearCollision.new_record
+route /api/dreams/collisions
+route /api/dreams/collisions/{}/resolve
+
 [renamed]
 # None yet.
 

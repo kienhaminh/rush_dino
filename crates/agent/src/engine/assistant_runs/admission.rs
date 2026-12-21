@@ -223,6 +223,7 @@ impl AgentEngine {
     pub(crate) async fn wake_main_from_inbox_batch(
         self: &Arc<Self>,
         messages: &[crate::agent_message_store::AgentMessage],
+        preloaded_routine: Option<crate::agent_loops::RoutineExecutionContext>,
     ) -> Result<(String, bool)> {
         let message = messages.first().ok_or_else(|| {
             AppError::Agent("wake_main_from_inbox_batch requires at least one message".to_owned())
@@ -275,7 +276,9 @@ impl AgentEngine {
             hop_count: messages.iter().map(|m| m.hop_count).max().unwrap_or(0),
             ..Default::default()
         };
-        let routine_ctx = if let Some(loop_id) = message.loop_id.as_deref() {
+        let routine_ctx = if let Some(ctx) = preloaded_routine {
+            Some(ctx)
+        } else if let Some(loop_id) = message.loop_id.as_deref() {
             Some(
                 crate::agent_loops::prepare_routine_execution(
                     self.pool.as_ref(),

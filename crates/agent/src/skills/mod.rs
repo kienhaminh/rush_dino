@@ -151,6 +151,14 @@ impl SkillManager {
         })
     }
 
+    /// Returns `true` when `name` is an enabled playbook skill marked `read_only: "true"`.
+    pub fn is_read_only_playbook(&self, name: &str) -> bool {
+        self.read_document(name)
+            .ok()
+            .and_then(|(doc, _, _)| doc.frontmatter.playbook())
+            .is_some_and(|meta| meta.read_only)
+    }
+
     /// Searches current skill files and returns only deterministic, lightweight summaries.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SkillSummary>> {
         let query = query.trim();

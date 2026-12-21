@@ -7,6 +7,7 @@ pub mod boundary_review;
 mod budget;
 pub mod caller;
 mod concurrency;
+mod delivery;
 pub mod grounding;
 pub mod input_validation;
 mod maintenance;
@@ -19,6 +20,7 @@ pub use attention_guard::{
 pub use auto_pause::{AutoPause, ItemHealth, ItemKind, AUTO_PAUSED_BOUNDARY, AUTO_PAUSED_FAILURES};
 pub use budget::SpendBudgetStatus;
 pub use concurrency::{DynamicConcurrencyGate, DynamicPermit};
+pub(crate) use delivery::{deliver_proactive_in, destination_target_in, DestinationTarget};
 pub use maintenance::MaintenanceAdmission;
 
 use std::sync::{Arc, RwLock};

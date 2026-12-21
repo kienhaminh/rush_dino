@@ -576,9 +576,5 @@ pub fn list_after_read<T>(
     previous: Option<Result<Vec<T>, String>>,
     read: Result<Vec<T>, String>,
 ) -> Option<Result<Vec<T>, String>> {
-    match (previous, read) {
-        (_, Ok(list)) => Some(Ok(list)),
-        (Some(Ok(list)), Err(_)) => Some(Ok(list)),
-        (_, Err(err)) => Some(Err(err)),
-    }
+    crate::models::keep_loaded(previous, read)
 }

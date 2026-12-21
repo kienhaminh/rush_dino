@@ -301,12 +301,9 @@ impl RoutinesDialog {
         };
         self.run(
             cx,
-            async move {
-                api.get::<Items<PlaybookOption>>("/api/skills/catalog")
-                    .await
-            },
-            move |view, result, _| {
-                if let Ok(mut list) = result.map(|r| r.items) {
+            async move { api.get::<Items<PlaybookOption>>("/api/skills").await },
+            move |view, result, _| match result.map(|r| r.items) {
+                Ok(mut list) => {
                     list.sort_by(|a, b| {
                         b.playbook
                             .is_some()
@@ -314,6 +311,9 @@ impl RoutinesDialog {
                             .then_with(|| a.name.cmp(&b.name))
                     });
                     view.skills = list;
+                }
+                Err(err) => {
+                    view.action_error = Some(format!("Could not load playbooks: {}", err.message));
                 }
             },
         );

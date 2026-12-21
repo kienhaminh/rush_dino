@@ -246,6 +246,28 @@ async fn run_guarded(
             None,
         );
     }
+    let in_subagent = invocation
+        .context
+        .conversation_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with(crate::engine::subagents::SUBAGENT_CONVERSATION_PREFIX));
+    if in_subagent {
+        let tool = invocation.tool_name.as_str();
+        let denied = crate::engine::subagents::DENIED_SUBAGENT_TOOLS.contains(&tool)
+            || (invocation.context.subagent_read_only
+                && !crate::engine::subagents::READ_ONLY_TOOLS.contains(&tool));
+        if denied {
+            let message = format!("Tool `{tool}` is unavailable in this subagent context.");
+            emit_tool_end(event_tx, invocation, &message, true).await;
+            return (
+                message,
+                true,
+                0,
+                Some(ToolFailure::new("subagent_tool_denied", true)),
+                None,
+            );
+        }
+    }
     let visible;
     let args_str = if invocation.tool_name == "space" {
         visible = observable_args(invocation).to_string();
@@ -465,4 +487,51 @@ async fn emit_tool_end(
         },
     )
     .await;
+}
+
+#[cfg(test)]
+mod subagent_guard_tests {
+    use super::*;
+    use crate::runtime_context::ToolExecutionContext;
+
+    #[tokio::test]
+    async fn subagent_denies_disallowed_and_non_read_only_tools_at_dispatch() {
+        let registry = Arc::new(ToolRegistry::new());
+        let denied_call = ToolInvocation {
+            call_id: "c1".to_owned(),
+            tool_name: "send_user".to_owned(),
+            arguments: serde_json::json!({}),
+            context: ToolExecutionContext {
+                conversation_id: Some("subagent:r1".to_owned()),
+                subagent_read_only: false,
+                ..Default::default()
+            },
+        };
+        let out = execute_invocation(
+            denied_call,
+            registry.clone(),
+            TaintLevel::Clean,
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert!(out.is_error);
+        assert_eq!(out.failure_kind.as_deref(), Some("subagent_tool_denied"));
+
+        let ro_call = ToolInvocation {
+            call_id: "c2".to_owned(),
+            tool_name: "bash".to_owned(),
+            arguments: serde_json::json!({ "command": "echo hi" }),
+            context: ToolExecutionContext {
+                conversation_id: Some("subagent:r2".to_owned()),
+                subagent_read_only: true,
+                ..Default::default()
+            },
+        };
+        let out_ro =
+            execute_invocation(ro_call, registry, TaintLevel::Clean, None, None, None).await;
+        assert!(out_ro.is_error);
+        assert_eq!(out_ro.failure_kind.as_deref(), Some("subagent_tool_denied"));
+    }
 }

@@ -112,6 +112,11 @@ pub struct ToolExecutionContext {
     /// Exact `[system, ...completed_history]` prefix captured before tool execution so
     /// `subagent(mode="fork")` can clone the parent's prompt prefix without mutating history.
     pub turn_prefix_snapshot: Arc<RwLock<Option<Arc<Vec<rushdino_common::models::Message>>>>>,
+    /// Optional cache shard key override (used by `fork` subagents to share their parent's shard).
+    pub prompt_cache_key_override: Option<String>,
+    /// When `true` on a `subagent:` context, `ToolRouter` enforces `READ_ONLY_TOOLS` at dispatch
+    /// time so `fork` subagents can keep parent tool definitions byte-identical for cache hits.
+    pub subagent_read_only: bool,
 }
 
 impl ToolExecutionContext {

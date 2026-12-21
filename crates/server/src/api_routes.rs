@@ -448,6 +448,12 @@ api_routes! {
     "/api/dreams/records" {
         GET routes::dreams::records => "List a scope's derived Memory records and Guidance items",
     }
+    "/api/dreams/collisions" {
+        GET routes::dreams::list_collisions => "List unresolved near-collision memory records",
+    }
+    "/api/dreams/collisions/:id/resolve" {
+        POST routes::dreams::resolve_collision => "Resolve a near-collision entry (keep_both, keep_new, keep_existing)",
+    }
     "/api/dreams/sim" {
         GET routes::dreams::list_sim => "List Self-Improvement Memory (SIM) ledger entries",
     }

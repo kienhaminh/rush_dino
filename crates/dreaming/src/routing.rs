@@ -194,7 +194,8 @@ pub(super) async fn observation_owner(
         .evidence
         .agent_id
         .as_deref()
-        .filter(|id| !id.trim().is_empty());
+        .filter(|id| !id.trim().is_empty())
+        .map(|id| if id == "main" { main_id.as_str() } else { id });
     let conversation = observation.evidence.conversation_id.as_deref();
     let attributed = if let Some(id) = conversation {
         if id.contains("@channel-")
@@ -204,30 +205,70 @@ pub(super) async fn observation_owner(
         {
             return Ok(None);
         }
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT kind,source FROM conversations WHERE id=?1")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?;
-        let Some((kind, source)) = row else {
-            return Ok(None);
-        };
-        if let Some(bot) = super::idle_gate::inbox_bot_id(id) {
-            (kind == "agent" && source == "agent").then(|| bot.to_owned())
-        } else if let Some(bot) = id.strip_prefix("desktop-peer:") {
-            (kind == "user" && source == "desktop_peer" && !bot.is_empty()).then(|| bot.to_owned())
-        } else if let Some(bot) = id
-            .strip_prefix("telegram-dm:")
-            .and_then(|s| s.split(':').next())
-        {
-            (kind == "user"
-                && source == "telegram_dm"
-                && rushdino_agent::operator_chat::is_dm(bot, id))
-            .then(|| bot.to_owned())
-        } else if kind == "user" && matches!(source.as_str(), "desktop" | "session") {
-            Some(main_id.clone())
+        if let Some(msg_id) = id.strip_prefix("routine:").filter(|s| !s.is_empty()) {
+            #[derive(sqlx::FromRow)]
+            struct RoutineMessageRow {
+                to_agent: String,
+                from_agent: Option<String>,
+                root_chat_conversation_id: Option<String>,
+                outside_sources_json: Option<String>,
+            }
+            let row: Option<RoutineMessageRow> = sqlx::query_as(
+                "SELECT to_agent, from_agent, root_chat_conversation_id, outside_sources_json \
+                 FROM agent_messages WHERE id = ?1",
+            )
+            .bind(msg_id)
+            .fetch_optional(pool)
+            .await?;
+            match row {
+                Some(row) => {
+                    let from_outside = row.from_agent.as_deref().is_some_and(|s| {
+                        rushdino_agent::channel_turn::channel_of_sender(s).is_some()
+                            || s == rushdino_agent::agent_message_store::TELEGRAM_CARD_SENDER
+                    }) || row.root_chat_conversation_id.as_deref().is_some_and(
+                        |s| rushdino_agent::channel_turn::channel_of_conversation(s).is_some(),
+                    ) || row
+                        .outside_sources_json
+                        .as_deref()
+                        .is_some_and(|j| j.trim() != "" && j.trim() != "[]");
+                    if from_outside {
+                        return Ok(None);
+                    }
+                    Some(if row.to_agent == "main" {
+                        main_id.clone()
+                    } else {
+                        row.to_agent
+                    })
+                }
+                None => return Ok(None),
+            }
         } else {
-            None
+            let row: Option<(String, String)> =
+                sqlx::query_as("SELECT kind,source FROM conversations WHERE id=?1")
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?;
+            let Some((kind, source)) = row else {
+                return Ok(None);
+            };
+            if let Some(bot) = super::idle_gate::inbox_bot_id(id) {
+                (kind == "agent" && source == "agent").then(|| bot.to_owned())
+            } else if let Some(bot) = id.strip_prefix("desktop-peer:") {
+                (kind == "user" && source == "desktop_peer" && !bot.is_empty())
+                    .then(|| bot.to_owned())
+            } else if let Some(bot) = id
+                .strip_prefix("telegram-dm:")
+                .and_then(|s| s.split(':').next())
+            {
+                (kind == "user"
+                    && source == "telegram_dm"
+                    && rushdino_agent::operator_chat::is_dm(bot, id))
+                .then(|| bot.to_owned())
+            } else if kind == "user" && matches!(source.as_str(), "desktop" | "session") {
+                Some(main_id.clone())
+            } else {
+                None
+            }
         }
     } else {
         None
@@ -243,4 +284,57 @@ pub(super) async fn observation_owner(
         .or(attributed.as_deref())
         .or_else(|| conversation.is_none().then_some(main_id.as_str()))
         .map(str::to_owned))
+}
+
+#[cfg(test)]
+mod observation_owner_tests {
+    use super::*;
+    use rushdino_agent::observations::{Evidence, Observation, ObservationKind, Provenance};
+
+    fn make_obs(agent_id: Option<&str>, conversation_id: Option<&str>) -> Observation {
+        Observation {
+            id: "o1".to_owned(),
+            sequence: 1,
+            source_id: "src-1".to_owned(),
+            kind: ObservationKind::AgentNote,
+            signal: Some("note".to_owned()),
+            content: "note".to_owned(),
+            provenance: Provenance::Agent,
+            evidence: Evidence {
+                agent_id: agent_id.map(str::to_owned),
+                conversation_id: conversation_id.map(str::to_owned),
+                ..Default::default()
+            },
+            created_at: chrono::Utc::now().to_rfc3339(),
+        }
+    }
+
+    #[tokio::test]
+    async fn resolves_trusted_routine_rejects_outside_and_normalizes_main() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO agent_messages(id, from_agent, to_agent, content, kind, state, created_at, outside_sources_json) \
+             VALUES ('m-ok', 'scheduler', 'main', 'hi', 'request', 'processed', ?1, '[]'), \
+                    ('m-taint', 'scheduler', 'main', 'hi', 'request', 'processed', ?1, '[\"web_fetch\"]')",
+        )
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let trusted = make_obs(Some("main"), Some("routine:m-ok"));
+        assert_eq!(
+            observation_owner(&pool, &trusted).await.unwrap().as_deref(),
+            Some(main_id.as_str())
+        );
+
+        let tainted = make_obs(Some("main"), Some("routine:m-taint"));
+        assert_eq!(observation_owner(&pool, &tainted).await.unwrap(), None);
+
+        let missing = make_obs(Some("main"), Some("routine:nonexistent"));
+        assert_eq!(observation_owner(&pool, &missing).await.unwrap(), None);
+    }
 }

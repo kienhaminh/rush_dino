@@ -12,7 +12,7 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     bot_self::BotSelf,
-    observations::ObservationStore,
+    observations::{Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
     pinned_instructions::{
         NewPin, PinScope, PinnedInstructions, TrustedPinSource, DEFAULT_BUDGET_CHARS,
     },
@@ -37,6 +37,7 @@ pub enum MemoryAction {
     ListInstructions,
     UpdateInstruction,
     ForgetInstruction,
+    NoteObservation,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -137,13 +138,14 @@ pub struct MemoryArgs {
     /// Cursor `{createdAt, messageId, rank}` for pagination
     pub before: Option<Map<String, Value>>,
     /// For `remember_instruction`, copy the operator's instruction or explicitly requested fact verbatim.
+    /// For `note_observation`, durable Dreaming note (1..=2000 chars).
     /// For `update_self_notes` or `update_self_rules`, supply Markdown (max 8000 or 4000 chars respectively).
     pub content: Option<String>,
     /// Request ID of the direct operator message. Required when several messages are eligible.
     pub source_message_id: Option<String>,
     /// Scope for remember_instruction: self (default) or team.
     pub scope: Option<InstructionScope>,
-    /// Short topic identifying the instruction for future revisions.
+    /// Short topic for the instruction or observation (max 120 chars).
     pub attribute: Option<String>,
     /// ID of the personal pin to update or forget.
     pub pin_id: Option<String>,
@@ -289,6 +291,107 @@ impl MemoryTool {
                 Some(crate::runtime_context::PinReceipt::Saved);
         }
         Ok(json!({"saved": true, "id": pin.id, "scope": scope_name, "text": pin.text, "active": active}).to_string())
+    }
+
+    async fn note_observation(&self, ctx: &ToolContext, args: MemoryArgs) -> Result<String> {
+        const MAX_NOTE_CHARS: usize = 2_000;
+        const MAX_ATTR_CHARS: usize = 120;
+        const MAX_NOTES_PER_RUN: i64 = 5;
+
+        if ctx.delegation_depth > 0 || ctx.turn == crate::caller::Turn::Background {
+            return Err(AppError::forbidden(
+                "note_observation_forbidden",
+                "note_observation is unavailable inside subagent or background turns",
+            ));
+        }
+
+        let content = args
+            .content
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                AppError::Validation("content is required for note_observation".to_owned())
+            })?;
+        if content.chars().count() > MAX_NOTE_CHARS {
+            return Err(AppError::Validation(format!(
+                "note_observation content must be at most {MAX_NOTE_CHARS} characters"
+            )));
+        }
+        let signal = match args
+            .attribute
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(attr) if attr.chars().count() > MAX_ATTR_CHARS => {
+                return Err(AppError::Validation(format!(
+                    "attribute must be at most {MAX_ATTR_CHARS} characters"
+                )));
+            }
+            Some(attr) => Some(attr.to_owned()),
+            None => None,
+        };
+
+        // Untrusted / outside-channel contexts always degrade to `ThirdParty` provenance so
+        // Dreaming's ADR 0035 gate can never promote untrusted content into Guidance.
+        let untrusted = !ctx.source_reads.outside().is_empty()
+            || ctx.channel_group
+            || crate::channel_turn::channel_of_context(ctx).is_some()
+            || ctx.telegram_card_dm_id.is_some();
+        let provenance = if untrusted {
+            Provenance::ThirdParty
+        } else {
+            Provenance::Agent
+        };
+
+        let actor = ctx.actor_or_main();
+        let fallback_bucket;
+        let run_key = match ctx.run_id.as_deref() {
+            Some(id) if !id.trim().is_empty() => id,
+            _ => {
+                fallback_bucket = format!(
+                    "no-run-{}-{}",
+                    ctx.conversation_id.as_deref().unwrap_or("unknown"),
+                    chrono::Utc::now().format("%Y%m%d%H")
+                );
+                &fallback_bucket
+            }
+        };
+        let hash = rushdino_common::digest::sha256_hex(content.as_bytes());
+        let run_prefix = format!("note:{run_key}:");
+        let source_id = format!("{run_prefix}{actor}:{}", &hash[..16]);
+
+        let store = ObservationStore::new(self.pool.clone());
+        let (obs, created) = store
+            .append_agent_note(
+                NewObservation {
+                    source_id,
+                    provenance,
+                    kind: ObservationKind::AgentNote,
+                    signal,
+                    content: content.to_owned(),
+                    evidence: Evidence {
+                        conversation_id: ctx.conversation_id.clone(),
+                        run_id: ctx.run_id.clone(),
+                        agent_id: Some(actor.to_owned()),
+                        ..Default::default()
+                    },
+                },
+                &run_prefix,
+                MAX_NOTES_PER_RUN,
+            )
+            .await?;
+
+        Ok(json!({
+            "saved": true,
+            "created": created,
+            "id": obs.id,
+            "kind": obs.kind.as_str(),
+            "provenance": obs.provenance.as_str(),
+            "signal": obs.signal,
+        })
+        .to_string())
     }
 }
 
@@ -460,6 +563,7 @@ impl TypedTool for MemoryTool {
                     Some(crate::runtime_context::PinReceipt::Forgotten);
                 Ok(json!({"forgotten": true, "id": id}).to_string())
             }
+            MemoryAction::NoteObservation => self.note_observation(ctx, args).await,
         }
     }
 }

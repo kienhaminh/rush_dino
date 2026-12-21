@@ -758,3 +758,114 @@ async fn subagent_conversation_leaves_background_kind_null() {
     assert_eq!(source, "subagent");
     assert_eq!(bg_kind, None);
 }
+
+#[tokio::test]
+async fn subagent_run_guard_fails_run_when_dropped_armed_and_noop_when_disarmed() {
+    let (_runner, pool, runtime, conversation, _safety, _reg, _session_ctx) = test_runner(2).await;
+    conversation
+        .create_user_conversation_with_id("parent-guard", "Parent", "local", "desktop")
+        .await
+        .unwrap();
+    conversation
+        .create_subagent_conversation("subagent:g-armed", "Armed", "parent-guard")
+        .await
+        .unwrap();
+    conversation
+        .create_subagent_conversation("subagent:g-disarmed", "Disarmed", "parent-guard")
+        .await
+        .unwrap();
+    for (rid, cid) in [
+        ("g-armed", "subagent:g-armed"),
+        ("g-disarmed", "subagent:g-disarmed"),
+    ] {
+        runtime
+            .insert_assistant_run(
+                rid,
+                AssistantRunParams {
+                    session_id: cid,
+                    conversation_id: cid,
+                    title: rid,
+                    input_text: "task",
+                    provider: "stub",
+                    model: "stub-model",
+                    fallback_profile_id: None,
+                    origin: RunOriginMetadata {
+                        source: Some(SUBAGENT_SOURCE_FRESH.to_owned()),
+                    },
+                    parent_session_id: Some("parent-guard"),
+                    parent_run_id: None,
+                    selected_skills: &[],
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    {
+        let _guard = SubagentRunGuard::new(runtime.clone(), "g-armed".to_owned());
+        // Dropped while armed.
+    }
+    {
+        let mut guard = SubagentRunGuard::new(runtime.clone(), "g-disarmed".to_owned());
+        guard.disarm();
+    }
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let armed_state: String =
+        sqlx::query_scalar("SELECT state FROM runtime_runs WHERE id = 'g-armed'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    let disarmed_state: String =
+        sqlx::query_scalar("SELECT state FROM runtime_runs WHERE id = 'g-disarmed'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(armed_state, "failed");
+    assert_eq!(disarmed_state, "queued");
+}
+
+#[tokio::test]
+async fn fork_child_context_sets_prompt_cache_key_override_and_read_only_flag() {
+    let parent = ToolExecutionContext {
+        actor_id: "main".to_owned(),
+        actor_is_main: true,
+        conversation_id: Some("parent-cache-conv".to_owned()),
+        ..Default::default()
+    };
+    let lazy_pool = Arc::new(
+        sqlx::sqlite::SqlitePoolOptions::new()
+            .connect_lazy("sqlite::memory:")
+            .unwrap(),
+    );
+    let fork_ctx = SubagentRunner::build_child_context(
+        &parent,
+        "subagent:fork-1",
+        "fork-1",
+        SubagentMode::Fork,
+        true,
+        Arc::new(test_provider()),
+        "stub-model",
+        CancellationToken::new(),
+        lazy_pool.clone(),
+    );
+    assert_eq!(
+        fork_ctx.prompt_cache_key_override.as_deref(),
+        Some("parent-cache-conv")
+    );
+    assert!(fork_ctx.subagent_read_only);
+
+    let fresh_ctx = SubagentRunner::build_child_context(
+        &parent,
+        "subagent:fresh-1",
+        "fresh-1",
+        SubagentMode::Fresh,
+        false,
+        Arc::new(test_provider()),
+        "stub-model",
+        CancellationToken::new(),
+        lazy_pool,
+    );
+    assert!(fresh_ctx.prompt_cache_key_override.is_none());
+    assert!(!fresh_ctx.subagent_read_only);
+}

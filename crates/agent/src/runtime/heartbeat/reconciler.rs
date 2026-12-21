@@ -226,6 +226,7 @@ async fn reconcile_stalled_tasks(
           AND NOT EXISTS (
               SELECT 1 FROM runtime_runs r
               WHERE (r.source = 'agent:' || t.assigned_agent
+                     OR r.source LIKE 'subagent:%'
                      OR (b.is_main = 1 AND (r.source IS NULL OR r.source = 'recovery')))
                 AND r.state NOT IN ('completed', 'failed', 'aborted')
           )

@@ -52,6 +52,12 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
             "this change is already undone".to_owned(),
         ));
     }
+    if change.operation == "near_collision" {
+        return Err(AppError::Conflict(
+            "a near_collision entry cannot be undone directly; undo its retireChangeId instead"
+                .to_owned(),
+        ));
+    }
     if PIN_OPERATIONS.contains(&change.operation.as_str()) {
         undo_pin(tx, &change).await?;
     } else if change.operation == "attach" {
@@ -87,6 +93,20 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
         .bind(reason)
         .execute(&mut **tx)
         .await?;
+    if change.operation == "retire" {
+        if let Some(collision_id) = change.detail["collisionChangeId"].as_str() {
+            sqlx::query(
+                "UPDATE dream_changes \
+                 SET status = 'logged', decided_at = NULL, decided_by = NULL \
+                 WHERE id = ?1 AND operation = 'near_collision' AND status = 'approved' \
+                   AND EXISTS (SELECT 1 FROM derived_records WHERE id = dream_changes.record_id AND status IN ('active', 'waiting')) \
+                   AND EXISTS (SELECT 1 FROM derived_records WHERE id = json_extract(dream_changes.inputs_json, '$[0]') AND status IN ('active', 'waiting'))",
+            )
+            .bind(collision_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
     crate::sim::update_status_by_change_in(tx, id, "rejected", Some(reason)).await?;
     Ok(())
 }

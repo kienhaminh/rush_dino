@@ -47,6 +47,57 @@ fn checked_path(home: &Path, skill: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+fn checked_new_path(home: &Path, skill: &str) -> Result<PathBuf> {
+    rushdino_common::skill_format::validate_name(skill)
+        .map_err(|e| conflict(&format!("invalid skill name: {e}")))?;
+    let skills = home.join("skills");
+    if let Ok(meta) = std::fs::symlink_metadata(&skills) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(conflict("skills directory is not a regular directory"));
+        }
+    }
+    let dir = skills.join(skill);
+    if let Ok(meta) = std::fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(conflict(
+                "skill directory contains a link or unexpected file type",
+            ));
+        }
+    }
+    let path = dir.join("SKILL.md");
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Err(conflict("skill already exists on disk"));
+    }
+    Ok(path)
+}
+
+fn write_new_atomic(home: &Path, skill: &str, content: &[u8]) -> Result<()> {
+    let path = checked_new_path(home, skill)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| conflict("skill directory is unavailable"))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".SKILL.md.tmp.{}", Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        if std::fs::symlink_metadata(&path).is_ok() {
+            return Err(conflict("skill already exists on disk"));
+        }
+        std::fs::rename(&tmp, &path)?;
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 pub(super) fn read_image(home: &Path, skill: &str) -> Result<Vec<u8>> {
     let path = checked_path(home, skill)?;
     let bytes = std::fs::read(path).map_err(|_| conflict("skill base is unavailable"))?;
@@ -120,25 +171,39 @@ async fn activate_inner(
     let skill: String = row.try_get("skill")?;
     let base_hash: String = row.try_get("base_hash")?;
     let candidate: String = row.try_get("candidate")?;
-    let before = read_image(home, &skill)?;
-    if sha256_hex(&before) != base_hash {
-        return Err(conflict("skill base changed since proposal"));
-    }
-    let base =
-        std::str::from_utf8(&before).map_err(|_| conflict("skill base is not valid UTF-8"))?;
     if candidate.len() > 32_768 {
         return Err(conflict("candidate exceeds size limit"));
     }
     rushdino_common::skill_format::parse_installed(&skill, &candidate)
         .map_err(|e| AppError::Conflict(format!("candidate skill is invalid: {e}")))?;
-    if !skill_proposals::invariants_preserved(base, &candidate) {
-        return Err(conflict(
-            "candidate modifies or removes the skill Invariants section",
-        ));
-    }
+    let (before, stored_before_hash) = if base_hash.is_empty() {
+        if automatic {
+            return Err(conflict("new playbook proposals require manual approval"));
+        }
+        let _ = checked_new_path(home, &skill)?;
+        (Vec::new(), sha256_hex(b""))
+    } else {
+        let before = read_image(home, &skill)?;
+        if sha256_hex(&before) != base_hash {
+            return Err(conflict("skill base changed since proposal"));
+        }
+        let base =
+            std::str::from_utf8(&before).map_err(|_| conflict("skill base is not valid UTF-8"))?;
+        if !skill_proposals::invariants_preserved(base, &candidate) {
+            return Err(conflict(
+                "candidate modifies or removes the skill Invariants section",
+            ));
+        }
+        if !skill_proposals::playbook_frontmatter_preserved(&skill, base, &candidate) {
+            return Err(conflict(
+                "candidate modifies or removes playbook frontmatter metadata",
+            ));
+        }
+        (before, base_hash)
+    };
     let now = Utc::now().to_rfc3339();
     sqlx::query("INSERT INTO dream_skill_versions(proposal_id,skill,before_content,after_content,before_hash,after_hash,automatic,state,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,'activating',?8,?8)")
-        .bind(proposal_id).bind(&skill).bind(&before).bind(candidate.as_bytes()).bind(&base_hash).bind(sha256_hex(candidate.as_bytes())).bind(automatic).bind(now).execute(&mut *tx).await?;
+        .bind(proposal_id).bind(&skill).bind(&before).bind(candidate.as_bytes()).bind(&stored_before_hash).bind(sha256_hex(candidate.as_bytes())).bind(automatic).bind(now).execute(&mut *tx).await?;
     tx.commit().await?;
     finish(pool, home, proposal_id, false).await
 }
@@ -206,32 +271,63 @@ async fn finish(pool: &SqlitePool, home: &Path, id: &str, recovering: bool) -> R
     if sha256_hex(&before) != before_hash || sha256_hex(&after) != after_hash {
         return Err(conflict("skill version journal is corrupt"));
     }
-    let (source, target, final_state) = if state == "activating" {
-        (&before, &after, "active")
+    let final_state = if state == "activating" {
+        "active"
     } else {
-        (&after, &before, "rolled_back")
+        "rolled_back"
     };
-    let current = read_image(home, &skill)?;
-    if current == *source {
-        let automatic: bool = row.try_get("automatic")?;
-        // On startup an unused automatic journal goes back through the current
-        // model, enabled-skill and idle checks. A completed rename is finalized below.
-        if state == "activating"
-            && automatic
-            && (recovering || !super::learning::eligible(tx.as_mut(), id).await?)
-        {
-            sqlx::query("DELETE FROM dream_skill_versions WHERE proposal_id=?1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            return Err(conflict("automatic skill activation is no longer eligible"));
+    if before.is_empty() {
+        let path = home.join("skills").join(&skill).join("SKILL.md");
+        if state == "activating" {
+            if std::fs::symlink_metadata(&path).is_ok() {
+                if read_image(home, &skill)? != after {
+                    return Err(conflict(
+                        "skill already exists or changed during pending creation",
+                    ));
+                }
+            } else {
+                write_new_atomic(home, &skill, &after)?;
+            }
+        } else if std::fs::symlink_metadata(&path).is_ok() {
+            let checked = checked_path(home, &skill)?;
+            if read_image(home, &skill)? != after {
+                return Err(conflict(
+                    "skill changed during pending rollback; recovery requires review",
+                ));
+            }
+            std::fs::remove_file(&checked)?;
+            if let Some(dir) = checked.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
         }
-        replace(home, &skill, source, target)?;
-    } else if current != *target {
-        return Err(conflict(
-            "skill changed during pending transition; recovery requires review",
-        ));
+    } else {
+        let (source, target) = if state == "activating" {
+            (&before, &after)
+        } else {
+            (&after, &before)
+        };
+        let current = read_image(home, &skill)?;
+        if current == *source {
+            let automatic: bool = row.try_get("automatic")?;
+            // On startup an unused automatic journal goes back through the current
+            // model, enabled-skill and idle checks. A completed rename is finalized below.
+            if state == "activating"
+                && automatic
+                && (recovering || !super::learning::eligible(tx.as_mut(), id).await?)
+            {
+                sqlx::query("DELETE FROM dream_skill_versions WHERE proposal_id=?1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                return Err(conflict("automatic skill activation is no longer eligible"));
+            }
+            replace(home, &skill, source, target)?;
+        } else if current != *target {
+            return Err(conflict(
+                "skill changed during pending transition; recovery requires review",
+            ));
+        }
     }
     let now = Utc::now().to_rfc3339();
     if state == "activating" {
@@ -344,5 +440,98 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(state, "rolled_back");
+    }
+
+    #[tokio::test]
+    async fn create_playbook_proposal_writes_atomically_conflicts_if_exists_and_rolls_back() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('d','manual','running','now')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let playbook = "---\nname: weekly-triage\ndescription: Weekly triage playbook.\nmetadata:\n  playbook: \"true\"\n  default_schedule: \"0 9 * * 1\"\n---\n\n# Steps\n\nCheck open issues.\n";
+        sqlx::query(
+            "INSERT INTO dream_skill_proposals(id,dream_id,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) \
+             VALUES('pb','d','weekly-triage','',?1,'diff','reason','[]',0,'proposed','now')",
+        )
+        .bind(playbook)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Apply creates the new SKILL.md cleanly.
+        activate(&pool, home.path(), "pb").await.unwrap();
+        let created_path = home.path().join("skills/weekly-triage/SKILL.md");
+        assert_eq!(std::fs::read_to_string(&created_path).unwrap(), playbook);
+
+        // Rollback removes the created file and its empty skill directory when untouched,
+        // marks the version 'rolled_back', and emits 'rolled_back' without a spurious
+        // 'dismissed' event from dream_archive_skill_status.
+        rollback(&pool, home.path(), "pb").await.unwrap();
+        assert!(!created_path.exists());
+        assert!(!created_path.parent().unwrap().exists());
+        let version_state: String =
+            sqlx::query_scalar("SELECT state FROM dream_skill_versions WHERE proposal_id = 'pb'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(version_state, "rolled_back");
+        let events: Vec<String> = sqlx::query_scalar(
+            "SELECT status FROM dream_proposal_events WHERE proposal_id = 'pb' ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(events, ["proposed", "applied", "rolled_back"]);
+
+        // Existing file blocks creation with Conflict.
+        sqlx::query(
+            "INSERT INTO dream_skill_proposals(id,dream_id,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) \
+             VALUES('pb2','d','weekly-triage','',?1,'diff','reason','[]',0,'proposed','now')",
+        )
+        .bind(playbook)
+        .execute(&pool)
+        .await
+        .unwrap();
+        std::fs::create_dir_all(created_path.parent().unwrap()).unwrap();
+        std::fs::write(&created_path, "existing content").unwrap();
+        let err = activate(&pool, home.path(), "pb2").await.unwrap_err();
+        assert!(matches!(err, AppError::Conflict(_)));
+        assert_eq!(
+            std::fs::read_to_string(&created_path).unwrap(),
+            "existing content"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_rejects_stripping_playbook_frontmatter() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
+            .await
+            .unwrap();
+        let base = "---\nname: digest\ndescription: Daily digest.\nmetadata:\n  playbook: \"true\"\n  default_schedule: \"0 9 * * *\"\n  needs: \"github\"\n---\n\n# Steps\n\nSummarize.\n";
+        let stripped =
+            "---\nname: digest\ndescription: Daily digest.\n---\n\n# Steps\n\nSummarize more.\n";
+        let dir = home.path().join("skills/digest");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), base).unwrap();
+        sqlx::query("INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('d','manual','running','now')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO dream_skill_proposals(id,dream_id,skill,base_hash,candidate,diff,rationale,evidence_json,through_sequence,status,created_at) \
+             VALUES('p-strip','d','digest',?1,?2,'diff','reason','[]',0,'proposed','now')",
+        )
+        .bind(sha256_hex(base.as_bytes()))
+        .bind(stripped)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let err = activate(&pool, home.path(), "p-strip").await.unwrap_err();
+        assert!(matches!(err, AppError::Conflict(_)));
     }
 }

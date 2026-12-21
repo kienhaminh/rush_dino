@@ -623,6 +623,11 @@ async fn drive_cli_headless(
     let mut round = 0;
     loop {
         let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
+        if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
+            let mut completed = crate::context::completed_tool_history(&messages);
+            mark_rolling_cache_breakpoint(&mut completed);
+            *snap = Some(Arc::new(completed));
+        }
         let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
         let allowed_tools = request.tools.take().unwrap_or_default();
         let bridge = if allowed_tools.is_empty() {

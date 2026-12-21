@@ -17,7 +17,7 @@ use rushdino_common::Result;
 
 pub(crate) use bot_access::{BotRoutines, NewRoutine};
 pub(crate) use dispatch::routine_input;
-pub(crate) use execution::prepare_routine_execution;
+pub(crate) use execution::{prepare_routine_execution, RoutineExecutionContext};
 #[cfg(test)]
 pub(crate) use goals::GOAL_STATUS_EXPIRED;
 pub use goals::{AgentLoopGoal, CreateAgentLoopGoalInput};

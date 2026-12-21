@@ -116,21 +116,12 @@ impl AgentLoopStore {
     /// Whether `chat_id` is a live desktop chat, paired Telegram DM, or active channel a routine
     /// or check-in may report to.
     pub(crate) async fn origin_chat_available(&self, chat_id: &str) -> Result<bool> {
-        if let Some(channel_id) = crate::channel_turn::channel_of_conversation(chat_id) {
-            return Ok(sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM channels WHERE id = ?1 AND state = 'active')",
-            )
-            .bind(channel_id)
-            .fetch_one(self.pool.as_ref())
-            .await?);
-        }
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
-             AND source IN ('desktop','session','desktop_peer','telegram_dm') AND archived_at IS NULL)",
+        let mut conn = self.pool.acquire().await?;
+        Ok(
+            crate::safety::destination_target_in(&mut conn, chat_id, None)
+                .await?
+                .is_some(),
         )
-        .bind(chat_id)
-        .fetch_one(self.pool.as_ref())
-        .await?)
     }
 
     pub async fn create(
