@@ -63,6 +63,8 @@ pub enum SettingsSectionKind {
     Sandbox,
     /// Hill-climb evaluation & bot prompt/rules/skill optimization.
     Evals,
+    /// Heartbeat scheduling, deterministic self-healing watchdog, goals, and Board follow-ups.
+    Background,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

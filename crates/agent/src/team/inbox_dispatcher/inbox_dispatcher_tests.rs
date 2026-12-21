@@ -28,6 +28,7 @@ async fn turn_ctx(
         agent_manager,
         conversation: Arc::new(ConversationManager::new(pool.clone())),
         provider,
+        skills: Arc::new(crate::skill_manager::SkillManager::new(dir.join("skills"))),
         registry,
         session_ctx,
         config: AgentConfig::default(),

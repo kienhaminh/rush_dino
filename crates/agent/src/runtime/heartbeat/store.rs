@@ -6,8 +6,10 @@ use uuid::Uuid;
 
 use crate::agent_message_store::{insert_structured, AgentMessageStore, SendMessageOptions};
 
+use super::{MAX_RECONCILE_INTERVAL_SECS, MIN_RECONCILE_INTERVAL_SECS};
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub(crate) struct Goal {
+pub struct Goal {
     pub id: String,
     pub request_key: String,
     pub chat_id: String,
@@ -19,6 +21,13 @@ pub(crate) struct Goal {
     pub status: String,
     pub blocker: Option<String>,
     pub generation: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct HeartbeatSettings {
+    pub enabled: bool,
+    pub self_heal_enabled: bool,
+    pub reconcile_interval_secs: i64,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -47,7 +56,7 @@ pub(crate) struct CreateGoal {
 }
 
 #[derive(Clone)]
-pub(crate) struct HeartbeatStore {
+pub struct HeartbeatStore {
     pool: SqlitePool,
 }
 const FIELDS: &str =
@@ -96,15 +105,65 @@ async fn block_lost_access(conn: &mut SqliteConnection, message: &str) -> Result
 }
 
 impl HeartbeatStore {
-    pub(crate) fn new(pool: SqlitePool) -> Self {
+    pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
-    pub(crate) async fn enabled(&self) -> Result<bool> {
+    pub async fn enabled(&self) -> Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT enabled FROM heartbeat_settings WHERE id=1")
                 .fetch_one(&self.pool)
                 .await?,
         )
+    }
+    pub async fn settings(&self) -> Result<HeartbeatSettings> {
+        Ok(sqlx::query_as(
+            "SELECT enabled, self_heal_enabled, reconcile_interval_secs FROM heartbeat_settings WHERE id=1",
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+    pub async fn update_settings(
+        &self,
+        enabled: Option<bool>,
+        self_heal_enabled: Option<bool>,
+        reconcile_interval_secs: Option<i64>,
+    ) -> Result<HeartbeatSettings> {
+        if let Some(interval) = reconcile_interval_secs {
+            if !(MIN_RECONCILE_INTERVAL_SECS..=MAX_RECONCILE_INTERVAL_SECS).contains(&interval) {
+                return Err(AppError::Validation(format!(
+                    "reconcileIntervalSecs must be between {MIN_RECONCILE_INTERVAL_SECS} and {MAX_RECONCILE_INTERVAL_SECS}"
+                )));
+            }
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let current: HeartbeatSettings = sqlx::query_as(
+            "SELECT enabled, self_heal_enabled, reconcile_interval_secs FROM heartbeat_settings WHERE id=1",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let next_enabled = enabled.unwrap_or(current.enabled);
+        let next_self_heal = self_heal_enabled.unwrap_or(current.self_heal_enabled);
+        let next_interval = reconcile_interval_secs.unwrap_or(current.reconcile_interval_secs);
+        if current.enabled && !next_enabled {
+            sqlx::query("UPDATE heartbeat_goals SET generation=generation+1,updated_at=? WHERE status='active'")
+                .bind(Utc::now().to_rfc3339())
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(
+            "UPDATE heartbeat_settings SET enabled=?, self_heal_enabled=?, reconcile_interval_secs=? WHERE id=1",
+        )
+        .bind(next_enabled)
+        .bind(next_self_heal)
+        .bind(next_interval)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(HeartbeatSettings {
+            enabled: next_enabled,
+            self_heal_enabled: next_self_heal,
+            reconcile_interval_secs: next_interval,
+        })
     }
     pub(crate) async fn set_enabled(&self, chat: &str, enabled: bool) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -267,6 +326,85 @@ impl HeartbeatStore {
         .bind(chat)
         .fetch_all(&mut *conn)
         .await?)
+    }
+    pub async fn list_all(&self) -> Result<Vec<Goal>> {
+        Ok(sqlx::query_as(&format!(
+            "SELECT {FIELDS} FROM heartbeat_goals ORDER BY updated_at DESC, id"
+        ))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+    pub async fn list_all_with_titles(&self) -> Result<Vec<(Goal, Option<String>)>> {
+        let goals = self.list_all().await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT t.id, t.title FROM bot_tasks t \
+             JOIN heartbeat_goals g ON g.task_id = t.id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut titles: std::collections::HashMap<String, String> = rows.into_iter().collect();
+        Ok(goals
+            .into_iter()
+            .map(|g| {
+                let title = titles.remove(&g.task_id);
+                (g, title)
+            })
+            .collect())
+    }
+    pub async fn task_title(&self, task_id: &str) -> Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT title FROM bot_tasks WHERE id = ?1")
+                .bind(task_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+    pub async fn update_status_operator(&self, id: &str, status: &str) -> Result<Goal> {
+        if !["active", "paused", "cancelled"].contains(&status) {
+            return Err(AppError::Validation("invalid heartbeat status".into()));
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let changed = sqlx::query(
+            r#"
+            UPDATE heartbeat_goals
+            SET status=?,blocker=NULL,generation=generation+1,updated_at=?
+            WHERE id=?
+            AND status IN ('active','paused','waiting_input')
+            AND status<>?
+            "#,
+        )
+        .bind(status)
+        .bind(Utc::now().to_rfc3339())
+        .bind(id)
+        .bind(status)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if changed == 0 {
+            return Err(AppError::Conflict(
+                "goal unavailable or already in requested state".into(),
+            ));
+        }
+        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM heartbeat_goals WHERE id=?"))
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(g)
+    }
+    pub async fn delete(&self, id: &str) -> Result<bool> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM heartbeat_checks WHERE goal_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let deleted = sqlx::query("DELETE FROM heartbeat_goals WHERE id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(deleted > 0)
     }
     pub(crate) async fn set_status(&self, chat: &str, id: &str, status: &str) -> Result<Goal> {
         if !["active", "paused", "cancelled"].contains(&status) {

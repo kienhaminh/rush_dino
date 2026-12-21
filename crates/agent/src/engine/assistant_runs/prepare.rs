@@ -51,6 +51,7 @@ impl AgentEngine {
         provider_name: &str,
         model: &str,
         selected_skills: &[crate::skill_manager::LoadedSkill],
+        ephemeral_context: &[Message],
         persist_user_message: bool,
         mission_id: Option<&str>,
     ) -> Result<PreparedTurn> {
@@ -185,6 +186,9 @@ impl AgentEngine {
                 .await?;
         } else {
             user_msg.is_ephemeral = Some(true);
+        }
+        if !ephemeral_context.is_empty() {
+            prior_history.extend(ephemeral_context.iter().cloned());
         }
         let user_msg_id = user_msg.id.clone();
         let (messages, opening_ids) = crate::engine::turn_pipeline::assemble_turn_messages(

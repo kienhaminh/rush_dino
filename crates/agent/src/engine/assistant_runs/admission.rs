@@ -180,6 +180,7 @@ impl AgentEngine {
                 model: model.clone(),
                 thinking_level_override,
                 mission_id,
+                ephemeral_context: overrides.ephemeral_context,
                 recovery_attempt: overrides.recovery_attempt,
                 completion_tx: None,
             };
@@ -274,11 +275,20 @@ impl AgentEngine {
             hop_count: messages.iter().map(|m| m.hop_count).max().unwrap_or(0),
             ..Default::default()
         };
-        let provisional = if message.loop_id.is_some() {
-            crate::agent_loops::quiet_for_message(self.pool.as_ref(), &message.id).await?
+        let routine_ctx = if let Some(loop_id) = message.loop_id.as_deref() {
+            Some(
+                crate::agent_loops::prepare_routine_execution(
+                    self.pool.as_ref(),
+                    &self.skill_manager,
+                    loop_id,
+                )
+                .await?,
+            )
         } else {
-            false
+            None
         };
+        let provisional = routine_ctx.as_ref().is_some_and(|ctx| ctx.quiet);
+        let same_thread = routine_ctx.as_ref().is_some_and(|ctx| ctx.same_thread);
         let is_team_update = group_input.is_none()
             && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
             && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
@@ -371,7 +381,7 @@ impl AgentEngine {
                 crate::process_wake::turn_input(&message.content)
             } else if message.loop_id.is_some() {
                 // Main publishes to the desktop when no origin is recorded.
-                crate::agent_loops::routine_input(&message.content, true, provisional)
+                crate::agent_loops::routine_input(&message.content, true, provisional, same_thread)
             } else {
                 let target = format!("`{}`", message.from_agent);
                 format!(
@@ -412,6 +422,13 @@ impl AgentEngine {
         let mut overrides = AssistantRunOverrides {
             mission_id: message.mission_id.clone(),
             thinking_level: main_bot.effort,
+            selected_skills: routine_ctx
+                .as_ref()
+                .map(|ctx| ctx.selected_skills.clone())
+                .unwrap_or_default(),
+            ephemeral_context: routine_ctx
+                .map(|ctx| ctx.ephemeral_messages)
+                .unwrap_or_default(),
             outside_sources,
             ..Default::default()
         };
@@ -624,6 +641,7 @@ impl AgentEngine {
                 model: model.clone(),
                 thinking_level_override,
                 mission_id,
+                ephemeral_context: overrides.ephemeral_context,
                 recovery_attempt: overrides.recovery_attempt,
                 completion_tx: Some(completion_tx),
             };

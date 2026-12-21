@@ -1499,6 +1499,50 @@ route /api/version/upgrade
 route /api/ws/client-gateway
 route /api/ws/dictation
 
+[level 2]
+field BoardFollowUpEntry.blocker
+field BoardFollowUpEntry.chat_id
+field BoardFollowUpEntry.condition
+field BoardFollowUpEntry.id
+field BoardFollowUpEntry.mode
+field BoardFollowUpEntry.request
+field BoardFollowUpEntry.status
+field BoardFollowUpEntry.task_id
+field BoardFollowUpEntry.task_title
+field BoardFollowUpEntry.wake_at
+field HeartbeatSettingsEntry.enabled
+field HeartbeatSettingsEntry.reconcile_interval_secs
+field HeartbeatSettingsEntry.self_heal_enabled
+field PlaybookMeta.default_schedule
+field PlaybookMeta.needs
+field PlaybookMeta.preferences
+field PlaybookMeta.read_only
+field PlaybookOption.description
+field PlaybookOption.enabled
+field PlaybookOption.name
+field PlaybookOption.playbook
+field RoutineGoal.blocker
+field RoutineGoal.checks_done
+field RoutineGoal.completed_at
+field RoutineGoal.completion_criteria
+field RoutineGoal.current_state
+field RoutineGoal.desired_outcome
+field RoutineGoal.expires_at
+field RoutineGoal.goal_status
+field RoutineGoal.max_checks
+field RoutineGoal.next_step
+field RoutineGoal.updated_at
+field RoutineLoop.delivery_mode
+field RoutineLoop.goal
+field RoutineLoop.playbook_settings
+field RoutineLoop.run_at
+field RoutineLoop.schedule_kind
+field RoutineLoop.skill_name
+route /api/heartbeat/goals
+route /api/heartbeat/goals/{}
+route /api/heartbeat/settings
+route /api/skills/catalog
+
 [renamed]
 # None yet.
 

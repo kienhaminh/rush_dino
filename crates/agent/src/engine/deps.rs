@@ -191,6 +191,7 @@ pub fn build_engine_deps(
             agent_manager: agent_manager.clone(),
             conversation: conversation.clone(),
             provider: provider.clone(),
+            skills: skills.clone(),
             registry: Arc::downgrade(&registry),
             session_ctx: weak.clone(),
             config: config.clone(),

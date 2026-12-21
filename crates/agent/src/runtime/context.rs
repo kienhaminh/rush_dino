@@ -106,6 +106,9 @@ pub struct ToolExecutionContext {
     /// user through this whether to keep going (`crate::engine::run_pause`). Never inherited by
     /// delegated turns.
     pub pause_operator: Option<crate::system_broker::SharedUserInputBroker>,
+    /// The `agent_loops.id` currently executing this routine/goal turn. Never inherited by
+    /// delegated turns; locks background goal mutations strictly to the running goal.
+    pub loop_id: Option<String>,
 }
 
 impl ToolExecutionContext {

@@ -19,6 +19,7 @@ pub mod evals;
 pub mod event_triggers;
 pub mod github_account;
 pub mod groups;
+pub mod heartbeat;
 pub mod input_requests;
 pub mod knowledge;
 pub mod knowledge_promotions;

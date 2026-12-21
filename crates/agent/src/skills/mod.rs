@@ -30,12 +30,16 @@ pub struct Skill {
     pub license: Option<String>,
     #[serde(default)]
     pub compatibility: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SkillSummary {
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +54,7 @@ pub struct LoadedSkill {
 impl Skill {
     fn from_document(document: SkillDocument) -> Self {
         let tools = document.frontmatter.tools();
+        let playbook = document.frontmatter.playbook();
         let Frontmatter {
             name,
             description,
@@ -66,6 +71,7 @@ impl Skill {
             metadata,
             license,
             compatibility,
+            playbook,
         }
     }
 
@@ -208,8 +214,9 @@ impl SkillManager {
                 matches.push((
                     score,
                     SkillSummary {
-                        name: document.frontmatter.name,
-                        description: document.frontmatter.description,
+                        name: document.frontmatter.name.clone(),
+                        description: document.frontmatter.description.clone(),
+                        playbook: document.frontmatter.playbook(),
                     },
                 ));
             }

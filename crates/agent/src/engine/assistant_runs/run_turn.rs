@@ -32,6 +32,7 @@ impl AgentEngine {
         model: &str,
         thinking_level_override: Option<rushdino_providers::types::ThinkingLevel>,
         mission_id: Option<String>,
+        ephemeral_context: &[rushdino_common::models::Message],
         _recoverable: bool,
         persist_user_message: bool,
     ) -> Result<ChatResponse> {
@@ -81,6 +82,7 @@ impl AgentEngine {
                 provider_name,
                 model,
                 &selected_skills,
+                ephemeral_context,
                 persist_user_message,
                 mission_id.as_deref(),
             )
@@ -132,6 +134,15 @@ impl AgentEngine {
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
         let provisional = matches!(origin, AdmissionOrigin::Routine(true));
+        let routine_loop_id = if routine {
+            sqlx::query_scalar::<_, Option<String>>("SELECT loop_id FROM agent_messages WHERE id=?")
+                .bind(conversation_id.strip_prefix("routine:").unwrap_or_default())
+                .fetch_optional(self.pool.as_ref())
+                .await?
+                .flatten()
+        } else {
+            None
+        };
         let routine_destination = if routine && !provisional {
             sqlx::query_scalar::<_, Option<String>>(
                 "SELECT root_chat_conversation_id FROM agent_messages WHERE id=?",
@@ -225,6 +236,7 @@ impl AgentEngine {
             pause_operator: (routine && !provisional)
                 .then(|| self.operator.clone())
                 .flatten(),
+            loop_id: routine_loop_id,
             ..Default::default()
         };
         tool_context.channel_group =

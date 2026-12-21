@@ -135,6 +135,7 @@ impl InboxDispatcher {
             let mut workers = tokio::task::JoinSet::<(String, Result<()>)>::new();
             let mut active = HashSet::new();
             let mut worker_names = HashMap::<tokio::task::Id, String>::new();
+            let mut last_reconcile: Option<chrono::DateTime<chrono::Utc>> = None;
             loop {
                 let mut heartbeat_fired = false;
                 tokio::select! {
@@ -179,6 +180,49 @@ impl InboxDispatcher {
                     if let Err(error) = goals.enqueue_due(&self.store, chrono::Utc::now(), 8).await
                     {
                         tracing::warn!(%error, "could not enqueue due follow-ups");
+                    }
+                    let now = chrono::Utc::now();
+                    if let Ok(hb_settings) = goals.settings().await {
+                        if hb_settings.enabled && hb_settings.self_heal_enabled {
+                            let interval = chrono::Duration::seconds(
+                                hb_settings
+                                    .reconcile_interval_secs
+                                    .max(crate::heartbeat::MIN_RECONCILE_INTERVAL_SECS),
+                            );
+                            let due = last_reconcile.is_none_or(|prev| now - prev >= interval);
+                            if due {
+                                last_reconcile = Some(now);
+                                match crate::heartbeat::reconcile_runtime_and_tasks(
+                                    self.turn.conversation.pool().as_ref(),
+                                    &self.store,
+                                    self.runtime.as_deref(),
+                                    self.processes.as_deref(),
+                                    now,
+                                )
+                                .await
+                                {
+                                    Ok(report) => {
+                                        for failure in report.failed_messages {
+                                            if !self.turn.agent_manager.is_main(&failure.bot_id) {
+                                                if let Ok(Some(msg)) =
+                                                    self.store.get(&failure.message_id).await
+                                                {
+                                                    self.notify_of_teammate_failure(
+                                                        &failure.bot_id,
+                                                        &msg,
+                                                        &failure.reason,
+                                                    )
+                                                    .await;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(error) => {
+                                        tracing::warn!(%error, "runtime and task reconciler error");
+                                    }
+                                }
+                            }
+                        }
                     }
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");

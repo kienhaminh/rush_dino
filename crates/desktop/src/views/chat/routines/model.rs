@@ -5,11 +5,15 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 const NAME_MISSING: &str = "Name the routine.";
-const PROMPT_MISSING: &str = "Write the routine's prompt.";
+const PROMPT_MISSING: &str = "Write the routine's prompt or pick a playbook.";
 const INTERVAL_NOT_NUMBER: &str = "Enter the interval as a whole number.";
 const INTERVAL_TOO_SMALL: &str = "Routines run at most every 15 minutes.";
 const INTERVAL_TOO_LONG: &str = "That interval is too long.";
+const DELAY_NOT_NUMBER: &str = "Enter the delay as a whole number.";
+const DELAY_TOO_SMALL: &str = "Check-ins run at least 1 minute from now.";
+const DELAY_TOO_LONG: &str = "Check-ins must be within 30 days.";
 const CRON_MISSING: &str = "Enter a cron expression.";
+const SETTINGS_INVALID: &str = "Playbook settings must be a valid JSON object.";
 
 /// A form field a save can stop on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +21,7 @@ pub enum Field {
     Name,
     When,
     Prompt,
+    Settings,
 }
 
 /// The field a form error points at, for its red edge; `None` for an error from the server.
@@ -24,11 +29,78 @@ pub fn invalid_field(error: &str) -> Option<Field> {
     match error {
         NAME_MISSING => Some(Field::Name),
         PROMPT_MISSING => Some(Field::Prompt),
-        INTERVAL_NOT_NUMBER | INTERVAL_TOO_SMALL | INTERVAL_TOO_LONG | CRON_MISSING => {
-            Some(Field::When)
-        }
+        SETTINGS_INVALID => Some(Field::Settings),
+        INTERVAL_NOT_NUMBER | INTERVAL_TOO_SMALL | INTERVAL_TOO_LONG | DELAY_NOT_NUMBER
+        | DELAY_TOO_SMALL | DELAY_TOO_LONG | CRON_MISSING => Some(Field::When),
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaybookMeta {
+    pub default_schedule: Option<String>,
+    pub needs: Vec<String>,
+    pub read_only: bool,
+    pub preferences: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaybookOption {
+    pub name: String,
+    pub description: String,
+    pub enabled: bool,
+    pub playbook: Option<PlaybookMeta>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScheduleKind {
+    #[default]
+    Recurring,
+    Once,
+}
+
+impl ScheduleKind {
+    pub const ALL: [Self; 2] = [Self::Recurring, Self::Once];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Recurring => "recurring",
+            Self::Once => "once",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Recurring => "Recurring",
+            Self::Once => "One-shot check-in",
+        }
+    }
+
+    fn from_saved(raw: &str) -> Self {
+        if raw == "once" {
+            Self::Once
+        } else {
+            Self::Recurring
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoutineGoal {
+    pub desired_outcome: String,
+    pub completion_criteria: Option<String>,
+    pub current_state: Option<String>,
+    pub next_step: Option<String>,
+    pub goal_status: String,
+    pub blocker: Option<String>,
+    pub checks_done: i64,
+    pub max_checks: i64,
+    pub expires_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -38,6 +110,13 @@ pub struct RoutineLoop {
     pub agent_id: String,
     pub name: String,
     pub prompt: String,
+    #[serde(default = "default_schedule_kind")]
+    pub schedule_kind: String,
+    pub run_at: Option<String>,
+    #[serde(default = "default_delivery_mode")]
+    pub delivery_mode: String,
+    pub skill_name: Option<String>,
+    pub playbook_settings: Option<Value>,
     pub interval_secs: Option<i64>,
     pub cron_expr: Option<String>,
     pub enabled: bool,
@@ -48,6 +127,15 @@ pub struct RoutineLoop {
     pub last_run_at: Option<String>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
+    pub goal: Option<RoutineGoal>,
+}
+
+fn default_schedule_kind() -> String {
+    "recurring".to_owned()
+}
+
+fn default_delivery_mode() -> String {
+    "new_thread".to_owned()
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -184,6 +272,12 @@ pub fn detect_cadence(routine: Option<&RoutineLoop>) -> Cadence {
 }
 
 pub fn schedule_label(routine: &RoutineLoop) -> String {
+    if routine.schedule_kind == "once" {
+        return match routine.run_at.as_deref().or(routine.next_run_at.as_deref()) {
+            Some(at) => format!("Once, {}", format_stamp(at)),
+            None => "Once".to_owned(),
+        };
+    }
     // Local time goes without saying; only a routine saved in UTC says so.
     let tz = if routine.timezone.as_deref() == Some("UTC") {
         " (UTC)"
@@ -242,13 +336,16 @@ pub fn format_stamp(iso: &str) -> String {
 pub struct RoutineDraft {
     pub name: String,
     pub prompt: String,
+    pub schedule_kind: ScheduleKind,
+    pub skill_name: Option<String>,
+    pub playbook_settings: String,
     /// `""` is the bot's default tier. The form no longer offers a choice; an edit keeps the
     /// tier a routine was saved with.
     pub model_tier: String,
     pub cadence: Cadence,
     /// New routines run on local time; an edit keeps a routine saved in UTC.
     pub timezone: Timezone,
-    /// The interval as typed, counted in `interval_unit`.
+    /// The interval (or one-shot delay) as typed, counted in `interval_unit`.
     pub interval: String,
     pub interval_unit: IntervalUnit,
     pub cron_expr: String,
@@ -258,6 +355,8 @@ pub struct RoutineDraft {
 /// A new custom interval starts at 15 minutes, the shortest the server takes.
 const DEFAULT_INTERVAL_SECS: i64 = 900;
 const MIN_INTERVAL_SECS: i64 = 900;
+const MIN_ONCE_DELAY_SECS: i64 = 60;
+const MAX_ONCE_DELAY_SECS: i64 = 30 * 24 * 3600;
 
 impl RoutineDraft {
     pub fn new() -> Self {
@@ -265,6 +364,9 @@ impl RoutineDraft {
         Self {
             name: String::new(),
             prompt: String::new(),
+            schedule_kind: ScheduleKind::Recurring,
+            skill_name: None,
+            playbook_settings: String::new(),
             model_tier: String::new(),
             cadence: Cadence::DailyMorning,
             timezone: Timezone::Local,
@@ -278,9 +380,17 @@ impl RoutineDraft {
     pub fn from_routine(routine: &RoutineLoop) -> Self {
         let (interval, interval_unit) =
             IntervalUnit::split(routine.interval_secs.unwrap_or(DEFAULT_INTERVAL_SECS));
+        let playbook_settings = routine
+            .playbook_settings
+            .as_ref()
+            .and_then(|v| serde_json::to_string_pretty(v).ok())
+            .unwrap_or_default();
         Self {
             name: routine.name.clone(),
             prompt: routine.prompt.clone(),
+            schedule_kind: ScheduleKind::from_saved(&routine.schedule_kind),
+            skill_name: routine.skill_name.clone(),
+            playbook_settings,
             model_tier: routine.model_tier.clone().unwrap_or_default(),
             cadence: detect_cadence(Some(routine)),
             timezone: Timezone::from_saved(routine.timezone.as_deref()),
@@ -294,45 +404,130 @@ impl RoutineDraft {
         }
     }
 
+    /// Selects a playbook skill (or clears it when `None`) and applies its default cron schedule
+    /// when creating a new recurring routine.
+    pub fn select_playbook(&mut self, option: Option<&PlaybookOption>, is_new: bool) {
+        match option {
+            Some(opt) => {
+                self.skill_name = Some(opt.name.clone());
+                if is_new
+                    && self.schedule_kind == ScheduleKind::Recurring
+                    && let Some(default_cron) = opt
+                        .playbook
+                        .as_ref()
+                        .and_then(|m| m.default_schedule.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                {
+                    self.cadence = Cadence::ALL
+                        .into_iter()
+                        .find(|c| c.preset_cron() == Some(default_cron))
+                        .unwrap_or(Cadence::Cron);
+                    self.cron_expr = default_cron.to_owned();
+                }
+            }
+            None => {
+                self.skill_name = None;
+            }
+        }
+    }
+
     /// Checked fields shared by create and update, or the first problem as one sentence.
-    fn checked(&self) -> Result<Map<String, Value>, &'static str> {
+    fn checked(&self, is_update: bool) -> Result<Map<String, Value>, &'static str> {
         let name = self.name.trim();
         if name.is_empty() {
             return Err(NAME_MISSING);
         }
+        let skill_name = self
+            .skill_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let prompt = self.prompt.trim();
-        if prompt.is_empty() {
+        if prompt.is_empty() && skill_name.is_none() {
             return Err(PROMPT_MISSING);
         }
+        let settings_value = {
+            let raw = self.playbook_settings.trim();
+            if raw.is_empty() || skill_name.is_none() {
+                None
+            } else {
+                let parsed: Value = serde_json::from_str(raw).map_err(|_| SETTINGS_INVALID)?;
+                if !parsed.is_object() {
+                    return Err(SETTINGS_INVALID);
+                }
+                Some(parsed)
+            }
+        };
         let mut body = Map::new();
         body.insert("name".into(), json!(name));
         body.insert("prompt".into(), json!(prompt));
-        match self.cadence {
-            Cadence::Interval => {
+        if let Some(skill) = skill_name {
+            body.insert("skillName".into(), json!(skill));
+        } else if is_update {
+            body.insert("skillName".into(), Value::Null);
+        }
+        if let Some(settings) = settings_value {
+            body.insert("playbookSettings".into(), settings);
+        } else if is_update {
+            body.insert("playbookSettings".into(), Value::Null);
+        }
+        match self.schedule_kind {
+            ScheduleKind::Once => {
                 let count: i64 = self
                     .interval
                     .replace(',', "")
                     .trim()
                     .parse()
-                    .map_err(|_| INTERVAL_NOT_NUMBER)?;
+                    .map_err(|_| DELAY_NOT_NUMBER)?;
                 let secs = count
                     .checked_mul(self.interval_unit.secs())
-                    .ok_or(INTERVAL_TOO_LONG)?;
-                if secs < MIN_INTERVAL_SECS {
-                    return Err(INTERVAL_TOO_SMALL);
+                    .ok_or(DELAY_TOO_LONG)?;
+                if secs < MIN_ONCE_DELAY_SECS {
+                    return Err(DELAY_TOO_SMALL);
                 }
-                body.insert("intervalSecs".into(), json!(secs));
-            }
-            cadence => {
-                let cron = match cadence.preset_cron() {
-                    Some(preset) => preset.to_owned(),
-                    None => self.cron_expr.trim().to_owned(),
-                };
-                if cron.is_empty() {
-                    return Err(CRON_MISSING);
+                if secs > MAX_ONCE_DELAY_SECS {
+                    return Err(DELAY_TOO_LONG);
                 }
-                body.insert("cronExpr".into(), json!(cron));
+                if is_update {
+                    let due = chrono::Utc::now() + chrono::Duration::seconds(secs);
+                    body.insert(
+                        "runAt".into(),
+                        json!(due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                    );
+                } else {
+                    body.insert("scheduleKind".into(), json!("once"));
+                    body.insert("afterSeconds".into(), json!(secs));
+                    body.insert("deliveryMode".into(), json!("same_thread"));
+                }
             }
+            ScheduleKind::Recurring => match self.cadence {
+                Cadence::Interval => {
+                    let count: i64 = self
+                        .interval
+                        .replace(',', "")
+                        .trim()
+                        .parse()
+                        .map_err(|_| INTERVAL_NOT_NUMBER)?;
+                    let secs = count
+                        .checked_mul(self.interval_unit.secs())
+                        .ok_or(INTERVAL_TOO_LONG)?;
+                    if secs < MIN_INTERVAL_SECS {
+                        return Err(INTERVAL_TOO_SMALL);
+                    }
+                    body.insert("intervalSecs".into(), json!(secs));
+                }
+                cadence => {
+                    let cron = match cadence.preset_cron() {
+                        Some(preset) => preset.to_owned(),
+                        None => self.cron_expr.trim().to_owned(),
+                    };
+                    if cron.is_empty() {
+                        return Err(CRON_MISSING);
+                    }
+                    body.insert("cronExpr".into(), json!(cron));
+                }
+            },
         }
         body.insert("timezone".into(), json!(self.timezone.as_str()));
         body.insert("quietIfEmpty".into(), json!(self.quiet_if_empty));
@@ -340,7 +535,7 @@ impl RoutineDraft {
     }
 
     pub fn create_body(&self, agent_id: &str) -> Result<Value, &'static str> {
-        let mut body = self.checked()?;
+        let mut body = self.checked(false)?;
         body.insert("agentId".into(), json!(agent_id));
         let tier = self.model_tier.trim();
         if !tier.is_empty() {
@@ -351,7 +546,7 @@ impl RoutineDraft {
 
     /// An update names every schedule field, `null` clearing the one not used.
     pub fn update_body(&self) -> Result<Value, &'static str> {
-        let mut body = self.checked()?;
+        let mut body = self.checked(true)?;
         body.entry("intervalSecs").or_insert(Value::Null);
         body.entry("cronExpr").or_insert(Value::Null);
         let tier = self.model_tier.trim();

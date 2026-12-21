@@ -27,12 +27,64 @@ pub struct Frontmatter {
     pub allowed_tools: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_schedule: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preferences: Vec<String>,
+}
+
+fn parse_csv_list(raw: Option<&String>) -> Vec<String> {
+    raw.map(|value| {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 impl Frontmatter {
     pub fn tools(&self) -> Option<Vec<String>> {
         self.allowed_tools
             .as_deref()
             .map(|tools| tools.split_whitespace().map(str::to_owned).collect())
             .filter(|tools: &Vec<String>| !tools.is_empty())
+    }
+
+    /// Returns playbook scheduling metadata when `metadata.playbook == "true"`
+    /// or `metadata.default_schedule` is set.
+    pub fn playbook(&self) -> Option<PlaybookMeta> {
+        let is_playbook = self
+            .metadata
+            .get("playbook")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        let default_schedule = self
+            .metadata
+            .get("default_schedule")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        if !is_playbook && default_schedule.is_none() {
+            return None;
+        }
+        let read_only = self
+            .metadata
+            .get("read_only")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        Some(PlaybookMeta {
+            default_schedule,
+            needs: parse_csv_list(self.metadata.get("needs")),
+            read_only,
+            preferences: parse_csv_list(self.metadata.get("preferences")),
+        })
     }
 }
 
@@ -172,4 +224,51 @@ pub fn migrate_legacy(content: &str) -> Option<String> {
         body: body.to_owned(),
     })
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_playbook_metadata_and_round_trips() {
+        let raw = r#"---
+name: morning-brief
+description: Short brief of the day before the first meeting.
+metadata:
+  playbook: "true"
+  default_schedule: 30 7 * * 1-5
+  needs: calendar, gmail
+  read_only: "true"
+  preferences: send_time, skip_meetings
+---
+
+# Morning Brief
+
+Check meetings and inbox.
+"#;
+        let doc = parse_installed("morning-brief", raw).unwrap();
+        let meta = doc.frontmatter.playbook().expect("playbook metadata");
+        assert_eq!(meta.default_schedule.as_deref(), Some("30 7 * * 1-5"));
+        assert_eq!(meta.needs, vec!["calendar", "gmail"]);
+        assert!(meta.read_only);
+        assert_eq!(meta.preferences, vec!["send_time", "skip_meetings"]);
+
+        let formatted = format(&doc).unwrap();
+        let reparsed = parse_installed("morning-brief", &formatted).unwrap();
+        assert_eq!(reparsed.frontmatter.playbook(), Some(meta));
+    }
+
+    #[test]
+    fn non_playbook_skill_returns_none() {
+        let raw = r#"---
+name: plain-skill
+description: Regular skill without playbook metadata.
+---
+
+Instructions.
+"#;
+        let doc = parse_installed("plain-skill", raw).unwrap();
+        assert!(doc.frontmatter.playbook().is_none());
+    }
 }

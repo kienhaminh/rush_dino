@@ -119,11 +119,11 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     }
 
     let pool = state.pool();
-    // One blocker per follow-up awaiting restored access.
+    // One blocker per Board follow-up awaiting restored access.
     for row in sqlx::query(
         "SELECT g.id, g.updated_at, c.id AS chat_id FROM heartbeat_goals g
          LEFT JOIN conversations c ON c.id=g.chat_id AND c.kind='user' AND c.owner_id='local'
-           AND c.parent_id IS NULL AND c.archived_at IS NULL AND c.source IN ('desktop','session')
+           AND c.parent_id IS NULL AND c.archived_at IS NULL AND c.source IN ('desktop','session','desktop_peer')
          WHERE g.status='waiting_input' ORDER BY g.updated_at DESC LIMIT 50",
     )
     .fetch_all(pool.as_ref())
@@ -141,10 +141,49 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
             } else {
                 "The Board task is unavailable. Resume the check after restoring access."
             }
-            .into(),
+            .to_owned(),
             agent_id: Some(rushdino_common::bot_identity::main_id(&pool).await?),
             conversation_id: chat,
             loop_id: None,
+            request_id: None,
+            timestamp: row.get("updated_at"),
+        });
+    }
+
+    // Blocked or expired long-horizon goal routines.
+    for row in sqlx::query(
+        "SELECT l.id, l.agent_id, l.name, l.origin_chat_id, g.goal_status, g.blocker, g.updated_at
+         FROM agent_loop_goals g
+         JOIN agent_loops l ON l.id = g.loop_id
+         WHERE g.goal_status IN ('blocked', 'expired')
+         ORDER BY g.updated_at DESC LIMIT 50",
+    )
+    .fetch_all(pool.as_ref())
+    .await?
+    {
+        let loop_id: String = row.get("id");
+        let agent_id: String = row.get("agent_id");
+        let name: String = row.get("name");
+        let origin_chat: Option<String> = row.get("origin_chat_id");
+        let goal_status: String = row.get("goal_status");
+        let blocker: Option<String> = row.get("blocker");
+        blockers += 1;
+        let detail = match (goal_status.as_str(), blocker.as_deref()) {
+            ("expired", _) => {
+                "This goal reached its check limit or expiry without completing.".to_owned()
+            }
+            (_, Some(reason)) if !reason.trim().is_empty() => reason.to_owned(),
+            _ => "This goal is blocked and needs your input before continuing.".to_owned(),
+        };
+        items.push(AttentionItem {
+            id: format!("goal:{loop_id}"),
+            kind: "blocker".into(),
+            severity: "medium".into(),
+            title: format!("Goal: {name}"),
+            detail,
+            agent_id: Some(agent_id),
+            conversation_id: origin_chat,
+            loop_id: Some(loop_id),
             request_id: None,
             timestamp: row.get("updated_at"),
         });

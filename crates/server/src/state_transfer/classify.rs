@@ -120,9 +120,11 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     // What this server saw of its connectors' tools: another server pins its own listing.
     ("mcp_tool_pins", TableClass::ServerIdentity),
     ("peer_inbox_runs", TableClass::Carry),
+    ("agent_loop_goals", TableClass::Carry),
     ("heartbeat_settings", TableClass::Carry),
     ("heartbeat_goals", TableClass::Carry),
     ("heartbeat_checks", TableClass::Carry),
+    ("task_stall_nudges", TableClass::RuntimeOnly),
     ("process_wakes", TableClass::RuntimeOnly),
     ("process_launches", TableClass::RuntimeOnly),
     ("peer_assignment_receipts", TableClass::Carry),

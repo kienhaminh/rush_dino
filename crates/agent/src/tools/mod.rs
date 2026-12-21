@@ -201,10 +201,10 @@ impl ToolContributor for BuiltinToolContributor {
                 )
                 .with_pin_budget(self.pinned_instructions_max_chars),
             ),
-            Arc::new(RoutinesTool::new(
-                self.pool.clone(),
-                self.agent_manager.clone(),
-            )),
+            Arc::new(
+                RoutinesTool::new(self.pool.clone(), self.agent_manager.clone())
+                    .with_skills(self.skills.clone()),
+            ),
             Arc::new(follow_up::FollowUpTool(self.pool.as_ref().clone())),
             Arc::new(BackgroundProcessTool::new(self.process_launcher.clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),

@@ -159,6 +159,7 @@ pub(crate) struct AssistantRunJob {
     pub(crate) model: String,
     pub(crate) thinking_level_override: Option<ThinkingLevel>,
     pub(crate) mission_id: Option<String>,
+    pub(crate) ephemeral_context: Vec<rushdino_common::models::Message>,
     pub(crate) recovery_attempt: u8,
     pub(crate) completion_tx:
         Option<oneshot::Sender<std::result::Result<AssistantRunOutput, String>>>,
@@ -175,6 +176,9 @@ pub struct AssistantRunOverrides {
     pub profile_id: Option<String>,
     pub thinking_level: Option<ThinkingLevel>,
     pub selected_skills: Vec<crate::skill_manager::LoadedSkill>,
+    /// Ephemeral User messages injected after the System cache breakpoint (e.g. playbook settings
+    /// and `same_thread` check-in excerpts).
+    pub ephemeral_context: Vec<rushdino_common::models::Message>,
     pub recovery_attempt: u8,
     /// Where content written outside the workspace reached what wakes this run (see
     /// `crate::source_reads::SourceReads::outside`).
