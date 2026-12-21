@@ -830,10 +830,10 @@ async fn upload_round_trip(api: &ApiClient) {
     let space = api.personal_space().await.expect("open My Space");
     assert!(space.is_personal());
     let placed = api
-        .import_local_space(&space.id, "@local", &[photo])
+        .import_local_space(&space.id, "", &[photo])
         .await
         .expect("Space import");
-    assert_eq!(placed, vec!["@local/photo.bin".to_owned()]);
+    assert_eq!(placed, vec!["photo.bin".to_owned()]);
     let back = fs::read(api.local_space_path(&space.id, &placed[0]).unwrap()).unwrap();
     assert_eq!(back, big);
     let _ = std::fs::remove_dir_all(&local);
@@ -847,29 +847,29 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
     let space = api.personal_space().await.unwrap();
     assert_eq!(api.list_spaces().await.unwrap(), vec![space.clone()]);
     assert_eq!(std::path::Path::new(&space.path), folder);
-    api.space_new_folder(&space.id, "@local", "notes")
+    api.space_new_folder(&space.id, "", "notes")
         .await
         .expect("create folder");
-    api.space_new_file(&space.id, "@local/notes", "Plan.md", NewFileKind::Doc)
+    api.space_new_file(&space.id, "notes", "Plan.md", NewFileKind::Doc)
         .await
         .expect("create doc");
-    api.space_new_file(&space.id, "@local", "Theme.song", NewFileKind::Song)
+    api.space_new_file(&space.id, "", "Theme.song", NewFileKind::Song)
         .await
         .expect("create song");
-    api.space_new_file(&space.id, "@local", "App.canvas", NewFileKind::Canvas)
+    api.space_new_file(&space.id, "", "App.canvas", NewFileKind::Canvas)
         .await
         .expect("create canvas");
 
     let tree = api.space_tree(&space.id).await.expect("GET tree");
     let kind = |path: &str| tree.entries.iter().find(|e| e.path == path).map(|e| e.kind);
-    assert_eq!(kind("@local/notes"), Some(FileKind::Folder));
-    assert_eq!(kind("@local/notes/Plan.md"), Some(FileKind::Doc));
-    assert_eq!(kind("@local/Theme.song"), Some(FileKind::Song));
-    assert_eq!(kind("@local/App.canvas"), Some(FileKind::Canvas));
+    assert_eq!(kind("notes"), Some(FileKind::Folder));
+    assert_eq!(kind("notes/Plan.md"), Some(FileKind::Doc));
+    assert_eq!(kind("Theme.song"), Some(FileKind::Song));
+    assert_eq!(kind("App.canvas"), Some(FileKind::Canvas));
 
     // A doc saves, and a save against an old version is refused.
     let doc = api
-        .space_read_file(&space.id, "@local/notes/Plan.md")
+        .space_read_file(&space.id, "notes/Plan.md")
         .await
         .expect("GET file");
     assert!(
@@ -879,7 +879,7 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
     let saved = api
         .space_write_file(
             &space.id,
-            "@local/notes/Plan.md",
+            "notes/Plan.md",
             "# Plan\n".to_owned(),
             doc.file.modified_at.clone(),
         )
@@ -892,7 +892,7 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
     let stale = api
         .space_write_file(
             &space.id,
-            "@local/notes/Plan.md",
+            "notes/Plan.md",
             "# Old\n".to_owned(),
             Some("2000-01-01T00:00:00.000Z".to_owned()),
         )
@@ -902,7 +902,7 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
 
     // A new song is a RushDino song the window can read and write back.
     let song_file = api
-        .space_read_file(&space.id, "@local/Theme.song")
+        .space_read_file(&space.id, "Theme.song")
         .await
         .expect("GET song");
     let mut song =
@@ -912,7 +912,7 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
     }
     api.space_write_file(
         &space.id,
-        "@local/Theme.song",
+        "Theme.song",
         song.to_text(),
         song_file.file.modified_at,
     )
@@ -920,24 +920,24 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
     .expect("PUT song");
 
     let canvas = api
-        .space_canvas(&space.id, "@local/App.canvas")
+        .space_canvas(&space.id, "App.canvas")
         .await
         .expect("GET canvas");
-    assert_eq!(canvas.path, "@local/App.canvas");
+    assert_eq!(canvas.path, "App.canvas");
 
     let opened = api
-        .space_open_file(&space.id, "@local/App.canvas")
+        .space_open_file(&space.id, "App.canvas")
         .await
         .expect("POST files/open");
     assert!(!opened.file.conversation_id.is_empty());
     let detail = api
-        .space_file_detail(&space.id, "@local/App.canvas")
+        .space_file_detail(&space.id, "App.canvas")
         .await
         .expect("GET files/detail");
     assert_eq!(detail.file.id, opened.file.id);
 
     api.space_presence(&space.id).await.expect("GET presence");
-    api.space_delete_entry(&space.id, "@local/notes/Plan.md")
+    api.space_delete_entry(&space.id, "notes/Plan.md")
         .await
         .expect("DELETE entries");
     let moved = folder.with_extension("moved");

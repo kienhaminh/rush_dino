@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use super::{FileWindow, Panel, spawn_api};
 use crate::models::canvas::edit::{self, Property, ShapeKind};
 use crate::models::canvas::{
-    CanvasFrame, FrameContent, FrameImage, FrameKind, find_layer, frame_key, parse_frame,
+    CanvasFrame, FrameContent, FrameImage, FrameKind, frame_key, parse_frame,
 };
 use crate::models::spaces::{NewFileKind, file_name};
 use crate::theme::TypeScale as _;
@@ -126,24 +126,6 @@ impl FileWindow {
             self.canvas_editor.open = Some(true);
         }
         cx.notify();
-    }
-
-    pub(in super::super) fn canvas_selection_context(&self) -> Option<String> {
-        let path = self.canvas.selected_frame.as_deref()?;
-        let frame = self.canvas_frame(path)?;
-        let Some(id) = self.canvas.selected_layer.as_deref() else {
-            return Some(path.into());
-        };
-        let layer = find_layer(&self.canvas.parsed(frame)?.layers, id)?;
-        let element_id = layer
-            .element_id
-            .as_deref()
-            .map(|value| format!(", id={value:?}"))
-            .unwrap_or_default();
-        Some(format!(
-            "{path}: {} ({}{}, outline {id}, opening tag at UTF-8 bytes {}..{})",
-            layer.name, layer.tag, element_id, layer.span.start, layer.span.open_end
-        ))
     }
 
     pub(super) fn canvas_is_creating(&self) -> bool {

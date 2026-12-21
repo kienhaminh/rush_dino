@@ -45,7 +45,7 @@ pub struct SpaceArgs {
     pub action: SpaceAction,
     /// Destination Space. A Space file's team chat and its delegated turns default to their own Space.
     pub space_id: Option<String>,
-    /// Path relative to the local Space, e.g. @local/notes.md.
+    /// Path relative to My Space, e.g. notes.md.
     pub path: Option<String>,
     /// Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
     /// v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
@@ -58,7 +58,7 @@ pub struct SpaceArgs {
     /// `modifiedAt` from your last read_file of this path; required to replace an existing file
     /// (write_file)
     pub expected_modified_at: Option<String>,
-    /// Destination folder relative to the Space root (create_folder or create_file).
+    /// Destination folder relative to My Space root (create_folder or create_file); omit for root.
     pub parent: Option<String>,
     /// New folder or file name (create_folder, create_file); the kind's extension is added
     pub name: Option<String>,
@@ -101,8 +101,40 @@ impl TypedTool for SpaceTool {
     }
 }
 
+fn space_file_link(space_id: &str, path: &str) -> String {
+    let encoded: String = path
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("rushdino://space/{space_id}/{encoded}")
+}
+
+fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
+    job["spaceId"] = json!(space_id);
+    if !include_link {
+        return;
+    }
+    let job_path = job["path"].as_str().map(str::to_owned);
+    if let Some(path) = job_path.as_deref().filter(|p| !p.is_empty()) {
+        job["link"] = json!(space_file_link(space_id, path));
+    }
+    if job["state"].as_str() == Some("completed") {
+        if let Some(result) = job["result"]
+            .as_str()
+            .filter(|p| !p.is_empty() && Some(*p) != job_path.as_deref())
+        {
+            job["resultLink"] = json!(space_file_link(space_id, result));
+        }
+    }
+}
+
 impl SpaceTool {
-    async fn run(&self, ctx: &ToolContext, mut args: SpaceArgs) -> Result<Value> {
+    async fn run(&self, ctx: &ToolContext, args: SpaceArgs) -> Result<Value> {
         if matches!(args.action, SpaceAction::ListSpaces) {
             return Ok(json!({ "items": self.store.spaces_for_turn(ctx).await? }));
         }
@@ -113,11 +145,6 @@ impl SpaceTool {
             .store
             .space_for_turn(ctx, args.space_id.clone())
             .await?;
-        for path in [&mut args.path, &mut args.parent].into_iter().flatten() {
-            if !path.is_empty() && path != "@local" && !path.starts_with("@local/") {
-                *path = format!("@local/{path}");
-            }
-        }
         let bot = ctx.actor_or_main().to_owned();
         match args.action {
             SpaceAction::ListSpaces | SpaceAction::DefaultSpace => unreachable!("handled above"),
@@ -164,37 +191,44 @@ impl SpaceTool {
                         )
                         .await?;
                         job["operationId"] = json!(operation);
+                        attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
                     SpaceAction::EnqueueLocalCheck => {
                         let path = require_non_empty(args.path, "path")?;
-                        crate::spaces::local_jobs::enqueue(
+                        let mut job = crate::spaces::local_jobs::enqueue(
                             self.store.pool(),
                             &id,
                             &path,
                             &operation,
                         )
-                        .await
+                        .await?;
+                        attach_space_link(&id, &mut job, true);
+                        Ok(job)
                     }
                     SpaceAction::LocalJobStatus => {
-                        crate::spaces::local_jobs::status_for(
+                        let mut job = crate::spaces::local_jobs::status_for(
                             self.store.pool(),
                             &id,
                             &operation,
                             &bot,
                             chat,
                         )
-                        .await
+                        .await?;
+                        attach_space_link(&id, &mut job, true);
+                        Ok(job)
                     }
                     SpaceAction::CancelLocalJob => {
-                        crate::spaces::local_jobs::cancel_for(
+                        let mut job = crate::spaces::local_jobs::cancel_for(
                             self.store.pool(),
                             &id,
                             &operation,
                             &bot,
                             chat,
                         )
-                        .await
+                        .await?;
+                        attach_space_link(&id, &mut job, true);
+                        Ok(job)
                     }
                     _ => unreachable!(),
                 }
@@ -228,12 +262,12 @@ impl SpaceTool {
                 )
                 .await?;
                 job["operationId"] = json!(operation);
+                attach_space_link(&id, &mut job, true);
                 Ok(job)
             }
             SpaceAction::CreateFolder | SpaceAction::CreateFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
                 let name = require_non_empty(args.name, "name")?;
-                let parent = args.parent.as_deref().unwrap_or("");
                 let kind = if matches!(args.action, SpaceAction::CreateFolder) {
                     None
                 } else {
@@ -256,12 +290,16 @@ impl SpaceTool {
                     Some(NewFileKind::Doc) => "doc",
                     Some(NewFileKind::File) => "file",
                 };
-                let parent = if parent.is_empty() { "@local" } else { parent };
+                let parent = args.parent.as_deref().unwrap_or("").trim_matches('/');
                 let leaf = kind.map_or_else(
                     || name.clone(),
                     |k| crate::spaces::kinds::with_extension(&name, k),
                 );
-                let path = format!("{parent}/{leaf}");
+                let path = if parent.is_empty() {
+                    leaf
+                } else {
+                    format!("{parent}/{leaf}")
+                };
                 let operation = args
                     .operation_id
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -276,6 +314,11 @@ impl SpaceTool {
                 )
                 .await?;
                 job["operationId"] = json!(operation);
+                attach_space_link(
+                    &id,
+                    &mut job,
+                    matches!(args.action, SpaceAction::CreateFile),
+                );
                 Ok(job)
             }
         }

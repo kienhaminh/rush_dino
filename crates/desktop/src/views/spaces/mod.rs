@@ -33,7 +33,7 @@ use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 
 const MY_SPACE: &str = "My Space";
-const ROOT: &str = "@local";
+const ROOT: &str = "";
 /// Space between a column label and its list.
 const SECTION_GAP: f32 = 6.0;
 
@@ -532,12 +532,10 @@ impl SpacesView {
 }
 
 fn display_local_path(path: &str) -> String {
-    if path == ROOT {
+    if path.is_empty() {
         MY_SPACE.into()
-    } else if let Some(rest) = path.strip_prefix("@local/") {
-        format!("{MY_SPACE}/{rest}")
     } else {
-        path.to_owned()
+        format!("{MY_SPACE}/{path}")
     }
 }
 

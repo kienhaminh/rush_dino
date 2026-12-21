@@ -55,10 +55,7 @@ impl SpacesView {
                     }
                 });
             let space_id = space.id.clone();
-            let path = p
-                .path
-                .clone()
-                .filter(|path| !missing && path.starts_with("@local/"));
+            let path = p.path.clone().filter(|path| !missing && !path.is_empty());
             h_flex()
                 .id(SharedString::from(format!("space-presence-{ix}")))
                 .w_full()

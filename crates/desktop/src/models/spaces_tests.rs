@@ -217,6 +217,16 @@ fn space_file_links_round_trip_and_refuse_escapes() {
 }
 
 #[test]
+fn canonical_space_id_maps_personal_aliases() {
+    let personal = FolderSpace::PERSONAL_ID;
+    assert_eq!(canonical_space_id(personal), personal);
+    for alias in ["personal", "my-space", "my_space", "default", "PERSONAL"] {
+        assert_eq!(canonical_space_id(alias), personal, "alias={alias}");
+    }
+    assert_eq!(canonical_space_id("s1"), "s1");
+}
+
+#[test]
 fn server_answers_parse_as_the_server_sends_them() {
     // Presence: `botName` is null for a bot without a display name.
     let presence: Vec<SpacePresence> = serde_json::from_value(json!([
@@ -324,7 +334,7 @@ fn personal_files_never_target_a_same_named_or_missing_folder() {
 }
 
 #[test]
-fn personal_search_hides_the_mount_and_legacy_server_files() {
+fn personal_search_hides_the_root_entry() {
     let mut data = SpacesData::default();
     data.list.push(FolderSpace {
         id: FolderSpace::PERSONAL_ID.into(),
@@ -336,18 +346,22 @@ fn personal_search_hides_the_mount_and_legacy_server_files() {
         FolderSpace::PERSONAL_ID.into(),
         Load::Ready(SpaceTree {
             entries: vec![
-                entry("@local", FileKind::Folder),
-                entry("@local/Photos", FileKind::Folder),
-                entry("@local/Photos/print.png", FileKind::Image),
-                entry("Photos.md", FileKind::Doc),
+                entry("", FileKind::Folder),
+                entry("Photos", FileKind::Folder),
+                entry("Photos/print.png", FileKind::Image),
             ],
             ..Default::default()
         }),
     );
     let results = data.search("photos", 10);
     assert_eq!(results.file_count, 2);
-    assert_eq!(results.files[0].1.path, "@local/Photos");
-    assert!(data.search("@local", 10).files.is_empty());
+    assert_eq!(results.files[0].1.path, "Photos");
+    assert!(
+        data.search("", 10)
+            .files
+            .iter()
+            .all(|(_, e)| !e.path.is_empty())
+    );
 }
 
 #[test]

@@ -243,7 +243,11 @@ fn walk(
         if !(m.is_file() || m.is_dir()) || (m.is_file() && m.nlink() > 1) {
             continue;
         }
-        let path = format!("{prefix}/{n}");
+        let path = if prefix.is_empty() {
+            n.clone()
+        } else {
+            format!("{prefix}/{n}")
+        };
         let e = entry(&path, &f)?;
         out.push(serde_json::json!({"id": id(&m), "path": path, "kind": e.kind, "size": e.size, "modifiedAt": e.modified_at, "childCount": e.child_count}));
         if e.kind == FileKind::Folder {
@@ -255,7 +259,7 @@ fn walk(
 
 pub(in crate::client) fn scan(root: &Path) -> Result<Vec<serde_json::Value>, String> {
     let mut out = Vec::new();
-    walk(&root_fd(root)?, "@local", &mut out, 0)?;
+    walk(&root_fd(root)?, "", &mut out, 0)?;
     out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     Ok(out)
 }
@@ -805,7 +809,11 @@ pub(in crate::client) fn import(
             }
             return Err(error);
         }
-        imported.push(format!("{folder}/{chosen}"));
+        imported.push(if folder.is_empty() {
+            chosen
+        } else {
+            format!("{folder}/{chosen}")
+        });
     }
     Ok(imported)
 }

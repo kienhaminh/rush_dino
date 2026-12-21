@@ -345,7 +345,7 @@ async fn space_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
         vec![ToolCall {
             id: "call-1".to_owned(),
             name: "space".to_owned(),
-            arguments: json!({ "path": "@local/App.canvas/Home.svg" }),
+            arguments: json!({ "path": "App.canvas/Home.svg" }),
         }],
         DispatchContext {
             registry: Arc::new(turn_registry),
@@ -364,7 +364,7 @@ async fn space_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
     let call = &calls["pixel"][0];
     assert_eq!(
         (call.tool.as_str(), call.arg("path")),
-        ("space", Some("@local/App.canvas/Home.svg"))
+        ("space", Some("App.canvas/Home.svg"))
     );
     assert!(!call.running() && !call.failed);
 }

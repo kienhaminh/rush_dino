@@ -313,7 +313,7 @@ mod tests {
         let pool = Arc::new(db::open_and_migrate(&home.path().join("db")).await.unwrap());
         let store = SpaceStore::new(pool.clone(), home.path().into());
         let id = store.personal().await.unwrap().id;
-        for path in ["page.md", "@local/page.md", "../page.md"] {
+        for path in ["page.md", "docs/page.md", "../page.md"] {
             assert!(open(&store, &pool, &id, path, None).await.is_err());
         }
         assert!(!home.path().join("space-files").exists());

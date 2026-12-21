@@ -3477,11 +3477,10 @@ fn personal_tree(
 ) -> rushdino_desktop::models::spaces::SpaceTree {
     use rushdino_desktop::models::spaces::{FileKind, TreeEntry};
     for entry in &mut tree.entries {
-        entry.path = format!("@local/{}", entry.path);
         entry.local_available = true;
     }
     tree.entries.push(TreeEntry {
-        path: "@local".into(),
+        path: String::new(),
         kind: FileKind::Folder,
         local_available: true,
         ..Default::default()
@@ -3519,7 +3518,7 @@ fn setup_spaces(state: &mut AppState) {
         .trees
         .insert(PERSONAL_ID.to_owned(), Load::Ready(personal_tree(tree)));
     let presence: Vec<SpacePresence> = serde_json::from_value(json!([
-        { "botId": "architect", "botName": "Architect", "path": "@local/design/App.canvas", "state": "running" }
+        { "botId": "architect", "botName": "Architect", "path": "design/App.canvas", "state": "running" }
     ]))
     .expect("valid presence");
     state

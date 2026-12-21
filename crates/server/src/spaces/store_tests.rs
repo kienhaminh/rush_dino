@@ -106,7 +106,7 @@ async fn local_files_have_chat_but_no_server_bytes() {
         ]
     })).unwrap()
     };
-    let path = "@local/Interview.mov";
+    let path = "Interview.mov";
     crate::spaces::hybrid::apply(&pool, id, request("link", path))
         .await
         .unwrap();
@@ -128,7 +128,7 @@ async fn local_files_have_chat_but_no_server_bytes() {
             .unwrap(),
         0
     );
-    let renamed = "@local/Final cut.mov";
+    let renamed = "Final cut.mov";
     crate::spaces::hybrid::apply(&pool, id, request("sync", renamed))
         .await
         .unwrap();

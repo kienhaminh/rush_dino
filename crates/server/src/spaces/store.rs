@@ -103,13 +103,7 @@ pub(crate) fn require_personal(id: &str) -> Result<()> {
 }
 
 fn local_path(raw: &str) -> Result<String> {
-    let path = files::clean_path(raw)?;
-    if !path.starts_with("@local/") {
-        return Err(AppError::Validation(
-            "My Space requires a desktop @local/ path".into(),
-        ));
-    }
-    Ok(path)
+    files::clean_path(raw)
 }
 
 fn desktop_only() -> AppError {
@@ -178,7 +172,7 @@ impl SpaceStore {
         {
             Some(row) => row,
             None => {
-                sqlx::query("INSERT INTO spaces (id,name,path) VALUES (?, 'My Space', '@local') ON CONFLICT(id) DO NOTHING")
+                sqlx::query("INSERT INTO spaces (id,name,path) VALUES (?, 'My Space', '') ON CONFLICT(id) DO NOTHING")
                     .bind(PERSONAL_SPACE_ID).execute(self.pool()).await?;
                 sqlx::query(select)
                     .bind(PERSONAL_SPACE_ID)
@@ -396,7 +390,7 @@ impl SpaceStore {
     ) -> Result<Vec<Presence>> {
         self.get(id).await?;
         let rows = sqlx::query(&format!(
-            "SELECT {FILE_COLUMNS} FROM space_files WHERE space_id = ?1 AND path GLOB '@local/*'"
+            "SELECT {FILE_COLUMNS} FROM space_files WHERE space_id = ?1"
         ))
         .bind(id)
         .fetch_all(self.pool.as_ref())

@@ -166,10 +166,9 @@ pub(crate) async fn enqueue_create(
         _ => return Err(AppError::Validation("invalid create template".into())),
     };
     let invalid = || AppError::Validation("invalid local create destination".into());
-    if !path.starts_with("@local/")
-        || path.len() > 4096
+    if path.len() > 4096
         || super::files::clean_path(path)? != path
-        || path.split('/').skip(1).any(|part| {
+        || path.split('/').any(|part| {
             part.is_empty()
                 || part.starts_with('.')
                 || part.contains('\\')
@@ -183,8 +182,8 @@ pub(crate) async fn enqueue_create(
     {
         return Err(invalid());
     }
-    let parent = path.rsplit_once('/').ok_or_else(invalid)?.0;
-    let row = sqlx::query("SELECT token_hash FROM space_local_grants WHERE space_id=? AND (?='@local' OR EXISTS (SELECT 1 FROM space_local_entries WHERE space_id=? AND path=? AND (kind='folder' OR (?='svg_frame' AND kind='canvas')) AND active=1))")
+    let parent = path.rsplit_once('/').map_or("", |(p, _)| p);
+    let row = sqlx::query("SELECT token_hash FROM space_local_grants WHERE space_id=? AND (?='' OR EXISTS (SELECT 1 FROM space_local_entries WHERE space_id=? AND path=? AND (kind='folder' OR (?='svg_frame' AND kind='canvas')) AND active=1))")
         .bind(space).bind(parent).bind(space).bind(parent).bind(template).fetch_optional(pool).await?
         .ok_or_else(|| AppError::NotFound("linked device or parent folder".into()))?;
     let grant_hash: String = row.try_get("token_hash")?;
@@ -239,8 +238,8 @@ async fn enqueue_inner(
     actor: &str,
     conversation: &str,
 ) -> Result<Value> {
-    if !path.starts_with("@local/") {
-        return Err(AppError::Validation("path must start with @local/".into()));
+    if super::files::clean_path(path)? != path {
+        return Err(AppError::Validation("invalid local path".into()));
     }
     if operation.trim().is_empty() || operation.len() > 200 {
         return Err(AppError::Validation(
@@ -465,7 +464,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                                 .strip_prefix("text:")
                                 .is_some_and(|text| text.len() <= 32768)
                     }
-                    "render" => result == "failed" || result == format!("@local/Render-{id}.mp4"),
+                    "render" => result == "failed" || result == format!("Render-{id}.mp4"),
                     "create" => result == "failed" || result == path,
                     _ => false,
                 };
@@ -532,10 +531,8 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','@local/file.txt','text',5,'rev')").execute(&pool).await.unwrap();
-        enqueue(&pool, "s", "@local/file.txt", "done")
-            .await
-            .unwrap();
+        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','file.txt','text',5,'rev')").execute(&pool).await.unwrap();
+        enqueue(&pool, "s", "file.txt", "done").await.unwrap();
         let job = execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].clone();
         assert_eq!(job["localId"], "file");
         assert!(execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].is_null());
@@ -549,9 +546,7 @@ mod tests {
         different.result = Some("changed".into());
         assert!(execute(&pool, "s", different).await.is_err());
 
-        enqueue(&pool, "s", "@local/file.txt", "lease")
-            .await
-            .unwrap();
+        enqueue(&pool, "s", "file.txt", "lease").await.unwrap();
         let old = execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].clone();
         sqlx::query(
             "UPDATE space_local_jobs SET lease_until=datetime('now','-1 second') WHERE id=?",
@@ -570,9 +565,7 @@ mod tests {
             .await
             .unwrap();
 
-        enqueue(&pool, "s", "@local/file.txt", "cancel")
-            .await
-            .unwrap();
+        enqueue(&pool, "s", "file.txt", "cancel").await.unwrap();
         let job = execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].clone();
         let mut stop = request("cancel", Some(&job));
         stop.token.clear();
@@ -584,9 +577,7 @@ mod tests {
             .await
             .is_err());
 
-        enqueue(&pool, "s", "@local/file.txt", "stale")
-            .await
-            .unwrap();
+        enqueue(&pool, "s", "file.txt", "stale").await.unwrap();
         let job = execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].clone();
         sqlx::query("UPDATE space_local_entries SET modified_at='new' WHERE space_id='s'")
             .execute(&pool)
@@ -600,9 +591,7 @@ mod tests {
             "invalidated"
         );
 
-        enqueue(&pool, "s", "@local/file.txt", "revoked")
-            .await
-            .unwrap();
+        enqueue(&pool, "s", "file.txt", "revoked").await.unwrap();
         let job = execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].clone();
         sqlx::query("DELETE FROM space_local_grants WHERE space_id='s'")
             .execute(&pool)
@@ -631,8 +620,8 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','@local/file.txt','text',5,'rev')").execute(&pool).await.unwrap();
-        enqueue_content(&pool, "s", "@local/file.txt", "op", "read", "bot", "chat")
+        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','file.txt','text',5,'rev')").execute(&pool).await.unwrap();
+        enqueue_content(&pool, "s", "file.txt", "op", "read", "bot", "chat")
             .await
             .unwrap();
         assert!(status(&pool, "s", "op").await.is_err());
@@ -664,7 +653,7 @@ mod tests {
             enqueue_create(
                 &pool,
                 "s",
-                "@local/file.txt",
+                "file.txt",
                 "save",
                 Creation::Text {
                     content: "replacement text".into(),
@@ -707,12 +696,12 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind) VALUES ('s','dir','@local/dir','folder')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind) VALUES ('s','dir','dir','folder')").execute(&pool).await.unwrap();
         let create = || {
             enqueue_create(
                 &pool,
                 "s",
-                "@local/dir/Theme.song",
+                "dir/Theme.song",
                 "op",
                 Creation::Template("song"),
                 "bot",
@@ -724,7 +713,7 @@ mod tests {
         assert!(enqueue_create(
             &pool,
             "s",
-            "@local/dir/Other.song",
+            "dir/Other.song",
             "op",
             Creation::Template("song"),
             "bot",
@@ -743,10 +732,10 @@ mod tests {
             .await
             .unwrap();
         let mut receipt = request("complete", Some(&job));
-        receipt.result = Some("@local/dir/wrong.song".into());
+        receipt.result = Some("dir/wrong.song".into());
         assert!(execute(&pool, "s", receipt).await.is_err());
         let mut receipt = request("complete", Some(&job));
-        receipt.result = Some("@local/dir/Theme.song".into());
+        receipt.result = Some("dir/Theme.song".into());
         let _ = execute(&pool, "s", receipt).await.unwrap();
         assert_eq!(
             status_for(&pool, "s", "op", "bot", "chat").await.unwrap()["state"],
@@ -755,7 +744,7 @@ mod tests {
         assert!(enqueue_create(
             &pool,
             "s",
-            "@local/missing/Theme.song",
+            "missing/Theme.song",
             "bad",
             Creation::Template("song"),
             "bot",
@@ -766,7 +755,7 @@ mod tests {
         assert!(enqueue_create(
             &pool,
             "s",
-            "@local/../Theme.song",
+            "../Theme.song",
             "bad",
             Creation::Template("song"),
             "bot",

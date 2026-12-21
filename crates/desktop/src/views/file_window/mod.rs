@@ -226,6 +226,7 @@ impl AppState {
         if !space_relative_path(path) {
             return;
         }
+        let space_id = crate::models::spaces::canonical_space_id(space_id);
         let kind = self.file_kind(space_id, path);
         if !kind.opens_in_window() {
             self.open_outside(space_id, path, kind, cx);
@@ -242,7 +243,7 @@ impl AppState {
             window_min_size: Some(size(px(860.0), px(520.0))),
             app_id: Some(crate::macos_app::APP_BUNDLE_ID.to_owned()),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(file_name(path).to_owned().into()),
+                title: Some(file_name(&key.1).to_owned().into()),
                 traffic_light_position: Some(TRAFFIC_LIGHTS_ORIGIN),
                 ..TitleBar::title_bar_options()
             }),
@@ -287,37 +288,32 @@ impl AppState {
     /// A file no window edits: images, PDFs and audio open in the system's viewer; anything
     /// else (an app, a script, a folder) is only shown in Finder, never run.
     fn open_outside(&mut self, space_id: &str, path: &str, kind: FileKind, cx: &mut Context<Self>) {
-        if path.starts_with("@local/") {
-            let Some(api) = self.api.clone() else { return };
-            match api.local_space_path(space_id, path) {
-                Ok(full) if full.is_file() => {
-                    let viewable = matches!(
-                        kind,
-                        FileKind::Image | FileKind::Pdf | FileKind::Audio | FileKind::Footage
-                    );
-                    let target = if viewable {
-                        full.as_path()
-                    } else {
-                        full.parent().unwrap_or(&full)
-                    };
-                    if let Err(err) = open::that(target) {
-                        self.spaces.action_error = Some(format!("Could not open the file: {err}"));
-                        cx.notify();
-                    }
-                }
-                Ok(_) => {
-                    self.spaces.action_error = Some("Local file is unavailable.".into());
-                    cx.notify();
-                }
-                Err(err) => {
-                    self.spaces.action_error = Some(err.message);
+        let Some(api) = self.api.clone() else { return };
+        match api.local_space_path(space_id, path) {
+            Ok(full) if full.is_file() => {
+                let viewable = matches!(
+                    kind,
+                    FileKind::Image | FileKind::Pdf | FileKind::Audio | FileKind::Footage
+                );
+                let target = if viewable {
+                    full.as_path()
+                } else {
+                    full.parent().unwrap_or(&full)
+                };
+                if let Err(err) = open::that(target) {
+                    self.spaces.action_error = Some(format!("Could not open the file: {err}"));
                     cx.notify();
                 }
             }
-            return;
+            Ok(_) => {
+                self.spaces.action_error = Some("Local file is unavailable.".into());
+                cx.notify();
+            }
+            Err(err) => {
+                self.spaces.action_error = Some(err.message);
+                cx.notify();
+            }
         }
-        self.spaces.action_error = Some("This file isn't in the local Space.".into());
-        cx.notify();
     }
 
     /// A path's kind as its Space's tree lists it, else by its extension.
@@ -732,13 +728,7 @@ impl FileWindow {
         FileMessageRequest {
             path: self.path.clone(),
             message,
-            selection: if self.path.starts_with("@local/") {
-                None
-            } else if self.kind == FileKind::Canvas {
-                self.canvas_selection_context()
-            } else {
-                self.selection_label()
-            },
+            selection: None,
         }
     }
 
@@ -1027,12 +1017,10 @@ impl FileWindow {
                     })),
                 )
             })
-            .when(self.path.starts_with("@local/"), |row| {
-                row.child(
-                    action_icon("file-reveal", KitIcon::FolderOpen, "Open in Finder")
-                        .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
-                )
-            })
+            .child(
+                action_icon("file-reveal", KitIcon::FolderOpen, "Open in Finder")
+                    .on_click(cx.listener(|this, _, _, cx| this.reveal(cx))),
+            )
             .into_any_element()
     }
 

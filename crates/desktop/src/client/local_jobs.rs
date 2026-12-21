@@ -99,7 +99,7 @@ impl Job {
         cancel: &AtomicBool,
     ) -> Result<String, String> {
         let path = format!(
-            "@local/Render-{}.mp4",
+            "Render-{}.mp4",
             uuid::Uuid::parse_str(&self.id).map_err(|_| "Bad job ID")?
         );
         let receipt = self.receipt_path(api, space);
@@ -327,11 +327,11 @@ mod tests {
         let root_path = root.path().canonicalize().unwrap();
         std::fs::create_dir(root.path().join("nested")).unwrap();
         for (template, path) in [
-            ("song", "@local/nested/Test.song"),
-            ("video", "@local/Test.rdvideo"),
-            ("canvas", "@local/Test.canvas"),
-            ("svg_frame", "@local/Test.svg"),
-            ("folder", "@local/Folder"),
+            ("song", "nested/Test.song"),
+            ("video", "Test.rdvideo"),
+            ("canvas", "Test.canvas"),
+            ("svg_frame", "Test.svg"),
+            ("folder", "Folder"),
         ] {
             let job = create_job(path, template);
             let receipt = local_spaces::directory().join(format!("test-{}", job.id));
@@ -356,12 +356,12 @@ mod tests {
         let root_path = root.path().canonicalize().unwrap();
         let receipt = local_spaces::directory().join("unused-create-test");
         for (path, template) in [
-            ("@local/../escape.song", "song"),
-            ("@local/.hidden.song", "song"),
-            ("@local/missing/Test.song", "song"),
-            ("@local/Test.txt", "song"),
-            ("@local/Test.song", "unknown"),
-            ("@local", "folder"),
+            ("../escape.song", "song"),
+            (".hidden.song", "song"),
+            ("missing/Test.song", "song"),
+            ("Test.txt", "song"),
+            ("Test.song", "unknown"),
+            ("", "folder"),
         ] {
             assert!(
                 create_job(path, template)
@@ -370,7 +370,7 @@ mod tests {
                 "{path}"
             );
         }
-        let mut job = create_job("@local/Test.song", "song");
+        let mut job = create_job("Test.song", "song");
         job.size = 1;
         assert!(job.create_once(&root_path, &receipt).is_err());
         assert!(!root.path().join("Test.song").exists());

@@ -160,7 +160,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
         .api
         .post(
             &format!("{route}/messages"),
-            json!({"path":"@local/chart.txt", "message":SPACE}),
+            json!({"path":"chart.txt", "message":SPACE}),
         )
         .await;
     let terminal = h

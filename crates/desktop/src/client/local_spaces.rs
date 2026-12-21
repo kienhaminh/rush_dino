@@ -27,9 +27,6 @@ struct Binding {
 fn error(e: impl ToString) -> ApiError {
     ApiError::new(e.to_string(), None, None)
 }
-pub(super) fn local(path: &str) -> bool {
-    path == "@local" || path.starts_with("@local/")
-}
 
 #[cfg(not(test))]
 pub(super) fn directory() -> PathBuf {
@@ -304,7 +301,7 @@ impl ApiClient {
         let entries = self
             .disk(id, false, |root| {
                 let mut entries = vec![TreeEntry {
-                    path: "@local".into(),
+                    path: String::new(),
                     kind: FileKind::Folder,
                     ..Default::default()
                 }];
@@ -627,10 +624,10 @@ mod tests {
             .unwrap()
             .join("space");
         let id = &space.id;
-        assert_eq!(api.local_space_path(id, "@local").unwrap(), root);
-        api.space_new_folder(id, "@local", "Drafts").await.unwrap();
-        let path = "@local/Drafts/Note.md";
-        api.space_new_file(id, "@local/Drafts", "Note.md", NewFileKind::Doc)
+        assert_eq!(api.local_space_path(id, "").unwrap(), root);
+        api.space_new_folder(id, "", "Drafts").await.unwrap();
+        let path = "Drafts/Note.md";
+        api.space_new_file(id, "Drafts", "Note.md", NewFileKind::Doc)
             .await
             .unwrap();
         let doc = api.space_read_file(id, path).await.unwrap().file;
@@ -641,15 +638,17 @@ mod tests {
             fs::read_to_string(root.join("Drafts/Note.md")).unwrap(),
             "offline"
         );
-        assert!(api.space_read_file(id, "Drafts/Note.md").await.is_err());
-        assert!(api.space_new_folder(id, "", "Bad").await.is_err());
+        assert!(api.space_read_file(id, "/Drafts/Note.md").await.is_err());
+        assert!(api.space_read_file(id, "../Drafts/Note.md").await.is_err());
+        assert!(api.space_new_folder(id, "", "").await.is_err());
+        assert!(api.space_new_folder(id, "", "../Bad").await.is_err());
         let tree = api.space_tree(id).await.unwrap();
         assert_eq!(
             tree.entries
                 .iter()
                 .map(|e| e.path.as_str())
                 .collect::<Vec<_>>(),
-            ["@local", "@local/Drafts", path]
+            ["", "Drafts", path]
         );
         assert!(
             tree.entries
@@ -661,7 +660,7 @@ mod tests {
         assert!(!root.exists());
         fs::create_dir(&root).unwrap();
         assert!(api.space_tree(id).await.is_err());
-        assert!(api.space_new_folder(id, "@local", "Bad").await.is_err());
+        assert!(api.space_new_folder(id, "", "Bad").await.is_err());
     }
 
     #[test]
@@ -745,7 +744,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["check", "link", "check", "sync"]
         );
-        assert_eq!(all[1]["entries"][0]["path"], "@local/draft.md");
+        assert_eq!(all[1]["entries"][0]["path"], "draft.md");
         let body = json!(*all).to_string();
         assert!(!body.contains("LOCAL_BYTES") && !body.contains(&space.path));
         server.abort();
@@ -788,9 +787,9 @@ mod tests {
         assert_eq!(link["entries"][1]["size"], 10_u64 << 30);
         assert!(owner.space_tree("s").await.unwrap().entries[0].local_available);
         assert!(guest.space_tree("s").await.is_err());
-        let path = "@local/Draft.txt";
+        let path = "Draft.txt";
         assert!(guest.local_space_path("s", path).is_err());
-        assert!(owner.local_space_path("s", "@local/../Draft.txt").is_err());
+        assert!(owner.local_space_path("s", "../Draft.txt").is_err());
         let file = owner.space_read_file("s", path).await.unwrap().file;
         assert_eq!(file.content.as_deref(), Some("NEVER_SHARE_THIS"));
         owner
@@ -809,27 +808,22 @@ mod tests {
                 .is_err()
         );
         owner
-            .rename_local_entry("s", path, "@local/Final.txt")
+            .rename_local_entry("s", path, "Final.txt")
             .await
             .unwrap();
         owner
-            .space_new_file("s", "@local", "Theme.song", NewFileKind::Song)
+            .space_new_file("s", "", "Theme.song", NewFileKind::Song)
             .await
             .unwrap();
         owner
-            .space_new_file("s", "@local", "Design.canvas", NewFileKind::Canvas)
+            .space_new_file("s", "", "Design.canvas", NewFileKind::Canvas)
             .await
             .unwrap();
         owner
-            .space_new_file("s", "@local", "Cut.rdvideo", NewFileKind::Video)
+            .space_new_file("s", "", "Cut.rdvideo", NewFileKind::Video)
             .await
             .unwrap();
-        assert!(
-            owner
-                .space_canvas("s", "@local/Design.canvas")
-                .await
-                .is_ok()
-        );
+        assert!(owner.space_canvas("s", "Design.canvas").await.is_ok());
         owner.sync_local("s").await.unwrap();
         owner
             .space_file_message(
@@ -844,7 +838,7 @@ mod tests {
             .await
             .unwrap();
         owner.unlink_local_space("s").await.unwrap();
-        assert!(owner.local_space_path("s", "@local/Final.txt").is_err());
+        assert!(owner.local_space_path("s", "Final.txt").is_err());
         assert!(root.join("Final.txt").exists());
         let all = events.lock().unwrap();
         let body = json!(*all).to_string();
@@ -858,7 +852,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|e| e["path"] == "@local/Final.txt")
+            .find(|e| e["path"] == "Final.txt")
             .unwrap();
         assert_eq!(final_file["id"], link["entries"][0]["id"]);
         server.abort();
@@ -961,11 +955,7 @@ mod tests {
                         0 | 1 => json!({"content":format!("exclusive-{n}")}),
                         _ => json!({"content":format!("updated-{n}"),"revision":revision}),
                     };
-                    let path = if n < 2 {
-                        "@local/new.md"
-                    } else {
-                        "@local/existing.md"
-                    };
+                    let path = if n < 2 { "new.md" } else { "existing.md" };
                     job = json!({"kind":"create","id":uuid::Uuid::new_v4(),"leaseId":"lease","path":path,"localId":"write:test","size":0,"modifiedAt":"","write":write});
                 }
             }
@@ -1004,10 +994,7 @@ mod tests {
             .filter(|r| r["action"] == "complete")
             .map(|r| r["result"].as_str().unwrap())
             .collect();
-        assert_eq!(
-            done,
-            ["@local/new.md", "failed", "@local/existing.md", "failed"]
-        );
+        assert_eq!(done, ["new.md", "failed", "existing.md", "failed"]);
         assert!(!json!(*all).to_string().contains("updated-"));
         server.abort();
     }
@@ -1021,7 +1008,7 @@ mod tests {
                 && req["supportsCreate"] == true
                 && !all.iter().any(|e| e["action"] == "claim")
             {
-                job = json!({"kind":"create","id":uuid::Uuid::new_v4().to_string(),"leaseId":"lease","path":"@local/Film.rdvideo","localId":"video","size":0,"modifiedAt":""});
+                job = json!({"kind":"create","id":uuid::Uuid::new_v4().to_string(),"leaseId":"lease","path":"Film.rdvideo","localId":"video","size":0,"modifiedAt":""});
             }
             all.push(req);
             Json(json!({"job":job}))
@@ -1050,7 +1037,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|e| e["action"] == "sync" && e["entries"][0]["path"] == "@local/Film.rdvideo")
+                .any(|e| e["action"] == "sync" && e["entries"][0]["path"] == "Film.rdvideo")
             {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
@@ -1059,7 +1046,7 @@ mod tests {
         .unwrap();
         let all = events.lock().unwrap();
         let done = all.iter().find(|e| e["action"] == "complete").unwrap();
-        assert_eq!(done["result"], "@local/Film.rdvideo");
+        assert_eq!(done["result"], "Film.rdvideo");
         assert!(
             !json!(*all)
                 .to_string()

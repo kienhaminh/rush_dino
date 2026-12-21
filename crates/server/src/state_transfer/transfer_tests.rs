@@ -1249,7 +1249,7 @@ async fn local_catalog(pool: &SqlitePool, space: &str, device: &str, item: &str,
     )
     .bind(space)
     .bind(item)
-    .bind(format!("@local/{item}.md"))
+    .bind(format!("{item}.md"))
     .execute(pool)
     .await
     .unwrap();

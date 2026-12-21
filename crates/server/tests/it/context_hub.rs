@@ -432,7 +432,7 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
     .await;
     let route = format!("/api/spaces/{space}");
     let mut conversations = Vec::new();
-    for name in ["@local/first.txt", "@local/second.txt"] {
+    for name in ["first.txt", "second.txt"] {
         let opened = h
             .api
             .post(&format!("{route}/files/open"), json!({"path":name}))
@@ -463,7 +463,7 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
                 .contains(&format!("rushdino://source/{source_id}")))
         .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
     }));
-    for (index, path) in ["@local/first.txt", "@local/second.txt"].iter().enumerate() {
+    for (index, path) in ["first.txt", "second.txt"].iter().enumerate() {
         let before = h.requests.lock().unwrap().len();
         let sent = h.api.post(&format!("{route}/files/messages"), json!({
             "path":path, "message":format!("Read the reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
@@ -615,8 +615,8 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     use rushdino_common::config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile};
     let home = tempfile::tempdir().unwrap();
     let (llm, mut provider) = support::tool_llm::serve_llm().await;
-    // Only the tool result contains the fully qualified desktop path.
-    let final_request = llm.pause_request_containing("@local/take.wav");
+    // Only the tool result reports the queued job state.
+    let final_request = llm.pause_request_containing("waiting_for_device");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
     let port = support::free_port();
     let path = home.path().join("config.toml");
@@ -657,15 +657,14 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     .await;
     let url = format!("/api/spaces/{space}/files/messages");
     let task = json!({"tool":"space","args":{"action":"enqueue_local_check","path":"take.wav","operation_id":"take-one"}});
-    let request =
-        json!({"path":"@local/brief.md","message":task.to_string(),"requestId":"check-test-1"});
+    let request = json!({"path":"brief.md","message":task.to_string(),"requestId":"check-test-1"});
     let sent = server.api.post(&url, request.clone()).await;
     let chat = sent["file"]["conversationId"].as_str().unwrap();
     final_request.wait_for_request().await;
     let tree = format!("/api/spaces/{space}/tree");
     let before = server.api.get(&tree).await;
     let pending = &before["entries"][0]["pendingCheck"];
-    assert_eq!(pending["path"], "@local/take.wav");
+    assert_eq!(pending["path"], "take.wav");
     server.crash().await;
     final_request.release();
     let server = support::server::start_server(home.path(), port, secret).await;

@@ -9,7 +9,7 @@ fn data() -> SpacesData {
         ..Default::default()
     };
     let entry = |path: &str, kind: FileKind, at: &str| TreeEntry {
-        path: format!("@local/{path}"),
+        path: path.to_owned(),
         kind,
         modified_at: Some(at.into()),
         ..Default::default()
@@ -17,7 +17,7 @@ fn data() -> SpacesData {
     let tree = SpaceTree {
         entries: vec![
             TreeEntry {
-                path: "@local".into(),
+                path: String::new(),
                 kind: FileKind::Folder,
                 ..Default::default()
             },
@@ -76,7 +76,7 @@ fn offers_recent_files_then_folders_then_spaces() {
     assert_eq!(item_place(&all.items[0]), "My Space");
     assert_eq!(
         all.items.last().unwrap().token_id(),
-        format!("{}\u{1f}@local", FolderSpace::PERSONAL_ID)
+        format!("{}\u{1f}", FolderSpace::PERSONAL_ID)
     );
     assert!(matches!(all.items.last(), Some(MentionItem::Space(s)) if s.name == "My Space"));
     assert_eq!(item_place(&list.items[2]), "My Space / assets");
@@ -92,7 +92,7 @@ fn walks_into_a_folder_and_can_tag_it_whole() {
     let labels: Vec<String> = list.items.iter().map(MentionItem::token_label).collect();
     assert_eq!(labels, ["designs/", "hero.png", "assets/"]);
     assert!(
-        matches!(list.items.last(), Some(MentionItem::WholeFolder { path, .. }) if path == "@local/assets")
+        matches!(list.items.last(), Some(MentionItem::WholeFolder { path, .. }) if path == "assets")
     );
     assert!(list.items[0].walks_in());
     assert_eq!(
@@ -108,7 +108,7 @@ fn a_tag_travels_as_a_space_file_link() {
     assert_eq!(
         token_reference(&item.token_id(), "@hero.png"),
         format!(
-            "[hero.png](rushdino://space/{}/%40local%2Fassets%2Fhero.png)",
+            "[hero.png](rushdino://space/{}/assets%2Fhero.png)",
             FolderSpace::PERSONAL_ID
         )
     );

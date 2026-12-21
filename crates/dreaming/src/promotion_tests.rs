@@ -113,12 +113,12 @@ async fn internal_index_requires_current_independent_space_evidence_and_revokes_
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM dream_internal_knowledge i JOIN dream_eligible_internal_knowledge e ON e.promotion_id=i.promotion_id").fetch_one(pool).await.unwrap()
     }
     assert_eq!(count(&pool).await, 1);
-    sqlx::query("UPDATE space_files SET path='@local/file.md' WHERE id='file-2'")
+    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind) VALUES('space','local-2','file-2.md','doc')")
         .execute(&pool)
         .await
         .unwrap();
     assert_eq!(count(&pool).await, 0);
-    sqlx::query("UPDATE space_files SET path='file-2.md' WHERE id='file-2'")
+    sqlx::query("DELETE FROM space_local_entries WHERE space_id='space' AND local_id='local-2'")
         .execute(&pool)
         .await
         .unwrap();

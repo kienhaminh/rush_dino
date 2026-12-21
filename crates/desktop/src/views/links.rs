@@ -237,6 +237,11 @@ pub(crate) fn read_space_text(
     cx: &mut App,
     done: impl FnOnce(Result<String, String>, &mut App) + 'static,
 ) {
+    if !crate::models::spaces::space_relative_path(&path) {
+        done(Err("invalid path".to_owned()), cx);
+        return;
+    }
+    let space_id = crate::models::spaces::canonical_space_id(&space_id).to_owned();
     let Some(target) = cx
         .try_global::<LinkTarget>()
         .and_then(|target| target.0.upgrade())

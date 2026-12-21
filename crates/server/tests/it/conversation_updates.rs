@@ -976,7 +976,7 @@ async fn space_chat_cannot_request_arbitrary_client_commands() {
         .api
         .post(
             &format!("/api/spaces/{space}/files/messages"),
-            json!({"path":"@local/notes.txt","message":prompt.to_string()}),
+            json!({"path":"notes.txt","message":prompt.to_string()}),
         )
         .await;
     let terminal = h

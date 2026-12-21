@@ -746,16 +746,10 @@ impl SpacesData {
             let mut full_path = format!("{}/", root.trim_end_matches('/'));
             let root_len = full_path.len();
             for entry in &tree.entries {
-                let relative = if space.is_personal() {
-                    let Some(path) = entry.path.strip_prefix("@local/") else {
-                        continue;
-                    };
-                    path
-                } else if entry.is_folder() {
+                if entry.path.is_empty() || (!space.is_personal() && entry.is_folder()) {
                     continue;
-                } else {
-                    entry.path.as_str()
-                };
+                }
+                let relative = entry.path.as_str();
                 full_path.truncate(root_len);
                 full_path.push_str(&relative.to_lowercase());
                 let editor = entry.last_editor.as_deref().unwrap_or("").to_lowercase();
@@ -877,6 +871,21 @@ pub fn space_relative_path(path: &str) -> bool {
         && path
             .split('/')
             .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+/// Maps My Space aliases (`personal`, `my-space`, `my_space`, `default`) to
+/// `FolderSpace::PERSONAL_ID`; returns all other Space IDs unchanged.
+pub fn canonical_space_id(space_id: &str) -> &str {
+    if space_id == FolderSpace::PERSONAL_ID
+        || matches!(
+            space_id.to_ascii_lowercase().as_str(),
+            "personal" | "my-space" | "my_space" | "default"
+        )
+    {
+        FolderSpace::PERSONAL_ID
+    } else {
+        space_id
+    }
 }
 
 /// The link a file's chip in a message points at.

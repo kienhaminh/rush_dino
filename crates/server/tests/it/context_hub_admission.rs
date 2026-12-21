@@ -93,7 +93,7 @@ async fn space_file_turn_survives_lost_ack_without_duplicate_run() {
     .await;
     let root = format!("/api/spaces/{space}");
     let route = format!("{root}/files/messages");
-    let request = json!({"path":"@local/source.txt", "requestId":"space-admission-1", "message":"Read attachment rushdino://source/source-2"});
+    let request = json!({"path":"source.txt", "requestId":"space-admission-1", "message":"Read attachment rushdino://source/source-2"});
     lose_response(
         &h.api,
         Method::POST,
@@ -131,8 +131,8 @@ async fn space_file_turn_survives_lost_ack_without_duplicate_run() {
     ).await;
     assert_eq!(messages, 1);
     for changed in [
-        json!({"path":"@local/source.txt", "requestId":"space-admission-1", "message":"different"}),
-        json!({"path":"@local/other.txt", "requestId":"space-admission-1", "message":request["message"]}),
+        json!({"path":"source.txt", "requestId":"space-admission-1", "message":"different"}),
+        json!({"path":"other.txt", "requestId":"space-admission-1", "message":request["message"]}),
     ] {
         let (status, response) = h.api.call(Method::POST, &route, Some(changed)).await;
         assert_eq!(status, StatusCode::CONFLICT, "{response}");

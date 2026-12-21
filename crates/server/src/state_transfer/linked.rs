@@ -69,7 +69,7 @@ async fn rows(conn: &mut SqliteConnection, home: &Path) -> Result<Vec<(String, S
         return Ok(Vec::new());
     }
     let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, name, path FROM spaces WHERE managed = 0 AND path != '@local' ORDER BY name",
+        "SELECT id, name, path FROM spaces WHERE managed = 0 AND id != '00000000-0000-4000-8000-000000000001' AND path != '' ORDER BY name",
     )
     .fetch_all(&mut *conn)
     .await?;

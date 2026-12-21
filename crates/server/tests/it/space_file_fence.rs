@@ -42,7 +42,7 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
         .api
         .post(
             &format!("{route}/files/messages"),
-            json!({"path":"@local/brief.txt","message":task.to_string()}),
+            json!({"path":"brief.txt","message":task.to_string()}),
         )
         .await;
     let finished = h
@@ -51,7 +51,7 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
         .await;
     assert_eq!(finished["state"], "completed", "{finished}");
     let job: String = sqlx::query_scalar(
-        "SELECT state FROM space_local_jobs WHERE space_id=? AND path='@local/offline.md'",
+        "SELECT state FROM space_local_jobs WHERE space_id=? AND path='offline.md'",
     )
     .bind(&id)
     .fetch_one(h.state.pool().as_ref())
@@ -81,7 +81,7 @@ async fn file_turns_never_use_a_server_folder() {
         )
         .await;
     let space_id = crate::personal_space::local_space(&h.api, &[("notes.md", "doc")]).await;
-    let path = "@local/notes.md";
+    let path = "notes.md";
     let shell = |name: &str| {
         step(
             "bash",

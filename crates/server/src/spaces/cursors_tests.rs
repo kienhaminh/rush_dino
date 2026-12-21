@@ -92,7 +92,7 @@ fn space_tool_calls_count_only_for_this_space_and_creates_get_their_extension() 
     let step_here = step(&here, Path::new(FOLDER), "space-1");
     assert_eq!(
         (step_here.action, step_here.path.as_deref()),
-        (CursorAction::Create, Some("@local/App.canvas/Pricing.md"))
+        (CursorAction::Create, Some("App.canvas/Pricing.md"))
     );
 
     let page = call(
@@ -101,7 +101,7 @@ fn space_tool_calls_count_only_for_this_space_and_creates_get_their_extension() 
         &[
             ("action", "create_folder"),
             ("space_id", "space-1"),
-            ("parent", "@local/App.canvas"),
+            ("parent", "App.canvas"),
             ("name", "Mobile"),
         ],
         now,
@@ -109,7 +109,7 @@ fn space_tool_calls_count_only_for_this_space_and_creates_get_their_extension() 
     );
     assert_eq!(
         step(&page, Path::new(FOLDER), "space-1").path.as_deref(),
-        Some("@local/App.canvas/Mobile")
+        Some("App.canvas/Mobile")
     );
 
     let elsewhere = call(
