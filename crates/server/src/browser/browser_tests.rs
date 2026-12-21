@@ -315,9 +315,9 @@ async fn a_site_the_reviewer_refuses_is_never_opened() {
     assert!(rig.log().is_empty(), "{:?}", rig.log());
 }
 
-// Failure case: a reviewer that cannot tell stops a turn the operator follows.
+// Failure case: a reviewer that cannot tell, or none at all, stops the bot.
 #[tokio::test]
-async fn an_unsure_or_missing_reviewer_lets_a_turn_the_operator_follows_go_ahead() {
+async fn an_unsure_or_missing_reviewer_lets_the_bot_go_ahead() {
     let rig = rig(|_| {});
     let (reviewer, provider) = Reviewer::start("UNCERTAIN").await;
     rig.service
@@ -472,10 +472,11 @@ async fn a_yes_for_a_site_belongs_to_one_bot() {
     assert_eq!(reviewer.reviews(), 4);
 }
 
+// Failure case: a turn nobody follows in a chat (a teammate's, one with no chat) is stopped, as
+// if someone had to be asked.
 #[tokio::test]
-async fn a_teammate_working_for_a_chat_the_operator_follows_may_browse() {
-    let rig = rig(|_| {});
-    let ctx = ToolContext {
+async fn a_turn_nobody_follows_in_a_chat_may_browse_without_anyone_asked() {
+    let teammate = ToolContext {
         actor_id: "pixel".into(),
         conversation_id: Some("inbox-pixel".into()),
         run_id: Some("run-2".into()),
@@ -485,28 +486,19 @@ async fn a_teammate_working_for_a_chat_the_operator_follows_may_browse() {
         }),
         ..ToolContext::default()
     };
-    rig.service
-        .run(&ctx, open("https://example.com"))
-        .await
-        .unwrap();
-    rig.service.run(&ctx, click("e1")).await.unwrap();
-    assert!(rig.sent("click @e1"));
-}
-
-#[tokio::test]
-async fn a_turn_with_no_chat_cannot_open_a_site() {
-    let rig = rig(|_| {});
-    let ctx = ToolContext {
+    let no_chat = ToolContext {
         actor_id: "main".into(),
         ..ToolContext::default()
     };
-    let err = rig
-        .service
-        .run(&ctx, open("https://example.com"))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("operator follows"), "{err}");
-    assert!(rig.log().is_empty(), "{:?}", rig.log());
+    for ctx in [teammate, no_chat] {
+        let rig = rig(|_| {});
+        rig.service
+            .run(&ctx, open("https://example.com"))
+            .await
+            .unwrap();
+        rig.service.run(&ctx, click("e1")).await.unwrap();
+        assert!(rig.sent("click @e1"));
+    }
 }
 
 #[tokio::test]

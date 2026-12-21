@@ -10,7 +10,8 @@ Because RushDino bots can read files, run commands, and use tools on your host, 
 RushDino never stops to ask you for permission. When a bot needs more than its sandbox gives (writing a folder outside its workspace, reaching a new host, opening or acting on a site in your browser, or running one command without the shell guard), a separate reviewer with no tools compares the step with what you asked for:
 
 - It refuses the step only when it clearly does not match your request, and the bot is told why.
-- When it cannot tell, the step goes ahead if the turn comes from a chat of yours in Desktop. A routine, a background session or a message from an outside chat such as a Telegram group is refused instead.
+- When it cannot tell, for example on a routine with no message from you or on a bot that runs on a coding agent CLI, the step goes ahead, the same as for connector actions.
+- In an outside chat such as a Telegram group, only a message you sent yourself can widen the sandbox or run a command without the shell guard. Background sessions and outside chats never use your browser.
 - Rules that never change still refuse some steps outright, such as writing the whole disk or reaching a private address.
 
 Folders and hosts a bot gains this way stay listed under **Allowed beyond the turn** in **Settings → Sandbox**, where **Remove** takes one away. A site in your browser stays allowed until the bot's tab closes.

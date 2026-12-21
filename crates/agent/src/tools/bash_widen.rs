@@ -1,8 +1,8 @@
 //! `bash`'s `widen`: a bot asks to write folders or reach hosts its sandbox refused. Requests
 //! that can never be granted are refused outright ([`crate::sandbox::refuse_path`]); the rest
-//! go to the boundary reviewer. When it is not sure, a turn the operator follows goes ahead and
-//! any other is refused: nobody is asked, as the operator wants no approval prompts
-//! (2026-12-21). A grant lasts for the bot (`sandbox_grants`) until removed in Settings. Three
+//! go to the boundary reviewer, and only its clear no refuses: nobody is asked, as the operator
+//! wants no approval prompts (2026-12-21). In an outside chat only the operator's own message
+//! may widen. A grant lasts for the bot (`sandbox_grants`) until removed in Settings. Three
 //! refusals in a row stop the run and pause the bot.
 use std::{
     collections::HashMap,
@@ -20,7 +20,6 @@ use rushdino_security::fence;
 use super::{ShellExecTool, WidenArgs};
 use crate::{
     boundary_review::{self, Review},
-    caller::Turn,
     safety::{AutoPause, ItemKind},
     tool_contract::ToolContext,
 };
@@ -94,12 +93,6 @@ impl Refused {
             self.reason
         )))
     }
-}
-
-/// How a request to widen was settled.
-enum Settled {
-    Granted(GrantedBy),
-    Denied(String),
 }
 
 impl ShellExecTool {
@@ -198,6 +191,11 @@ impl ShellExecTool {
         if paths.is_empty() && hosts.is_empty() {
             return Ok("note: the sandbox already allowed what `widen` named.\n".to_owned());
         }
+        if boundary_review::from_outsider(ctx).await {
+            let why = "in an outside chat only the operator's own message can widen the sandbox";
+            log_refusal(&pool, &bot, &args, why, "rule").await;
+            return Err(refuse(why.to_owned()));
+        }
 
         let outside: Vec<String> = ctx.source_reads.outside().into_iter().collect();
         let action = serde_json::json!({
@@ -207,25 +205,16 @@ impl ShellExecTool {
             "reason": reason,
             "outside_content_read": outside,
         });
-        let settled = match boundary_review::review(ctx, REVIEWER, action, 120).await {
-            Review::Allow => Settled::Granted(GrantedBy::Reviewer),
-            Review::Deny(why) => Settled::Denied(if why.is_empty() {
+        if let Review::Deny(why) = boundary_review::review(ctx, REVIEWER, action, 120).await {
+            let why = if why.is_empty() {
                 "the reviewer found it beyond the operator's request".to_owned()
             } else {
                 why
-            }),
-            Review::Uncertain => match unsure_may_go_ahead(ctx) {
-                Ok(()) => Settled::Granted(GrantedBy::Reviewer),
-                Err(why) => Settled::Denied(why),
-            },
-        };
-        let by = match settled {
-            Settled::Granted(by) => by,
-            Settled::Denied(why) => {
-                log_refusal(&pool, &bot, &args, &why, "review").await;
-                return Err(refuse(why));
-            }
-        };
+            };
+            log_refusal(&pool, &bot, &args, &why, "review").await;
+            return Err(refuse(why));
+        }
+        let by = GrantedBy::Reviewer;
         reset_denials(&run);
         let mut granted = Vec::new();
         for path in &paths {
@@ -254,22 +243,6 @@ impl ShellExecTool {
             granted.join(", ")
         ))
     }
-}
-
-/// Whether a widen the reviewer could not settle goes ahead: only in a turn the operator
-/// follows from a chat of theirs. `Err` holds why not, for the bot.
-fn unsure_may_go_ahead(ctx: &ToolContext) -> std::result::Result<(), String> {
-    if ctx.turn == Turn::Background {
-        return Err("the reviewer was not sure and a background session cannot go ahead".into());
-    }
-    if crate::channel_turn::channel_of_context(ctx).is_some() {
-        return Err(
-            "the reviewer was not sure and a turn from an outside chat cannot go ahead".into(),
-        );
-    }
-    crate::user_input::operator_watches(ctx).map_err(|_| {
-        "the reviewer was not sure and the operator does not follow this turn in a chat".to_owned()
-    })
 }
 
 /// `~/x` against the operator's home; anything else as written.

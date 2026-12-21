@@ -5,8 +5,9 @@
 //! first time a bot opens or reads a page on a site, and the first time it clicks, types or
 //! picks there, the boundary reviewer checks it against the operator's request, since the page
 //! shows what the operator sees signed in. Nobody is asked (the operator wants no approval
-//! prompts, 2026-12-21): a turn the operator follows goes ahead unless the reviewer finds it
-//! beyond the request, and a yes for a site holds while the bot's tab stays open. A tab unused
+//! prompts, 2026-12-21): it goes ahead unless the reviewer finds it beyond the request, and a
+//! yes for a site holds while the bot's tab stays open. Background sessions and turns from an
+//! outside chat never use the browser. A tab unused
 //! for [`BrowserConfig::idle_minutes`] closes, and so does every tab when the server stops.
 
 pub(crate) mod install;
@@ -25,7 +26,6 @@ use sha2::{Digest, Sha256};
 
 use rushdino_agent::{
     boundary_review::{self, Review},
-    user_input::operator_watches,
     ToolContext,
 };
 use rushdino_common::{
@@ -413,8 +413,8 @@ impl BrowserService {
         Ok(())
     }
 
-    /// The boundary reviewer's check of the bot's first visit or act on `site`, in a turn the
-    /// operator follows; only a clear no, or a turn nobody follows, is an error.
+    /// The boundary reviewer's check of the bot's first visit or act on `site`; only a clear no
+    /// is an error.
     async fn review(
         &self,
         ctx: &ToolContext,
@@ -423,16 +423,6 @@ impl BrowserService {
         url: &str,
         what: &str,
     ) -> Result<()> {
-        operator_watches(ctx).map_err(|_| {
-            let doing = match ask {
-                Ask::Visit => "opening or reading pages on",
-                Ask::Act => "acting on",
-            };
-            AppError::Validation(format!(
-                "{doing} {site} needs a turn the operator follows in a chat; ask the operator \
-                 from a chat first"
-            ))
-        })?;
         let outside: Vec<String> = ctx.source_reads.outside().into_iter().collect();
         let action = json!({
             "browser": match ask {

@@ -367,8 +367,8 @@ mod lifting_the_guard {
         assert!(shell.runs.lock().unwrap().is_empty());
     }
 
-    // Failure cases: the command reruns without the guard in a turn nobody follows, reruns a
-    // different command, or the guard stays off for the next command.
+    // Failure cases: the command does not rerun without the guard, reruns a different command,
+    // or the guard stays off for the next command.
     #[tokio::test]
     async fn a_command_whose_own_sandbox_failed_reruns_unguarded_once_without_asking() {
         let shell = Arc::new(NestedShell::default());
@@ -398,21 +398,31 @@ mod lifting_the_guard {
         assert_eq!(guards(&shell), [true, false, true]);
     }
 
-    // Failure cases: a turn the operator does not follow (no chat, an outside chat, a
-    // background session), a Space turn or a command too long to review runs unguarded; an
-    // ordinary command reruns at all.
+    // Failure cases: a turn with no chat or a background session keeps the guard (nobody is
+    // asked there either); an outsider's message in an outside chat, a Space turn or a command
+    // too long to review runs unguarded; an ordinary command reruns at all.
     #[tokio::test]
-    async fn only_a_chat_turn_the_operator_follows_runs_without_the_guard() {
+    async fn any_turn_runs_without_the_guard_but_an_outsiders_a_space_one_or_a_long_command() {
         let no_chat = ToolExecutionContext {
             run_id: None,
             ..chat_turn()
         };
-        let channel = ToolExecutionContext {
-            conversation_id: Some("channel-shop".to_owned()),
-            ..chat_turn()
-        };
         let background = ToolExecutionContext {
             turn: Turn::Background,
+            ..chat_turn()
+        };
+        for (context, why) in [(&no_chat, "no chat"), (&background, "background session")] {
+            let shell = Arc::new(NestedShell::default());
+            let output = tool(&shell)
+                .execute_with_context(context, json!({ "command": "swift build" }))
+                .await
+                .expect("bash runs");
+            assert_eq!(guards(&shell), [true, false], "{why}");
+            assert!(output.contains("Build complete!"), "{why}: {output}");
+        }
+
+        let outsider = ToolExecutionContext {
+            conversation_id: Some("channel-shop".to_owned()),
             ..chat_turn()
         };
         let space = ToolExecutionContext {
@@ -421,9 +431,7 @@ mod lifting_the_guard {
         };
         let long = format!("swift build {}", "-Xswiftc -v ".repeat(400));
         for (context, command, why) in [
-            (&no_chat, "swift build", "no chat"),
-            (&channel, "swift build", "outside chat"),
-            (&background, "swift build", "background session"),
+            (&outsider, "swift build", "outside chat"),
             (&space, "swift build", "write fence"),
             (&chat_turn(), long.as_str(), "too long"),
         ] {
@@ -728,35 +736,43 @@ mod sandbox_widen {
         assert!(output.contains("`widen`"), "{output}");
     }
 
-    // Failure cases: a widen the reviewer could not settle waits on a card in a chat the
-    // operator follows, goes ahead anywhere else, or its grant is not kept for the bot.
+    // Failure cases: a widen the reviewer could not settle waits on a card, is refused in a
+    // background session or for the operator's own chat, goes ahead for an outsider in an
+    // outside chat, or its grant is not kept for the bot.
     #[tokio::test]
-    async fn an_unsure_review_goes_ahead_only_in_a_chat_the_operator_follows_and_lasts_for_the_bot()
-    {
+    async fn an_unsure_review_goes_ahead_in_any_turn_but_an_outsiders_and_lasts_for_the_bot() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().canonicalize().unwrap().join("out");
         let shell = Arc::new(FencedShell::default());
         let tool = tool(&shell);
+        let widen = json!({
+            "command": "ls",
+            "widen": { "hosts": ["api.weather.example"], "reason": "needed" }
+        });
 
         let background = ToolExecutionContext {
             turn: Turn::Background,
+            action_request: None,
             ..turn("run-background").await
         };
-        let refused = tool
-            .execute_with_context(
-                &background,
-                json!({
-                    "command": "ls",
-                    "widen": { "hosts": ["api.weather.example"], "reason": "needed" }
-                }),
-            )
+        let granted = tool
+            .execute_with_context(&background, widen.clone())
             .await
             .unwrap();
         assert!(
-            refused.contains("background session cannot go ahead"),
-            "{refused}"
+            granted.starts_with("note: the sandbox now also allows api.weather.example"),
+            "{granted}"
         );
-        assert!(shell.runs.lock().unwrap().is_empty());
+        assert_eq!(shell.runs.lock().unwrap().len(), 1);
+
+        let outsider = ToolExecutionContext {
+            conversation_id: Some("channel-shop".to_owned()),
+            action_request: None,
+            ..turn("run-outsider").await
+        };
+        let refused = tool.execute_with_context(&outsider, widen).await.unwrap();
+        assert!(refused.contains("outside chat"), "{refused}");
+        assert_eq!(shell.runs.lock().unwrap().len(), 1);
 
         let ctx = turn("run-allowed").await;
         let output = tool
@@ -778,7 +794,7 @@ mod sandbox_widen {
             "{output}"
         );
         assert!(output.contains("api.weather.example"), "{output}");
-        assert_eq!(shell.runs.lock().unwrap().len(), 1);
+        assert_eq!(shell.runs.lock().unwrap().len(), 2);
         assert!(folder.is_dir(), "an allowed folder is made");
         let pool = ctx.run_pool.as_deref().unwrap();
         assert_eq!(
