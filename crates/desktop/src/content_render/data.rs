@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::fonts::mono_font;
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_MICRO, TagTone, TypeScale as _, action_icon, data_table,
+    RADIUS_SM, RushTheme, TYPE_MICRO, TableCells, TagTone, TypeScale as _, action_icon, data_table,
     table_columns, tag,
 };
 
@@ -288,29 +288,33 @@ fn render_structured_table(
     rush: RushTheme,
 ) -> AnyElement {
     let columns = table_columns(&headers, &rows);
-    let header = headers
-        .into_iter()
-        .map(|head| div().child(head).into_any_element())
-        .collect();
-    let body = rows
-        .into_iter()
-        .map(|row| {
-            row.into_iter()
-                .map(|cell| {
-                    let missing = cell.is_empty() || cell == "null";
-                    div()
-                        .tabular_nums()
-                        .when(missing, |d| d.text_color(rush.text_subtle))
-                        .child(if cell.is_empty() {
-                            "—".to_owned()
-                        } else {
-                            cell
-                        })
-                        .into_any_element()
-                })
-                .collect()
-        })
-        .collect();
+    let cells = move || -> TableCells {
+        let header = headers
+            .iter()
+            .map(|head| div().child(head.clone()).into_any_element())
+            .collect();
+        let body = rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| {
+                        let missing = cell.is_empty() || cell == "null";
+                        div()
+                            .tabular_nums()
+                            .when(missing, |d| d.text_color(rush.text_subtle))
+                            .child(if cell.is_empty() {
+                                "—".to_owned()
+                            } else {
+                                cell.clone()
+                            })
+                            .into_any_element()
+                    })
+                    .collect()
+            })
+            .collect();
+        (header, body)
+    };
+    let (header, body) = cells();
     div()
         .w_full()
         .px_3()
@@ -324,7 +328,8 @@ fn render_structured_table(
                 body,
                 &rush,
             )
-            .on(rush.surface),
+            .on(rush.surface)
+            .viewable(cells),
         )
         .into_any_element()
 }

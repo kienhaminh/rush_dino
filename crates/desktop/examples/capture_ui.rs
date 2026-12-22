@@ -304,6 +304,18 @@ fn scenes() -> Vec<Scene> {
             final_hover: Some(|w, _| (w / 2.0, 420.0)),
             ..scene("home_table_wide_hover", setup_home_table_wide, false)
         },
+        // The button at the end of the cut-off table's header opens it whole.
+        Scene {
+            small: true,
+            ..click_scene("home_table_whole", setup_home_table_wide, |w, _| {
+                if w < 1000.0 {
+                    (w - 376.0, 216.0)
+                } else {
+                    (w - 384.0, 257.0)
+                }
+            })
+        },
+        scene("home_table_long", setup_home_table_long, false),
         // A research reply: a two-column table, then sources as links on lines of their own.
         scene("home_sources", setup_home_sources, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
@@ -2501,6 +2513,37 @@ Dữ liệu gốc:\n\n\
 ```",
             "2026-12-22T03:10:20Z",
         ),
+    ]);
+}
+
+/// A table both longer and wider than any window.
+fn setup_home_table_long(state: &mut AppState) {
+    let mut table = String::from(
+        "Bốn mươi lần chạy gần nhất:\n\n\
+| # | Bot | Việc đang làm | Model | Bắt đầu | Thời gian | Token vào | Token ra | Chi phí | Kết quả |\n\
+| ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- |\n",
+    );
+    for run in 1..=40 {
+        table.push_str(&format!(
+            "| {run} | {} | Kiểm tra lại các bài test của phần giao diện sau lần sửa thứ {run} | claude-opus-5-5 | 2026-12-22 {:02}:{:02} | {} phút | {},340 | {},904 | ${}.21 | {} |\n",
+            if run % 2 == 0 { "Architect" } else { "Builder" },
+            run / 4,
+            run % 60,
+            run % 9 + 1,
+            100 + run,
+            10 + run,
+            run % 7,
+            if run % 5 == 0 { "Lỗi ở bước cài đặt, đã tự chạy lại một lần" } else { "Xong" },
+        ));
+    }
+    state.messages = Arc::new(vec![
+        message(
+            "tl1",
+            ChatRole::User,
+            "liệt kê các lần chạy gần đây",
+            "2026-12-22T03:20:00Z",
+        ),
+        message("tl2", ChatRole::Assistant, &table, "2026-12-22T03:20:20Z"),
     ]);
 }
 

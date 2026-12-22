@@ -1208,21 +1208,32 @@ fn render_table(
                         .into_any_element()
                 })
                 .collect();
-            let body = row_strings
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(|cell| div().tabular_nums().child(cell).into_any_element())
-                        .collect()
-                })
-                .collect();
+            let names = columns.to_vec();
+            let body = move || -> Vec<Vec<AnyElement>> {
+                row_strings
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|cell| div().tabular_nums().child(cell.clone()).into_any_element())
+                            .collect()
+                    })
+                    .collect()
+            };
             data_table(
                 SharedString::from(format!("{}-{path}-tbl-scroll", ctx.root_id)),
                 &column_sizes,
                 header,
-                body,
+                body(),
                 &rush,
             )
+            // The whole table keeps the order it was sorted in; sorting stays in the widget.
+            .viewable(move || {
+                let header = names
+                    .iter()
+                    .map(|name| div().child(name.clone()).into_any_element())
+                    .collect();
+                (header, body())
+            })
         })
         .when_some(cut_note, |col, note| col.child(muted_note(note, rush)))
         .into_any_element()

@@ -317,6 +317,38 @@ impl Gallery {
                     r,
                 )
             }))
+            .child(row("Table too wide to fit", r).child({
+                let headers: Vec<String> = ["Host", "Good for", "What to prepare", "Main risk"]
+                    .map(String::from)
+                    .to_vec();
+                let rows: Vec<Vec<String>> = [
+                    [
+                        "Railway",
+                        "A server that stays on without a machine to look after",
+                        "A deploy token, a volume for the database, a domain name",
+                        "Without a volume, every deploy starts from an empty database",
+                    ],
+                    [
+                        "Own VPS",
+                        "Full control over the machine and its network",
+                        "Docker, a certificate, a daily backup somewhere else",
+                        "Updates and disk space are yours to watch",
+                    ],
+                ]
+                .map(|row| row.map(String::from).to_vec())
+                .to_vec();
+                let columns = t::table_columns(&headers, &rows);
+                let cells = move || {
+                    let draw = |row: &Vec<String>| {
+                        row.iter()
+                            .map(|text| gpui::div().child(text.clone()).into_any_element())
+                            .collect::<Vec<_>>()
+                    };
+                    (draw(&headers), rows.iter().map(draw).collect())
+                };
+                let (header, body) = cells();
+                t::data_table("wide-table", &columns, header, body, r).viewable(cells)
+            }))
             .child(
                 row("Pick several", r).child(
                     t::choice_card("ticks", r)

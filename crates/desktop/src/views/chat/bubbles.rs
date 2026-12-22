@@ -22,8 +22,8 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, data_table,
-    table_columns,
+    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TableCells,
+    data_table, table_columns,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1060,31 +1060,38 @@ fn render_data_table_bubble(
     let scroll_id = SharedString::from(format!("{element_id}-table-scroll"));
     let actions = table_actions(&headers, &rows, raw_markdown);
     let columns = table_columns(&headers, &rows);
-    let cell = |id: String, value: &str| -> AnyElement {
-        if value.contains(['*', '`', '[', '_', '~', '<']) {
-            render_table_cell_content(SharedString::from(id), value, rush, md_style.clone())
-        } else {
-            div().child(value.to_owned()).into_any_element()
-        }
+    let cells = move |prefix: &str| -> TableCells {
+        let cell = |id: String, value: &str| -> AnyElement {
+            if value.contains(['*', '`', '[', '_', '~', '<']) {
+                render_table_cell_content(SharedString::from(id), value, rush, md_style.clone())
+            } else {
+                div().child(value.to_owned()).into_any_element()
+            }
+        };
+        let header = headers
+            .iter()
+            .enumerate()
+            .map(|(ix, value)| cell(format!("{prefix}-th-{ix}"), value))
+            .collect();
+        let count = rows.iter().map(Vec::len).fold(headers.len(), usize::max);
+        let body = rows
+            .iter()
+            .enumerate()
+            .map(|(row_ix, row)| {
+                (0..count)
+                    .map(|ix| {
+                        let value = row.get(ix).map(String::as_str).unwrap_or("");
+                        cell(format!("{prefix}-td-{row_ix}-{ix}"), value)
+                    })
+                    .collect()
+            })
+            .collect();
+        (header, body)
     };
-    let header = headers
-        .iter()
-        .enumerate()
-        .map(|(ix, value)| cell(format!("{element_id}-th-{ix}"), value))
-        .collect();
-    let body = rows
-        .iter()
-        .enumerate()
-        .map(|(row_ix, row)| {
-            (0..columns.len())
-                .map(|ix| {
-                    let value = row.get(ix).map(String::as_str).unwrap_or("");
-                    cell(format!("{element_id}-td-{row_ix}-{ix}"), value)
-                })
-                .collect()
-        })
-        .collect();
-    let card = data_table(scroll_id, &columns, header, body, &rush).into_any_element();
+    let (header, body) = cells(&element_id);
+    let card = data_table(scroll_id, &columns, header, body, &rush)
+        .viewable(move || cells("whole-table"))
+        .into_any_element();
 
     with_part_menu(card_id, true, card, actions)
 }
