@@ -1378,6 +1378,19 @@ pub fn action_icon(
         .accessibility_label(label)
 }
 
+/// [`action_icon`] at the 20px size, for the corner of a table, a diagram or data in a message.
+pub fn corner_icon(
+    id: impl Into<ElementId>,
+    icon: gpui_kit_assets::IconName,
+    label: impl Into<SharedString>,
+) -> ThemeButton {
+    let label = label.into();
+    icon_button_xs(id)
+        .icon(icon)
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
 /// Navigation uses a single selection fill. Keep inactive destinations quieter than the page.
 pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, rush: &RushTheme) -> SmoothDiv {
     let rush = *rush;

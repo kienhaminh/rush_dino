@@ -309,13 +309,14 @@ fn scenes() -> Vec<Scene> {
             small: true,
             ..click_scene("home_table_whole", setup_home_table_wide, |w, _| {
                 if w < 1000.0 {
-                    (w - 376.0, 216.0)
+                    (w - 376.0, 249.0)
                 } else {
                     (w - 384.0, 257.0)
                 }
             })
         },
         scene("home_table_long", setup_home_table_long, false),
+        scene("home_data", setup_home_data, false),
         // A research reply: a two-column table, then sources as links on lines of their own.
         scene("home_sources", setup_home_sources, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
@@ -2514,6 +2515,33 @@ Dữ liệu gốc:\n\n\
             "2026-12-22T03:10:20Z",
         ),
     ]);
+}
+
+/// Data and a diagram in a reply: a CSV, one YAML record and a flowchart.
+fn setup_home_data(state: &mut AppState) {
+    state.messages = Arc::new(vec![message(
+        "da1",
+        ChatRole::Assistant,
+        "Chi phí ba tháng qua:\n\n\
+```csv\n\
+month,runs,cost\n\
+October,182,$41.20\n\
+November,240,$58.75\n\
+December,96,$22.10\n\
+```\n\n\
+Cấu hình đang chạy:\n\n\
+```yaml\n\
+service: dinobot\n\
+region: asia-southeast1\n\
+replicas: 1\n\
+volume:\n  mount: /data\n  size_gb: 5\n\
+```\n\n\
+Luồng triển khai:\n\n\
+```mermaid\n\
+flowchart LR\n  A[Push] --> B[Build image] --> C{Checks pass?}\n  C -->|yes| D[Deploy]\n  C -->|no| E[Tell Dino]\n\
+```",
+        "2026-12-22T04:10:00Z",
+    )]);
 }
 
 /// A table both longer and wider than any window.

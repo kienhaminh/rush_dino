@@ -23,7 +23,7 @@ use gpui_component::{
 
 use super::{
     ActiveRushTheme as _, DIALOG_WIDTH_MD, DialogWidth, RushTheme, TYPE_SECONDARY, TypeScale as _,
-    dialog_frame, dialog_title, icon_button_xs, line_height, note, titled,
+    corner_icon, dialog_frame, dialog_title, line_height, titled,
 };
 
 /// The group every chat message row is, for a part of it that answers the row's hover.
@@ -172,6 +172,7 @@ pub fn data_table(
         columns: columns.to_vec(),
         header,
         rows,
+        button: None,
         whole: None,
         text: None,
         surface: None,
@@ -186,6 +187,8 @@ pub struct DataTable {
     columns: Vec<TableColumn>,
     header: Vec<AnyElement>,
     rows: Vec<Vec<AnyElement>>,
+    /// The caller's own button, before the table's.
+    button: Option<AnyElement>,
     /// Draws the cells again for the dialog that shows the whole table.
     whole: Option<Rc<dyn Fn() -> TableCells>>,
     /// What the copy button puts on the clipboard.
@@ -215,6 +218,12 @@ impl DataTable {
     /// What the table sits on, for its fade; the page unless said otherwise.
     pub fn on(mut self, surface: Hsla) -> Self {
         self.surface = Some(surface);
+        self
+    }
+
+    /// Puts a button of the caller's (a [`corner_icon`]) before the table's own.
+    pub fn button(mut self, button: impl IntoElement) -> Self {
+        self.button = Some(button.into_any_element());
         self
     }
 
@@ -395,11 +404,11 @@ impl RenderOnce for DataTable {
             0 => px(0.0),
             buttons => BUTTON_ROOM * buttons as f32 + BUTTON_GAP,
         };
-        let copies = usize::from(self.text.is_some());
+        let always = usize::from(self.text.is_some()) + usize::from(self.button.is_some());
         let least: Pixels = self.columns.iter().map(|col| col.min).sum();
-        let roomy = shown > px(0.0) && least + room_for(copies) > shown;
+        let roomy = shown > px(0.0) && least + room_for(always) > shown;
         let whole = self.whole.filter(|_| roomy);
-        let end = room_for(copies + usize::from(whole.is_some()));
+        let end = room_for(always + usize::from(whole.is_some()));
         let least = end
             + if roomy {
                 self.columns.iter().map(|col| col.roomy).sum()
@@ -418,13 +427,14 @@ impl RenderOnce for DataTable {
             let columns = self.columns.clone();
             let text = self.text.clone();
             div().debug_selector(|| "table-view".into()).child(
-                icon_button_xs((self.id.clone(), "view"))
-                    .icon(gpui_kit_assets::IconName::Maximize2)
-                    .tooltip("View full table")
-                    .accessibility_label("View full table")
-                    .on_click(move |_, window, cx| {
-                        view_table(columns.clone(), cells.clone(), text.clone(), window, cx);
-                    }),
+                corner_icon(
+                    (self.id.clone(), "view"),
+                    gpui_kit_assets::IconName::Maximize2,
+                    "View full table",
+                )
+                .on_click(move |_, window, cx| {
+                    view_table(columns.clone(), cells.clone(), text.clone(), window, cx);
+                }),
             )
         });
         let buttons = (end > px(0.0)).then(|| {
@@ -442,6 +452,7 @@ impl RenderOnce for DataTable {
                         .w(end)
                         .justify_end()
                         .gap(BUTTON_GAP)
+                        .children(self.button)
                         .children(copy)
                         .children(view),
                 )
@@ -520,19 +531,10 @@ fn view_table(
         let width = needed.max(DIALOG_WIDTH_MD - VIEW_PADDING).min(room.width);
         titled(
             dialog_frame(dialog, DialogWidth::Viewer(width + VIEW_PADDING), cx),
-            h_flex()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_baseline()
-                        .child(dialog_title("Table"))
-                        .child(note(size, &rush).font_weight(FontWeight::NORMAL)),
-                )
-                .children(
-                    text.clone()
-                        .map(|text| copy_button("whole-table-copy", text)),
-                ),
+            h_flex().gap_2().child(dialog_title(size)).children(
+                text.clone()
+                    .map(|text| copy_button("whole-table-copy", text)),
+            ),
         )
         .child(WholeTable {
             columns: columns.clone(),

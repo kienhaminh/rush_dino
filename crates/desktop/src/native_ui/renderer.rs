@@ -1076,7 +1076,6 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 input,
                 rush,
                 Some(ctx.on_action.clone()),
-                true,
             )
             .into_any_element()
         }

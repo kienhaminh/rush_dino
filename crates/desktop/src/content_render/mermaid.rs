@@ -1,13 +1,9 @@
-use gpui::{AnyElement, App, IntoElement, ParentElement as _, RenderOnce, SharedString, Window};
-use gpui_component::clipboard::Clipboard;
-use gpui_kit_assets::IconName as KitIcon;
+use gpui::{AnyElement, App, IntoElement, RenderOnce, SharedString, Window};
 
-use crate::native_ui::diagram::{
-    DiagramInput, NativeDiagram, infer_diagram_kind, infer_diagram_title,
-};
-use crate::theme::{RushTheme, action_icon};
+use crate::native_ui::diagram::{DiagramInput, NativeDiagram};
+use crate::theme::RushTheme;
 
-use super::{card_header, card_shell, render_mono_source};
+use super::{part_frame, render_mono_source, source_copy, source_toggle};
 
 pub fn render_mermaid_card(
     element_id: SharedString,
@@ -31,7 +27,7 @@ struct MermaidCardBubble {
 
 impl RenderOnce for MermaidCardBubble {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let show_code_state = window.use_keyed_state(
+        let source_state = window.use_keyed_state(
             (
                 gpui::ElementId::from(self.element_id.clone()),
                 "mermaid-source",
@@ -39,64 +35,24 @@ impl RenderOnce for MermaidCardBubble {
             cx,
             |_, _| false,
         );
-        let show_code = *show_code_state.read(cx);
-        let title = infer_diagram_title(&self.source);
-        let kind = infer_diagram_kind(&self.source);
-        let toggle_state = show_code_state.clone();
+        let id = |part: &str| SharedString::from(format!("{}-diag-{part}", self.element_id));
+        let buttons = vec![
+            source_toggle(id("code"), &source_state, cx).into_any_element(),
+            source_copy(id("copy"), self.source.clone()).into_any_element(),
+        ];
 
-        let badge = (!title.eq_ignore_ascii_case(kind.title())).then_some(kind.title());
-
-        let header = card_header(KitIcon::Boxes, title, badge, self.rush)
-            .child(
-                action_icon(
-                    SharedString::from(format!("{}-diag-code", self.element_id)),
-                    if show_code {
-                        KitIcon::Eye
-                    } else {
-                        KitIcon::Code
-                    },
-                    if show_code {
-                        "Show diagram"
-                    } else {
-                        "View source"
-                    },
-                )
-                .on_click(move |_, _, cx| {
-                    toggle_state.update(cx, |v, cx| {
-                        *v = !*v;
-                        cx.notify();
-                    });
-                }),
-            )
-            .child(
-                Clipboard::new(SharedString::from(format!("{}-diag-copy", self.element_id)))
-                    .value(self.source.clone())
-                    .tooltip("Copy source"),
-            );
-
-        let body = if show_code {
-            render_mono_source(
-                SharedString::from(format!("{}-diag-src", self.element_id)),
-                &self.source,
-                self.rush,
-            )
-        } else {
-            NativeDiagram::new(
-                SharedString::from(format!("{}-diag-canvas", self.element_id)),
-                None,
-                DiagramInput::Mermaid(self.source),
-                self.rush,
-                None,
-                false,
-            )
-            .into_any_element()
-        };
-
-        card_shell(
-            SharedString::from(format!("{}-diag-card", self.element_id)),
+        if *source_state.read(cx) {
+            let lines = render_mono_source(id("src"), &self.source, self.rush);
+            return part_frame(self.rush.sunken, lines, buttons, self.rush).into_any_element();
+        }
+        NativeDiagram::new(
+            id("canvas"),
+            None,
+            DiagramInput::Mermaid(self.source),
             self.rush,
+            None,
         )
-        .child(header)
-        .child(body)
+        .controls(buttons)
+        .into_any_element()
     }
 }

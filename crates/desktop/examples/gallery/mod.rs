@@ -117,13 +117,12 @@ impl Gallery {
                         )),
                     )
                     .child(
-                        t::icon_button_xs("small")
-                            .icon(IconName::Copy)
-                            .tooltip("Compact")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.feedback = "Compact button pressed".into();
+                        t::corner_icon("corner", IconName::Code, "View source").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.feedback = "View source pressed".into();
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     )
                     .child(t::action_icon("off", IconName::Copy, "Unavailable").disabled(true)),
             )

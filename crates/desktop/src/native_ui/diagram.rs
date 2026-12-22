@@ -15,7 +15,7 @@ use super::spec::{UiTone, parse_tone_name, tone_palette};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    TYPE_MICRO, TYPE_SECONDARY, corner_icon,
 };
 
 pub type DiagramActionHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -24,27 +24,6 @@ pub type DiagramActionHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub enum DiagramInput {
     Mermaid(String),
     Json(Value),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiagramKind {
-    Flowchart,
-    Sequence,
-    State,
-    Er,
-    Timeline,
-}
-
-impl DiagramKind {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Flowchart => "Flowchart",
-            Self::Sequence => "Sequence diagram",
-            Self::State => "State diagram",
-            Self::Er => "ER diagram",
-            Self::Timeline => "Timeline",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +125,6 @@ struct TimelineItem {
 #[derive(Debug, Clone)]
 enum ParsedDiagram {
     Flow {
-        kind: DiagramKind,
         direction: FlowDirection,
         groups: Vec<FlowGroup>,
         nodes: Vec<FlowNode>,
@@ -265,7 +243,6 @@ struct LaidOutTimelineCard {
 #[derive(Debug, Clone)]
 enum DiagramLayout {
     Flow {
-        kind: DiagramKind,
         width: f32,
         height: f32,
         groups: Vec<LaidOutFlowGroup>,
@@ -291,14 +268,6 @@ enum DiagramLayout {
 }
 
 impl DiagramLayout {
-    pub fn kind(&self) -> DiagramKind {
-        match self {
-            Self::Flow { kind, .. } => *kind,
-            Self::Sequence { .. } => DiagramKind::Sequence,
-            Self::Timeline { .. } => DiagramKind::Timeline,
-        }
-    }
-
     pub fn dimensions(&self) -> (f32, f32) {
         match self {
             Self::Flow { width, height, .. }
@@ -306,61 +275,6 @@ impl DiagramLayout {
             | Self::Timeline { width, height, .. } => (*width, *height),
         }
     }
-}
-
-pub(crate) fn infer_diagram_kind(source: &str) -> DiagramKind {
-    match infer_diagram_title(source) {
-        "Sequence diagram" => DiagramKind::Sequence,
-        "State diagram" => DiagramKind::State,
-        "ER diagram" => DiagramKind::Er,
-        "Timeline" => DiagramKind::Timeline,
-        _ => DiagramKind::Flowchart,
-    }
-}
-
-pub fn infer_diagram_title(source: &str) -> &'static str {
-    let trimmed = source.trim();
-    if trimmed.starts_with('{')
-        && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-    {
-        return match val
-            .get("type")
-            .and_then(|v| v.as_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("sequence") => "Sequence diagram",
-            Some("timeline") => "Timeline",
-            Some("state") => "State diagram",
-            Some("er") => "ER diagram",
-            Some("flowchart") => "Flowchart",
-            _ => "Diagram",
-        };
-    }
-    for line in source.lines() {
-        let s = line.trim();
-        if s.is_empty() || s.starts_with("%%") {
-            continue;
-        }
-        let lower = s.to_ascii_lowercase();
-        if lower.starts_with("flowchart") || lower.starts_with("graph") {
-            return "Flowchart";
-        }
-        if lower.starts_with("sequencediagram") {
-            return "Sequence diagram";
-        }
-        if lower.starts_with("statediagram") {
-            return "State diagram";
-        }
-        if lower.starts_with("erdiagram") {
-            return "ER diagram";
-        }
-        if lower.starts_with("timeline") {
-            return "Timeline";
-        }
-        break;
-    }
-    "Diagram"
 }
 
 fn estimate_text_width(text: &str, font_size: f32) -> f32 {
@@ -710,7 +624,7 @@ fn ensure_flow_node(
     id
 }
 
-fn parse_mermaid_flowchart(lines: &[String], kind: DiagramKind) -> ParsedDiagram {
+fn parse_mermaid_flowchart(lines: &[String]) -> ParsedDiagram {
     let first = &lines[0];
     let dir_token = first
         .split_whitespace()
@@ -885,7 +799,6 @@ fn parse_mermaid_flowchart(lines: &[String], kind: DiagramKind) -> ParsedDiagram
         .collect();
 
     ParsedDiagram::Flow {
-        kind,
         direction,
         groups,
         nodes: ordered_nodes,
@@ -940,7 +853,7 @@ fn parse_mermaid_state(lines: &[String]) -> ParsedDiagram {
             }
         }
     }
-    parse_mermaid_flowchart(&flow_lines, DiagramKind::State)
+    parse_mermaid_flowchart(&flow_lines)
 }
 
 fn parse_mermaid_sequence(lines: &[String]) -> ParsedDiagram {
@@ -1155,7 +1068,6 @@ fn parse_mermaid_er(lines: &[String]) -> ParsedDiagram {
         .filter_map(|id| entities.remove(&id))
         .collect();
     ParsedDiagram::Flow {
-        kind: DiagramKind::Er,
         direction: FlowDirection::Lr,
         groups: Vec::new(),
         nodes,
@@ -1470,7 +1382,6 @@ fn parse_json_diagram(value: &Value) -> Result<ParsedDiagram, String> {
                 })
                 .collect();
             Ok(ParsedDiagram::Flow {
-                kind: DiagramKind::Flowchart,
                 direction,
                 groups,
                 nodes,
@@ -1499,7 +1410,7 @@ fn parse_diagram(input: &DiagramInput) -> Result<ParsedDiagram, String> {
             }
             let head = lines[0].to_ascii_lowercase();
             if head.starts_with("flowchart") || head.starts_with("graph") {
-                Ok(parse_mermaid_flowchart(&lines, DiagramKind::Flowchart))
+                Ok(parse_mermaid_flowchart(&lines))
             } else if head.starts_with("sequencediagram") {
                 Ok(parse_mermaid_sequence(&lines))
             } else if head.starts_with("statediagram") {
@@ -1515,7 +1426,7 @@ fn parse_diagram(input: &DiagramInput) -> Result<ParsedDiagram, String> {
                 let mut prefixed = Vec::with_capacity(lines.len() + 1);
                 prefixed.push("flowchart LR".to_owned());
                 prefixed.extend(lines);
-                Ok(parse_mermaid_flowchart(&prefixed, DiagramKind::Flowchart))
+                Ok(parse_mermaid_flowchart(&prefixed))
             } else {
                 Err(format!("Unsupported diagram header: \"{}\"", lines[0]))
             }
@@ -1524,7 +1435,6 @@ fn parse_diagram(input: &DiagramInput) -> Result<ParsedDiagram, String> {
 }
 
 fn layout_flowchart(
-    kind: DiagramKind,
     direction: FlowDirection,
     groups: &[FlowGroup],
     nodes: &[FlowNode],
@@ -2043,7 +1953,6 @@ fn layout_flowchart(
     }
 
     Ok(DiagramLayout::Flow {
-        kind,
         width: (max_x - min_x + pad * 2.0).max(240.0),
         height: (max_y - min_y + pad * 2.0).max(110.0),
         groups: laid_groups,
@@ -2264,12 +2173,11 @@ fn layout_timeline(title: Option<String>, items: &[TimelineItem]) -> Result<Diag
 fn build_layout(input: &DiagramInput) -> Result<DiagramLayout, String> {
     match parse_diagram(input)? {
         ParsedDiagram::Flow {
-            kind,
             direction,
             groups,
             nodes,
             edges,
-        } => layout_flowchart(kind, direction, &groups, &nodes, &edges),
+        } => layout_flowchart(direction, &groups, &nodes, &edges),
         ParsedDiagram::Sequence {
             participants,
             events,
@@ -2332,7 +2240,7 @@ pub struct NativeDiagram {
     input: DiagramInput,
     rush: RushTheme,
     on_action: Option<DiagramActionHandler>,
-    show_chrome: bool,
+    controls: Vec<AnyElement>,
 }
 
 impl NativeDiagram {
@@ -2342,7 +2250,6 @@ impl NativeDiagram {
         input: DiagramInput,
         rush: RushTheme,
         on_action: Option<DiagramActionHandler>,
-        show_chrome: bool,
     ) -> Self {
         Self {
             id,
@@ -2350,8 +2257,14 @@ impl NativeDiagram {
             input,
             rush,
             on_action,
-            show_chrome,
+            controls: Vec::new(),
         }
+    }
+
+    /// Buttons of the caller's (each a `corner_icon`), after the zoom at the top right.
+    pub fn controls(mut self, controls: impl IntoIterator<Item = AnyElement>) -> Self {
+        self.controls.extend(controls);
+        self
     }
 }
 
@@ -2394,11 +2307,14 @@ impl RenderOnce for NativeDiagram {
                             )
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .type_size(TYPE_SECONDARY)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rush.text)
                                     .child(format!("Could not render diagram: {err}")),
-                            ),
+                            )
+                            .children(self.controls),
                     )
                     .into_any_element();
             }
@@ -2407,11 +2323,6 @@ impl RenderOnce for NativeDiagram {
         let (base_w, base_h) = layout.dimensions();
         let stage_w = base_w * zoom;
         let stage_h = base_h * zoom;
-
-        let kind_title = self
-            .title
-            .clone()
-            .unwrap_or_else(|| layout.kind().title().to_owned());
 
         let zoom_out_state = zoom_state.clone();
         let zoom_in_state = zoom_state.clone();
@@ -3207,30 +3118,26 @@ impl RenderOnce for NativeDiagram {
         let toolbar = h_flex()
             .w_full()
             .px_3()
-            .py_1p5()
+            .pt_2()
             .items_center()
-            .justify_between()
             .gap_2()
-            .bg(rush.sunken)
-            .border_b_1()
-            .border_color(rush.hair)
-            .child(if !self.show_chrome && self.title.is_none() {
-                div().into_any_element()
-            } else {
+            // The bot's own title. Without one there is no label: the message says what it is.
+            .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .truncate()
-                    .type_size(TYPE_MICRO)
+                    .type_size(TYPE_SECONDARY)
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rush.text_muted)
-                    .child(kind_title)
-                    .into_any_element()
-            })
+                    .children(self.title),
+            )
             .child(
                 h_flex()
+                    .flex_none()
                     .items_center()
                     .gap_1()
                     .child(
-                        action_icon(
+                        corner_icon(
                             SharedString::from(format!("{}-zoom-out", self.id)),
                             KitIcon::Minus,
                             "Zoom out",
@@ -3251,7 +3158,7 @@ impl RenderOnce for NativeDiagram {
                             .child(format!("{}%", (zoom * 100.0).round() as i32)),
                     )
                     .child(
-                        action_icon(
+                        corner_icon(
                             SharedString::from(format!("{}-zoom-in", self.id)),
                             KitIcon::Plus,
                             "Zoom in",
@@ -3281,18 +3188,17 @@ impl RenderOnce for NativeDiagram {
                                     cx.notify();
                                 });
                             }),
-                    ),
+                    )
+                    .children(self.controls),
             );
 
         let content = v_flex()
             .w_full()
-            .when(self.show_chrome, |d| {
-                d.rounded(RADIUS_LG)
-                    .bg(rush.canvas)
-                    .border_1()
-                    .border_color(rush.border)
-                    .overflow_hidden()
-            })
+            .rounded(RADIUS_LG)
+            .bg(rush.canvas)
+            .border_1()
+            .border_color(rush.border)
+            .overflow_hidden()
             .child(toolbar)
             .child(
                 div()
@@ -3350,7 +3256,6 @@ mod tests {
         "#;
         let layout = build_layout(&DiagramInput::Mermaid(src.to_owned())).unwrap();
         let DiagramLayout::Flow {
-            kind,
             width,
             height,
             groups,
@@ -3360,7 +3265,6 @@ mod tests {
         else {
             panic!("expected Flow layout");
         };
-        assert_eq!(kind, DiagramKind::Flowchart);
         assert!(width.is_finite() && width > 240.0);
         assert!(height.is_finite() && height > 100.0);
         assert_eq!(groups.len(), 1);
@@ -3403,28 +3307,22 @@ mod tests {
         assert_eq!(blocks.len(), 1);
 
         let state = "stateDiagram-v2\n[*] --> Idle\nIdle --> Running : start\nRunning --> [*]";
-        assert_eq!(
-            build_layout(&DiagramInput::Mermaid(state.to_owned()))
-                .unwrap()
-                .kind(),
-            DiagramKind::State
-        );
+        assert!(matches!(
+            build_layout(&DiagramInput::Mermaid(state.to_owned())).unwrap(),
+            DiagramLayout::Flow { edges, .. } if edges.len() == 3
+        ));
 
         let er = "erDiagram\nBOT ||--o{ MESSAGE : sends\nBOT {\n  text id PK\n  text slug\n}";
-        assert_eq!(
-            build_layout(&DiagramInput::Mermaid(er.to_owned()))
-                .unwrap()
-                .kind(),
-            DiagramKind::Er
-        );
+        assert!(matches!(
+            build_layout(&DiagramInput::Mermaid(er.to_owned())).unwrap(),
+            DiagramLayout::Flow { nodes, .. } if nodes.len() == 2
+        ));
 
         let tl = "timeline\ntitle Launch\nQ1 : Design : Audit prompts\nQ2 : Ship : Native GPUI";
-        assert_eq!(
-            build_layout(&DiagramInput::Mermaid(tl.to_owned()))
-                .unwrap()
-                .kind(),
-            DiagramKind::Timeline
-        );
+        assert!(matches!(
+            build_layout(&DiagramInput::Mermaid(tl.to_owned())).unwrap(),
+            DiagramLayout::Timeline { .. }
+        ));
 
         let json_graph = json!({
             "type": "flowchart",
@@ -3447,21 +3345,7 @@ mod tests {
     }
 
     #[test]
-    fn infers_titles_and_reports_clean_error_on_invalid_syntax() {
-        assert_eq!(infer_diagram_title("flowchart TD\nA-->B"), "Flowchart");
-        assert_eq!(
-            infer_diagram_title("sequenceDiagram\nU->>A: hi"),
-            "Sequence diagram"
-        );
-        assert_eq!(
-            infer_diagram_title("stateDiagram-v2\n[*]-->S"),
-            "State diagram"
-        );
-        assert_eq!(
-            infer_diagram_title("erDiagram\nA ||--o{ B : rel"),
-            "ER diagram"
-        );
-        assert_eq!(infer_diagram_title("timeline\nQ1 : Build"), "Timeline");
+    fn reports_clean_error_on_invalid_syntax() {
         assert!(build_layout(&DiagramInput::Mermaid("not a diagram".to_owned())).is_err());
     }
 }
