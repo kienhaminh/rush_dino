@@ -255,6 +255,8 @@ fn scenes() -> Vec<Scene> {
             setup_updates_hosted_deploy_new,
             false,
         ),
+        scene("updates_hosted_only", setup_updates_hosted_only, false),
+        scene("updates_hosted_busy", setup_updates_hosted_busy, false),
         scene(
             "updates_uptodate_hosted",
             setup_updates_uptodate_hosted,
@@ -4478,10 +4480,25 @@ fn setup_updates_hosted_deploy(state: &mut AppState) {
     }
 }
 
-/// The same with a newer server release out: the server row offers Update now.
+/// The same with a newer server release out: Update both.
 fn setup_updates_hosted_deploy_new(state: &mut AppState) {
     setup_updates_hosted_deploy(state);
     state.updates.latest_server = Some(semver::Version::parse("0.1.4").unwrap());
+}
+
+/// Only the server has a newer release: Update server.
+fn setup_updates_hosted_only(state: &mut AppState) {
+    setup_updates_hosted_deploy_new(state);
+    state.updates.desktop_release = None;
+}
+
+/// The server declined Update both because its bots are at work.
+fn setup_updates_hosted_busy(state: &mut AppState) {
+    setup_updates_hosted_deploy_new(state);
+    state.updates.feedback = Some((
+        "The server is busy. Try again when active work has finished.".to_owned(),
+        true,
+    ));
 }
 
 /// Check for Updates… with everything current on a Railway server with a deploy token.

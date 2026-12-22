@@ -173,7 +173,7 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
 }
 
 /// One part: its icon, its name over `from → to` and an optional hint, and on the right its own
-/// button when it has one (two parts to update, or a hosted server's Update now).
+/// button when two parts update.
 fn update_row(
     app_state: &Entity<AppState>,
     ix: usize,
@@ -262,7 +262,7 @@ pub(crate) fn action_button(
     let action = spec.action.clone();
     let button = if spec.primary {
         primary_button(id)
-    } else if spec.label == "Update" || spec.action == Action::DeployServer {
+    } else if spec.label == "Update" {
         secondary_button(id)
     } else {
         ghost_button(id)
@@ -270,8 +270,8 @@ pub(crate) fn action_button(
     button
         .label(spec.label.clone())
         .on_click(move |_, window, cx| {
-            if action == Action::DeployServer {
-                confirm_hosted_update(state.clone(), window, cx);
+            if matches!(action, Action::DeployServer | Action::DeployBoth) {
+                confirm_hosted_update(state.clone(), action == Action::DeployBoth, window, cx);
                 return;
             }
             state.update(cx, |s, cx| s.run_update_action(action.clone(), cx));
@@ -279,9 +279,11 @@ pub(crate) fn action_button(
         .into_any_element()
 }
 
-/// Confirm the restart against the server and deployment shown when the dialog opened.
+/// Confirm the restart against the server and deployment shown when the dialog opened. With
+/// `then_app` the app updates after the server.
 pub(crate) fn confirm_hosted_update(
     state: Entity<AppState>,
+    then_app: bool,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
@@ -297,12 +299,24 @@ pub(crate) fn confirm_hosted_update(
                 .map(|h| h.deployment_id.clone()),
         )
     };
+    let (title, body, action) = if then_app {
+        (
+            "Update server and app?",
+            "The server restarts first, then the app updates. A busy server declines the request.",
+            "Update both",
+        )
+    } else {
+        (
+            "Update server?",
+            "The server restarts on the new version. A busy server declines the request.",
+            "Update server",
+        )
+    };
     crate::theme::confirm_dialog(
         crate::theme::Confirm {
-            title: "Update server now?".into(),
-            body: "The host will restart this server, even if it is already up to date. Busy servers will decline the request."
-                .into(),
-            action: "Update now".into(),
+            title: title.into(),
+            body: body.into(),
+            action: action.into(),
             destructive: false,
         },
         move |_, cx| {
@@ -316,7 +330,7 @@ pub(crate) fn confirm_hosted_update(
                         .map(|h| &h.deployment_id)
                         == deployment.as_ref()
                 {
-                    s.deploy_hosted_update(cx);
+                    s.deploy_hosted_update(then_app, cx);
                 }
             });
         },

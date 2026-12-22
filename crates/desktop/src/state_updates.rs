@@ -118,6 +118,11 @@ impl AppState {
                 .count(),
             app: updates.app.clone(),
             server_installing: updates.server_busy && !updates.checking,
+            server_error: updates
+                .feedback
+                .as_ref()
+                .filter(|(_, is_error)| *is_error)
+                .map(|(message, _)| message.clone()),
         }
     }
 
@@ -368,7 +373,10 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn deploy_hosted_update(&mut self, cx: &mut Context<Self>) {
+    /// Asks the server's host to deploy the newest release and waits until the new server
+    /// answers. With `then_app` the desktop update follows; a server that declined or did not
+    /// come back leaves the app as it is.
+    pub fn deploy_hosted_update(&mut self, then_app: bool, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -415,6 +423,9 @@ impl AppState {
                             false,
                             cx,
                         );
+                        if then_app {
+                            state.update_app(cx);
+                        }
                     }
                     Err(message) => {
                         // A previously pending snapshot is no longer reliable after a timeout.
@@ -581,9 +592,10 @@ impl AppState {
             Action::Later => self.set_updates_open(false, cx),
             Action::UpdateApp => self.update_app(cx),
             Action::InstallServer => self.install_server_update(false, cx),
-            Action::DeployServer => self.deploy_hosted_update(cx),
+            Action::DeployServer => self.deploy_hosted_update(false, cx),
             Action::RetryServer => self.retry_server_update(cx),
             Action::UpdateBoth => self.install_server_update(true, cx),
+            Action::DeployBoth => self.deploy_hosted_update(true, cx),
             Action::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 self.set_updates_open(false, cx);

@@ -386,7 +386,12 @@ fn render_update_rows(
                 .label("Update now")
                 .disabled(update_busy || update_checking || !has_api || hosted.pending)
                 .on_click(move |_, window, cx| {
-                    crate::shell::updates::confirm_hosted_update(app_state.clone(), window, cx)
+                    crate::shell::updates::confirm_hosted_update(
+                        app_state.clone(),
+                        false,
+                        window,
+                        cx,
+                    )
                 })
                 .into_any_element(),
         );
