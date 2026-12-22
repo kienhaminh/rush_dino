@@ -190,10 +190,173 @@ impl Run {
     }
 
     async fn everything(&mut self, cx: &mut AsyncWindowContext) {
-        self.page_checks(cx).await;
-        self.board_checks(cx).await;
+        if std::env::args().nth(2).as_deref() == Some("second") {
+            self.second_look(cx).await;
+        } else {
+            self.page_checks(cx).await;
+            self.board_checks(cx).await;
+        }
         println!("DONE  {} failed", self.failed);
         std::io::stdout().flush().ok();
+    }
+
+    fn errors(&self) -> Vec<String> {
+        let messages = self.messages.borrow();
+        let errors = messages.iter().filter(|m| m.body.contains("\"error\""));
+        errors.map(|m| m.body.clone()).collect()
+    }
+
+    fn memory(&self, name: &str) {
+        if let Some(pid) = self.board.process() {
+            info(&format!("board memory, {name}"), usage(pid));
+        }
+    }
+
+    async fn board_with(&mut self, plain: bool) {
+        self.js(&self.board, "board.clear(); return ''").await;
+        self.json(&self.board, &format!("board.build(34, {plain})"))
+            .await;
+    }
+
+    async fn second_look(&mut self, cx: &mut AsyncWindowContext) {
+        // Colours, read through the screen's own profile this time.
+        let html = include_str!("../web/page.html");
+        let _ = self.page.load(html).await;
+        self.update(cx, |s, _| s.menu = true);
+        pause(cx, 500).await;
+        if let Some(picture) = self.picture("6-menu") {
+            let menu = picture.at(&self.window, 420., 200.);
+            let page = picture.at(&self.window, 900., 500.);
+            let header = picture.at(&self.window, 700., 20.);
+            self.check(
+                "a menu covers the page",
+                close(menu, [128, 0, 255])
+                    && close(page, [255, 200, 0])
+                    && close(header, [0, 170, 136]),
+                format!("menu {menu:?} page {page:?} header {header:?}"),
+            );
+        }
+        self.update(cx, |s, _| s.menu = false);
+
+        // An error in the page's own script, not in one the app ran.
+        let broken = html.replace(
+            "</script>",
+            "\nfunction total(items) { return items.length; }\ntotal();\n</script>",
+        );
+        let _ = self.page.load(&broken).await;
+        pause(cx, 300).await;
+        let errors = self.errors();
+        self.check(
+            "a page's own error is named, with its line",
+            errors
+                .iter()
+                .any(|e| e.contains("undefined") && !e.contains("\"line\":0")),
+            format!("{errors:?}"),
+        );
+
+        self.update(cx, |s, _| s.showing_board = true);
+        let _ = self.board.load(&board_html()).await;
+        let (screens, scale) = mac::to_sharpest_screen(&self.window, self.mtm);
+        pause(cx, 600).await;
+        info("screens", format!("{screens:?}, using {scale}x"));
+        self.memory("empty");
+
+        // Does it grow for good, or settle?
+        for plain in [false, true] {
+            let kind = if plain {
+                "plain frames"
+            } else {
+                "frames with blur"
+            };
+            self.board_with(plain).await;
+            pause(cx, 500).await;
+            self.memory(&format!("{kind}, just opened"));
+            for round in 1..=3 {
+                self.js(&self.board, "board.fit(); return ''").await;
+                pause(cx, 900).await;
+                self.memory(&format!("{kind}, all in view, round {round}"));
+                if round == 1 {
+                    self.picture(if plain { "8-plain-all" } else { "7-blur-all" });
+                }
+                self.js(&self.board, "board.look(7, 1); return ''").await;
+                pause(cx, 900).await;
+                self.memory(&format!("{kind}, one in view, round {round}"));
+            }
+            let shown = self.json(&self.board, "board.cull(true)").await;
+            pause(cx, 900).await;
+            self.memory(&format!("{kind}, one in view, {shown} kept in the drawing"));
+            self.json(&self.board, "board.cull(false)").await;
+            self.js(&self.board, "board.fit(); return ''").await;
+            pause(cx, 300).await;
+            for motion in ["pan", "zoom"] {
+                let r = self
+                    .json(&self.board, &format!("board.run('{motion}', 2000, false)"))
+                    .await;
+                self.check(
+                    &format!("{motion}, {kind}, all in view, {scale}x"),
+                    r["fps"].as_f64().unwrap_or(0.) >= 50.,
+                    &r,
+                );
+            }
+            self.js(&self.board, "board.look(7, .5); return ''").await;
+            pause(cx, 300).await;
+            let r = self
+                .json(&self.board, "board.run('zoom', 2000, false)")
+                .await;
+            self.check(
+                &format!("zoom, {kind}, half size, {scale}x"),
+                r["fps"].as_f64().unwrap_or(0.) >= 50.,
+                &r,
+            );
+        }
+
+        self.messages.borrow_mut().clear();
+        self.json(&self.board, "board.breakOne()").await;
+        pause(cx, 400).await;
+        let errors = self.errors();
+        self.check(
+            "a frame's own error is named, with its line",
+            errors
+                .iter()
+                .any(|e| e.contains("undefined") && !e.contains("\"line\":0")),
+            format!("{errors:?}"),
+        );
+
+        // Small pictures in place of live frames when everything is in view.
+        let sources = self.json(&self.board, "board.frames.map(f => f.src)").await;
+        let sources = sources.as_array().cloned().unwrap_or_default();
+        let start = Instant::now();
+        let mut urls = Vec::new();
+        for source in &sources {
+            let png = mac::thumbnail(self.mtm, source.as_str().unwrap_or(""), 480.)
+                .await
+                .unwrap_or_default();
+            urls.push(format!("data:image/png;base64,{}", base64(&png)));
+        }
+        let took = start.elapsed().as_millis();
+        let kb = urls.iter().map(String::len).sum::<usize>() / 1024;
+        info(
+            "small pictures of every frame",
+            format!("{} in {took} ms, {kb} KB", urls.len()),
+        );
+        self.js(&self.board, "board.fit(); return ''").await;
+        let list = serde_json::to_string(&urls).unwrap_or_default();
+        let shown = self
+            .json(&self.board, &format!("board.thumbs({list})"))
+            .await;
+        pause(cx, 1200).await;
+        self.memory(&format!("all in view as pictures (shown in {shown} ms)"));
+        self.picture("9-pictures-all");
+        let r = self
+            .json(&self.board, "board.run('pan', 1500, false)")
+            .await;
+        info("pan, all in view as pictures", &r);
+        let back = self.json(&self.board, "board.live()").await;
+        self.check(
+            "the live frames come back as they were",
+            back["alive"]["nodes"].as_i64().unwrap_or(0) > 100,
+            &back,
+        );
     }
 
     async fn page_checks(&mut self, cx: &mut AsyncWindowContext) {
@@ -824,4 +987,21 @@ pub fn run() {
         })
         .detach();
     });
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len() * 4 / 3 + 4);
+    for part in bytes.chunks(3) {
+        let n = part.iter().fold(0u32, |n, b| (n << 8) | u32::from(*b)) << (8 * (3 - part.len()));
+        for i in 0..4 {
+            let on = i <= part.len();
+            out.push(if on {
+                SET[(n >> (18 - 6 * i)) as usize & 63] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
 }

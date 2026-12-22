@@ -294,24 +294,7 @@ impl Web {
 
     /// The page as a PNG, the way a bot would look at it.
     pub fn snapshot(&self, wide: f64) -> oneshot::Receiver<Option<Vec<u8>>> {
-        let (tx, rx) = oneshot::channel();
-        let tx = RefCell::new(Some(tx));
-        let config = unsafe { WKSnapshotConfiguration::new(self.mtm) };
-        unsafe { config.setSnapshotWidth(Some(&NSNumber::new_f64(wide))) };
-        let done = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
-            let png = unsafe { image.as_ref() }
-                .and_then(|image| image.TIFFRepresentation())
-                .and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff))
-                .and_then(|rep| png(&rep));
-            if let Some(tx) = tx.borrow_mut().take() {
-                let _ = tx.send(png);
-            }
-        });
-        unsafe {
-            self.view
-                .takeSnapshotWithConfiguration_completionHandler(Some(&config), &done)
-        };
-        rx
+        snapshot_of(&self.view, wide, self.mtm)
     }
 
     /// The process that runs the page (private key, for measuring only).
@@ -434,6 +417,13 @@ impl Picture {
             CGWindowImageOption::BoundsIgnoreFraming,
         )?;
         let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
+        // The picture carries the screen's own colours.
+        let rep = rep
+            .bitmapImageRepByConvertingToColorSpace_renderingIntent(
+                &NSColorSpace::sRGBColorSpace(),
+                objc2_app_kit::NSColorRenderingIntent::Default,
+            )
+            .unwrap_or(rep);
         let scale = rep.pixelsWide() as f64 / window.frame().size.width;
         Some(Self { rep, scale })
     }
@@ -442,13 +432,10 @@ impl Picture {
     pub fn at(&self, window: &NSWindow, x: f64, y: f64) -> Option<[u8; 3]> {
         let content = window.contentView()?.frame().size.height;
         let title = window.frame().size.height - content;
-        let color = self
-            .rep
-            .colorAtX_y(
-                (x * self.scale) as isize,
-                ((y + title) * self.scale) as isize,
-            )?
-            .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+        let color = self.rep.colorAtX_y(
+            (x * self.scale) as isize,
+            ((y + title) * self.scale) as isize,
+        )?;
         Some(
             [
                 color.redComponent(),
@@ -462,4 +449,82 @@ impl Picture {
     pub fn png(&self) -> Option<Vec<u8>> {
         png(&self.rep)
     }
+}
+
+/// Every screen's scale and rate, and the window moved to the sharpest one.
+pub fn to_sharpest_screen(window: &NSWindow, mtm: MainThreadMarker) -> (Vec<String>, f64) {
+    let screens = NSScreen::screens(mtm).to_vec();
+    let list = screens
+        .iter()
+        .map(|s| {
+            let size = s.frame().size;
+            format!(
+                "{}x{} at {}x, {} Hz",
+                size.width,
+                size.height,
+                s.backingScaleFactor(),
+                s.maximumFramesPerSecond()
+            )
+        })
+        .collect();
+    let best = screens
+        .iter()
+        .max_by(|a, b| a.backingScaleFactor().total_cmp(&b.backingScaleFactor()));
+    if let Some(screen) = best {
+        let area = screen.visibleFrame();
+        window.setFrameTopLeftPoint(NSPoint::new(
+            area.origin.x,
+            area.origin.y + area.size.height,
+        ));
+    }
+    (list, best.map_or(1., |s| s.backingScaleFactor()))
+}
+
+/// Draws a frame's HTML small in a view that belongs to no window.
+pub async fn thumbnail(mtm: MainThreadMarker, html: &str, wide: f64) -> Option<Vec<u8>> {
+    let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(1440., 900.));
+    let (tx, rx) = oneshot::channel();
+    let (sender, _keep) = mpsc::unbounded();
+    let bridge = SpikeBridge::alloc(mtm).set_ivars(Ivars {
+        sender,
+        expected: Cell::new(true),
+        finished: RefCell::new(Some(tx)),
+        refused: RefCell::new(Vec::new()),
+    });
+    let bridge: Retained<SpikeBridge> = unsafe { msg_send![super(bridge), init] };
+    let view = unsafe {
+        let config = WKWebViewConfiguration::new(mtm);
+        config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+        config
+            .defaultWebpagePreferences()
+            .setAllowsContentJavaScript(false);
+        let view = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
+        view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*bridge)));
+        view.loadHTMLString_baseURL(&NSString::from_str(html), None);
+        view
+    };
+    rx.await.ok()?.ok()?;
+    snapshot_of(&view, wide, mtm).await.ok().flatten()
+}
+
+fn snapshot_of(
+    view: &WKWebView,
+    wide: f64,
+    mtm: MainThreadMarker,
+) -> oneshot::Receiver<Option<Vec<u8>>> {
+    let (tx, rx) = oneshot::channel();
+    let tx = RefCell::new(Some(tx));
+    let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+    unsafe { config.setSnapshotWidth(Some(&NSNumber::new_f64(wide))) };
+    let done = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+        let png = unsafe { image.as_ref() }
+            .and_then(|image| image.TIFFRepresentation())
+            .and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff))
+            .and_then(|rep| png(&rep));
+        if let Some(tx) = tx.borrow_mut().take() {
+            let _ = tx.send(png);
+        }
+    });
+    unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
+    rx
 }
