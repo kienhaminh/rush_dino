@@ -34,7 +34,7 @@ The list above the chat box shows who holds which part and how far it is.
 - **Stop** ends every bot in this chat. Your next message starts afresh.
 - **A question for you** waits in the chat while the other parts go on.
 - **After 24 bot turns** for one message, the group stops, tells you what is unfinished and asks whether to go on.
-- **If a bot fails,** its part goes to the next bot that fits, picked the same way, or to the lead.
+- **If a bot fails,** it tries again after half a minute, from what it already has. If that fails too, its part goes to the next bot that fits, picked the same way, or to the lead. If that bot cannot finish it either, the part waits for you.
 
 ## Good to know
 

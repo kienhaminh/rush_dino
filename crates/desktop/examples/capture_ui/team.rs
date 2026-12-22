@@ -179,7 +179,7 @@ fn chat(stage: Stage) -> Value {
             ],
             "working": [
                 {"botId": "linh-nguyen", "state": "processing"},
-                {"botId": "reviewer", "state": "processing"}
+                {"botId": "reviewer", "state": "retrying"}
             ]
         }),
         Stage::Done => {

@@ -50,6 +50,13 @@ pub(super) struct GroupTurn {
     pub state: String,
 }
 
+impl GroupTurn {
+    /// The bot failed and starts again shortly.
+    pub fn retrying(&self) -> bool {
+        self.state == "retrying"
+    }
+}
+
 impl GroupRound {
     /// The bots go on without the user.
     pub fn live(&self) -> bool {
@@ -88,10 +95,21 @@ impl GroupRound {
                 .any(|turn| part.owner.as_ref() == Some(&turn.bot_id))
     }
 
+    /// Every turn its owner has left waits to try again.
+    fn retrying(&self, part: &GroupPart) -> bool {
+        self.under_way(part)
+            && self
+                .working
+                .iter()
+                .filter(|turn| part.owner.as_ref() == Some(&turn.bot_id))
+                .all(GroupTurn::retrying)
+    }
+
     fn status(&self, part: &GroupPart) -> String {
         match part.status.as_str() {
             "completed" => "Done".into(),
             "needs_you" => "Needs you".into(),
+            _ if self.retrying(part) => "Trying again".into(),
             _ if self.under_way(part) => "Working".into(),
             "in_progress" => "Waiting".into(),
             _ if !part.after.is_empty() => format!("After {}", part.after.join(", ")),
@@ -120,7 +138,7 @@ pub(super) fn render_parts(
         let dot = match part.status.as_str() {
             "completed" => rush.success,
             "needs_you" => rush.attention,
-            _ if round.under_way(part) => rush.accent,
+            _ if round.under_way(part) && !round.retrying(part) => rush.accent,
             _ => rush.border_strong,
         };
         let owner = part.owner.as_deref();
@@ -228,9 +246,13 @@ mod tests {
                 {"id":"3","title":"Bass","status":"in_progress","owner":"bass","after":[]},
                 {"id":"4","title":"Mix","status":"todo","owner":"mix","after":["Drums","Bass"]},
                 {"id":"5","title":"Cover","status":"needs_you","owner":"art","after":[]},
-                {"id":"6","title":"Post","status":"todo","owner":"mix","after":[]}
+                {"id":"6","title":"Post","status":"todo","owner":"mix","after":[]},
+                {"id":"7","title":"Strings","status":"in_progress","owner":"strings","after":[]}
             ],
-            "working":[{"botId":"drums","state":"processing","taskId":"2"}]
+            "working":[
+                {"botId":"drums","state":"processing","taskId":"2"},
+                {"botId":"strings","state":"retrying","taskId":"7"}
+            ]
         }));
         let said: Vec<_> = round.parts.iter().map(|part| round.status(part)).collect();
         assert_eq!(
@@ -241,7 +263,8 @@ mod tests {
                 "Waiting",
                 "After Drums, Bass",
                 "Needs you",
-                "Up next"
+                "Up next",
+                "Trying again"
             ]
         );
         assert!(round.live());

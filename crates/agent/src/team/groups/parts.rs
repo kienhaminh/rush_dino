@@ -432,7 +432,18 @@ pub(super) async fn settle(
     Ok(())
 }
 
-/// Puts parts whose turn ended in an error back on the list, for another bot to take over.
+/// A turn that ended in an error, and the part it still holds.
+#[derive(sqlx::FromRow)]
+struct FailedTurn {
+    message_id: String,
+    bot_id: String,
+    phase: String,
+    held: Option<String>,
+    reason: Option<String>,
+}
+
+/// Turns that ended in an error: the same bot tries again, and a part it cannot finish then goes
+/// back on the list for another bot to take over.
 pub(super) async fn release_failed(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
     // A bot paused or switched off after it was woken never gets to its queue.
     sqlx::query(&format!(
@@ -443,31 +454,51 @@ pub(super) async fn release_failed(conn: &mut SqliteConnection, round: &mut Roun
     .bind(&round.id)
     .execute(&mut *conn)
     .await?;
-    let failed: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT w.message_id,w.bot_id,w.task_id,a.failure_reason FROM group_wakes w \
+    // A part that was finished or moved on the board is not tried again.
+    sqlx::query(
+        "UPDATE agent_messages SET state='failed',failure_reason=?2 \
+         WHERE state='pending' AND not_before IS NOT NULL AND id IN ( \
+           SELECT w.message_id FROM group_wakes w LEFT JOIN bot_tasks t ON t.id=w.task_id \
+           WHERE w.root_operator_id=?1 AND w.phase='work' \
+             AND (t.id IS NULL OR t.status<>'in_progress' OR t.last_message_id IS NOT w.message_id))",
+    )
+    .bind(&round.id)
+    .bind(rounds::STOPPED)
+    .execute(&mut *conn)
+    .await?;
+    let failed: Vec<FailedTurn> = sqlx::query_as(
+        "SELECT w.message_id,w.bot_id,w.phase,t.id AS held,a.failure_reason AS reason FROM group_wakes w \
          JOIN agent_messages a ON a.id=w.message_id \
+         LEFT JOIN bot_tasks t ON t.id=w.task_id AND t.status='in_progress' AND t.last_message_id=w.message_id \
          WHERE w.root_operator_id=? AND w.settled=0 AND a.state='failed'",
     )
     .bind(&round.id)
     .fetch_all(&mut *conn)
     .await?;
-    for (message, bot, task, reason) in failed {
+    for turn in failed {
+        let (message, bot, held) = (turn.message_id, turn.bot_id, turn.held);
+        let phase = Phase::parse(&turn.phase);
+        let reason = turn.reason.unwrap_or_else(|| "stopped".into());
+        let may_help = reason != OPERATOR_CANCELLED
+            && reason != NOT_AVAILABLE
+            && (phase != Phase::Work || held.is_some());
+        if may_help && rounds::try_again(conn, round, &bot, &message).await? {
+            if let Some(task) = held {
+                let name = name_of(conn, &bot).await?;
+                let reason = hearing::clip(&reason, MAX_REASON_CHARS);
+                let body = format!("{name} was cut off and tries again: {reason}");
+                note(conn, &task, &body).await?;
+            }
+            continue;
+        }
         sqlx::query("UPDATE group_wakes SET settled=1 WHERE message_id=?")
             .bind(&message)
             .execute(&mut *conn)
             .await?;
-        let Some(task) = task else { continue };
-        let held: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE id=? AND status='in_progress' AND last_message_id=?)",
-        )
-        .bind(&task)
-        .bind(&message)
-        .fetch_one(&mut *conn)
-        .await?;
-        if !held {
-            continue;
+        if phase == Phase::Pause {
+            rounds::say_paused(conn, round).await?;
         }
-        let reason = reason.unwrap_or_else(|| "stopped".into());
+        let Some(task) = held else { continue };
         if reason == OPERATOR_CANCELLED {
             note(conn, &task, "The operator stopped this part.").await?;
             set_status(conn, &task, "needs_you").await?;
@@ -488,11 +519,7 @@ async fn drop_owner(
     reason: &str,
 ) -> Result<()> {
     let reason = hearing::clip(reason, MAX_REASON_CHARS);
-    let name: Option<String> = sqlx::query_scalar("SELECT slug FROM bots WHERE id=?")
-        .bind(from)
-        .fetch_optional(&mut *conn)
-        .await?;
-    let name = name.map_or_else(|| "Its owner".to_owned(), |slug| format!("@{slug}"));
+    let name = name_of(conn, from).await?;
     note(
         conn,
         task,
@@ -517,6 +544,14 @@ async fn drop_owner(
     )
     .await?;
     Ok(())
+}
+
+async fn name_of(conn: &mut SqliteConnection, bot: &str) -> Result<String> {
+    let slug: Option<String> = sqlx::query_scalar("SELECT slug FROM bots WHERE id=?")
+        .bind(bot)
+        .fetch_optional(conn)
+        .await?;
+    Ok(slug.map_or_else(|| "Its owner".to_owned(), |slug| format!("@{slug}")))
 }
 
 async fn give_up(

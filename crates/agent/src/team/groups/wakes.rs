@@ -420,7 +420,7 @@ pub(crate) async fn operator_words(
 
 pub async fn skip(store: &AgentMessageStore, message: &str) -> Result<()> {
     sqlx::query("UPDATE agent_messages SET state='failed',failure_reason='group membership changed' WHERE id=? AND state IN ('pending','processing')").bind(message).execute(store.pool().as_ref()).await?;
-    rounds::after_failure(store, message).await
+    rounds::after_failure(store, message, false).await
 }
 
 /// Posts a finished turn's answer, settles the bot's part and starts what comes next.

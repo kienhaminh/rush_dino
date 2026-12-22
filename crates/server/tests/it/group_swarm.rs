@@ -103,6 +103,21 @@ fn script(llm: &Llm) {
     }));
 }
 
+/// Fails every model call `lyrics` makes for its part while `when` holds for the prompt. The
+/// turn in which it took the part goes through.
+fn fail_lyrics(llm: &Llm, when: impl Fn(&str) -> bool + Send + Sync + 'static) {
+    let fail = llm.fail_next_reply.clone();
+    let scripted = llm.tool_responder.lock().unwrap().clone().unwrap();
+    *llm.tool_responder.lock().unwrap() = Some(Arc::new(move |request| {
+        if turn(request).is_some_and(|(slug, prompt)| {
+            slug == "lyrics" && prompt.contains("Do your part now") && when(&prompt)
+        }) {
+            fail.store(true, Ordering::SeqCst);
+        }
+        scripted(request)
+    }));
+}
+
 async fn song(api: &Signed, message: &str) -> (String, Value) {
     let space = crate::personal_space::local_space(api, &[("Rain.song", "song")]).await;
     let route = format!("/api/spaces/{space}/files/messages");
@@ -250,17 +265,7 @@ async fn jev_picks_who_speaks_and_who_takes_over_a_failed_part() {
     );
 
     let old = chat["round"]["id"].clone();
-    // Only the bot's own work on the part fails, not the turn in which it took the part.
-    let fail = env.llm.fail_next_reply.clone();
-    let scripted = env.llm.tool_responder.lock().unwrap().clone().unwrap();
-    *env.llm.tool_responder.lock().unwrap() = Some(Arc::new(move |request| {
-        if turn(request)
-            .is_some_and(|(slug, prompt)| slug == "lyrics" && prompt.contains("Do your part now"))
-        {
-            fail.store(true, Ordering::SeqCst);
-        }
-        scripted(request)
-    }));
+    fail_lyrics(&env.llm, |_| true);
     api.post(&route, json!({"path":"Rain.song","message":"Other words"}))
         .await;
     let chat = crate::support::server::wait_until("the third round", || async {
@@ -278,6 +283,47 @@ async fn jev_picks_who_speaks_and_who_takes_over_a_failed_part() {
         !env.llm.requests.lock().unwrap().iter().any(quick_read),
         "no model call where Jev answers"
     );
+}
+
+#[tokio::test]
+async fn a_bot_cut_off_in_its_part_finishes_it_on_its_second_try() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
+    let lyrics = bot(&h.api, "lyrics", "Writes words for songs").await;
+    bot(&h.api, "drums", "Programs drums").await;
+    script(&h.llm);
+    // The second try reads that the first one was cut off.
+    fail_lyrics(&h.llm, |prompt| {
+        !prompt.contains("@lyrics was cut off and tries again")
+    });
+    let (_, sent) = song(&h.api, "Write a rainy song with words and drums").await;
+    let group = sent["file"]["groupId"].as_str().unwrap();
+    let path = format!("/api/groups/{group}");
+    let waiting = crate::support::server::wait_until("the second try", || async {
+        let chat = h.api.get(&path).await;
+        let turns = chat["round"]["working"].as_array().unwrap().clone();
+        turns.into_iter().find(|turn| turn["state"] == "retrying")
+    })
+    .await;
+    assert_eq!(waiting["botId"], json!(lyrics));
+    let chat = h.api.wait_group(group).await;
+    assert_eq!(chat["round"]["state"], "done", "{chat}");
+    let words = &chat["round"]["parts"][0];
+    assert_eq!(
+        (&words["owner"], &words["status"]),
+        (&json!(lyrics), &json!("completed")),
+        "{chat}"
+    );
+    assert!(
+        chat["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|post| post["deliveries"].as_array().unwrap())
+            .all(|sent| sent["error"].is_null()),
+        "nothing says it failed: {chat}"
+    );
+    h.stop().await;
 }
 
 #[tokio::test]

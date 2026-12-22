@@ -98,6 +98,7 @@ pub struct GroupPart {
 #[serde(rename_all = "camelCase")]
 pub struct GroupTurn {
     pub bot_id: String,
+    /// `pending`, `processing`, or `retrying`: it failed, and starts again shortly.
     pub state: String,
     /// The part this turn works on.
     pub task_id: Option<String>,

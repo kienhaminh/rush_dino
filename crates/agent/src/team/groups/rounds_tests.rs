@@ -137,9 +137,38 @@ impl Team {
     }
 
     async fn fail(&self, slug: &str, reason: &str) {
+        self.fail_turn(slug, reason, true).await;
+    }
+
+    /// `again` is whether another try could help.
+    async fn fail_turn(&self, slug: &str, reason: &str, again: bool) {
         let turn = self.begin(slug).await;
         self.store.mark_failed(&turn, reason).await.unwrap();
-        after_failure(&self.store, &turn).await.unwrap();
+        after_failure(&self.store, &turn, again).await.unwrap();
+    }
+
+    /// What the chat shows of the bots at work, as "bot state".
+    async fn at_work(&self) -> Vec<String> {
+        let view = self.groups.get("operator", &self.group, None, 50).await;
+        let turns = view.unwrap().round.unwrap().working;
+        turns
+            .iter()
+            .map(|turn| {
+                let (slug, _) = self
+                    .bots
+                    .iter()
+                    .find(|(_, id)| **id == turn.bot_id)
+                    .unwrap();
+                format!("{slug} {}", turn.state)
+            })
+            .collect()
+    }
+
+    async fn notes(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT body FROM bot_task_notes ORDER BY rowid")
+            .fetch_all(self.pool.as_ref())
+            .await
+            .unwrap()
     }
 
     /// What `group_chat create_task` does in a turn of `slug`.
@@ -329,7 +358,7 @@ async fn a_question_for_the_operator_parks_one_part_and_the_answer_resumes_it() 
 }
 
 #[tokio::test]
-async fn a_failed_part_moves_to_another_bot_then_waits_for_the_operator() {
+async fn a_failed_part_is_tried_again_then_moves_on_then_waits_for_the_operator() {
     let team = Team::new().await;
     team.post("Fix the rhythm").await;
     team.hear(&["lyrics"]).await;
@@ -337,11 +366,32 @@ async fn a_failed_part_moves_to_another_bot_then_waits_for_the_operator() {
     team.take("lyrics", "Drum rhythm", &[]).await.unwrap();
     team.end(&turn, "I take it.").await;
     team.fail("lyrics", "model unavailable").await;
+    assert_eq!(team.queue().await, ["lyrics work"], "the same bot first");
+    assert_eq!(team.at_work().await, ["lyrics retrying"]);
+    assert_eq!(team.parts().await, ["Drum rhythm: lyrics in_progress"]);
+    let queue = conversation_queue(&team, "lyrics").await;
+    assert!(
+        team.store
+            .claim_next_pending(&queue)
+            .await
+            .unwrap()
+            .is_none(),
+        "not at once"
+    );
+    team.fail("lyrics", "model unavailable").await;
+    assert_eq!(
+        team.notes().await,
+        [
+            "@lyrics was cut off and tries again: model unavailable",
+            "@lyrics could not finish this: model unavailable"
+        ]
+    );
     assert!(team.queue().await.is_empty(), "nobody is picked yet");
     assert_eq!(team.state().await, "open");
     team.hand_over("drums").await;
     assert_eq!(team.queue().await, ["drums work"]);
     assert_eq!(team.parts().await, ["Drum rhythm: drums in_progress"]);
+    team.fail("drums", "model unavailable").await;
     team.fail("drums", "model unavailable").await;
     assert!(team.queue().await.is_empty());
     assert!(parts::ownerless(&team.pool).await.unwrap().is_empty());
@@ -349,6 +399,123 @@ async fn a_failed_part_moves_to_another_bot_then_waits_for_the_operator() {
     assert_eq!(
         team.last_post().await,
         "\"Drum rhythm\" is not finished: model unavailable"
+    );
+}
+
+async fn conversation_queue(team: &Team, slug: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT a.queue_key FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+         WHERE w.bot_id=? ORDER BY w.rowid DESC LIMIT 1",
+    )
+    .bind(&team.bots[slug])
+    .fetch_one(team.pool.as_ref())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_second_try_that_works_leaves_no_trace_of_the_failure() {
+    let team = Team::new().await;
+    team.post("Fix the rhythm").await;
+    team.hear(&["drums"]).await;
+    // Every kind of turn has a second try, not only the work itself.
+    team.fail("drums", "stream error").await;
+    assert_eq!(team.queue().await, ["drums take"]);
+    let turn = team.begin("drums").await;
+    team.take("drums", "Drum rhythm", &[]).await.unwrap();
+    team.end(&turn, "I take it.").await;
+    team.fail("drums", "stream error").await;
+    sqlx::query(
+        "UPDATE agent_messages SET not_before='2026-01-01T00:00:00+00:00' WHERE state='pending'",
+    )
+    .execute(team.pool.as_ref())
+    .await
+    .unwrap();
+    let queue = conversation_queue(&team, "drums").await;
+    let due = team
+        .store
+        .claim_next_pending(&queue)
+        .await
+        .unwrap()
+        .unwrap();
+    team.end(&due.id, "The rhythm is fixed.").await;
+    assert_eq!(team.parts().await, ["Drum rhythm: drums completed"]);
+    assert_eq!(team.state().await, "done");
+    let view = team.groups.get("operator", &team.group, None, 50).await;
+    assert!(
+        view.unwrap()
+            .messages
+            .iter()
+            .all(|post| post.deliveries.iter().all(|sent| sent.error.is_none())),
+        "nothing says it failed"
+    );
+}
+
+#[tokio::test]
+async fn an_error_that_would_repeat_moves_the_part_on_at_once() {
+    let team = Team::new().await;
+    team.post("Fix the rhythm").await;
+    team.hear(&["lyrics"]).await;
+    let turn = team.begin("lyrics").await;
+    team.take("lyrics", "Drum rhythm", &[]).await.unwrap();
+    team.end(&turn, "I take it.").await;
+    team.fail_turn("lyrics", "not signed in", false).await;
+    assert!(team.queue().await.is_empty());
+    team.hand_over("drums").await;
+    assert_eq!(team.queue().await, ["drums work"]);
+}
+
+#[tokio::test]
+async fn a_bot_that_waits_to_try_again_holds_nobody_up() {
+    let team = Team::new().await;
+    team.post("Words and beat").await;
+    team.hear(&["lyrics", "drums"]).await;
+    assert_eq!(team.queue().await, ["lyrics take"]);
+    team.fail("lyrics", "stream error").await;
+    assert_eq!(team.queue().await, ["lyrics take", "drums take"]);
+    assert_eq!(team.state().await, "open");
+}
+
+#[tokio::test]
+async fn a_part_finished_on_the_board_is_not_tried_again() {
+    let team = Team::new().await;
+    team.post("Fix the rhythm").await;
+    team.hear(&["drums"]).await;
+    let turn = team.begin("drums").await;
+    let part = team.take("drums", "Drum rhythm", &[]).await.unwrap();
+    team.end(&turn, "I take it.").await;
+    team.fail("drums", "stream error").await;
+    assert_eq!(team.queue().await, ["drums work"]);
+    sqlx::query("UPDATE bot_tasks SET status='completed',completed_at=updated_at WHERE id=?")
+        .bind(&part)
+        .execute(team.pool.as_ref())
+        .await
+        .unwrap();
+    tick(&team.store).await.unwrap();
+    assert!(team.queue().await.is_empty());
+    assert_eq!(team.state().await, "done");
+}
+
+#[tokio::test]
+async fn a_group_out_of_turns_says_so_when_the_lead_cannot() {
+    let team = Team::new().await;
+    team.post("@drums start").await;
+    for n in 0..MAX_TURNS {
+        let (bot, mate) = if n % 2 == 0 {
+            ("drums", "mixer")
+        } else {
+            ("mixer", "drums")
+        };
+        team.turn(bot, &format!("@{mate} question {n}")).await;
+    }
+    team.fail("main", "stream error").await;
+    assert_eq!(team.queue().await, ["main pause"]);
+    team.fail("main", "stream error").await;
+    assert!(team.queue().await.is_empty());
+    assert_eq!(team.state().await, "paused");
+    assert_eq!(
+        team.last_post().await,
+        "Stopped after 24 turns. Send a message to go on."
     );
 }
 

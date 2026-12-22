@@ -1144,7 +1144,11 @@ impl Render for GroupFeed {
                     bot,
                     &turn.bot_id,
                     presence,
-                    bot.and_then(|a| a.current_step.as_deref()),
+                    if turn.retrying() {
+                        Some("Trying again")
+                    } else {
+                        bot.and_then(|a| a.current_step.as_deref())
+                    },
                     Default::default(),
                     cx,
                 ));

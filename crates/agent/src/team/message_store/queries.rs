@@ -149,12 +149,14 @@ impl AgentMessageStore {
              WHERE id = ( \
                  SELECT id FROM agent_messages \
                  WHERE queue_key = ?1 AND state = 'pending' \
+                   AND (not_before IS NULL OR not_before <= ?2) \
                  ORDER BY created_at ASC, rowid ASC LIMIT 1 \
              ) AND state = 'pending' \
              RETURNING {SELECT_COLUMNS}"
         );
         let row = sqlx::query(&sql)
             .bind(agent_name)
+            .bind(chrono::Utc::now().to_rfc3339())
             .fetch_optional(self.pool.as_ref())
             .await?;
 

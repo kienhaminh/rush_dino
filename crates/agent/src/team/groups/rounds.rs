@@ -18,6 +18,12 @@ use crate::agent_message_store::{
 
 /// Bot turns one message may start before the group stops and asks the operator.
 pub const MAX_TURNS: i64 = 24;
+/// How long a bot whose turn failed waits before it tries again. The calls to its model were
+/// already repeated over the first seconds, so this outlasts a longer hiccup.
+#[cfg(not(feature = "test-support"))]
+const RETRY_AFTER: chrono::Duration = chrono::Duration::seconds(30);
+#[cfg(feature = "test-support")]
+const RETRY_AFTER: chrono::Duration = chrono::Duration::milliseconds(300);
 /// Bots one message may wake to speak.
 pub const MAX_SPEAKERS: usize = 4;
 /// Why a delivery ended when the operator stopped the chat.
@@ -255,15 +261,7 @@ pub(super) async fn wake(
         }
         return Ok(false);
     }
-    let available: bool = sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM group_members m JOIN bots b ON b.id=m.bot_id \
-         WHERE m.group_id=? AND m.bot_id=? AND {AVAILABLE})"
-    ))
-    .bind(&round.group_id)
-    .bind(bot)
-    .fetch_one(&mut *conn)
-    .await?;
-    if !available {
+    if !is_available(conn, round, bot).await? {
         return Ok(false);
     }
     let id = Uuid::new_v4().to_string();
@@ -318,6 +316,53 @@ pub(super) async fn wake(
     Ok(true)
 }
 
+async fn is_available(conn: &mut SqliteConnection, round: &Round, bot: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT EXISTS(SELECT 1 FROM group_members m JOIN bots b ON b.id=m.bot_id \
+         WHERE m.group_id=? AND m.bot_id=? AND {AVAILABLE})"
+    ))
+    .bind(&round.group_id)
+    .bind(bot)
+    .fetch_one(conn)
+    .await?)
+}
+
+/// Gives a failed turn back to the same bot once, after a pause. False when that is used up,
+/// cannot help, or the bot or the round cannot take another turn.
+pub(super) async fn try_again(
+    conn: &mut SqliteConnection,
+    round: &mut Round,
+    bot: &str,
+    message: &str,
+) -> Result<bool> {
+    // The lead's question whether to go on comes after the last turn.
+    let turns_left = round.state == "paused" || round.turns < MAX_TURNS;
+    if !turns_left || !is_available(conn, round, bot).await? {
+        return Ok(false);
+    }
+    let again = sqlx::query("UPDATE group_wakes SET last_try=1 WHERE message_id=? AND last_try=0")
+        .bind(message)
+        .execute(&mut *conn)
+        .await?;
+    if again.rows_affected() == 0 {
+        return Ok(false);
+    }
+    sqlx::query(
+        "UPDATE agent_messages SET state='pending',failure_reason=NULL,not_before=? WHERE id=?",
+    )
+    .bind((chrono::Utc::now() + RETRY_AFTER).to_rfc3339())
+    .bind(message)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE group_rounds SET turns=turns+1,updated_at=? WHERE id=?")
+        .bind(now())
+        .bind(&round.id)
+        .execute(conn)
+        .await?;
+    round.turns += 1;
+    Ok(true)
+}
+
 /// A turn of `bot` is already queued and will read whatever is said until it starts.
 pub(super) async fn has_turn_ahead(
     conn: &mut SqliteConnection,
@@ -344,10 +389,13 @@ pub(super) async fn advance(conn: &mut SqliteConnection, round: &str) -> Result<
 }
 
 async fn advance_round(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
-    if !matches!(round.state.as_str(), "open" | "pausing") {
+    if !matches!(round.state.as_str(), "open" | "pausing" | "paused") {
         return Ok(());
     }
     parts::release_failed(conn, round).await?;
+    if round.state == "paused" {
+        return Ok(());
+    }
     if round.state == "open" {
         parts::start_ready(conn, round).await?;
     }
@@ -379,11 +427,13 @@ async fn is_busy(conn: &mut SqliteConnection, round: &Round) -> Result<bool> {
     .await?)
 }
 
-/// One bot speaks at a time, so the next one reads what it took.
+/// One bot speaks at a time, so the next one reads what it took. One that waits to try again
+/// holds nobody up.
 async fn speak_next(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
     let speaking: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
-         WHERE w.root_operator_id=? AND w.phase='take' AND w.cancelled=0 AND a.state IN ('pending','processing'))",
+         WHERE w.root_operator_id=? AND w.phase='take' AND w.cancelled=0 \
+           AND (a.state='processing' OR a.state='pending' AND a.not_before IS NULL))",
     )
     .bind(&round.id)
     .fetch_one(&mut *conn)
@@ -489,14 +539,15 @@ async fn pause(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
     let post = round.post_id.clone().unwrap_or_else(|| round.id.clone());
     set_state(conn, round, "paused").await?;
     if !wake(conn, round, &lead, &post, Phase::Pause, None).await? {
-        say(
-            conn,
-            round,
-            &format!("Stopped after {MAX_TURNS} turns. Send a message to go on."),
-        )
-        .await?;
+        say_paused(conn, round).await?;
     }
     Ok(())
+}
+
+/// What the lead would have asked, when it cannot.
+pub(super) async fn say_paused(conn: &mut SqliteConnection, round: &Round) -> Result<()> {
+    let body = format!("Stopped after {MAX_TURNS} turns. Send a message to go on.");
+    say(conn, round, &body).await
 }
 
 /// A line from the group itself, for what no bot can say.
@@ -516,8 +567,19 @@ pub(super) async fn say(conn: &mut SqliteConnection, round: &Round, body: &str) 
     Ok(())
 }
 
-/// Picks up a delivery that ended in an error. Other wakes are left alone.
-pub(crate) async fn after_failure(store: &AgentMessageStore, message: &str) -> Result<()> {
+/// Picks up a delivery that ended in an error: the same bot tries once more where `again` says
+/// that can help, else what it held moves on. Other wakes are left alone.
+pub(crate) async fn after_failure(
+    store: &AgentMessageStore,
+    message: &str,
+    again: bool,
+) -> Result<()> {
+    if !again {
+        sqlx::query("UPDATE group_wakes SET last_try=1 WHERE message_id=?")
+            .bind(message)
+            .execute(store.pool().as_ref())
+            .await?;
+    }
     let round: Option<String> =
         sqlx::query_scalar("SELECT root_operator_id FROM group_wakes WHERE message_id=?")
             .bind(message)
@@ -541,7 +603,7 @@ async fn advance_in_tx(store: &AgentMessageStore, round: &str) -> Result<()> {
 /// a bot paused or removed, a server restart.
 pub(crate) async fn tick(store: &AgentMessageStore) -> Result<()> {
     let open: Vec<String> = sqlx::query_scalar(
-        "SELECT r.id FROM group_rounds r WHERE r.state IN ('open','pausing') AND r.hearing_id IS NULL",
+        "SELECT r.id FROM group_rounds r WHERE r.state IN ('open','pausing','paused') AND r.hearing_id IS NULL",
     )
     .fetch_all(store.pool().as_ref())
     .await?;

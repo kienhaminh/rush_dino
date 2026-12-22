@@ -200,7 +200,9 @@ async fn round_view(conn: &mut SqliteConnection, group: &str) -> Result<Option<G
         return Ok(None);
     };
     let working = sqlx::query(
-        "SELECT w.bot_id,a.state,w.task_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+        "SELECT w.bot_id,w.task_id, \
+           CASE WHEN a.state='pending' AND a.not_before IS NOT NULL THEN 'retrying' ELSE a.state END AS state \
+         FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
          WHERE w.root_operator_id=? AND w.cancelled=0 AND a.state IN ('pending','processing') \
          ORDER BY a.state DESC,w.created_at",
     )
