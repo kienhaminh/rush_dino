@@ -169,7 +169,8 @@ async fn colleagues_handoff_and_settle_via_codex_subscription() {
 }
 
 /// One message with work for two roles: the bots split it without being named, and the lead
-/// closes it. Prints the chat, so the wording can be read as well.
+/// closes it. The message shares no word with any role, so only a model that read it can tell who
+/// it is for. Prints the chat, so the wording can be read as well.
 #[tokio::test]
 #[ignore = "uses the operator's real Codex subscription and consumes quota"]
 async fn bots_split_a_message_via_codex_subscription() {
@@ -208,19 +209,24 @@ async fn bots_split_a_message_via_codex_subscription() {
         .api
         .post(
             &format!("{path}/messages"),
-            json!({"body":"Write a four-line verse about rain here in the chat, then a one-bar drum pattern that fits its rhythm."}),
+            json!({"body":"Viết cho mình bốn câu hát về mưa ngay trong chat này, rồi thêm một ô nhịp trống khớp với nhịp câu hát."}),
         )
         .await;
-    let deadline = Instant::now() + Duration::from_secs(600);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(600);
+    let mut heard = None;
     let view = loop {
         let view = server.api.get(&path).await;
+        if view["round"]["listening"] == false {
+            heard.get_or_insert_with(|| started.elapsed());
+        }
         if !matches!(view["round"]["state"].as_str(), Some("open" | "pausing")) {
             break view;
         }
         assert!(Instant::now() < deadline, "the work did not end: {view}");
         tokio::time::sleep(Duration::from_secs(1)).await;
     };
-    eprintln!("Split via cli:codex model {model}:");
+    eprintln!("Split via cli:codex model {model}, speakers picked after {heard:?}:");
     for message in view["messages"].as_array().unwrap() {
         eprintln!("- {}: {}", message["author"], message["body"]);
     }

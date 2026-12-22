@@ -296,11 +296,8 @@ async fn read(
             ..lead
         })
         .await?;
-    if !choice.provider.supports_isolated_no_tools() {
-        return Err(AppError::Provider(
-            "this model cannot run without tools".into(),
-        ));
-    }
+    // Any provider will do, Codex and OpenCode included: a CLI gets no bridge here and has its own
+    // tools off, and the answer can only name members of this chat.
     let request = ChatRequest {
         model: Some(choice.model.clone()),
         messages: vec![

@@ -285,6 +285,82 @@ async fn jev_picks_who_speaks_and_who_takes_over_a_failed_part() {
     );
 }
 
+/// A chat whose lead works through the Codex CLI, with a message that shares no word with any
+/// bot's profile, so only a model can tell who it is for.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_quick_read_runs_on_a_lead_that_works_through_codex() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join("codex");
+    std::fs::write(
+        &codex,
+        r#"#!/bin/sh
+case "$1" in
+  --version) echo "codex-test";;
+  login) echo "Logged in using ChatGPT";;
+  app-server)
+    while IFS= read -r line; do
+      case "$line" in
+        *'"initialize"'*) echo '{"id":1,"result":{}}';;
+        *'"model/list"'*) echo '{"id":2,"result":{"data":[{"id":"gpt-6.2-astra","isDefault":true}]}}'; exit 0;;
+      esac
+    done;;
+  exec)
+    case "$(cat)" in
+      *"who in a group chat acts on its newest message"*) said='{\"members\":[\"drums\"]}';;
+      *) said='[NO_REPLY]';;
+    esac
+    printf '%s\n' "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"$said\"}}"
+    echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}';;
+  *) exit 1;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let h = ToolHarness::start(home.path(), |config| {
+        config.dreaming.scheduled = false;
+        config.local_clis.home = Some(home.path().to_owned());
+        config.local_clis.bin_dirs = vec![home.path().to_owned()];
+        config.local_clis.discover_system_paths = false;
+    })
+    .await;
+    let lead = bot(&h.api, "conductor", "Leads the band").await;
+    let lyrics = bot(&h.api, "lyrics", "Writes words for songs").await;
+    let drums = bot(&h.api, "drums", "Programs drums").await;
+    h.api
+        .send(
+            Method::PATCH,
+            "/api/agents/conductor",
+            json!({"profileId":"cli:codex","model":"gpt-6.2-astra"}),
+        )
+        .await;
+    script(&h.llm);
+    let group = h
+        .api
+        .post(
+            "/api/groups",
+            json!({"title":"Band","lead":lead,"members":[lead, lyrics, drums]}),
+        )
+        .await;
+    let group = group["id"].as_str().unwrap();
+    h.api
+        .post(
+            &format!("/api/groups/{group}/messages"),
+            json!({"body":"Thêm nhịp trống cho bài mưa"}),
+        )
+        .await;
+    let chat = h.api.wait_group(group).await;
+    let took: Vec<_> = bodies(&chat)
+        .into_iter()
+        .filter(|(_, body)| body.contains("takes a part"))
+        .collect();
+    assert_eq!(took, [(drums.as_str(), "drums takes a part.")], "{chat}");
+    h.stop().await;
+}
+
 #[tokio::test]
 async fn a_bot_cut_off_in_its_part_finishes_it_on_its_second_try() {
     let home = tempfile::tempdir().unwrap();
