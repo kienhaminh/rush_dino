@@ -122,7 +122,7 @@ pub fn open_routines_dialog(
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
     window.open_dialog(cx, move |d, _, cx| {
         dialog_frame(
-            d.title(dialog_title(title.clone()).mr_6()),
+            crate::theme::titled(d, dialog_title(title.clone()).mr_6()),
             DialogWidth::Large,
             cx,
         )

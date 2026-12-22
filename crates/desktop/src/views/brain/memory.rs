@@ -61,26 +61,13 @@ pub(super) fn render(
         .child(header)
         .child(div().flex_1().min_h_0().child(body));
 
-    let inspector = match &view.selected {
+    let inspector = match view.inspected() {
         Some(Selected::Entry(id)) => {
             render_inspector(view, data, context, id, floating, &now, rush, cx)
         }
         _ => None,
     };
-    if floating {
-        div()
-            .relative()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    } else {
-        h_flex()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    }
+    parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
 /// The list toolbar (mock `.br-filters`): the filter menu (kind, learned by, order, status)
@@ -221,15 +208,21 @@ fn render_header(
             this.history = !this.history;
             cx.notify();
         }));
-    let mut leading = Vec::new();
+    let mut filters = Vec::new();
     // History has no scope, so the Scope picker shows only beside the list.
     if let Some(picker) = scope_picker(view, data, context, rush, cx) {
-        leading.push(picker);
+        filters.push(picker);
     }
-    leading.push(menu.into_any_element());
+    filters.push(menu.into_any_element());
+    // The filters have no face at rest, so the first one's label starts at the page's edge.
+    let leading = h_flex()
+        .ml(px(-8.0))
+        .gap_3()
+        .items_center()
+        .children(filters);
     view.sub_row(
         "brain-memory-drag",
-        leading,
+        vec![leading.into_any_element()],
         vec![history_button.into_any_element()],
         window,
     )
@@ -551,7 +544,7 @@ fn memory_row(
                 .gap_1()
                 .text_color(rush.accent_text)
                 .child(div().font_weight(FontWeight::MEDIUM).child(recent.action))
-                .child(parts::mono(recent.time))
+                .child(parts::time(recent.time))
                 .into_any_element(),
         );
     }
@@ -749,7 +742,7 @@ fn history_row(
         .child(
             div()
                 .flex_shrink_0()
-                .child(parts::mono(format_when(&change.at, now)).text_color(rush.text_subtle)),
+                .child(parts::time(format_when(&change.at, now)).text_color(rush.text_subtle)),
         )
         .child(
             h_flex()

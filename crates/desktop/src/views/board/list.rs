@@ -248,7 +248,7 @@ impl BoardView {
                         .text_color(rush.text)
                         .when(group == Group::Status, |s| {
                             s.child(theme::status_dot(
-                                status_colors(chunk[0].task.board_stage(), rush).3,
+                                status_colors(chunk[0].task.board_stage(), rush).2,
                                 &rush,
                             ))
                         })
@@ -288,7 +288,8 @@ impl BoardView {
                     .h_full()
                     .w_full()
                     .min_w(px(832.) + padding * 2.)
-                    .px(padding)
+                    // Rows are inset, so the first column starts where the page's title does.
+                    .px(padding - px(4.))
                     .pb_2()
                     .child(self.list_header(archived, rush, cx))
                     .child(
@@ -333,11 +334,7 @@ impl BoardView {
                     .h(px(26.))
                     .type_size(TYPE_MICRO)
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if selected {
-                        rush.accent_text
-                    } else {
-                        rush.text_muted
-                    })
+                    .text_color(if selected { rush.text } else { rush.text_muted })
                     .rounded(RADIUS_SM)
                     .cursor_pointer()
                     .tab_index(0)
@@ -413,7 +410,7 @@ impl BoardView {
                 Column::Status
                     .cell()
                     .child(theme::status_dot(
-                        status_colors(task.board_stage(), rush).3,
+                        status_colors(task.board_stage(), rush).2,
                         &rush,
                     ))
                     .child(row.status()),

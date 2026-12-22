@@ -5,7 +5,7 @@ use crate::models::spaces::{
     parent_path,
 };
 use crate::theme::TypeScale as _;
-use crate::theme::{LIST_ROW_HEIGHT, RADIUS_MD, ghost_button};
+use crate::theme::{LIST_ROW_HEIGHT, RADIUS_MD, ghost_button, secondary_button};
 use gpui::Div;
 
 pub(super) const FOLDER_PAGE: usize = 12;
@@ -40,16 +40,35 @@ impl SpacesView {
 
     pub(super) fn location(&self, parent: &str, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let route = ancestors(parent);
-        let mut trail = h_flex().min_w_0().flex_1().items_center().gap_0p5().child(
-            ghost_button("spaces-back")
+        // The open folder is the page's title; the ones above it lead back up.
+        let here = |name: &str| {
+            crate::theme::toolbar_title(div())
+                .min_w_0()
                 .px(px(TRAIL_PAD_X))
-                .label(MY_SPACE)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.library_search
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    this.browse(ROOT, cx);
-                })),
-        );
+                .truncate()
+                .text_color(rush.text)
+                .child(name.to_owned())
+        };
+        let mut trail = h_flex()
+            .min_w_0()
+            .flex_1()
+            .items_center()
+            .gap_0p5()
+            .map(|trail| {
+                if route.is_empty() {
+                    return trail.child(here(MY_SPACE));
+                }
+                trail.child(
+                    ghost_button("spaces-back")
+                        .px(px(TRAIL_PAD_X))
+                        .label(MY_SPACE)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.library_search
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                            this.browse(ROOT, cx);
+                        })),
+                )
+            });
         for (index, &(path, name)) in route.iter().enumerate() {
             if route.len() > 4 && index > 1 && index < route.len() - 2 {
                 continue;
@@ -61,14 +80,7 @@ impl SpacesView {
                     .text_color(rush.text_subtle),
             );
             if index + 1 == route.len() {
-                trail = trail.child(
-                    crate::theme::toolbar_title(div())
-                        .min_w_0()
-                        .px(px(TRAIL_PAD_X))
-                        .truncate()
-                        .text_color(rush.text)
-                        .child(name.to_owned()),
-                );
+                trail = trail.child(here(name));
             } else if route.len() > 4 && index == 1 {
                 let ancestors: Vec<_> = route[1..route.len() - 2]
                     .iter()

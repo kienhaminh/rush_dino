@@ -674,7 +674,7 @@ impl ServerConnectView {
         let can_dismiss = can_close && !pairing_busy && !local_busy;
         let cancel = self.app_state.clone();
         let enter = cx.entity();
-        let frame = dialog_frame(dialog.title(title), DialogWidth::Large, cx)
+        let frame = dialog_frame(crate::theme::titled(dialog, title), DialogWidth::Large, cx)
             .close_button(can_dismiss)
             .overlay(can_close)
             .overlay_closable(can_dismiss)

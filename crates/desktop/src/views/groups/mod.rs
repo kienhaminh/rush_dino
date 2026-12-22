@@ -307,9 +307,20 @@ impl Render for GroupsView {
                 .size_full()
                 .child(header)
                 .child(div().flex_1().min_h_0().w_full().child(feed));
+            // Beside the chat the details slide in; in a narrow window they take the whole page.
+            let share = theme::side_panel_share("group-details-share", show_details, window, cx);
+            let page = crate::shell::page_width(self.app_state.read(cx), window);
             let panel = group
-                .filter(|_| show_details)
-                .map(|g| self.group_details(g, compact, cx));
+                .filter(|_| share > 0.0 && (show_details || !compact))
+                .and_then(|g| {
+                    let details = self.group_details(g, compact, cx);
+                    if compact {
+                        Some(details)
+                    } else {
+                        theme::side_panel(share, theme::side_panel_width(page), details)
+                            .map(IntoElement::into_any_element)
+                    }
+                });
             return h_flex()
                 .size_full()
                 .when(!compact || !show_details, |v| {

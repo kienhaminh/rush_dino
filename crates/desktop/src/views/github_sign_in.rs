@@ -105,7 +105,7 @@ pub fn open(
     window.open_dialog(cx, move |dialog, _, cx| {
         let closed = closed.clone();
         theme::dialog_frame(
-            dialog.title(theme::dialog_title("Sign in to GitHub")),
+            theme::titled(dialog, theme::dialog_title("Sign in to GitHub")),
             theme::DialogWidth::Medium,
             cx,
         )

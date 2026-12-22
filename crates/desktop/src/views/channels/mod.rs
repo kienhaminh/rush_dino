@@ -59,8 +59,8 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::error_line;
 use crate::theme::{
-    self, ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
-    TYPE_SECONDARY, detail_heading, field_area, secondary_button,
+    self, ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
+    detail_heading, field_area, secondary_button,
 };
 use crate::views::board::board_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -85,8 +85,6 @@ const PANEL_WIDTH: f32 = 300.0;
 /// Below this width beside the list (the window less the app sidebar and the list column), the
 /// panel moves under the chosen chat, in its scroll: the chat keeps about 460px beside it.
 const PANEL_DOCK_MIN: f32 = 760.0;
-/// The chosen chat's header row (mock `.ch-hd`): platform logo beside the title, state on the right.
-const HEADER_HEIGHT: f32 = 64.0;
 const LIST_AVATAR: f32 = 32.0;
 /// Rows the list shows as skeletons before the first answer.
 const LIST_SKELETON_ROWS: usize = 4;
@@ -794,12 +792,15 @@ fn panel_note(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
+/// A section's rows. They reach past the section by their own inset, so what they show lines up
+/// with its heading and only their hover fill stands out.
+fn stack(rows: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
+    v_flex().mx(px(-STACK_PAD_X)).children(rows)
+}
+
 /// A stack's quiet line, for an empty or still-loading section.
 fn stack_note(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
-    div()
-        .px(px(2.0))
-        .child(line(text, TYPE_SECONDARY, rush.text_muted))
-        .into_any_element()
+    line(text, TYPE_SECONDARY, rush.text_muted).into_any_element()
 }
 
 /// A stack's label in the channel list (as the Board's sidebar labels its bots).
@@ -970,7 +971,7 @@ impl ChannelsView {
                         }),
                 )
             });
-        h_flex()
+        let row = h_flex()
             .id(SharedString::from(format!("channel-row-{}", channel.id)))
             .w_full()
             .flex_shrink_0()
@@ -978,36 +979,14 @@ impl ChannelsView {
             .py(px(7.0))
             .gap_2p5()
             .items_center()
-            .rounded(RADIUS_SM)
             .border_1()
             // Keyboard focus shows on the selected row only, not around the whole list.
             .border_color(if is_selected && focused {
                 rush.accent
             } else {
                 gpui::transparent_black()
-            })
-            .cursor_pointer()
-            .bg(if is_selected {
-                rush.selection
-            } else {
-                gpui::transparent_black()
-            })
-            .when(is_selected, |this| {
-                this.relative().child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_2()
-                        .bottom_2()
-                        .w(px(3.0))
-                        .rounded(theme::RADIUS_SM)
-                        .bg(rush.accent),
-                )
-            })
-            .smooth()
-            .transition_bg()
-            .when(!is_selected, |this| this.hover_bg(rush.fill))
-            .active_bg(rush.selection)
+            });
+        theme::pick_row(row, is_selected, rush)
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.list_focus, cx);
                 this.pick(id.clone(), cx)
@@ -1099,10 +1078,10 @@ impl ChannelsView {
             .w_full()
             .max_w(px(CENTRE_MAX_WIDTH))
             .mx_auto()
-            .gap_3()
+            .gap_2()
             .items_center()
             .child(
-                match crate::brand_logos::render_provider_logo(&channel.platform, 22.0, cx) {
+                match crate::brand_logos::render_provider_logo(&channel.platform, 18.0, cx) {
                     Some(logo) => {
                         let platform = model::platform_label(&channel.platform).to_owned();
                         div()
@@ -1133,7 +1112,7 @@ impl ChannelsView {
             .child(state_menu);
         window_drag(h_flex().id("channel-header"))
             .w_full()
-            .h(px(HEADER_HEIGHT))
+            .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .px(padding)
             .items_center()
@@ -1196,8 +1175,7 @@ impl ChannelsView {
             let rows = items
                 .into_iter()
                 .map(|item| memory_row(item, &agents, &now, rush, cx));
-            let section =
-                centre_section(kind.label(), note, v_flex().w_full().children(rows), rush);
+            let section = centre_section(kind.label(), note, stack(rows), rush);
             match kind {
                 MemoryKind::About => about = Some(section),
                 _ => rest.push(section),
@@ -1230,12 +1208,7 @@ impl ChannelsView {
             .into_iter()
             .enumerate()
             .map(|(index, item)| work_row(index, item, rush, cx));
-        Some(centre_section(
-            LABEL,
-            None,
-            v_flex().w_full().children(rows),
-            rush,
-        ))
+        Some(centre_section(LABEL, None, stack(rows), rush))
     }
 
     fn render_held(&self, detail: &Detail, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -1311,7 +1284,7 @@ impl ChannelsView {
                 }))
                 .into_any_element()
         });
-        centre_section(LABEL, None, v_flex().w_full().children(rows), rush)
+        centre_section(LABEL, None, stack(rows), rush)
     }
 
     /// The channel overview stays above the scrolling review. Pending chats lead with held messages.

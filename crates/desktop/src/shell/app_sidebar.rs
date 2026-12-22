@@ -268,8 +268,15 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
             let selected = state.active_section == item.section;
             let section = item.section;
             let app_state = app_state.clone();
-            let dot = (section == NavSection::Chat).then_some(chat_dot).flatten();
-            crate::theme::sidebar_row(item.id, selected, &rush)
+            // On Home the open bot or group further down holds the selection fill, so the sidebar
+            // marks one place at a time; Home itself keeps its filled icon and strong label.
+            let is_home = section == NavSection::Chat;
+            let dot = is_home.then_some(chat_dot).flatten();
+            crate::theme::sidebar_row(item.id, selected && !is_home, &rush)
+                .when(selected && is_home, |row| {
+                    row.text_color(rush.text)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                })
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.navigate(section, cx));
                 })

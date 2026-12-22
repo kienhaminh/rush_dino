@@ -10,18 +10,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, Interactivity,
-    IntoElement, MouseButton, ParentElement, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    AnyElement, App, ClickEvent, Div, ElementId, Empty, Hsla, InteractiveElement, Interactivity,
+    IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
 };
-use gpui_base::motion::{Interpolate, TransitionId, transition};
+use gpui_base::motion::{Interpolate, MotionReveal, TransitionId, transition};
 use gpui_component::{
     Colorize as _, Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
     menu::DropdownMenu,
 };
 
-use super::{interaction_policy, motion_allowed};
+use super::{choice_slide, interaction_policy, motion_allowed, panel_slide, part_reveal};
 
 /// Color wrapper interpolating in sRGBA rather than HSLA so transitions between neutral grays and
 /// saturated accents never sweep through unrelated hues, and transparent endpoints never fade
@@ -81,6 +82,110 @@ pub fn transition_f32(
         return target;
     }
     transition(id, target, interaction_policy(), window, cx)
+}
+
+/// Slides a position or width to `target` when the choice it marks changes ([`choice_slide`]).
+pub fn slide_value(
+    id: impl Into<TransitionId>,
+    target: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    if !motion_allowed(cx) {
+        return target;
+    }
+    transition(id, target, choice_slide(), window, cx)
+}
+
+/// How far something that comes and goes is in: 0 gone, 1 there, in between while it moves. What
+/// is there when its page first shows is simply there. For the part under a row, use [`reveal`].
+pub fn reveal_share(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let target = if open { 1.0 } else { 0.0 };
+    if !motion_allowed(cx) {
+        return target;
+    }
+    transition(id, target, part_reveal(), window, cx)
+}
+
+/// The part under a disclosure row: its height grows from the row while it fades in, and it
+/// closes the same way. Nothing while closed, and the plain part once open, so nothing it holds
+/// is clipped. Hand it the part whether `open` or not. Keep the row and its part in one column
+/// without a gap, or the gap jumps when the part goes.
+pub fn reveal(id: impl Into<SharedString>, open: bool, part: impl IntoElement) -> Reveal {
+    Reveal {
+        id: id.into(),
+        open,
+        part: part.into_any_element(),
+    }
+}
+
+/// See [`reveal`].
+#[derive(IntoElement)]
+pub struct Reveal {
+    id: SharedString,
+    open: bool,
+    part: AnyElement,
+}
+
+impl RenderOnce for Reveal {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let share = reveal_share(
+            (ElementId::Name(self.id.clone()), "reveal"),
+            self.open,
+            window,
+            cx,
+        );
+        let id = ElementId::Name(self.id);
+        let part = div().w_full().opacity(share).child(self.part);
+        if share <= 0.0 {
+            Empty.into_any_element()
+        } else if share >= 1.0 {
+            part.id(id).into_any_element()
+        } else {
+            MotionReveal::new(id, share, part.into_any_element()).into_any_element()
+        }
+    }
+}
+
+/// How much of a panel at the page's right edge is on screen: 0 closed, 1 open. Like the app
+/// sidebar it slides on [`panel_slide`]; a panel that is open when its page first shows is
+/// simply there.
+pub fn side_panel_share(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let target = if open { 1.0 } else { 0.0 };
+    if !motion_allowed(cx) {
+        return target;
+    }
+    transition(id, target, panel_slide(), window, cx)
+}
+
+/// The width of a panel beside a page `page` wide: about a third of it, within what its rows
+/// need and what keeps the page the larger part.
+pub fn side_panel_width(page: Pixels) -> Pixels {
+    (page * 0.34).clamp(px(340.0), px(400.0))
+}
+
+/// A panel `width` wide at the page's right edge with `share` of it on screen (see
+/// [`side_panel_share`]). It keeps its width while it slides, so nothing inside it reflows.
+pub fn side_panel(share: f32, width: Pixels, panel: impl IntoElement) -> Option<Div> {
+    (share > 0.0).then(|| {
+        div()
+            .h_full()
+            .flex_shrink_0()
+            // At rest nothing is cut, so a panel over the page keeps its shadow.
+            .when(share < 1.0, |this| this.overflow_hidden())
+            .w(width * share.min(1.0))
+            .child(div().w(width).h_full().child(panel))
+    })
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

@@ -27,7 +27,7 @@ use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, field_control, primary_button, secondary_button,
+    TYPE_SECONDARY, action_icon, field_control, menu_button, primary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -364,9 +364,7 @@ impl SpacesView {
                 filter.label()
             }
         };
-        secondary_button("spaces-file-filter")
-            .label(label(selected))
-            .icon(IconName::ChevronDown)
+        menu_button("spaces-file-filter", label(selected), cx.rush_theme())
             .dropdown_menu(move |menu, _, _| {
                 filters
                     .iter()

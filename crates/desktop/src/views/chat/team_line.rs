@@ -10,7 +10,6 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::{AgentSummary, TeamMessage};
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -223,7 +222,7 @@ pub(crate) fn render_team_exchanges(
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .font_family(MONO_FONT_FAMILY)
+                        .tabular_nums()
                         .text_color(rush.text_subtle)
                         .child(time),
                 )

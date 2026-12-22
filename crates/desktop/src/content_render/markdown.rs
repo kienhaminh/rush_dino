@@ -470,8 +470,8 @@ fn rush_prose_text_view(
             _ => TYPE_SECONDARY,
         })
         .inline_code(HighlightStyle {
-            background_color: Some(rush.fill),
-            color: Some(rush.accent_text),
+            background_color: Some(rush.tonal),
+            color: Some(rush.text),
             ..Default::default()
         });
 
@@ -486,8 +486,8 @@ fn rush_prose_text_view(
                 .style(style)
                 .inline_code_style(
                     StyleRefinement::default()
-                        .bg(rush.fill)
-                        .text_color(rush.accent_text)
+                        .bg(rush.tonal)
+                        .text_color(rush.text)
                         .rounded(RADIUS_SM),
                 )
                 .list_style(StyleRefinement::default().text_color(rush.text_subtle))
@@ -607,8 +607,8 @@ pub fn render_inline_markdown(
     let style = md_style
         .paragraph_gap(rems(0.25))
         .inline_code(HighlightStyle {
-            background_color: Some(rush.fill),
-            color: Some(rush.accent_text),
+            background_color: Some(rush.tonal),
+            color: Some(rush.text),
             ..Default::default()
         });
     div()
@@ -620,8 +620,8 @@ pub fn render_inline_markdown(
                 .style(style)
                 .inline_code_style(
                     StyleRefinement::default()
-                        .bg(rush.fill)
-                        .text_color(rush.accent_text)
+                        .bg(rush.tonal)
+                        .text_color(rush.text)
                         .rounded(RADIUS_SM),
                 )
                 .on_link_click(|href, _, _, cx| {

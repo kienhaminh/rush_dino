@@ -57,7 +57,7 @@ pub(super) fn render(
         .child(header)
         .child(div().flex_1().min_h_0().child(body));
 
-    let inspector = match &view.selected {
+    let inspector = match view.inspected() {
         Some(Selected::SimEntry(id)) => data
             .sim
             .ready()
@@ -82,20 +82,7 @@ pub(super) fn render(
         _ => None,
     };
 
-    if floating {
-        div()
-            .relative()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    } else {
-        h_flex()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    }
+    parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
 fn render_header(
@@ -805,7 +792,6 @@ fn render_research(
                 .py(padding)
                 .child(
                     div()
-                        .px_2()
                         .type_size(TYPE_MICRO)
                         .text_color(rush.text_subtle)
                         .child(

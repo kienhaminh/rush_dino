@@ -88,7 +88,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
             view.clone(),
         );
         dialog_frame(
-            dialog.title(dialog_title("New bot")),
+            crate::theme::titled(dialog, dialog_title("New bot")),
             DialogWidth::Medium,
             cx,
         )

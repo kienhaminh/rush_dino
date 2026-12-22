@@ -136,6 +136,11 @@ pub fn app_sidebar_width(state: &AppState) -> Pixels {
     sidebar_width_for(state.sidebar.shown(Instant::now()))
 }
 
+/// The width left for the page beside the app sidebar, following the edge while it slides.
+pub fn page_width(state: &AppState, window: &gpui::Window) -> Pixels {
+    window.viewport_size().width - app_sidebar_width(state)
+}
+
 /// [`header_inset_for`] for the current state and window: add it to the row's own padding, or
 /// use [`row_start`].
 pub fn header_inset(state: &AppState, window: &gpui::Window) -> Pixels {

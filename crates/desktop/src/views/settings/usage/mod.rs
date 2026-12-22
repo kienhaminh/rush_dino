@@ -64,6 +64,7 @@ use self::model::{
 use crate::theme::TypeScale as _;
 
 const CHART_HEIGHT: f32 = 132.0;
+const BAR_MAX_WIDTH: f32 = 28.0;
 const SPARK_HEIGHT: f32 = 22.0;
 const AXIS_WIDTH: f32 = 44.0;
 
@@ -424,6 +425,31 @@ fn plot(axis: AnyElement, body: AnyElement, labels: &[String], rush: &RushTheme)
         .into_any_element()
 }
 
+/// One column of a chart, `share` of the plot tall: its values stacked from the first at the
+/// foot, in their colours. It is never wider than reads as a bar, and only its top is round.
+fn bar(stack: &[f64], colors: &[Hsla], share: f64) -> gpui::Div {
+    let total: f64 = stack.iter().sum();
+    let parts = stack
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, v)| **v > 0.0)
+        .enumerate()
+        .map(|(nth, (i, v))| {
+            div()
+                .w_full()
+                .h(relative((v / total) as f32))
+                .when(nth == 0, |part| part.rounded_t(crate::theme::RADIUS_SM))
+                .bg(colors[i % colors.len()])
+        });
+    v_flex()
+        .w_full()
+        .max_w(px(BAR_MAX_WIDTH))
+        .mx_auto()
+        .h(relative(share as f32))
+        .children(parts)
+}
+
 fn token_chart(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement {
     let colors = [
         rush.series.magenta.opacity(0.55),
@@ -456,30 +482,14 @@ fn token_chart(data: &Overview, developer: bool, rush: &RushTheme) -> AnyElement
                     } else {
                         format!("{label}, {} tokens", number(Some(total)))
                     };
-                    let stack = if developer { stack } else { [0., total, 0.] };
+                    let stack = if developer { stack } else { [0., 0., total] };
                     hover_column(format!("metrics-token-{i}"), tip)
                         .flex()
                         .flex_col()
                         .justify_end()
-                        .child(
-                            // Top of the column first: output, input, cached input.
-                            v_flex()
-                                .w_full()
-                                .h(relative((total / top) as f32))
-                                .children(
-                                    stack
-                                        .into_iter()
-                                        .enumerate()
-                                        .rev()
-                                        .filter(|(_, v)| *v > 0.0)
-                                        .map(|(i, v)| {
-                                            div()
-                                                .w_full()
-                                                .h(relative((v / total) as f32))
-                                                .bg(colors[i])
-                                        }),
-                                ),
-                        )
+                        .when(total > 0.0, |column| {
+                            column.child(bar(&stack, &colors, total / top))
+                        })
                 }),
         );
     v_flex()
@@ -645,7 +655,6 @@ fn bot_usage(
         .child(
             h_flex()
                 .items_center()
-                .px_2()
                 .pb_2()
                 .border_b_1()
                 .border_color(rush.hair)
@@ -653,100 +662,103 @@ fn bot_usage(
                 .children(["Tokens", "Tokens / turn", "Est. cost"].map(|s| cell(s.into(), true)))
                 .child(div().w(px(28.)).flex_shrink_0()),
         )
-        .children(
-            data.by_consumption()
-                .into_iter()
-                .enumerate()
-                .map(|(i, bot)| {
-                    let id = &bot.agent_id;
-                    let agent = agents.iter().find(|a| a.id == *id);
-                    let name = if id.is_empty() {
-                        "Unassigned"
-                    } else {
-                        agent_display_name(id, agents)
-                    };
-                    let share = (total > 0.).then(|| (bot.total_tokens / total).clamp(0., 1.));
-                    let mut tip = format!("{name}, {} tokens", number(Some(bot.total_tokens)));
-                    if share.is_some() {
-                        tip.push_str(&format!(" ({})", percent(share)));
-                    }
-                    if let Some(turns) = bot.turns {
-                        tip.push_str(&format!(
-                            ", {turns} {}",
-                            if turns == 1 { "turn" } else { "turns" }
-                        ));
-                    } else {
-                        tip.push_str(", turn count unavailable");
-                    }
-                    if bot.cost_usd.is_none() {
-                        tip.push_str(", incomplete pricing");
-                    }
-                    let selected = id.clone();
-                    h_flex()
-                        .id(SharedString::from(format!("usage-bot-{i}")))
-                        .px_2()
-                        .rounded(crate::theme::RADIUS_SM)
-                        .smooth()
-                        .when(!id.is_empty(), |row| {
-                            row.cursor_pointer()
-                                .hover_bg(rush.item)
-                                .active_bg(rush.selection)
-                                .on_click(cx.listener(move |panel, _, _, cx| {
-                                    panel.show_tasks(selected.clone(), cx)
-                                }))
-                        })
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        .w_full()
-                        .items_center()
-                        .py_2()
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_2()
-                                .items_center()
-                                .when(!id.is_empty(), |row| {
-                                    row.child(render_bot_avatar(agent, id, 24., cx))
-                                })
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .type_size(TYPE_BODY)
-                                        .text_color(rush.text)
-                                        .child(name.to_owned()),
-                                ),
-                        )
-                        .when_some(share, |row, fraction| {
-                            row.child(
-                                div()
+        // Rows reach past the table by their inset, so their cells line up with its header.
+        .child(
+            v_flex().mx(px(-8.0)).pt_1().children(
+                data.by_consumption()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, bot)| {
+                        let id = &bot.agent_id;
+                        let agent = agents.iter().find(|a| a.id == *id);
+                        let name = if id.is_empty() {
+                            "Unassigned"
+                        } else {
+                            agent_display_name(id, agents)
+                        };
+                        let share = (total > 0.).then(|| (bot.total_tokens / total).clamp(0., 1.));
+                        let mut tip = format!("{name}, {} tokens", number(Some(bot.total_tokens)));
+                        if share.is_some() {
+                            tip.push_str(&format!(" ({})", percent(share)));
+                        }
+                        if let Some(turns) = bot.turns {
+                            tip.push_str(&format!(
+                                ", {turns} {}",
+                                if turns == 1 { "turn" } else { "turns" }
+                            ));
+                        } else {
+                            tip.push_str(", turn count unavailable");
+                        }
+                        if bot.cost_usd.is_none() {
+                            tip.push_str(", incomplete pricing");
+                        }
+                        let selected = id.clone();
+                        h_flex()
+                            .id(SharedString::from(format!("usage-bot-{i}")))
+                            .px_2()
+                            .rounded(crate::theme::RADIUS_MD)
+                            .smooth()
+                            .when(!id.is_empty(), |row| {
+                                row.cursor_pointer()
+                                    .hover_bg(rush.item)
+                                    .active_bg(rush.selection)
+                                    .on_click(cx.listener(move |panel, _, _, cx| {
+                                        panel.show_tasks(selected.clone(), cx)
+                                    }))
+                            })
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                            .w_full()
+                            .items_center()
+                            .py_2()
+                            .child(
+                                h_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .h(px(6.))
-                                    .rounded(RADIUS_PILL)
-                                    .bg(rush.fill)
+                                    .gap_2()
+                                    .items_center()
+                                    .when(!id.is_empty(), |row| {
+                                        row.child(render_bot_avatar(agent, id, 24., cx))
+                                    })
                                     .child(
                                         div()
-                                            .h_full()
-                                            .rounded(RADIUS_PILL)
-                                            .w(relative(fraction as f32))
-                                            .bg(rush.series.mist),
+                                            .truncate()
+                                            .type_size(TYPE_BODY)
+                                            .text_color(rush.text)
+                                            .child(name.to_owned()),
                                     ),
                             )
-                        })
-                        .child(cell(compact(Some(bot.total_tokens)), false))
-                        .child(cell(compact(bot.tokens_per_turn()), false))
-                        .child(cell(money(bot.cost_usd), false))
-                        .child(div().w(px(28.)).flex_shrink_0().flex().justify_end().when(
-                            !id.is_empty(),
-                            |row| {
+                            .when_some(share, |row, fraction| {
                                 row.child(
-                                    gpui_component::Icon::new(KitIcon::ChevronRight)
-                                        .size(crate::theme::ICON_MD)
-                                        .text_color(rush.icon),
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h(px(4.))
+                                        .rounded(RADIUS_PILL)
+                                        .bg(rush.fill)
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded(RADIUS_PILL)
+                                                .w(relative(fraction as f32))
+                                                .bg(rush.series.indigo),
+                                        ),
                                 )
-                            },
-                        ))
-                }),
+                            })
+                            .child(cell(compact(Some(bot.total_tokens)), false))
+                            .child(cell(compact(bot.tokens_per_turn()), false))
+                            .child(cell(money(bot.cost_usd), false))
+                            .child(div().w(px(28.)).flex_shrink_0().flex().justify_end().when(
+                                !id.is_empty(),
+                                |row| {
+                                    row.child(
+                                        gpui_component::Icon::new(KitIcon::ChevronRight)
+                                            .size(crate::theme::ICON_MD)
+                                            .text_color(rush.icon),
+                                    )
+                                },
+                            ))
+                    }),
+            ),
         )
         .into_any_element()
 }
@@ -878,7 +890,7 @@ fn overview(
                                         .child(
                                             div()
                                                 .flex_1()
-                                                .h(px(6.0))
+                                                .h(px(4.0))
                                                 .rounded(RADIUS_PILL)
                                                 .bg(rush.fill)
                                                 .child(

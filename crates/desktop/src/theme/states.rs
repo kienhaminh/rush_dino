@@ -3,8 +3,8 @@
 //! these instead of drawing their own, so one state looks the same everywhere.
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, ClickEvent, DefiniteLength, Div, ElementId, FontWeight,
-    Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
+    AnimationExt as _, AnyElement, App, ClickEvent, DefiniteLength, Div, ElementId, Hsla,
+    IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
@@ -54,7 +54,8 @@ impl DotTone {
 /// What a tag says beside a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TagTone {
-    /// A plain fact: Shared, Main, a linked computer's name (`fill`, `textMuted`).
+    /// A plain fact: Shared, Main, a label, a linked computer's name. Its `tonal` face reads on
+    /// the page and on a selected row alike (`textMuted`).
     Neutral,
     /// Highlighted identity badge (`accent_surface`, `accent_text`).
     Accent,
@@ -64,14 +65,21 @@ pub enum TagTone {
     Success,
 }
 
+impl TagTone {
+    /// The tag's face and its label's colour.
+    fn colors(self, rush: &RushTheme) -> (Hsla, Hsla) {
+        match self {
+            Self::Neutral => (rush.tonal, rush.text_muted),
+            Self::Accent => (rush.accent_surface, rush.accent_text),
+            Self::Attention => (rush.attention_surface, rush.attention),
+            Self::Success => (rush.success_surface, rush.success),
+        }
+    }
+}
+
 /// A short label beside a name: 18px tall, `RADIUS_SM` corners, 12px text on a tinted face.
 pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
-    let (face, ink) = match tone {
-        TagTone::Neutral => (rush.fill, rush.text_muted),
-        TagTone::Accent => (rush.accent_surface, rush.accent_text),
-        TagTone::Attention => (rush.attention_surface, rush.attention),
-        TagTone::Success => (rush.success_surface, rush.success),
-    };
+    let (face, ink) = tone.colors(rush);
     div()
         .flex_shrink_0()
         .h(TAG_HEIGHT)
@@ -85,27 +93,10 @@ pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> D
         .child(label.into())
 }
 
-/// Like [`tag`], but shrinks inside tight flex rows, elevates with a crisp border so it stands
-/// out from sidebar/row backgrounds, and truncates overflowing labels with an ellipsis.
+/// Like [`tag`], but shrinks inside tight flex rows and truncates an overflowing label with an
+/// ellipsis.
 pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
-    let (face, ink, edge) = match tone {
-        TagTone::Neutral => (rush.raised, rush.text_muted, rush.hair2),
-        TagTone::Accent => (
-            rush.accent_surface,
-            rush.accent_text,
-            rush.accent.opacity(0.28),
-        ),
-        TagTone::Attention => (
-            rush.attention_surface,
-            rush.attention,
-            rush.attention.opacity(0.28),
-        ),
-        TagTone::Success => (
-            rush.success_surface,
-            rush.success,
-            rush.success.opacity(0.28),
-        ),
-    };
+    let (face, ink) = tone.colors(rush);
     div()
         .min_w_0()
         .overflow_hidden()
@@ -115,12 +106,36 @@ pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &Rush
         .items_center()
         .rounded(RADIUS_SM)
         .bg(face)
-        .border_1()
-        .border_color(edge)
         .text_color(ink)
-        .font_weight(FontWeight::MEDIUM)
         .type_size(TYPE_MICRO)
         .child(div().min_w_0().truncate().child(label.into()))
+}
+
+/// A bot's portrait, `size` across, over a soft light in the bot's own `color`: the one place a
+/// page takes on a bot's colour (its details panel, an empty chat). Small avatars in rows stay
+/// plain.
+pub fn portrait_aura(
+    portrait: impl IntoElement,
+    size: Pixels,
+    color: Hsla,
+    rush: &RushTheme,
+) -> Div {
+    // The light comes from a shape well inside the silhouette, so it never shows an edge.
+    let source = size * 0.6;
+    let inset = (size - source) / 2.0;
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(
+            div()
+                .absolute()
+                .top(inset)
+                .left(inset)
+                .size(source)
+                .rounded(RADIUS_PILL)
+                .shadow(rush.aura(color)),
+        )
+        .child(portrait)
 }
 
 /// A tag's height: a 16px line with a pixel above and below.

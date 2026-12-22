@@ -987,6 +987,8 @@ impl SettingsView {
 pub(super) const ROW_LOGO: f32 = 32.0;
 /// Fits the name and one line under it, so every row is the same height.
 const ROW_HEIGHT: f32 = 56.0;
+/// The room between a row's fill and what it shows.
+const ROW_INSET: f32 = 8.0;
 const SEARCH_WIDTH: f32 = 220.0;
 /// From this many rows on, a search field sits below the tabs.
 pub const SEARCH_FROM: usize = 9;
@@ -1169,7 +1171,8 @@ pub(super) fn section(
         .w_full()
         .gap_2()
         .child(theme::detail_heading(title.to_owned(), rush))
-        .child(v_flex().w_full().children(rows))
+        // Rows reach past the section by their inset, so their logos line up with its title.
+        .child(v_flex().mx(px(-ROW_INSET)).children(rows))
         .children(panel.map(|panel| div().w_full().pt_2().child(panel)))
         .into_any_element()
 }
@@ -1396,7 +1399,8 @@ impl RowView {
             .min_w_0()
             .h(px(ROW_HEIGHT))
             .w_full()
-            .px_2()
+            // The focus edge is part of the inset.
+            .px(px(ROW_INSET - 1.0))
             .rounded(RADIUS_MD)
             .gap_3()
             .items_center()

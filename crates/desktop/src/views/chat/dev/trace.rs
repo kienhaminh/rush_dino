@@ -30,7 +30,7 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, TYPE_TITLE, action_icon, secondary_button, segmented,
+    TYPE_SECONDARY, TYPE_TITLE, action_icon, menu_button, segmented,
 };
 use crate::views::settings::usage::Slot;
 
@@ -335,9 +335,7 @@ impl TraceBrowser {
     ) -> AnyElement {
         let entity = cx.entity();
         let options = options.to_vec();
-        secondary_button(id)
-            .label(label(chosen))
-            .icon(IconName::ChevronDown)
+        menu_button(id, label(chosen), cx.rush_theme())
             .dropdown_menu(move |menu, _, _| {
                 options.iter().fold(menu.min_w(px(200.0)), |menu, o| {
                     let (entity, o) = (entity.clone(), *o);

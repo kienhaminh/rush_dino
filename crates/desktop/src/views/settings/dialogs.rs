@@ -1477,7 +1477,7 @@ fn open_dialog(settings: Entity<SettingsView>, window: &mut Window, cx: &mut App
             Some(SettingsDialog::MoveData) => DialogWidth::Large,
             _ => DialogWidth::Medium,
         };
-        dialog_frame(dialog.title(parts.title), width, cx)
+        dialog_frame(crate::theme::titled(dialog, parts.title), width, cx)
             .child(parts.body)
             .footer(parts.footer)
             .close_button(!parts.busy)

@@ -154,30 +154,19 @@ pub(super) fn render(
     };
 
     let main = with_header(list);
-    let inspector = if let Some(id) = selected_proposal {
-        data.skill_proposals
+    let inspector = match view.inspected() {
+        Some(Selected::SkillProposal(id)) => data
+            .skill_proposals
             .ready()
-            .and_then(|list| list.iter().find(|p| p.id == id))
-            .map(|proposal| render_proposal_inspector(view, data, proposal, floating, rush, cx))
-    } else {
-        selected_skill
-            .and_then(|name| skills.iter().find(|s| s.name == name))
-            .map(|skill| render_inspector(skill, main_name, floating, rush, cx))
+            .and_then(|list| list.iter().find(|p| &p.id == id))
+            .map(|proposal| render_proposal_inspector(view, data, proposal, floating, rush, cx)),
+        Some(Selected::Skill(name)) => skills
+            .iter()
+            .find(|s| &s.name == name)
+            .map(|skill| render_inspector(skill, main_name, floating, rush, cx)),
+        _ => None,
     };
-    if floating {
-        div()
-            .relative()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    } else {
-        h_flex()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    }
+    parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
 fn proposal_row(
