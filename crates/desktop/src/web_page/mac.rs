@@ -73,9 +73,6 @@ pub struct Ivars {
     kind: &'static str,
     /// The address the page is at.
     address: String,
-    /// The next main-frame navigation is the app's own load.
-    expected: Cell<bool>,
-    loaded: Cell<bool>,
     /// Where the user has scrolled to, for the next load to go back to.
     scrolled: Cell<(f64, f64)>,
     problems: Cell<usize>,
@@ -150,12 +147,11 @@ define_class!(
                 .map(|url| url.to_string())
                 .unwrap_or_default();
             let main = unsafe { action.targetFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
-            // The page stays where it is: it may jump within itself, and hold frames it wrote.
-            let within = url
-                .strip_prefix(&ivars.address)
-                .is_some_and(|rest| rest.starts_with('#'));
+            // The page stays where it is: it may load again, jump within itself, and hold frames it
+            // wrote.
             let allowed = if main {
-                ivars.expected.replace(false) || within
+                url.strip_prefix(&ivars.address)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '?']))
             } else {
                 url.starts_with("about:")
             };
@@ -169,7 +165,6 @@ define_class!(
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
             let ivars = self.ivars();
-            ivars.loaded.set(true);
             let (x, y) = ivars.scrolled.get();
             if (x, y) != (0., 0.)
                 && let Some(mtm) = MainThreadMarker::new()
@@ -186,7 +181,6 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, _view: &WKWebView) {
-            self.ivars().loaded.set(false);
             (self.ivars().told)(PageEvent::Stopped);
         }
     }
@@ -339,8 +333,6 @@ impl WebPage {
                 "text/html; charset=utf-8"
             },
             address: format!("{SCHEME}://{id}/{path}"),
-            expected: Cell::new(false),
-            loaded: Cell::new(false),
             scrolled: Cell::new((0., 0.)),
             problems: Cell::new(0),
             open: RefCell::default(),
@@ -393,7 +385,6 @@ impl WebPage {
         let ivars = self.bridge.ivars();
         *ivars.text.borrow_mut() = text.into();
         ivars.problems.set(0);
-        ivars.expected.set(true);
         let Some(url) = NSURL::URLWithString(&NSString::from_str(&ivars.address)) else {
             return;
         };
@@ -592,9 +583,11 @@ fn settle(id: uuid::Uuid) {
              return String(root.scrollHeight);",
             looking.at.top
         );
+        // A page that loads itself again stops the script; the next load settles anew.
         call(&looking.page.view, &body, mtm, move |height| {
-            let height = height.and_then(|h| h.parse::<f64>().ok()).unwrap_or(0.);
-            picture(id, height as u32);
+            if let Some(height) = height.and_then(|h| h.parse::<f64>().ok()) {
+                picture(id, height as u32);
+            }
         });
     });
 }

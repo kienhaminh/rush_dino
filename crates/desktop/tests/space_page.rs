@@ -125,6 +125,19 @@ throw new Error("boom {note}");
         let further = look(&space, "site/plan.html", (390, 844), 1200).unwrap();
         shot("phone.png", &further);
 
+        // It may load itself again.
+        write(
+            "again.html",
+            "<script>if (sessionStorage.again) throw new Error('loaded again');\
+             sessionStorage.again = 1; onload = () => location.reload()</script>",
+        );
+        let again = look(&space, "again.html", (400, 300), 0).unwrap();
+        assert!(
+            again.problems.iter().any(|p| p.contains("loaded again")),
+            "{:?}",
+            again.problems
+        );
+
         // Nothing it tries leaves the page.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
