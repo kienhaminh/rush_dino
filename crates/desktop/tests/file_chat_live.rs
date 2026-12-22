@@ -12,7 +12,7 @@ use std::{
 use reqwest::Method;
 use rushdino_desktop::client::ApiClient;
 use rushdino_desktop::models::{
-    song::Song,
+    song::{Song, rhythm::DRUM_ROWS},
     spaces::{FileMessageRequest, FolderSpace, NewFileKind},
 };
 use serde_json::{Value, json};
@@ -239,7 +239,16 @@ async fn split_a_song() {
             .any(|note| note.pitch.is_some() && note.syllable.is_some()),
         "no sung words"
     );
-    assert!(song.tracks.iter().any(|track| track.is_drums()), "no drums");
+    let drums = song.tracks.iter().find(|track| track.is_drums());
+    let steps = &drums.expect("no drums").extra["steps"];
+    for row in DRUM_ROWS {
+        let played = steps[row].as_array().map(Vec::len);
+        assert_eq!(
+            played,
+            Some(16),
+            "the app does not play this {row}: {steps}"
+        );
+    }
     for bot in ["lyrics", "drums"] {
         assert!(cursors.contains_key(bot), "no cursor of {bot}: {cursors:?}");
     }

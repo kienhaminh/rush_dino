@@ -53,7 +53,7 @@ Nobody else took this message. You are the lead: do it yourself, give parts to m
 
 # Close
 
-Every part is done. You are the lead: look at the whole result against what the operator asked, then post one short summary of what changed and where to look. If a part is wrong, name its owner and say what to fix instead of summarizing.
+Every part is done. You are the lead: look at the whole result against what the operator asked, then post one short summary: what changed, which teammate did it, and where to look. If a part is wrong, name its owner and say what to fix instead of summarizing.
 
 # Pause
 
