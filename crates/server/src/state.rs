@@ -140,6 +140,10 @@ impl AppState {
         }
     }
 
+    pub(crate) fn blob_store(&self) -> &crate::blob_store::SharedBlobStore {
+        self.runtime.blob_store()
+    }
+
     /// Only the integration-test executable opts in; production startup keeps its quotas.
     #[cfg(feature = "test-support")]
     pub fn with_relaxed_limits_for_tests(mut self) -> Self {

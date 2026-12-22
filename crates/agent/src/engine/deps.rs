@@ -53,6 +53,8 @@ pub struct EngineBuildInput {
     /// Optional hydrator that attaches images, native PDFs, video frames, and extracted text
     /// directly onto the current `Role::User` message before turn 1.
     pub attachment_hydrator: Option<Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
+    /// Optional durable sink that mirrors generated images (e.g. to S3 object storage).
+    pub image_artifact_sink: Option<Arc<dyn crate::images::ImageArtifactSink>>,
 }
 
 pub struct EngineDeps {
@@ -101,6 +103,7 @@ pub fn build_engine_deps(
         background_processes,
         tool_contributors,
         attachment_hydrator,
+        image_artifact_sink,
     } = input;
     let usage_store = Arc::new(ServiceUsageStore::new(pool.clone()));
     let jev = jev.map(|client| Arc::new((*client).clone().with_usage_store(usage_store.clone())));
@@ -141,12 +144,15 @@ pub fn build_engine_deps(
         ConversationManager::new(pool.clone()).with_commit_notifier(commit_notifier.clone()),
     );
 
-    let images = Arc::new(
+    let mut image_generator =
         crate::images::ImageGenerator::new(gemini_api_key, home_dir.join("documents/images"))
             .with_runtime_home(home_dir.clone())
             .with_image_broker(system_broker.clone())
-            .with_usage_store(usage_store.clone()),
-    );
+            .with_usage_store(usage_store.clone());
+    if let Some(sink) = image_artifact_sink {
+        image_generator = image_generator.with_artifact_sink(sink);
+    }
+    let images = Arc::new(image_generator);
     let process_launcher = Arc::new(super::background_processes::ProcessLauncher {
         processes: background_processes,
         broker: system_broker.clone(),

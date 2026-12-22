@@ -9,9 +9,9 @@
 # Connect RushDino Desktop with a one-time code (paste it into the connect screen):
 #   docker compose -f deploy/docker/compose.yml exec rushdino rushdino connect-code
 #
-# Tailscale instead (optional): set TAILSCALE_ENABLED=true and TS_AUTHKEY=tskey-auth-…; the
-# server then also joins your tailnet as https://<TS_HOSTNAME>.<tailnet>.ts.net through
-# Tailscale Serve, and you may remove the published port.
+# Optional S3 media storage and Litestream SQLite backup: export the RUSHDINO_STORAGE__* and/or
+# LITESTREAM_REPLICA_URL + AWS_* variables below before starting the stack (works with Cloudflare
+# R2, Railway Buckets, AWS S3, GCS S3 interop, or MinIO).
 
 # Update to the newest release: docker compose -f deploy/docker/compose.yml pull && docker compose -f deploy/docker/compose.yml up -d
 # (or pin a release with RUSHDINO_IMAGE_TAG=0.1.7).
@@ -20,15 +20,22 @@ services:
   rushdino:
     image: haminhkien98/dinobot:${RUSHDINO_IMAGE_TAG:-latest}
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     # A stop lets running turns finish first (the image waits up to 100 s).
     stop_grace_period: 2m
     ports:
       - "28843:28843"
     environment:
       RUSHDINO_REMOTE__PUBLIC_URL: ${RUSHDINO_PUBLIC_URL:-}
-      TAILSCALE_ENABLED: ${TAILSCALE_ENABLED:-false}
-      TS_AUTHKEY: ${TS_AUTHKEY:-}
-      TS_HOSTNAME: ${TS_HOSTNAME:-rushdino}
+      RUSHDINO_STORAGE__BACKEND: ${RUSHDINO_STORAGE__BACKEND:-local}
+      RUSHDINO_STORAGE__BUCKET: ${RUSHDINO_STORAGE__BUCKET:-}
+      RUSHDINO_STORAGE__ENDPOINT: ${RUSHDINO_STORAGE__ENDPOINT:-}
+      RUSHDINO_STORAGE__REGION: ${RUSHDINO_STORAGE__REGION:-auto}
+      LITESTREAM_REPLICA_URL: ${LITESTREAM_REPLICA_URL:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_ENDPOINT_URL_S3: ${AWS_ENDPOINT_URL_S3:-}
     volumes:
       - rushdino-data:/data
 

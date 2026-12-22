@@ -4,10 +4,10 @@
 //! arrives.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use rushdino_common::{AppError, Result};
@@ -20,6 +20,8 @@ const MAX_FILES: usize = 10_000;
 const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_OPEN: usize = 8;
 const IDLE_TTL: Duration = Duration::from_secs(60 * 60);
+/// Grace period before housekeeping removes an untracked directory under `tmp/uploads`.
+const SWEEP_GRACE: Duration = Duration::from_secs(5 * 60);
 /// Where incoming pieces wait, under the private `tmp/` folder in the runtime home.
 pub(crate) const UPLOADS_TMP_DIR: &str = "tmp/uploads";
 /// Chat attachments' folder inside the bots' work folder.
@@ -81,16 +83,34 @@ pub enum Target {
     StateImport,
 }
 
+/// Holds a finished upload's ID in `UploadRegistry::draining` until the caller finishes moving
+/// its staged files out of `tmp/uploads`.
+pub struct DrainGuard {
+    draining: Arc<Mutex<HashSet<String>>>,
+    id: String,
+}
+
+impl Drop for DrainGuard {
+    fn drop(&mut self) {
+        self.draining
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .remove(&self.id);
+    }
+}
+
 /// An upload whose every piece arrived: its staged top entries and where they go.
 pub struct Finished {
     pub target: Target,
     pub staged: Vec<PathBuf>,
     pub dir: PathBuf,
+    pub(crate) drain: DrainGuard,
 }
 
 #[derive(Default)]
 pub struct UploadRegistry {
     open: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Upload>>>>,
+    draining: Arc<Mutex<HashSet<String>>>,
 }
 
 fn not_found() -> AppError {
@@ -118,8 +138,9 @@ fn plan(request: &StartUploadRequest) -> Result<(Vec<IncomingFile>, Vec<String>,
     let mut files = Vec::with_capacity(request.files.len());
     let mut folders = Vec::with_capacity(request.folders.len());
     let mut tops: Vec<String> = Vec::new();
-    let mut taken_files = std::collections::HashSet::new();
-    let mut needed_dirs = std::collections::HashSet::new();
+    let mut taken_files: HashSet<String> = HashSet::new();
+    let mut needed_dirs: HashSet<String> = HashSet::new();
+    let mut seen_tops: HashSet<String> = HashSet::new();
     let mut note = |rel: &str, is_file: bool, tops: &mut Vec<String>| -> Result<()> {
         let mut prefix = String::new();
         let steps: Vec<&str> = rel.split('/').collect();
@@ -127,7 +148,7 @@ fn plan(request: &StartUploadRequest) -> Result<(Vec<IncomingFile>, Vec<String>,
             if index > 0 {
                 prefix.push('/');
             }
-            prefix.push_str(step);
+            prefix.push_str(&step.to_lowercase());
             let last = index + 1 == steps.len();
             if last && is_file {
                 if !taken_files.insert(prefix.clone()) || needed_dirs.contains(&prefix) {
@@ -140,7 +161,7 @@ fn plan(request: &StartUploadRequest) -> Result<(Vec<IncomingFile>, Vec<String>,
                 needed_dirs.insert(prefix.clone());
             }
         }
-        if !tops.iter().any(|top| top == steps[0]) {
+        if seen_tops.insert(steps[0].to_lowercase()) {
             tops.push(steps[0].to_owned());
         }
         Ok(())
@@ -185,32 +206,29 @@ impl UploadRegistry {
         }
         let (files, folders, tops) = plan(&request)?;
         let uploads_tmp = ensure_private_uploads_dir(home)?;
-        self.sweep(&uploads_tmp).await;
+        self.sweep(&uploads_tmp, SystemTime::now()).await;
         let id = format!("upl_{}", Uuid::new_v4().simple());
         let dir = uploads_tmp.join(&id);
-        tokio::fs::create_dir_all(&dir).await?;
         let upload = Upload {
             state_import: request.state_import,
-            dir,
+            dir: dir.clone(),
             files,
             folders,
             tops,
             touched: Instant::now(),
         };
-        let refused = {
+        {
             let mut open = self.lock();
             if open.len() >= MAX_OPEN {
-                Some(upload.dir)
-            } else {
-                open.insert(id.clone(), Arc::new(tokio::sync::Mutex::new(upload)));
-                None
+                return Err(AppError::Conflict(
+                    "too many uploads at once; wait for one to finish".into(),
+                ));
             }
-        };
-        if let Some(dir) = refused {
-            let _ = tokio::fs::remove_dir_all(dir).await;
-            return Err(AppError::Conflict(
-                "too many uploads at once; wait for one to finish".into(),
-            ));
+            open.insert(id.clone(), Arc::new(tokio::sync::Mutex::new(upload)));
+        }
+        if let Err(err) = tokio::fs::create_dir_all(&dir).await {
+            self.lock().remove(&id);
+            return Err(err.into());
         }
         Ok(StartedUpload {
             id,
@@ -218,22 +236,30 @@ impl UploadRegistry {
         })
     }
 
-    /// Drops uploads idle past [`IDLE_TTL`] and `tmp/uploads` entries no open upload owns.
+    /// Drops uploads idle past [`IDLE_TTL`] and `tmp/uploads` entries no open or draining upload owns.
+    #[cfg(test)]
     pub(crate) async fn sweep_home(&self, home: &Path) -> usize {
-        self.sweep(&home.join(UPLOADS_TMP_DIR)).await
+        self.sweep_home_at(home, SystemTime::now()).await
     }
 
-    /// Drops uploads idle past [`IDLE_TTL`] and incoming folders no open upload owns.
-    async fn sweep(&self, uploads_tmp: &Path) -> usize {
+    /// Drops uploads idle past [`IDLE_TTL`] and `tmp/uploads` entries no open or draining upload
+    /// owns that are older than [`SWEEP_GRACE`] relative to `wall_now`.
+    pub(crate) async fn sweep_home_at(&self, home: &Path, wall_now: SystemTime) -> usize {
+        self.sweep(&home.join(UPLOADS_TMP_DIR), wall_now).await
+    }
+
+    /// Drops uploads idle past [`IDLE_TTL`] and incoming folders no open or draining upload owns.
+    async fn sweep(&self, uploads_tmp: &Path, wall_now: SystemTime) -> usize {
         let now = Instant::now();
-        let live: Vec<String> = {
+        let live: HashSet<String> = {
             let mut open = self.lock();
             open.retain(|_, upload| {
                 upload
                     .try_lock()
                     .map_or(true, |u| now.duration_since(u.touched) < IDLE_TTL)
             });
-            open.keys().cloned().collect()
+            let draining = self.draining.lock().unwrap_or_else(|err| err.into_inner());
+            open.keys().chain(draining.iter()).cloned().collect()
         };
         let Ok(mut entries) = tokio::fs::read_dir(uploads_tmp).await else {
             return 0;
@@ -248,6 +274,14 @@ impl UploadRegistry {
             let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
                 continue;
             };
+            let old_enough = meta
+                .modified()
+                .ok()
+                .and_then(|modified| wall_now.duration_since(modified).ok())
+                .is_some_and(|age| age >= SWEEP_GRACE);
+            if !old_enough {
+                continue;
+            }
             let result = if meta.file_type().is_symlink() || !meta.is_dir() {
                 tokio::fs::remove_file(&path).await
             } else {
@@ -288,16 +322,18 @@ impl UploadRegistry {
         }
         let path = dir.join(&file.rel);
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-            use std::io::Write as _;
+            use std::io::{Seek as _, SeekFrom, Write as _};
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
             let mut out = std::fs::OpenOptions::new()
                 .create(true)
-                .append(offset > 0)
                 .write(true)
                 .truncate(offset == 0)
                 .open(&path)?;
+            if offset > 0 {
+                out.seek(SeekFrom::Start(offset))?;
+            }
             out.write_all(&bytes)
         })
         .await
@@ -332,7 +368,18 @@ impl UploadRegistry {
             Target::Chat
         };
         drop(upload);
-        self.lock().remove(id);
+        let drain = {
+            let mut open = self.lock();
+            self.draining
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .insert(id.to_owned());
+            open.remove(id);
+            DrainGuard {
+                draining: self.draining.clone(),
+                id: id.to_owned(),
+            }
+        };
         let staged_dir = dir.clone();
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
             for folder in folders {
@@ -357,6 +404,7 @@ impl UploadRegistry {
             target,
             staged: tops.iter().map(|top| dir.join(top)).collect(),
             dir,
+            drain,
         })
     }
 
@@ -389,8 +437,8 @@ fn ensure_private_uploads_dir(home: &Path) -> std::io::Result<PathBuf> {
     Ok(uploads_dir)
 }
 
-/// Moves the staged entries into `home`'s `work/uploads`, renamed on a clash; returns their
-/// paths on the server.
+/// Moves the staged entries into `home`'s `work/uploads`, renamed atomically on a clash;
+/// returns their paths on the server.
 pub async fn place_in_chat_uploads(home: &Path, staged: Vec<PathBuf>) -> Result<Vec<String>> {
     let dest = rushdino_common::init::work_dir(home).join(CHAT_UPLOADS_DIR);
     tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
@@ -401,12 +449,244 @@ pub async fn place_in_chat_uploads(home: &Path, staged: Vec<PathBuf>) -> Result<
                 .file_name()
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| AppError::Validation("an uploaded entry has no name".into()))?;
-            let target = dest.join(crate::spaces::free_name(&dest, name));
-            std::fs::rename(&source, &target)?;
+            let target = move_entry_no_clobber(&source, &dest, name)?;
             made.push(target.to_string_lossy().into_owned());
         }
         Ok(made)
     })
     .await
     .map_err(|err| AppError::Agent(err.to_string()))?
+}
+
+fn candidate_name(name: &str, attempt: usize) -> String {
+    if attempt <= 1 {
+        return name.to_owned();
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    format!("{stem} {attempt}{ext}")
+}
+
+fn move_entry_no_clobber(source: &Path, dest: &Path, name: &str) -> Result<PathBuf> {
+    let meta = std::fs::symlink_metadata(source)?;
+    if meta.file_type().is_symlink() {
+        return Err(AppError::Validation(
+            "uploaded entry cannot be a symlink".into(),
+        ));
+    }
+    let is_dir = meta.is_dir();
+    let initial = crate::spaces::free_name(dest, name)?;
+    let mut attempt = 0usize;
+    loop {
+        let candidate = if attempt == 0 {
+            initial.clone()
+        } else {
+            candidate_name(name, attempt + 1)
+        };
+        attempt += 1;
+        let target = dest.join(&candidate);
+        if is_dir {
+            match std::fs::create_dir(&target) {
+                Ok(()) => {
+                    if let Err(err) = move_dir_contents(source, &target) {
+                        let _ = std::fs::remove_dir_all(&target);
+                        return Err(err.into());
+                    }
+                    std::fs::remove_dir(source)?;
+                    return Ok(target);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err.into()),
+            }
+        } else {
+            match move_file_no_clobber(source, &target) {
+                Ok(()) => return Ok(target),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+}
+
+fn move_file_no_clobber(source: &Path, target: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(source, target) {
+        Ok(()) => std::fs::remove_file(source),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(err),
+        Err(_) => copy_file_create_new(source, target),
+    }
+}
+
+fn copy_file_create_new(source: &Path, target: &Path) -> std::io::Result<()> {
+    let mut src = std::fs::File::open(source)?;
+    let perms = src.metadata()?.permissions();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::PermissionsExt;
+        options.mode(perms.mode() & 0o777);
+    }
+    let mut dst = options.open(target)?;
+    let copied = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all());
+    drop(dst);
+    if let Err(err) = copied {
+        let _ = std::fs::remove_file(target);
+        return Err(err);
+    }
+    let _ = std::fs::set_permissions(target, perms);
+    std::fs::remove_file(source)
+}
+
+fn move_dir_contents(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        let meta = std::fs::symlink_metadata(&src)?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            match std::fs::rename(&src, &dst) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+                    std::fs::create_dir_all(&dst)?;
+                    move_dir_contents(&src, &dst)?;
+                    std::fs::remove_dir(&src)?;
+                }
+                Err(err) => return Err(err),
+            }
+        } else {
+            match std::fs::rename(&src, &dst) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+                    copy_file_create_new(&src, &dst)?;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_rejects_case_insensitive_collisions() {
+        let dup_file = StartUploadRequest {
+            space_id: None,
+            parent: String::new(),
+            files: vec![
+                UploadFile {
+                    path: "Notes.md".into(),
+                    size: 1,
+                },
+                UploadFile {
+                    path: "notes.md".into(),
+                    size: 1,
+                },
+            ],
+            folders: vec![],
+            state_import: false,
+        };
+        assert!(plan(&dup_file).is_err());
+
+        let file_dir = StartUploadRequest {
+            space_id: None,
+            parent: String::new(),
+            files: vec![
+                UploadFile {
+                    path: "Docs".into(),
+                    size: 1,
+                },
+                UploadFile {
+                    path: "docs/a.md".into(),
+                    size: 1,
+                },
+            ],
+            folders: vec![],
+            state_import: false,
+        };
+        assert!(plan(&file_dir).is_err());
+    }
+
+    #[tokio::test]
+    async fn write_seeks_to_offset_and_sweep_respects_draining_and_grace_period() {
+        let dir = tempfile::tempdir().unwrap();
+        let reg = UploadRegistry::default();
+        let started = reg
+            .start(
+                dir.path(),
+                StartUploadRequest {
+                    space_id: None,
+                    parent: String::new(),
+                    files: vec![UploadFile {
+                        path: "hello.txt".into(),
+                        size: 10,
+                    }],
+                    folders: vec![],
+                    state_import: false,
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            reg.write(&started.id, 0, 0, b"hello".to_vec())
+                .await
+                .unwrap(),
+            5
+        );
+        // Simulate retry after partial write where offset 0 already exists.
+        assert_eq!(
+            reg.write(&started.id, 0, 0, b"hello".to_vec())
+                .await
+                .unwrap(),
+            5
+        );
+        assert_eq!(
+            reg.write(&started.id, 0, 5, b"world".to_vec())
+                .await
+                .unwrap(),
+            10
+        );
+
+        let finished = reg.finish(&started.id).await.unwrap();
+        assert_eq!(std::fs::read(&finished.staged[0]).unwrap(), b"helloworld");
+
+        // Fresh untracked dir must survive sweep within grace period.
+        let fresh_orphan = dir.path().join(UPLOADS_TMP_DIR).join("upl_fresh");
+        std::fs::create_dir_all(&fresh_orphan).unwrap();
+        assert_eq!(reg.sweep_home(dir.path()).await, 0);
+        assert!(fresh_orphan.is_dir());
+
+        // Even far in the future, draining upload dir stays protected until DrainGuard drops.
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        assert_eq!(reg.sweep_home_at(dir.path(), future).await, 1);
+        assert!(!fresh_orphan.exists());
+        assert!(finished.dir.is_dir());
+
+        // After moving into chat uploads without clobbering existing file, guard drops.
+        let existing = rushdino_common::init::work_dir(dir.path())
+            .join(CHAT_UPLOADS_DIR)
+            .join("hello.txt");
+        std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+        std::fs::write(&existing, b"original").unwrap();
+
+        let placed = place_in_chat_uploads(dir.path(), finished.staged)
+            .await
+            .unwrap();
+        assert_eq!(placed.len(), 1);
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+        assert_eq!(std::fs::read(&placed[0]).unwrap(), b"helloworld");
+        drop(finished.drain);
+
+        assert_eq!(reg.sweep_home_at(dir.path(), future).await, 1);
+        assert!(!finished.dir.exists());
+    }
 }

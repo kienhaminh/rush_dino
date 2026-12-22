@@ -25,6 +25,7 @@ pub mod input_requests;
 pub mod knowledge;
 pub mod knowledge_promotions;
 pub mod logs;
+pub mod media;
 pub mod metrics;
 pub mod pair;
 pub mod providers;

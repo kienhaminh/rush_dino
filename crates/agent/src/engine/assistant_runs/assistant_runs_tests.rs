@@ -534,6 +534,7 @@ mod authority {
                 background_processes: BackgroundProcesses::new(home.join("bg")),
                 tool_contributors: Vec::new(),
                 attachment_hydrator: None,
+                image_artifact_sink: None,
             },
             "openrouter".to_owned(),
             AuthMethod::ApiKey,

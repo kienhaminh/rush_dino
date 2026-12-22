@@ -641,6 +641,12 @@ api_routes! {
     "/api/uploads/:id/finish" {
         POST routes::uploads::finish => "Put an upload's files in place once every piece arrived",
     }
+    "/api/media/blobs/*key" {
+        GET routes::media::get_blob => "Download a media blob from the configured object store",
+    }
+    "/api/media/presign/*key" {
+        GET routes::media::presign_blob => "Issue a short-lived presigned GET URL for an S3 media blob",
+    }
     "/api/spaces/personal" {
         PUT routes::spaces::personal_space => "Ensure the personal Space",
     }

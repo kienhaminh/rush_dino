@@ -47,12 +47,15 @@ docker compose -f deploy/docker/compose.yml up -d
 docker compose -f deploy/docker/compose.yml exec rushdino rushdino connect-code
 ```
 
+The container image runs without bundled Tailscale and connects over HTTPS via the remote port (with Ed25519 per-device signatures and one-time connect codes). To store media uploads and generated images in S3-compatible object storage (Railway Bucket, Cloudflare R2, AWS S3, GCS S3 interop, or MinIO), set `RUSHDINO_STORAGE__BACKEND=s3`, `RUSHDINO_STORAGE__BUCKET`, `RUSHDINO_STORAGE__ENDPOINT`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. You can also set `LITESTREAM_REPLICA_URL` for continuous SQLite backups to the same bucket.
+
 ## Railway
 
 1. Deploy from the repository's [Railway guide](https://github.com/kienhaminh/rush_dino/blob/main/deploy/railway/README.md).
 2. Mount a persistent volume at `/data`.
 3. Generate a public domain for the service.
-4. Generate a one-time connect code:
+4. Optionally attach a Railway Bucket (or Cloudflare R2) and set `RUSHDINO_STORAGE__BACKEND=s3` / `LITESTREAM_REPLICA_URL`.
+5. Generate a one-time connect code:
 
 ```bash
 railway ssh -- rushdino connect-code

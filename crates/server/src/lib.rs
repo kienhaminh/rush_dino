@@ -14,6 +14,7 @@ pub mod audio_transcribe;
 mod audio_transcribe;
 mod background_choice;
 mod background_workers;
+pub mod blob_store;
 mod broker;
 mod browser;
 mod capabilities_service;
