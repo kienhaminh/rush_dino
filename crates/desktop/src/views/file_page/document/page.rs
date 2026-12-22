@@ -53,6 +53,16 @@ impl PageState {
     }
 
     #[cfg(feature = "visual-snapshot")]
+    pub(super) fn fill(&mut self, versions: Vec<PageVersion>, earlier: Option<String>) {
+        self.earlier = earlier.map(|text| Earlier {
+            version: versions[1].clone(),
+            text,
+            input: None,
+        });
+        self.versions = versions;
+    }
+
+    #[cfg(feature = "visual-snapshot")]
     pub(super) fn snapshot(&self) -> Result<(Option<String>, Vec<String>), String> {
         if let Some(failed) = &self.failed {
             return Err(failed.clone());

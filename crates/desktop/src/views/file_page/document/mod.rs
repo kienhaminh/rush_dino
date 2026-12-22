@@ -265,6 +265,15 @@ impl DocumentState {
     }
 
     #[cfg(feature = "visual-snapshot")]
+    pub(super) fn fill_versions(
+        &mut self,
+        versions: Vec<crate::models::spaces::PageVersion>,
+        earlier: Option<String>,
+    ) {
+        self.page.fill(versions, earlier);
+    }
+
+    #[cfg(feature = "visual-snapshot")]
     pub(super) fn running_page(&self) -> Result<(Option<String>, Vec<String>), String> {
         self.page.snapshot()
     }

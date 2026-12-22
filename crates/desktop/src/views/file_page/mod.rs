@@ -182,6 +182,20 @@ pub mod snapshot {
         });
     }
 
+    /// What a page held after each save, newest first, with the text of the second newest on
+    /// screen when `earlier` gives it.
+    pub fn versions(
+        view: &Entity<FilePage>,
+        versions: Vec<crate::models::spaces::PageVersion>,
+        earlier: Option<String>,
+        cx: &mut App,
+    ) {
+        view.update(cx, |view, cx| {
+            view.document.fill_versions(versions, earlier);
+            cx.notify();
+        });
+    }
+
     /// The text the page runs now and what failed in it, or why it does not run.
     pub fn running_page(
         view: &Entity<FilePage>,
