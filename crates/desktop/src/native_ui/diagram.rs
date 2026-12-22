@@ -3208,7 +3208,6 @@ impl RenderOnce for NativeDiagram {
                         div()
                             .id(SharedString::from(format!("{}-scroll", self.id)))
                             .w_full()
-                            .bg(rush.canvas)
                             .overflow_x_scroll()
                             .restrict_scroll_to_axis()
                             .child(stage_body),
