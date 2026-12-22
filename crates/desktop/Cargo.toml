@@ -109,11 +109,6 @@ required-features = ["visual-snapshot"]
 harness = false
 
 [[example]]
-name = "page_window"
-path = "examples/page_window.rs"
-required-features = ["visual-snapshot"]
-
-[[example]]
 name = "frame_sandbox_check"
 path = "examples/frame_sandbox_check.rs"
 required-features = ["visual-snapshot"]
