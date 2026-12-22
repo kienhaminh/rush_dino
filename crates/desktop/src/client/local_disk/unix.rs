@@ -364,11 +364,11 @@ pub(in crate::client) fn read_for_bot(root: &Path, path: &str) -> Result<String,
     }
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
-        .take(32769)
+        .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    if bytes.len() > 32768 {
-        return Err("File exceeds 32768 bytes".into());
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("File exceeds 1 MiB".into());
     }
     if !same_revision(&before, &file.metadata().map_err(err)?)
         || !same_revision(&before, &existing(root, path)?.metadata().map_err(err)?)

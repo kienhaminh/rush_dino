@@ -1,7 +1,9 @@
 //! Device jobs are bounded by both the server lease and the desktop folder grant.
-use super::{local_disk, local_render, local_spaces};
+use super::{PageFiles, local_disk, local_render, local_spaces, local_versions, text_part};
 use crate::client::{ApiClient, ApiError};
-use crate::models::spaces::FileKind;
+use crate::models::spaces::{FileKind, SavedBy, file_name};
+use crate::web_page::{self, LookAt, Seen};
+use rushdino_local_client::tools::edit::{EditSpec, apply_edits};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,6 +21,10 @@ static LAST_RECEIPT_PRUNE: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(Mute
 const RECEIPT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const RENDER_RENEW_INTERVAL: Duration = Duration::from_secs(20);
 const RENDER_LEASE_MAX_STALE: Duration = Duration::from_secs(95);
+/// The most text one read sends; the server takes no more.
+const MAX_READ_BYTES: usize = 32 * 1024;
+/// A picture larger than this goes as JPEG, to fit the server's limit in base64.
+const MAX_PICTURE_BYTES: usize = 1024 * 1024;
 
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +38,26 @@ struct Job {
     modified_at: String,
     lease_id: String,
     write: Option<TextWrite>,
+    edit: Option<TextEdits>,
+    #[serde(default)]
+    request: Option<JobRequest>,
+    /// The bot that asked.
+    #[serde(default)]
+    actor: String,
+}
+/// What a job asks of its file besides the path: which lines, or the window to look at it in.
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+struct JobRequest {
+    offset: usize,
+    limit: Option<usize>,
+    width: u32,
+    height: u32,
+    top: u32,
+}
+#[derive(Deserialize, Clone)]
+struct TextEdits {
+    edits: Vec<EditSpec>,
 }
 #[derive(Deserialize, Clone)]
 struct TextWrite {
@@ -217,6 +243,28 @@ impl Job {
         local_spaces::save(receipt, &signature(output)).map_err(|e| e.message)?;
         Ok(self.path.clone())
     }
+    /// Makes, writes or edits the file, once however often the job is claimed.
+    fn change_once(
+        &self,
+        api: &ApiClient,
+        space: &str,
+        root: &Path,
+        receipt: &Path,
+    ) -> Result<String, String> {
+        if self.local_id.starts_with("write:") || self.local_id.starts_with("edit:") {
+            if self.path.to_ascii_lowercase().ends_with(".rdvideo") {
+                return Err("Video projects change only through their editor".into());
+            }
+            return match (&self.write, &self.edit) {
+                (Some(write), None) if write.content.len() as u64 <= local_disk::MAX_BYTES => {
+                    self.write_once(api, space, root, receipt, write)
+                }
+                (None, Some(edit)) => self.edit_once(api, space, root, receipt, &edit.edits),
+                _ => Err("The text to save did not arrive".into()),
+            };
+        }
+        self.create_once(root, receipt)
+    }
     fn write_once(
         &self,
         api: &ApiClient,
@@ -259,18 +307,21 @@ impl Job {
             }
         }
         local_spaces::save(receipt, &intent).map_err(|e| e.message)?;
-        let mutated = if write.revision.is_some() {
-            api.save_with_aliases(
-                space,
-                root,
-                &self.path,
-                &write.content,
-                write.revision.as_deref(),
-            )
-            .map(|_| ())
-        } else {
-            local_disk::create_bytes(root, &self.path, &write.content).map(|_| ())
-        };
+        let by = SavedBy::Bot(self.actor.clone());
+        let mutated = local_versions::keeping(root, &self.path, &write.content, by, || {
+            if write.revision.is_some() {
+                api.save_with_aliases(
+                    space,
+                    root,
+                    &self.path,
+                    &write.content,
+                    write.revision.as_deref(),
+                )
+                .map(|_| ())
+            } else {
+                local_disk::create_bytes(root, &self.path, &write.content).map(|_| ())
+            }
+        });
         if let Err(e) = mutated {
             let _ = std::fs::remove_file(receipt);
             return Err(e);
@@ -278,6 +329,60 @@ impl Job {
         let output = local_disk::inspect_created(root, &self.path)?;
         local_spaces::save(receipt, &signature(output)).map_err(|e| e.message)?;
         Ok(self.path.clone())
+    }
+    /// Replaces passages of the file as it is now. The receipt holds the text it was about to
+    /// write, so a retry knows the edits are in, whatever they look for.
+    fn edit_once(
+        &self,
+        api: &ApiClient,
+        space: &str,
+        root: &Path,
+        receipt: &Path,
+        edits: &[EditSpec],
+    ) -> Result<String, String> {
+        let file = local_disk::read(root, &self.path)?.file;
+        if file.truncated {
+            return Err("The file is over 1 MiB".into());
+        }
+        let text = file.content.ok_or("Not a UTF-8 text file")?;
+        let saved = std::fs::read(receipt)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let intent = |after: &str| json!({"edit":self.local_id,"path":self.path,"sha256":sha256_hex(after.as_bytes())});
+        if saved == Some(intent(&text)) {
+            return Ok(self.path.clone());
+        }
+        let (after, _) = apply_edits(&text, edits, local_disk::MAX_BYTES as usize)?;
+        local_spaces::save(receipt, &intent(&after)).map_err(|e| e.message)?;
+        let by = SavedBy::Bot(self.actor.clone());
+        local_versions::keeping(root, &self.path, &after, by, || {
+            api.save_with_aliases(space, root, &self.path, &after, file.modified_at.as_deref())
+        })
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(receipt);
+        })?;
+        Ok(self.path.clone())
+    }
+    /// Runs the page and takes its picture, small enough to send.
+    async fn look(&self, root: &Path) -> Result<Seen, String> {
+        let ask = self.request.clone().unwrap_or_default();
+        let (dir, path) = (root.to_owned(), self.path.clone());
+        let text = tokio::task::spawn_blocking(move || local_disk::read_for_bot(&dir, &path))
+            .await
+            .map_err(|e| e.to_string())??;
+        let at = LookAt {
+            width: ask.width.clamp(240, 1920),
+            height: ask.height.clamp(240, 1920),
+            top: ask.top,
+        };
+        let files = PageFiles::new(root.to_owned(), &self.path);
+        let mut seen = web_page::look(files, file_name(&self.path).to_owned(), text, at).await?;
+        tokio::task::spawn_blocking(move || {
+            seen.picture = compact(&seen.picture, at.width)?;
+            Ok(seen)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
     fn render_once(
         &self,
@@ -353,6 +458,27 @@ impl Job {
     }
 }
 
+/// A page's picture at most `width` pixels wide, as PNG or, when that is too large, as JPEG.
+fn compact(picture: &[u8], width: u32) -> Result<Vec<u8>, String> {
+    let failed = |e: image::ImageError| format!("The page's picture could not be read: {e}");
+    let mut picture = image::load_from_memory(picture).map_err(failed)?;
+    if picture.width() > width {
+        picture = picture.resize(width, u32::MAX, image::imageops::FilterType::Triangle);
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(failed)?;
+    if out.get_ref().len() > MAX_PICTURE_BYTES {
+        out = std::io::Cursor::new(Vec::new());
+        picture
+            .to_rgb8()
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .map_err(failed)?;
+    }
+    Ok(out.into_inner())
+}
+
 struct CancelOnDrop(Arc<AtomicBool>);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -393,8 +519,7 @@ impl ApiClient {
             if !local_access_async(self, space, token).await {
                 break;
             }
-            let request =
-                json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true});
+            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true});
             let claim: Claim = self.post_json(&route, Some(&request)).await?;
             let Some(job) = claim.job else { break };
             if !local_access_async(self, space, token).await {
@@ -407,6 +532,8 @@ impl ApiClient {
                 json!({"action":"renew","token":token,"jobId":job.id,"leaseId":job.lease_id});
             let mut read_rev: Option<String> = None;
             let mut inline_entry: Option<Value> = None;
+            // What else the bot is told, by the completion's field.
+            let mut more = serde_json::Map::new();
             let mut receipt = if job.kind == "create" {
                 // A successful renewal establishes that this job is still authorized before disk mutation.
                 match self.post_json::<Value>(&route, Some(&lease)).await {
@@ -420,74 +547,36 @@ impl ApiClient {
                 {
                     break;
                 }
-                let res = if job.local_id.starts_with("write:") {
-                    match job.write.clone() {
-                        Some(write)
-                            if write.content.len() <= 1024 * 1024
-                                && !job.path.to_ascii_lowercase().ends_with(".rdvideo") =>
+                let receipt_path = job.receipt_path(self, space);
+                let (task, api, id, tok, expected, cancel) = (
+                    job.clone(),
+                    self.clone(),
+                    space.to_owned(),
+                    token.to_owned(),
+                    root.clone(),
+                    revoked.clone(),
+                );
+                let res = match self
+                    .disk_inner(space, true, false, move |current| {
+                        if cancel.load(Ordering::Acquire)
+                            || current != expected
+                            || !api.local_access(&id, &tok)
                         {
-                            let receipt_path = job.receipt_path(self, space);
-                            let (task, api, id, tok, expected, cancel) = (
-                                job.clone(),
-                                self.clone(),
-                                space.to_owned(),
-                                token.to_owned(),
-                                root.clone(),
-                                revoked.clone(),
-                            );
-                            match self
-                                .disk_inner(space, true, false, move |current| {
-                                    if cancel.load(Ordering::Acquire)
-                                        || current != expected
-                                        || !api.local_access(&id, &tok)
-                                    {
-                                        return Err("Local access changed".into());
-                                    }
-                                    let path =
-                                        task.write_once(&api, &id, current, &receipt_path, &write)?;
-                                    let entry = completed_entry(&api, &id, current, &path);
-                                    Ok((path, entry))
-                                })
-                                .await
-                            {
-                                Ok((path, entry)) => {
-                                    inline_entry = entry;
-                                    path
-                                }
-                                Err(_) => "failed".into(),
-                            }
+                            return Err("Local access changed".into());
                         }
-                        _ => "failed".into(),
+                        let path = task.change_once(&api, &id, current, &receipt_path)?;
+                        let entry = completed_entry(&api, &id, current, &path);
+                        Ok((path, entry))
+                    })
+                    .await
+                {
+                    Ok((path, entry)) => {
+                        inline_entry = entry;
+                        path
                     }
-                } else {
-                    let receipt_path = job.receipt_path(self, space);
-                    let (task, api, id, tok, expected, cancel) = (
-                        job.clone(),
-                        self.clone(),
-                        space.to_owned(),
-                        token.to_owned(),
-                        root.clone(),
-                        revoked.clone(),
-                    );
-                    match self
-                        .disk_inner(space, true, false, move |current| {
-                            if cancel.load(Ordering::Acquire)
-                                || current != expected
-                                || !api.local_access(&id, &tok)
-                            {
-                                return Err("Local access changed".into());
-                            }
-                            let path = task.create_once(current, &receipt_path)?;
-                            let entry = completed_entry(&api, &id, current, &path);
-                            Ok((path, entry))
-                        })
-                        .await
-                    {
-                        Ok((path, entry)) => {
-                            inline_entry = entry;
-                            path
-                        }
-                        Err(_) => "failed".into(),
+                    Err(e) => {
+                        more.insert("reason".into(), json!(e.message));
+                        "failed".into()
                     }
                 };
                 if res != "failed" {
@@ -512,6 +601,7 @@ impl ApiClient {
                     "check" => "available".to_string(),
                     "read" => {
                         let (dir, path) = (root.clone(), job.path.clone());
+                        let ask = job.request.clone().unwrap_or_default();
                         match tokio::task::spawn_blocking(move || {
                             let before = local_disk::inspect(&dir, &path)?;
                             let text = local_disk::read_for_bot(&dir, &path)?;
@@ -519,17 +609,45 @@ impl ApiClient {
                             if before != after {
                                 return Err("File changed during read".into());
                             }
-                            Ok::<_, String>((text, after.2))
+                            let part =
+                                text_part::part(&text, ask.offset, ask.limit, MAX_READ_BYTES)?;
+                            Ok::<_, String>((part, after.2))
                         })
                         .await
+                        .map_err(|e| e.to_string())
+                        .flatten()
                         {
-                            Ok(Ok((text, rev))) => {
+                            Ok((part, rev)) => {
                                 read_rev = Some(rev);
-                                format!("text:{text}")
+                                more.insert(
+                                    "lines".into(),
+                                    json!({"from":part.from,"to":part.to,"total":part.total}),
+                                );
+                                format!("text:{}", part.text)
                             }
-                            _ => "failed".into(),
+                            Err(why) => {
+                                more.insert("reason".into(), json!(why));
+                                "failed".into()
+                            }
                         }
                     }
+                    "look" if !web_page::RUNS => "unsupported".to_owned(),
+                    "look" => match job.look(&root).await {
+                        Ok(seen) => {
+                            use base64::Engine as _;
+                            let picture =
+                                base64::engine::general_purpose::STANDARD.encode(&seen.picture);
+                            more.insert(
+                                "look".into(),
+                                json!({"picture":picture,"pageHeight":seen.page_height,"problems":seen.problems}),
+                            );
+                            "seen".to_owned()
+                        }
+                        Err(why) => {
+                            more.insert("reason".into(), json!(why));
+                            "failed".to_owned()
+                        }
+                    },
                     "render" => {
                         let stop = CancelOnDrop(Arc::default());
                         self.track_render(space, &stop.0);
@@ -676,7 +794,7 @@ impl ApiClient {
                     _ => break,
                 }
             };
-            if job.kind == "read" {
+            if matches!(job.kind.as_str(), "read" | "look") {
                 if revoked.load(Ordering::Acquire) || !local_access_async(self, space, token).await
                 {
                     break;
@@ -684,6 +802,7 @@ impl ApiClient {
                 if !job_matches(self, space, &root, &job).await? {
                     receipt = "changed".into();
                     read_rev = None;
+                    more.clear();
                 }
                 // Revalidate cancellation before transmitting any text.
                 match self.post_json::<Value>(&route, Some(&lease)).await {
@@ -699,6 +818,9 @@ impl ApiClient {
             let mut completion = lease;
             completion["action"] = json!("complete");
             completion["result"] = json!(receipt);
+            for (field, said) in more {
+                completion[field] = said;
+            }
             if let Some(entry) = inline_entry {
                 completion["entry"] = entry;
             }
@@ -736,6 +858,9 @@ mod tests {
             modified_at: String::new(),
             lease_id: "lease".into(),
             write: None,
+            edit: None,
+            request: None,
+            actor: "mira".into(),
         }
     }
 
@@ -794,6 +919,60 @@ mod tests {
         assert!(!root.path().join("Test.song").exists());
     }
 
+    #[tokio::test]
+    async fn an_edit_changes_its_passage_once_and_a_miss_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        let api = ApiClient::new("http://127.0.0.1:1", &"54".repeat(32)).unwrap();
+        api.link_local_space("edit", root.path()).await.unwrap();
+        let root = root.path().canonicalize().unwrap();
+        std::fs::write(root.join("plan.html"), "<h1>Plan</h1>\n<p>one</p>").unwrap();
+        // As the server sends it.
+        let job = |old: &str, new: &str| {
+            let edits = json!([{"old_text":old,"new_text":new}]);
+            serde_json::from_value::<Job>(json!({
+                "kind":"create","id":uuid::Uuid::new_v4(),"path":"plan.html","localId":"edit:sha",
+                "size":0,"modifiedAt":"","leaseId":"lease","edit":{"edits":edits},"actor":"mira"
+            }))
+            .unwrap()
+        };
+        let run = |job: &Job| {
+            let receipt = job.receipt_path(&api, "edit");
+            job.change_once(&api, "edit", &root, &receipt)
+        };
+        let text = || std::fs::read_to_string(root.join("plan.html")).unwrap();
+
+        // The new text holds the old one, so doing it twice would show.
+        let edit = job("one", "one, two");
+        assert_eq!(run(&edit).unwrap(), "plan.html");
+        assert_eq!(run(&edit).unwrap(), "plan.html");
+        assert_eq!(text(), "<h1>Plan</h1>\n<p>one, two</p>");
+
+        let why = run(&job("three", "four")).unwrap_err();
+        assert!(why.contains("three") || why.contains("not found"), "{why}");
+        assert_eq!(text(), "<h1>Plan</h1>\n<p>one, two</p>");
+
+        let versions = api.space_versions("edit", "plan.html").await.unwrap();
+        let by: Vec<_> = versions.iter().map(|version| version.by.clone()).collect();
+        assert_eq!(by, [SavedBy::Bot("mira".into()), SavedBy::Elsewhere]);
+        let first = api
+            .space_version_text("edit", "plan.html", &versions[1].id)
+            .await
+            .unwrap();
+        assert_eq!(first, "<h1>Plan</h1>\n<p>one</p>");
+    }
+
+    #[test]
+    fn a_picture_is_sent_as_wide_as_the_window_that_was_asked_for() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(800, 400, |x, y| image::Rgb([x as u8, y as u8, 0]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let sent = compact(png.get_ref(), 400).unwrap();
+        let sent = image::load_from_memory(&sent).unwrap();
+        assert_eq!((sent.width(), sent.height()), (400, 200));
+        assert!(compact(b"not a picture", 400).is_err());
+    }
+
     #[test]
     fn canvas_child_matches_only_valid_files_inside_canvas_dir() {
         let root = tempfile::tempdir().unwrap();
@@ -811,6 +990,9 @@ mod tests {
             modified_at: String::new(),
             lease_id: "lease".into(),
             write: None,
+            edit: None,
+            request: None,
+            actor: "mira".into(),
         };
         assert!(ok_job.matches(&api, "s", &root_path));
         let mut missing = ok_job.clone();
@@ -909,6 +1091,9 @@ mod tests {
                 content: "hello".into(),
                 revision: None,
             }),
+            edit: None,
+            request: None,
+            actor: "mira".into(),
         };
         let receipt = job.receipt_path(&api, "s");
         let w = job.write.as_ref().unwrap();
@@ -1005,6 +1190,9 @@ mod tests {
                 content: "expected body".into(),
                 revision: None,
             }),
+            edit: None,
+            request: None,
+            actor: "mira".into(),
         };
         let wreceipt = wjob.receipt_path(&api, "s");
         local_disk::create_bytes(&root_path, "note.md", "expected body").unwrap();

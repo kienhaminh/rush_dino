@@ -569,6 +569,7 @@ impl FilePage {
         self.song.stop();
         self.video.pause();
         self.viewer.pause();
+        self.document.hidden();
         cx.notify();
     }
 
@@ -632,7 +633,7 @@ impl FilePage {
             FileKind::Canvas => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, width, cx),
             FileKind::Video => self.render_video(rush, width, window, cx),
-            FileKind::Doc | FileKind::Text => self.render_document(rush, width, cx),
+            FileKind::Doc | FileKind::Text => self.render_document(rush, width, window, cx),
             _ => self.render_viewer(rush, width, window, cx),
         }
     }

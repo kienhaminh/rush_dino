@@ -345,9 +345,12 @@ mod tests {
     #[test]
     fn bot_reads_bounded_text_and_rejects_private_and_links() {
         let t = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        fs::write(t.path().join("ok.txt"), vec![b'a'; 32768]).unwrap();
-        assert_eq!(read_for_bot(t.path(), "ok.txt").unwrap().len(), 32768);
-        fs::write(t.path().join("ok.txt"), vec![b'a'; 32769]).unwrap();
+        fs::write(t.path().join("ok.txt"), vec![b'a'; MAX_BYTES as usize]).unwrap();
+        assert_eq!(
+            read_for_bot(t.path(), "ok.txt").unwrap().len() as u64,
+            MAX_BYTES
+        );
+        fs::write(t.path().join("ok.txt"), vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
         assert!(read_for_bot(t.path(), "ok.txt").is_err());
         fs::write(t.path().join("ok.txt"), [0xff]).unwrap();
         assert!(read_for_bot(t.path(), "ok.txt").is_err());

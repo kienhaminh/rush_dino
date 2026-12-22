@@ -118,9 +118,11 @@ libc = "0.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSAppearance", "NSApplication"] }
 # Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.
 objc2 = "0.6.3"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSObject", "NSValue", "NSRunLoop", "NSDate"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSURLResponse", "NSObject", "NSValue", "NSRunLoop", "NSDate"] }
 block2 = "0.6.2"
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigation", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKUIDelegate", "WKSecurityOrigin"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigation", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKUIDelegate", "WKSecurityOrigin", "WKContentWorld", "WKUserScript", "WKURLSchemeHandler", "WKURLSchemeTask"] }
+# The main queue: a page's web view answers there while its files are read elsewhere.
+dispatch2 = "0.3.1"
 
 [dev-dependencies]
 # A TLS server for the pinned-certificate tests (already in the tree through tokio-tungstenite).

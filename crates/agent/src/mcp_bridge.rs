@@ -389,11 +389,8 @@ async fn handle_mcp_rpc(
             if context.turn_provider.is_none() {
                 context.turn_provider = Some(state.provider.clone());
             }
-            let wants_image = matches!(
-                tool_name,
-                "view_image" | "render_preview" | "context_source"
-            ) || (tool_name == "browser" && arguments["action"] == "screenshot");
-            context.tool_image = wants_image.then(Arc::default);
+            context.tool_image =
+                crate::tool_router::shows_picture(tool_name, &arguments).then(Arc::default);
             let invocation = ToolInvocation {
                 call_id: format!("mcp-{}", Uuid::new_v4()),
                 tool_name: tool_name.to_owned(),

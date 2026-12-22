@@ -33,6 +33,7 @@ pub(crate) fn strip_space_content(name: &str, args: &mut serde_json::Value) {
     if name == "space" {
         if let Some(fields) = args.as_object_mut() {
             fields.remove("content");
+            fields.remove("edits");
         }
     }
 }

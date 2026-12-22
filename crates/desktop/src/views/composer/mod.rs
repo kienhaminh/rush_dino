@@ -974,6 +974,17 @@ impl Composer {
         }
     }
 
+    /// Writes `text` in the box for the user to send, unless they have written something there.
+    pub fn suggest(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).value().trim().is_empty() {
+            self.input
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+            self.has_text = true;
+        }
+        window.focus(&self.input.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
     /// Clears the box after a send the server accepted.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.legacy_note_draft = false;

@@ -8,14 +8,18 @@ use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, T
 use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
-use crate::spaces::{kinds::NewFileKind, SpaceStore};
+use crate::spaces::{
+    kinds::NewFileKind,
+    local_jobs::{self, Content, Creation, TextEdit},
+    SpaceStore,
+};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceAction {
     /// Queue a metadata-only availability check on the linked device. Requires path and operation_id.
     EnqueueLocalCheck,
-    /// Read linked text (up to 32 KiB). Requires path and operation_id.
+    /// Read linked text (up to 32 KiB a time). Requires path and operation_id.
     EnqueueLocalRead,
     /// Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
     EnqueueLocalRender,
@@ -33,6 +37,10 @@ pub enum SpaceAction {
     ReadFile,
     /// Queue a UTF-8 save. Replacing a file requires expected_modified_at.
     WriteFile,
+    /// Queue replacements of exact passages in a text file.
+    EditFile,
+    /// See a page (.html, .svg) as it runs on the desktop, with its script errors.
+    ViewPage,
     /// Make a folder.
     CreateFolder,
     /// Make an empty named file or initialize a canvas, svg_frame, song or doc from its template.
@@ -41,6 +49,10 @@ pub enum SpaceAction {
 
 /// Default bounded long-poll wait for `local_job_status` when `wait_ms` is omitted.
 const DEFAULT_STATUS_WAIT_MS: u64 = 3_000;
+/// `view_page` waits for the picture itself: it can only be shown with the call that asked.
+const DEFAULT_VIEW_WAIT_MS: u64 = 10_000;
+const VIEW_WIDTH: u32 = 1280;
+const VIEW_HEIGHT: u32 = 900;
 
 impl SpaceAction {
     pub fn is_read_only(&self) -> bool {
@@ -49,10 +61,12 @@ impl SpaceAction {
             | Self::DefaultSpace
             | Self::ListFiles
             | Self::ReadFile
+            | Self::ViewPage
             | Self::EnqueueLocalRead
             | Self::EnqueueLocalCheck
             | Self::LocalJobStatus => true,
             Self::WriteFile
+            | Self::EditFile
             | Self::CreateFile
             | Self::CreateFolder
             | Self::EnqueueLocalRender
@@ -90,6 +104,22 @@ pub struct SpaceArgs {
     /// row of any other length is not played. Read the song before editing, preserve other
     /// fields, and use the read revision. On conflict, reread and merge the edit.
     pub content: Option<String>,
+    /// Replacements for edit_file, applied in order to the file as it is then; if one fails none is
+    /// written
+    pub edits: Option<Vec<TextEdit>>,
+    /// Line to start reading from (read_file; 0-indexed, default 0)
+    pub offset: Option<u64>,
+    /// Maximum number of lines to read (read_file; default as many as fit in 32 KiB)
+    #[schemars(range(min = 1))]
+    pub limit: Option<u64>,
+    /// Window width in CSS pixels (view_page; default 1280, a phone is about 390)
+    #[schemars(range(min = 240, max = 1920))]
+    pub width: Option<u32>,
+    /// Window height in CSS pixels (view_page; default 900)
+    #[schemars(range(min = 240, max = 1920))]
+    pub height: Option<u32>,
+    /// How far down the page to look, in CSS pixels (view_page; default 0)
+    pub top: Option<u32>,
     /// `modified_at` from your last completed `local_job_status` response for this path; required
     /// to replace an existing file (write_file)
     pub expected_modified_at: Option<String>,
@@ -101,7 +131,8 @@ pub struct SpaceArgs {
     pub kind: Option<NewFileKind>,
     /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
-    /// Optional bounded long-poll wait in milliseconds for `local_job_status` (default 3000, capped at 10000; pass 0 for immediate return).
+    /// Optional bounded wait in milliseconds for `local_job_status` (default 3000) and `view_page`
+    /// (default 10000), capped at 10000; pass 0 for immediate return.
     pub wait_ms: Option<u64>,
 }
 
@@ -201,6 +232,22 @@ fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
 }
 
 fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
+    // `from` and `to` count from 1, `offset` from 0: the line after `to` is offset `to`.
+    if let Some(to) = job["lines"]["to"]
+        .as_u64()
+        .filter(|to| job["lines"]["total"].as_u64().is_some_and(|all| *to < all))
+    {
+        job["lines"]["nextOffset"] = json!(to);
+    }
+    if let Some(problems) = job["problems"].as_array_mut() {
+        for problem in problems {
+            ctx.source_reads.record_outside("space");
+            *problem = json!(rushdino_security::spotlight::wrap(
+                "space",
+                problem.as_str().unwrap_or_default()
+            ));
+        }
+    }
     if job["kind"].as_str() != Some("read") {
         return;
     }
@@ -258,21 +305,21 @@ impl SpaceTool {
                                 "Local content requires a chat".into(),
                             ));
                         }
-                        let kind = if matches!(
-                            args.action,
-                            SpaceAction::ReadFile | SpaceAction::EnqueueLocalRead
-                        ) {
-                            "read"
+                        let content = if matches!(args.action, SpaceAction::EnqueueLocalRender) {
+                            Content::Render
                         } else {
-                            "render"
+                            Content::Read {
+                                offset: args.offset.unwrap_or(0),
+                                limit: args.limit,
+                            }
                         };
                         let path = require_non_empty(args.path, "path")?;
-                        let mut job = crate::spaces::local_jobs::enqueue_content(
+                        let mut job = local_jobs::enqueue_content(
                             self.store.pool(),
                             &id,
                             &path,
                             &operation,
-                            kind,
+                            content,
                             &bot,
                             chat,
                         )
@@ -284,13 +331,8 @@ impl SpaceTool {
                     }
                     SpaceAction::EnqueueLocalCheck => {
                         let path = require_non_empty(args.path, "path")?;
-                        let mut job = crate::spaces::local_jobs::enqueue(
-                            self.store.pool(),
-                            &id,
-                            &path,
-                            &operation,
-                        )
-                        .await?;
+                        let mut job =
+                            local_jobs::enqueue(self.store.pool(), &id, &path, &operation).await?;
                         job["operationId"] = json!(operation);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
@@ -298,7 +340,7 @@ impl SpaceTool {
                     SpaceAction::LocalJobStatus => {
                         let wait_ms = args.wait_ms.unwrap_or(DEFAULT_STATUS_WAIT_MS);
                         let mut job = if wait_ms > 0 {
-                            crate::spaces::local_jobs::wait_for_job_completion(
+                            local_jobs::wait_for_job_completion(
                                 self.store.pool(),
                                 &id,
                                 &operation,
@@ -309,7 +351,7 @@ impl SpaceTool {
                             )
                             .await?
                         } else {
-                            crate::spaces::local_jobs::status_for_mission(
+                            local_jobs::status_for_mission(
                                 self.store.pool(),
                                 &id,
                                 &operation,
@@ -324,7 +366,7 @@ impl SpaceTool {
                         Ok(job)
                     }
                     SpaceAction::CancelLocalJob => {
-                        let mut job = crate::spaces::local_jobs::cancel_for_mission(
+                        let mut job = local_jobs::cancel_for_mission(
                             self.store.pool(),
                             &id,
                             &operation,
@@ -343,7 +385,8 @@ impl SpaceTool {
                 self.store.check_turn_may_read(ctx, &id).await?;
                 self.store.tree(&id).await
             }
-            SpaceAction::WriteFile => {
+            SpaceAction::ViewPage => self.view_page(ctx, &id, args).await,
+            SpaceAction::WriteFile | SpaceAction::EditFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
                 let chat = ctx.conversation_id.as_deref().unwrap_or_default();
                 if chat.trim().is_empty() {
@@ -355,21 +398,28 @@ impl SpaceTool {
                         "video projects must be changed with typed video edits".into(),
                     ));
                 }
-                let content = args
-                    .content
-                    .ok_or_else(|| AppError::Validation("content is required".into()))?;
+                let creation = if matches!(args.action, SpaceAction::EditFile) {
+                    Creation::Edits(
+                        args.edits
+                            .ok_or_else(|| AppError::Validation("edits is required".into()))?,
+                    )
+                } else {
+                    Creation::Text {
+                        content: args
+                            .content
+                            .ok_or_else(|| AppError::Validation("content is required".into()))?,
+                        revision: args.expected_modified_at,
+                    }
+                };
                 let operation = args
                     .operation_id
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                let mut job = crate::spaces::local_jobs::enqueue_create(
+                let mut job = local_jobs::enqueue_create(
                     self.store.pool(),
                     &id,
                     &path,
                     &operation,
-                    crate::spaces::local_jobs::Creation::Text {
-                        content,
-                        revision: args.expected_modified_at,
-                    },
+                    creation,
                     &bot,
                     chat,
                 )
@@ -420,12 +470,12 @@ impl SpaceTool {
                 let operation = args
                     .operation_id
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                let mut job = crate::spaces::local_jobs::enqueue_create(
+                let mut job = local_jobs::enqueue_create(
                     self.store.pool(),
                     &id,
                     &path,
                     &operation,
-                    crate::spaces::local_jobs::Creation::Template(template),
+                    Creation::Template(template),
                     &bot,
                     chat,
                 )
@@ -439,6 +489,77 @@ impl SpaceTool {
                 Ok(job)
             }
         }
+    }
+}
+
+impl SpaceTool {
+    /// Runs the page on the desktop and shows this turn's model its picture. A look still
+    /// waiting is taken up again with the same `operation_id`.
+    async fn view_page(&self, ctx: &ToolContext, space: &str, args: SpaceArgs) -> Result<Value> {
+        self.store.check_turn_may_read(ctx, space).await?;
+        let bot = ctx.actor_or_main();
+        let chat = ctx.conversation_id.as_deref().unwrap_or_default();
+        if chat.trim().is_empty() {
+            return Err(AppError::Validation("Local content requires a chat".into()));
+        }
+        let (width, height) = (
+            args.width.unwrap_or(VIEW_WIDTH),
+            args.height.unwrap_or(VIEW_HEIGHT),
+        );
+        if ![width, height].iter().all(|v| (240..=1920).contains(v)) {
+            return Err(AppError::Validation(
+                "Window sides must be 240-1920 pixels".into(),
+            ));
+        }
+        let path = require_non_empty(args.path, "path")?;
+        let operation = args
+            .operation_id
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let look = Content::Look {
+            width,
+            height,
+            top: args.top.unwrap_or(0),
+        };
+        let pool = self.store.pool();
+        local_jobs::enqueue_content(pool, space, &path, &operation, look, bot, chat).await?;
+        let mut job = local_jobs::wait_for_job_completion(
+            pool,
+            space,
+            &operation,
+            bot,
+            chat,
+            ctx.mission_id.as_deref(),
+            args.wait_ms.unwrap_or(DEFAULT_VIEW_WAIT_MS),
+        )
+        .await?;
+        job["operationId"] = json!(operation);
+        match (job["state"].as_str(), job["result"].as_str()) {
+            (Some("completed"), Some("seen")) => {
+                let picture = local_jobs::page_picture(pool, space, &operation).await?;
+                job["picture"] = match picture {
+                    Some(picture) if ctx.tool_image.is_some() => {
+                        super::vision::attach(ctx, move || Ok(picture)).await?
+                    }
+                    _ => {
+                        json!({"attached": false, "reason": "This model cannot be shown pictures here; go by problems and page_height."})
+                    }
+                };
+            }
+            (Some("completed"), Some("unsupported")) => {
+                job["reason"] = json!(
+                    "The operator's computer cannot run pages for you. Check the file by reading it, and say that you have not seen it."
+                );
+            }
+            (Some("waiting_for_device" | "running"), _) => {
+                job["reason"] = json!(
+                    "The desktop has not answered yet. Call view_page again with this operation_id and the same path, width, height and top."
+                );
+            }
+            _ => {}
+        }
+        spotlight_read_result(ctx, &mut job);
+        attach_space_link(space, &mut job, true);
+        Ok(job)
     }
 }
 
