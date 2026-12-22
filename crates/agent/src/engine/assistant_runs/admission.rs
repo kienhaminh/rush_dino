@@ -60,13 +60,6 @@ impl AgentEngine {
             .await?;
         caller::may_start_turn(caller)?;
         let user_input = caller::turn_input(caller, message);
-        if let Some(source) = &overrides.operator_source {
-            if caller.is_some() || source.trim().is_empty() || !message.contains(source) {
-                return Err(AppError::Validation(
-                    "invalid operator message source".into(),
-                ));
-            }
-        }
         if !accepts_new_work(
             &conversation.source,
             &conversation.id,
@@ -160,15 +153,6 @@ impl AgentEngine {
                 parent_run_id: None,
                 selected_skills: &overrides.selected_skills,
             };
-            if origin == AdmissionOrigin::DirectOperator {
-                if let Some(source) = overrides.operator_source.as_deref() {
-                    sqlx::query("INSERT INTO operator_run_sources(run_id,content) VALUES(?,?)")
-                        .bind(&run_id)
-                        .bind(source)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-            }
             let job = AssistantRunJob {
                 run_id: run_id.clone(),
                 session_id: session_id.to_owned(),

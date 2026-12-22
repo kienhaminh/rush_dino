@@ -11,7 +11,6 @@ pub mod inspector_box;
 pub mod links;
 pub mod settings;
 pub mod spaces;
-pub mod team_feed;
 
 pub use board::BoardView;
 pub use brain::BrainView;

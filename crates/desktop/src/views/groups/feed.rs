@@ -1,4 +1,5 @@
-//! A group's persistent conversation and its linked work.
+//! A group's persistent conversation and its linked work. The team chat of an open file is the
+//! same conversation in a column beside the file.
 use std::time::Duration;
 
 use gpui::{
@@ -21,14 +22,27 @@ use crate::{
     state::AppState,
     theme::{
         ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
-        field_area, ghost_button, secondary_button,
+        field_area, ghost_button, portrait_aura, secondary_button, section_heading,
     },
+    views::chat::avatar::{bot_accent, render_bot_avatar},
     views::chat::message_row::{
         MESSAGE_GROUP_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button,
         message_clock_time, operator_avatar, should_group_consecutive,
     },
     views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
 };
+
+use super::round::{GroupRound, render_parts};
+
+/// Lines the group writes itself, about what no bot can say.
+const GROUP_AUTHOR: &str = "system:group";
+/// How often the chat rereads, while the bots are at work and otherwise.
+const POLL_LIVE: Duration = Duration::from_millis(1500);
+const POLL: Duration = Duration::from_secs(5);
+/// The lead's portrait in a chat nobody has written in.
+const PORTRAIT: f32 = 72.0;
+/// The space around a file's chat column.
+pub(crate) const COLUMN_INSET: gpui::Pixels = px(14.0);
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +53,8 @@ struct Member {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Group {
+    #[serde(default)]
+    lead: String,
     #[serde(default)]
     members: Vec<Member>,
 }
@@ -80,12 +96,33 @@ struct Detail {
     messages: Vec<Message>,
     has_more: bool,
     tasks: Vec<Work>,
+    #[serde(default)]
+    round: Option<GroupRound>,
+}
+
+/// Why nothing can be sent now, or `None`.
+type Hold = dyn Fn(&App) -> Option<SharedString>;
+
+/// The file a chat belongs to, when it is shown beside it.
+pub(crate) struct FileChat {
+    pub space_id: String,
+    pub path: String,
+    /// What can be asked of this kind of file, shown while nobody has written.
+    pub ask: SharedString,
+    /// Such as edits that are not saved yet.
+    pub hold: Box<Hold>,
 }
 
 pub struct GroupFeed {
     app_state: Entity<AppState>,
     window: gpui::AnyWindowHandle,
+    /// Empty until the server has told a file its group.
     id: String,
+    file: Option<FileChat>,
+    /// Where a file's attachments are kept.
+    conversation: String,
+    round: Option<GroupRound>,
+    stopping: bool,
     group: Option<Group>,
     messages: Vec<Message>,
     tasks: Vec<Work>,
@@ -120,32 +157,123 @@ impl GroupFeed {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = cx.new(|cx| {
-            let mut composer = Composer::new(
-                app_state.clone(),
-                "group-composer",
-                Composer::GROUP_PLACEHOLDER,
-                window,
-                cx,
-            )
-            .hold_until_sent();
-            let scope = app_state.read(cx).server_identity().map(|server| {
-                serde_json::to_string(&(server, "group", &id))
-                    .expect("group draft identity serializes")
-            });
-            composer.set_draft_scope(scope, window, cx);
-            composer
+        let scope = app_state.read(cx).server_identity().map(|server| {
+            serde_json::to_string(&(server, "group", &id)).expect("group draft identity serializes")
         });
+        let composer = composer(
+            &app_state,
+            ("group-composer", Composer::GROUP_PLACEHOLDER),
+            scope,
+            window,
+            cx,
+        );
+        Self::build(app_state, id, None, composer, window, cx)
+    }
+
+    /// The team chat of a file. It learns its group with [`Self::join`].
+    pub(crate) fn for_file(
+        app_state: Entity<AppState>,
+        file: FileChat,
+        placeholder: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let scope = app_state
+            .read(cx)
+            .file_draft_scope(&file.space_id, &file.path);
+        let composer = composer(
+            &app_state,
+            ("file-composer", placeholder),
+            scope,
+            window,
+            cx,
+        );
+        Self::build(app_state, String::new(), Some(file), composer, window, cx)
+    }
+
+    /// Fills the chat with a server answer, for captures.
+    #[cfg(feature = "visual-snapshot")]
+    pub fn fill(&mut self, detail: serde_json::Value, cx: &mut Context<Self>) {
+        let detail = serde_json::from_value(detail).expect("a group's detail");
+        self.show(detail, false, false, cx);
+        cx.notify();
+    }
+
+    /// The group a file's team works in, once the server has named it.
+    pub(crate) fn join(&mut self, group: &str, conversation: &str, cx: &mut Context<Self>) {
+        self.conversation = conversation.to_owned();
+        if self.id != group {
+            self.id = group.to_owned();
+            self.loaded = false;
+            self.messages.clear();
+            self.round = None;
+            self.reload(false, cx);
+        }
+    }
+
+    pub(crate) fn members(&self) -> Vec<String> {
+        self.group
+            .iter()
+            .flat_map(|group| group.members.iter().map(|member| member.id.clone()))
+            .collect()
+    }
+
+    pub(crate) fn lead(&self) -> Option<&str> {
+        self.group
+            .as_ref()
+            .map(|group| group.lead.as_str())
+            .filter(|lead| !lead.is_empty())
+    }
+
+    /// Brings a bot into the chat, or takes it out of it.
+    pub(crate) fn set_member(&mut self, bot: &str, here: bool, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        let path = format!("/api/groups/{}", self.id);
+        let change = json!({ (if here { "add" } else { "remove" }): [bot] });
+        self.action_error = None;
+        self.run(
+            cx,
+            async move {
+                api.send_json::<serde_json::Value>(Method::PATCH, &path, Some(&change))
+                    .await
+            },
+            |view, result, cx| {
+                if let Err(err) = result {
+                    view.action_error = Some(err.message);
+                }
+                view.reload(false, cx);
+            },
+        );
+    }
+
+    /// What the user has picked in the file, sent along so the team knows what "this" is.
+    pub(crate) fn set_selection(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.set_selection(selection, cx));
+    }
+
+    fn build(
+        app_state: Entity<AppState>,
+        id: String,
+        file: Option<FileChat>,
+        composer: Entity<Composer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let task_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("New task title")
                 .auto_grow(1, 2)
         });
-        let sub = cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| {
-            if let ComposerEvent::Send(message) = event {
-                this.send(message.clone(), cx);
-            }
-        });
+        let sub = cx.subscribe(
+            &composer,
+            |this, _, event: &ComposerEvent, cx| match event {
+                ComposerEvent::Send(message) => this.send(message.clone(), cx),
+                ComposerEvent::Stop => this.stop(cx),
+            },
+        );
         let task_sub = cx.subscribe(&task_input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.task_draft = input.read(cx).value().to_string();
@@ -156,6 +284,10 @@ impl GroupFeed {
             app_state,
             window: window.window_handle(),
             id,
+            file,
+            conversation: String::new(),
+            round: None,
+            stopping: false,
             group: None,
             messages: Vec::new(),
             tasks: Vec::new(),
@@ -185,7 +317,12 @@ impl GroupFeed {
         view.reload(false, cx);
         view._tasks.push(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(5)).await;
+                let Ok(wait) =
+                    this.update(cx, |view, _| if view.working() { POLL_LIVE } else { POLL })
+                else {
+                    break;
+                };
+                cx.background_executor().timer(wait).await;
                 if this
                     .update(cx, |view, cx| {
                         if view.active && !view.loading {
@@ -200,6 +337,12 @@ impl GroupFeed {
         }));
         view
     }
+
+    /// The bots go on with the newest message by themselves.
+    fn working(&self) -> bool {
+        self.round.as_ref().is_some_and(GroupRound::live)
+    }
+
     fn at_bottom(&self) -> bool {
         self.scroll.offset().y + self.scroll.max_offset().y <= px(20.)
     }
@@ -254,7 +397,13 @@ impl GroupFeed {
         if (older && self.loading_older) || (!older && self.loading) {
             return;
         }
-        let Some(api) = self.app_state.read(cx).api.clone() else {
+        let Some(api) = self
+            .app_state
+            .read(cx)
+            .api
+            .clone()
+            .filter(|_| !self.id.is_empty())
+        else {
             return;
         };
         let earliest_page = older && before == self.messages.first().map(|m| m.seq);
@@ -280,73 +429,103 @@ impl GroupFeed {
                     view.loading = false;
                 }
                 match result {
-                    Ok(detail) => {
-                        view.error = None;
-                        if earliest_page || !view.loaded {
-                            view.has_more = detail.has_more;
-                        }
-                        let follow = !view.loaded || (!older && view.at_bottom());
-                        let offset = view.scroll.offset();
-                        let max_offset = view.scroll.max_offset();
-                        let preserve_scroll = earliest_page && !view.board;
-                        view.loaded = true;
-                        if !older {
-                            let members =
-                                detail.group.members.iter().map(|m| m.id.clone()).collect();
-                            view.composer.update(cx, |composer, cx| {
-                                composer.set_group_members(members, cx);
-                            });
-                            view.group = Some(detail.group);
-                            view.tasks = detail.tasks;
-                        }
-                        for message in detail.messages {
-                            if let Some(existing) =
-                                view.messages.iter_mut().find(|m| m.id == message.id)
-                            {
-                                *existing = message;
-                            } else {
-                                view.messages.push(message);
-                            }
-                        }
-                        view.messages.sort_by_key(|m| m.seq);
-                        if follow {
-                            view.scroll.scroll_to_bottom();
-                        } else if preserve_scroll {
-                            let scroll = view.scroll.clone();
-                            let entity = cx.entity_id();
-                            let _ = view.window.update(cx, |_, window, _| {
-                                // Wait until the updated transcript has been laid out.
-                                window.on_next_frame(move |window, _| {
-                                    window.on_next_frame(move |_, cx| {
-                                        if scroll.offset() == offset {
-                                            let mut next = offset;
-                                            next.y -= scroll.max_offset().y - max_offset.y;
-                                            scroll.set_offset(next);
-                                            cx.notify(entity);
-                                        }
-                                    });
-                                });
-                            });
-                        }
-                    }
+                    Ok(detail) => view.show(detail, older, earliest_page, cx),
                     Err(err) => view.error = Some(err.message),
                 }
             },
         );
     }
+    /// Puts one page of the chat on screen: the newest messages, or older ones above them.
+    fn show(&mut self, detail: Detail, older: bool, earliest_page: bool, cx: &mut Context<Self>) {
+        self.error = None;
+        if earliest_page || !self.loaded {
+            self.has_more = detail.has_more;
+        }
+        let follow = !self.loaded || (!older && self.at_bottom());
+        let offset = self.scroll.offset();
+        let max_offset = self.scroll.max_offset();
+        let preserve_scroll = earliest_page && !self.board;
+        self.loaded = true;
+        if !older {
+            let members = detail.group.members.iter().map(|m| m.id.clone()).collect();
+            self.group = Some(detail.group);
+            self.tasks = detail.tasks;
+            self.round = detail.round;
+            self.stopping &= self.working();
+            let (working, label) = (self.working(), self.working_label(cx));
+            self.composer.update(cx, |composer, cx| {
+                composer.set_group_members(members, cx);
+                composer.set_working(working, label, cx);
+            });
+        }
+        for message in detail.messages {
+            if let Some(existing) = self.messages.iter_mut().find(|m| m.id == message.id) {
+                *existing = message;
+            } else {
+                self.messages.push(message);
+            }
+        }
+        self.messages.sort_by_key(|m| m.seq);
+        if follow {
+            self.scroll.scroll_to_bottom();
+        } else if preserve_scroll {
+            let scroll = self.scroll.clone();
+            let entity = cx.entity_id();
+            let _ = self.window.update(cx, |_, window, _| {
+                // Wait until the updated transcript has been laid out.
+                window.on_next_frame(move |window, _| {
+                    window.on_next_frame(move |_, cx| {
+                        if scroll.offset() == offset {
+                            let mut next = offset;
+                            next.y -= scroll.max_offset().y - max_offset.y;
+                            scroll.set_offset(next);
+                            cx.notify(entity);
+                        }
+                    });
+                });
+            });
+        }
+    }
+
+    /// Tells the chat box whether its held message reached the server. Deferred, since a send can
+    /// fail while the window is still handling the chat box's event.
+    fn finish_send(&self, request_id: String, ok: bool, cx: &mut Context<Self>) {
+        let composer = self.composer.clone();
+        let window = self.window;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.finish_send_for(&request_id, ok, window, cx)
+                });
+            });
+        });
+    }
+
     fn send(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
         if self.sending {
             return;
         }
+        let held = self.file.as_ref().and_then(|file| (file.hold)(cx));
+        let refusal = if let Some(reason) = held {
+            Some(reason.to_string())
+        } else if self.app_state.read(cx).api.is_none() {
+            Some("Server is not connected".into())
+        } else if self.id.is_empty() {
+            Some("The chat is still loading. Try again.".into())
+        } else {
+            None
+        };
+        if refusal.is_some() {
+            self.action_error = refusal;
+            self.finish_send(message.request_id, false, cx);
+            cx.notify();
+            return;
+        }
+        if self.file.is_some() && !message.attachments.is_empty() {
+            self.stage(message, cx);
+            return;
+        }
         let Some(api) = self.app_state.read(cx).api.clone() else {
-            self.action_error = Some("Server is not connected".into());
-            let id = message.request_id.clone();
-            let input = self.composer.clone();
-            let _ = self.window.update(cx, |_, window, cx| {
-                input.update(cx, |input, cx| {
-                    input.finish_send_for(&id, false, window, cx)
-                })
-            });
             return;
         };
         let composer_id = message.request_id.clone();
@@ -408,15 +587,83 @@ impl GroupFeed {
                     }
                     Err(err) => view.action_error = Some(err.message),
                 }
-                let input = view.composer.clone();
-                let _ = view.window.update(cx, |_, window, cx| {
-                    input.update(cx, |input, cx| {
-                        input.finish_send_for(&composer_id, ok, window, cx)
-                    })
-                });
+                view.finish_send(composer_id, ok, cx);
             },
         );
     }
+
+    /// A file's attachments are kept on this computer until the server has them all, so a large
+    /// one survives a lost connection or a restart.
+    fn stage(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
+        let Some(file) = &self.file else { return };
+        let target = crate::client::source_drafts::DraftTarget::Space {
+            space_id: file.space_id.clone(),
+            path: file.path.clone(),
+            conversation: self.conversation.clone(),
+            parent: self.reply.clone(),
+        };
+        self.action_error = None;
+        let request_id = message.request_id.clone();
+        let feed = cx.entity().downgrade();
+        self.app_state.update(cx, |state, cx| {
+            state.stage_attachment_draft(
+                message,
+                target,
+                move |_, ok, cx| {
+                    // This chat can still be the one staging.
+                    cx.defer(move |cx| {
+                        let _ = feed.update(cx, |feed, cx| {
+                            if ok {
+                                feed.reply = None;
+                            }
+                            feed.finish_send(request_id, ok, cx);
+                            feed.reload(false, cx);
+                        });
+                    });
+                },
+                cx,
+            );
+        });
+    }
+
+    /// Ends the turns of every bot in this chat.
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        let Some(api) = self.app_state.read(cx).api.clone() else {
+            return;
+        };
+        if self.stopping || self.id.is_empty() {
+            return;
+        }
+        self.stopping = true;
+        self.action_error = None;
+        let path = format!("/api/groups/{}/stop", self.id);
+        self.run(
+            cx,
+            async move { api.post_json::<serde_json::Value>(&path, None).await },
+            |view, result, cx| {
+                if let Err(err) = result {
+                    view.stopping = false;
+                    view.action_error = Some(err.message);
+                }
+                view.reload(false, cx);
+            },
+        );
+    }
+}
+
+fn composer(
+    app_state: &Entity<AppState>,
+    (id, placeholder): (&'static str, &'static str),
+    draft: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<GroupFeed>,
+) -> Entity<Composer> {
+    cx.new(|cx| {
+        let mut composer =
+            Composer::new(app_state.clone(), id, placeholder, window, cx).hold_until_sent();
+        composer.set_draft_scope(draft, window, cx);
+        composer
+    })
 }
 
 impl GroupFeed {
@@ -480,6 +727,69 @@ impl GroupFeed {
             })
             .unwrap_or_else(|| crate::models::fallback_bot_label(id).to_owned())
     }
+    /// Who is at work, for the chat box's Stop.
+    fn working_label(&self, cx: &App) -> Option<String> {
+        let round = self.round.as_ref().filter(|round| round.live())?;
+        let mut bots: Vec<_> = round.working.iter().map(|turn| &turn.bot_id).collect();
+        bots.sort();
+        bots.dedup();
+        Some(match bots.as_slice() {
+            [] => "Choosing who answers".into(),
+            [bot] => format!("{} is working", self.name(bot, cx)),
+            more => format!("{} bots are working", more.len()),
+        })
+    }
+
+    /// A chat nobody has written in: who leads it and what can be asked.
+    fn render_quiet(&self, rush: RushTheme, cx: &App) -> AnyElement {
+        let agents = &self.app_state.read(cx).agents;
+        let lead = self.lead().unwrap_or("main");
+        let agent = agents.iter().find(|agent| agent.matches_id(lead));
+        let name = agent.map_or_else(|| self.name(lead, cx), |agent| agent.name.clone());
+        let ask = self.file.as_ref().map_or_else(
+            || "Say what you need. The bots it concerns split the work, or name one with @.".into(),
+            |file| file.ask.clone(),
+        );
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .child(portrait_aura(
+                render_bot_avatar(agent, lead, PORTRAIT, cx),
+                px(PORTRAIT),
+                bot_accent(agent, lead, rush.is_dark).fill,
+                &rush,
+            ))
+            .child(
+                v_flex()
+                    .max_w(px(280.0))
+                    .gap_1()
+                    .text_center()
+                    .child(section_heading(div()).text_color(rush.text).child(name))
+                    .child(
+                        div()
+                            .type_size(TYPE_SECONDARY)
+                            .text_color(rush.text_muted)
+                            .child(ask),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// A line from the group itself.
+    fn note_row(&self, message: &Message, rush: RushTheme) -> AnyElement {
+        div()
+            .id(SharedString::from(format!("group-note-{}", message.id)))
+            .w_full()
+            .py_2()
+            .text_center()
+            .type_size(TYPE_MICRO)
+            .text_color(rush.text_muted)
+            .child(message.body.clone())
+            .into_any_element()
+    }
+
     fn message_row(
         &self,
         index: usize,
@@ -721,7 +1031,11 @@ impl GroupFeed {
 impl Render for GroupFeed {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let padding = crate::theme::page_content_padding(window);
+        let padding = if self.file.is_some() {
+            COLUMN_INSET
+        } else {
+            crate::theme::page_content_padding(window)
+        };
         let mut rows = Vec::new();
         let today = chrono::Local::now().date_naive();
         let mut previous_day = None;
@@ -764,6 +1078,12 @@ impl Render for GroupFeed {
                 prev_author = None;
                 prev_created_at = None;
             }
+            if message.author == GROUP_AUTHOR {
+                rows.push(self.note_row(message, rush));
+                prev_author = None;
+                prev_created_at = None;
+                continue;
+            }
             let is_user = message.author == "operator";
             let has_visible_parent = message
                 .parent_id
@@ -793,27 +1113,34 @@ impl Render for GroupFeed {
             prev_author = Some(message.author.as_str());
             prev_created_at = Some(&message.created_at);
         }
-        // A member can have several queued messages. Show one presence row per bot,
-        // and keep work from its other conversations out of this transcript.
+        // Bots at work show once: with their part above the chat box, or here.
         let agents = &self.app_state.read(cx).agents;
-        let mut working = std::collections::HashSet::new();
-        for delivery in self.messages.iter().flat_map(|m| &m.deliveries) {
+        if let Some(round) = &self.round {
             use crate::views::chat::presence::{BotPresence, render_presence_row};
-            if matches!(delivery.state.as_str(), "pending" | "processing")
-                && working.insert(&delivery.bot_id)
-            {
-                let bot = agents.iter().find(|a| a.matches_id(&delivery.bot_id));
+            for turn in round.speaking() {
+                let bot = agents.iter().find(|a| a.matches_id(&turn.bot_id));
+                let presence = if turn.state == "processing" {
+                    BotPresence::Working
+                } else {
+                    BotPresence::Thinking
+                };
                 rows.push(render_presence_row(
-                    format!("group-presence-{}-{}", self.id, delivery.bot_id),
+                    format!("group-presence-{}-{}", self.id, turn.bot_id),
                     bot,
-                    &delivery.bot_id,
-                    BotPresence::Working,
+                    &turn.bot_id,
+                    presence,
                     bot.and_then(|a| a.current_step.as_deref()),
                     Default::default(),
                     cx,
                 ));
             }
         }
+        let parts = self.round.as_ref().and_then(|round| {
+            let narrow = self.file.is_some();
+            render_parts(round, agents, |id| self.name(id, cx), narrow, rush, cx)
+        });
+        let quiet = self.messages.is_empty() && (self.loaded || self.file.is_some());
+        let quiet = (quiet && !self.working()).then(|| self.render_quiet(rush, cx));
         let reply_label = self.reply.as_ref().map(|id| {
             self.messages
                 .iter()
@@ -834,7 +1161,7 @@ impl Render for GroupFeed {
             .relative()
             .size_full()
             .min_h_0()
-            .bg(rush.surface)
+            .when(self.file.is_none(), |pane| pane.bg(rush.surface))
             .when(!self.board, |pane| {
                 pane.on_drag_move::<ExternalPaths>(cx.listener(
                     |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
@@ -874,11 +1201,11 @@ impl Render for GroupFeed {
             .when_some(self.error.clone(), |v, error| {
                 v.child(
                     h_flex()
-                        .px_4()
+                        .px(padding)
                         .gap_2()
                         .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
-                        .child(format!("Could not refresh group: {error}"))
+                        .child(format!("Could not refresh the chat: {error}"))
                         .child(
                             ghost_button("group-retry")
                                 .label("Try again")
@@ -889,7 +1216,7 @@ impl Render for GroupFeed {
             .when_some(self.action_error.clone(), |v, error| {
                 v.child(
                     div()
-                        .px_4()
+                        .px(padding)
                         .type_size(TYPE_SECONDARY)
                         .text_color(rush.danger)
                         .child(error),
@@ -926,20 +1253,17 @@ impl Render for GroupFeed {
                                             ),
                                     )
                                 })
-                                .when(!self.loaded && self.error.is_none(), |v| {
-                                    v.child(
-                                        div()
-                                            .text_color(rush.text_muted)
-                                            .child("Loading conversation…"),
-                                    )
-                                })
-                                .when(self.loaded && self.messages.is_empty(), |v| {
-                                    v.child(
-                                        div()
-                                            .text_color(rush.text_muted)
-                                            .child("Start the conversation. Mention a bot or reply to address someone; other messages invite up to four relevant bots."),
-                                    )
-                                })
+                                .when(
+                                    quiet.is_none() && !self.loaded && self.error.is_none(),
+                                    |v| {
+                                        v.child(
+                                            div()
+                                                .text_color(rush.text_muted)
+                                                .child("Loading conversation…"),
+                                        )
+                                    },
+                                )
+                                .children(quiet)
                                 .children(rows),
                         ),
                 )
@@ -949,6 +1273,7 @@ impl Render for GroupFeed {
                         .px(padding)
                         .pb(padding)
                         .gap_2()
+                        .children(parts)
                         .when_some(reply_label, |v, label| {
                             v.child(
                                 h_flex()

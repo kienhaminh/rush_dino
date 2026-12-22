@@ -2,6 +2,7 @@ use super::*;
 
 use std::fs;
 
+use rushdino_agent::AgentMessageStore;
 use rushdino_common::db;
 
 async fn store() -> (SpaceStore, Arc<SqlitePool>, tempfile::TempDir) {
@@ -16,8 +17,8 @@ async fn store() -> (SpaceStore, Arc<SqlitePool>, tempfile::TempDir) {
     (SpaceStore::new(pool.clone(), data_dir), pool, home)
 }
 
-fn runtime(pool: &Arc<SqlitePool>) -> rushdino_agent::AgentRuntime {
-    rushdino_agent::AgentRuntime::new(pool.clone())
+fn groups(pool: &Arc<SqlitePool>) -> Groups {
+    Groups::new(Arc::new(AgentMessageStore::new(pool.clone())))
 }
 
 #[tokio::test]
@@ -114,13 +115,10 @@ async fn local_files_have_chat_but_no_server_bytes() {
     assert_eq!(tree["entries"].as_array().unwrap().len(), 2);
     assert!(!tree.to_string().contains(&token));
     assert!(find_file(&pool, id, path).await.unwrap().is_none());
-    let rt = runtime(&pool);
-    let first = store.open(&rt, id, path).await.unwrap().file;
+    let first = store.open(&groups(&pool), id, path).await.unwrap().file;
     assert!(store.read(id, path).await.is_err());
     assert!(store.open_raw(id, path).await.is_err());
-    let prompt = file_prompt(&space, &first, "Question");
-    assert!(prompt.contains(path));
-    assert!(!prompt.contains("Folder:"));
+    assert!(first.group_id.is_some());
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM context_hub_sources")
             .fetch_one(&*pool)
@@ -133,10 +131,15 @@ async fn local_files_have_chat_but_no_server_bytes() {
         .await
         .unwrap();
     assert_eq!(
-        store.open(&rt, id, renamed).await.unwrap().file.id,
+        store
+            .open(&groups(&pool), id, renamed)
+            .await
+            .unwrap()
+            .file
+            .id,
         first.id
     );
-    assert!(store.open(&rt, id, path).await.is_err());
+    assert!(store.open(&groups(&pool), id, path).await.is_err());
     crate::spaces::hybrid::apply(&pool, id, request("unlink", renamed))
         .await
         .unwrap();
@@ -146,7 +149,12 @@ async fn local_files_have_chat_but_no_server_bytes() {
         true
     );
     assert_eq!(
-        store.open(&rt, id, renamed).await.unwrap().file.id,
+        store
+            .open(&groups(&pool), id, renamed)
+            .await
+            .unwrap()
+            .file
+            .id,
         first.id
     );
 }

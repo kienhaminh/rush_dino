@@ -649,7 +649,23 @@ impl SessionToolContext {
         let discover = self.workspace_catalog
             && ctx.telegram_card_dm_id.is_none()
             && crate::channel_turn::channel_of_context(ctx).is_none();
-        crate::tool_search::TurnTools::new(self.offered_definitions(ctx), registry, discover)
+        let mut at_hand = Vec::new();
+        if ctx
+            .conversation_id
+            .as_deref()
+            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some())
+        {
+            at_hand.push("group_chat");
+        }
+        if crate::mission_folders::desktop_mission(ctx.mission_id.as_deref()) {
+            at_hand.push("space");
+        }
+        crate::tool_search::TurnTools::new(
+            self.offered_definitions(ctx),
+            registry,
+            discover,
+            &at_hand,
+        )
     }
 
     /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without

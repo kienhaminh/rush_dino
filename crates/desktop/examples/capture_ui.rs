@@ -62,6 +62,8 @@ mod gallery;
 mod media;
 #[path = "capture_ui/song.rs"]
 mod song;
+#[path = "capture_ui/team.rs"]
+mod team;
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
@@ -1812,8 +1814,7 @@ fn main() {
                 })
             });
             let detail = json!({
-                "file": {"id":"preview", "spaceId":"studio", "path":path, "kind":kind, "conversationId":"studio-chat"},
-                "teamMessages":[]
+                "file": {"id":"preview", "spaceId":"studio", "path":path, "kind":kind, "conversationId":"studio-chat"}
             });
             let handle: AnyWindowHandle = if scene == "file_document_revision" {
                 cx.open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
@@ -1865,6 +1866,12 @@ fn main() {
             .is_none_or(|only| song::SCENE.starts_with(only))
         {
             saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
+        }
+        if only
+            .as_deref()
+            .is_none_or(|only| team::SCENE.starts_with(only))
+        {
+            saved.extend(team::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
         saved.extend(media::capture(
             &mut cx,

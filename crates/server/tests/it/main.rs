@@ -41,6 +41,7 @@ mod event_triggers;
 mod fresh_home;
 mod group_chat;
 mod group_live;
+mod group_swarm;
 mod host_metrics;
 mod jev_memory;
 mod knowledge_promotions;

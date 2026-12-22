@@ -361,7 +361,7 @@ impl FilePage {
         }
         self.flush_canvas_frame(path, cx);
         self.draw_next(cx);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
         Ok(())
     }
@@ -611,7 +611,7 @@ impl FilePage {
                         }
                         this.canvas_editor.epoch += 1;
                         this.draw_next(cx);
-                        this.sync_composer(cx);
+                        this.sync_selection(cx);
                     }
                     Err(err) if err.status_code == Some(404) => {
                         this.canvas_editor.pending.remove(&path);
@@ -619,7 +619,7 @@ impl FilePage {
                         this.canvas.select_frame(None);
                         this.canvas_editor.epoch += 1;
                         this.load_canvas(cx);
-                        this.sync_composer(cx);
+                        this.sync_selection(cx);
                     }
                     _ => {
                         draft.error = Some(

@@ -175,17 +175,16 @@ pub async fn start(
     request_id: &str,
     input: StartRunInput,
 ) -> Result<RunOperationResult> {
-    start_with_mission_source(state, logical_owner, caller, request_id, input, None, None).await
+    start_with_mission(state, logical_owner, caller, request_id, input, None).await
 }
 
-async fn start_with_mission_source(
+async fn start_with_mission(
     state: &RuntimeState,
     logical_owner: &str,
     caller: Option<&Caller>,
     request_id: &str,
     input: StartRunInput,
     mission_id: Option<String>,
-    operator_source: Option<String>,
 ) -> Result<RunOperationResult> {
     input.validate()?;
     crate::input_guard::validate_inbound_text(&input.message)?;
@@ -229,7 +228,6 @@ async fn start_with_mission_source(
     .await?;
     overrides.selected_skills = selected_skills;
     overrides.mission_id = mission_id.filter(|s| !s.trim().is_empty());
-    overrides.operator_source = operator_source;
     let session_id = input
         .session_id
         .clone()
@@ -392,24 +390,6 @@ fn nonempty(value: &str, name: &str) -> Result<()> {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SteeringInput {
-    pub run_id: String,
-    pub request_id: Option<String>,
-}
-
-impl SteeringInput {
-    pub(crate) fn request_id_or_new(&self) -> String {
-        self.request_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-    }
-}
-
 pub(crate) fn logical_owner(owner_id: &str) -> String {
     rushdino_common::digest::sha256_hex(json!([owner_id, Option::<Value>::None]).to_string())
 }
@@ -439,17 +419,6 @@ pub(crate) async fn start_http_run_in_with_request_id(
     input: StartRunInput,
     mission_id: Option<String>,
 ) -> Result<RunSnapshot> {
-    start_http_run_in_with_source(runtime, operator_id, request_id, input, mission_id, None).await
-}
-
-pub(crate) async fn start_http_run_in_with_source(
-    runtime: &RuntimeState,
-    operator_id: &str,
-    request_id: Option<String>,
-    input: StartRunInput,
-    mission_id: Option<String>,
-    operator_source: Option<String>,
-) -> Result<RunSnapshot> {
     let logical_owner = logical_owner(operator_id);
     let request_id = match request_id {
         Some(raw) => {
@@ -458,14 +427,13 @@ pub(crate) async fn start_http_run_in_with_source(
         }
         None => uuid::Uuid::new_v4().to_string(),
     };
-    let admission = start_with_mission_source(
+    let admission = start_with_mission(
         runtime,
         &logical_owner,
         None,
         &request_id,
         input,
         mission_id,
-        operator_source,
     )
     .await?;
     let data = match (admission.status, admission.data) {

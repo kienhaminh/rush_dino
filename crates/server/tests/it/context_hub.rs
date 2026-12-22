@@ -468,9 +468,11 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
         let sent = h.api.post(&format!("{route}/files/messages"), json!({
             "path":path, "message":format!("Read the reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
         })).await;
-        let run = sent["run"]["id"].as_str().expect("file chat run");
-        let terminal = h.api.wait_terminal(run).await;
-        assert_eq!(terminal["state"], "completed", "{terminal}");
+        let chat = h
+            .api
+            .wait_group(sent["file"]["groupId"].as_str().expect("file chat"))
+            .await;
+        assert_eq!(chat["round"]["state"], "done", "{chat}");
         let requests = h.requests.lock().unwrap();
         let result = requests[before..]
             .iter()
@@ -659,7 +661,7 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     let task = json!({"tool":"space","args":{"action":"enqueue_local_check","path":"take.wav","operation_id":"take-one"}});
     let request = json!({"path":"brief.md","message":task.to_string(),"requestId":"check-test-1"});
     let sent = server.api.post(&url, request.clone()).await;
-    let chat = sent["file"]["conversationId"].as_str().unwrap();
+    let chat = sent["file"]["groupId"].as_str().unwrap();
     final_request.wait_for_request().await;
     let tree = format!("/api/spaces/{space}/tree");
     let before = server.api.get(&tree).await;
@@ -669,18 +671,15 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     final_request.release();
     let server = support::server::start_server(home.path(), port, secret).await;
     let repeat = server.api.post(&url, request).await;
-    assert_eq!(repeat["run"]["id"], sent["run"]["id"]);
+    assert_eq!(repeat["message"]["id"], sent["message"]["id"]);
+    // The interrupted turn runs again and its check stays the same one.
+    let chat = server.api.wait_group(chat).await;
+    let messages = chat["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{chat}");
+    assert_eq!(messages[0]["author"], "operator");
     assert_eq!(
         &server.api.get(&tree).await["entries"][0]["pendingCheck"],
         pending
-    );
-    let history = server.api.get(&format!("/api/conversations/{chat}")).await;
-    let messages = history["messages"].as_array().unwrap();
-    assert_eq!(messages.iter().filter(|v| v["role"] == "user").count(), 1);
-    let queries = llm.requests.lock().unwrap().len();
-    assert_eq!(
-        queries, 2,
-        "first call queued the check and the final call was interrupted"
     );
     server.kill().await;
     provider.stop().await;

@@ -179,39 +179,15 @@ impl ApiClient {
         .await
     }
 
-    /// Sends a message to the file's team, or steers its running turn.
+    /// Sends a message to the file's team. `request_id` names it, so a retry posts it once.
     pub async fn space_file_message(
         &self,
         id: &str,
         request: FileMessageRequest,
-        run_id: Option<&str>,
-    ) -> Result<Value, ApiError> {
-        let mut value = body(&request)?;
-        value["selection"] = Value::Null;
-        if let Some(run_id) = run_id {
-            value["steering"] =
-                json!({ "runId": run_id, "requestId": uuid::Uuid::new_v4().to_string() });
-        }
-        self.post_json(
-            &format!("/api/spaces/{}/files/messages", seg(id)),
-            Some(&value),
-        )
-        .await
-    }
-
-    pub async fn space_file_message_with_id(
-        &self,
-        id: &str,
-        request: FileMessageRequest,
-        run_id: Option<&str>,
         request_id: &str,
     ) -> Result<Value, ApiError> {
         let mut value = body(&request)?;
-        value["selection"] = Value::Null;
         value["requestId"] = json!(request_id);
-        if let Some(run_id) = run_id {
-            value["steering"] = json!({ "runId": run_id, "requestId": request_id });
-        }
         self.post_json(
             &format!("/api/spaces/{}/files/messages", seg(id)),
             Some(&value),
@@ -224,8 +200,7 @@ impl ApiClient {
         self.disk(id, false, move |root| local_disk::canvas(root, &path))
             .await
     }
-
-    /// Ends a file team's turn (the chat box's Stop).
+    /// Ends a run.
     pub async fn abort_run(&self, run_id: &str) -> Result<Value, ApiError> {
         self.post_json(
             &format!("/api/runs/{}/abort", seg(run_id)),

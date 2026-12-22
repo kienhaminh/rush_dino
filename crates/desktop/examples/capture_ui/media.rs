@@ -85,8 +85,7 @@ pub fn capture(
                 });
             });
             let detail: FileDetail = serde_json::from_value(json!({
-                "file": {"id": "media", "spaceId": SPACE, "path": path, "kind": kind_of(path), "conversationId": "chat"},
-                "teamMessages": []
+                "file": {"id": "media", "spaceId": SPACE, "path": path, "kind": kind_of(path), "conversationId": "chat", "groupId": "group"}
             }))
             .expect("file detail");
             let (window, _) = file_page::open(

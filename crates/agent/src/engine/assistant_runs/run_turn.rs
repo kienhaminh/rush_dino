@@ -160,21 +160,14 @@ impl AgentEngine {
         } else {
             None
         };
-        let source = if pinned_to_project
-            || crate::mission_folders::desktop_mission(mission_id.as_deref())
+        let operator_messages = if crate::groups::wakes::group_of_conversation(&conversation_id)
+            .is_some()
         {
-            sqlx::query_scalar::<_, String>(
-                "SELECT content FROM operator_run_sources WHERE run_id=?",
-            )
-            .bind(&run_id)
-            .fetch_optional(self.pool.as_ref())
-            .await?
-        } else {
-            Some(user_input.to_owned())
-        };
-        let operator_messages = if origin == AdmissionOrigin::DirectOperator
+            crate::groups::wakes::operator_words(&self.pool, &conversation_id, &user_msg_id).await?
+        } else if origin == AdmissionOrigin::DirectOperator
             && turn == crate::caller::Turn::Main
-            && source.is_some()
+            && !pinned_to_project
+            && !crate::mission_folders::desktop_mission(mission_id.as_deref())
             && crate::caller::agent_turn(user_input).is_none()
         {
             messages
@@ -182,7 +175,7 @@ impl AgentEngine {
                 .find(|message| message.id == user_msg_id)
                 .map(|message| crate::runtime_context::OperatorMessage {
                     id: message.id.clone(),
-                    text: source.unwrap_or_default(),
+                    text: user_input.to_owned(),
                     conversation_id: conversation_id.clone(),
                     said_at: message.created_at,
                 })

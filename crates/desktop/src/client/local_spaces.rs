@@ -831,9 +831,9 @@ mod tests {
                 FileMessageRequest {
                     path: path.into(),
                     message: "hello".into(),
-                    selection: Some("NEVER_SHARE_THIS".into()),
+                    parent_id: None,
                 },
-                None,
+                "sync-test-1",
             )
             .await
             .unwrap();

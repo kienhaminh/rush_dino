@@ -28,24 +28,6 @@ impl crate::engine::AgentEngine {
         admit(&self.conversation, run_id, request_id, content).await?;
         self.runtime.get_run(run_id).await
     }
-    /// Admit an operator message whose prompt was enriched by the trusted Space adapter.
-    pub async fn steer_run_with_operator_source(
-        &self,
-        run_id: &str,
-        request_id: &str,
-        content: &str,
-        source: &str,
-    ) -> Result<crate::RunSnapshot> {
-        admit_with_source(
-            &self.conversation,
-            run_id,
-            request_id,
-            content,
-            Some(source),
-        )
-        .await?;
-        self.runtime.get_run(run_id).await
-    }
 }
 
 async fn admit(
@@ -54,22 +36,7 @@ async fn admit(
     request_id: &str,
     content: &str,
 ) -> Result<()> {
-    admit_with_source(conversation_manager, run_id, request_id, content, None).await
-}
-
-async fn admit_with_source(
-    conversation_manager: &crate::conversation::ConversationManager,
-    run_id: &str,
-    request_id: &str,
-    content: &str,
-    source: Option<&str>,
-) -> Result<()> {
     let pool = conversation_manager.pool();
-    if source.is_some_and(|text| text.trim().is_empty() || !content.contains(text)) {
-        return Err(AppError::Validation(
-            "invalid operator message source".into(),
-        ));
-    }
     if request_id.trim().is_empty() || request_id.len() > 256 || content.trim().is_empty() {
         return Err(AppError::Validation(
             "Steering requires a message and a requestId of at most 256 bytes".into(),
@@ -102,13 +69,6 @@ async fn admit_with_source(
         conversation_manager
             .insert_message(&mut tx, conversation, &message, false)
             .await?;
-        if let Some(source) = source {
-            sqlx::query("INSERT INTO operator_message_sources(message_id,content) VALUES(?,?)")
-                .bind(&message.id)
-                .bind(source)
-                .execute(&mut *tx)
-                .await?;
-        }
         sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES (?,?,?)")
             .bind(run_id)
             .bind(request_id)
@@ -128,12 +88,19 @@ async fn admit_with_source(
 }
 
 /// The run and store of a turn that takes same-run operator messages: Main's own top-level
-/// turn. Delegated and teammate turns never do.
+/// turn, and every bot's turn in a group. Delegated and other teammate turns never do.
 pub(crate) fn steerable(context: &ToolExecutionContext) -> Option<(&str, &Arc<SqlitePool>)> {
-    if !context.is_main() || context.delegation_depth != 0 {
+    if !(context.is_main() || group_turn(context).is_some()) || context.delegation_depth != 0 {
         return None;
     }
     Some((context.run_id.as_deref()?, context.run_pool.as_ref()?))
+}
+
+fn group_turn(context: &ToolExecutionContext) -> Option<&str> {
+    context
+        .conversation_id
+        .as_deref()
+        .filter(|id| crate::groups::wakes::group_of_conversation(id).is_some())
 }
 
 /// The operator messages of this run not in `seen`, recorded as the turn's operator input.
@@ -147,53 +114,53 @@ pub(crate) async fn take(
     let Some((run, pool)) = steerable(context) else {
         return Ok(Vec::new());
     };
+    if let Some(conversation) = group_turn(context) {
+        crate::groups::wakes::absorb(pool, conversation, run).await?;
+    }
     let pending = boundary(pool, run, seen, close).await?;
-    if context.turn == crate::caller::Turn::Main {
+    if let Some(conversation) = group_turn(context) {
+        // Only the operator's posts are taken in, as they wrote them.
+        add_operator_messages(context, conversation, &pending)?;
+    } else if context.turn == crate::caller::Turn::Main {
         if let Some(conversation_id) = &context.conversation_id {
-            record_operator_messages(context, pool, conversation_id, &pending).await?;
+            record_operator_messages(context, conversation_id, &pending)?;
         }
     }
     Ok(pending)
 }
 
-async fn record_operator_messages(
+fn record_operator_messages(
     context: &ToolExecutionContext,
-    pool: &SqlitePool,
     conversation_id: &str,
     pending: &[Message],
 ) -> Result<()> {
-    let mut admitted = Vec::new();
-    for message in pending {
-        let text = if context.workspace_fenced
-            || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
-        {
-            sqlx::query_scalar::<_, String>(
-                "SELECT content FROM operator_message_sources WHERE message_id=?",
-            )
-            .bind(&message.id)
-            .fetch_optional(pool)
-            .await?
-        } else {
-            Some(message.content.clone())
-        };
-        if let Some(text) = text {
-            admitted.push(OperatorMessage {
-                id: message.id.clone(),
-                text,
-                conversation_id: conversation_id.to_owned(),
-                said_at: message.created_at,
-            });
+    if context.workspace_fenced
+        || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
+    {
+        // Words that are not taken as the operator's must not leave an earlier CLI grant active.
+        if context.desktop_turn && !pending.is_empty() {
+            let _ = context.desktop_cli_closed.set(());
         }
+        return Ok(());
     }
-    // Missing raw Space text must not leave an earlier CLI grant active.
-    if context.desktop_turn && pending.last().map(|m| &m.id) != admitted.last().map(|m| &m.id) {
-        let _ = context.desktop_cli_closed.set(());
-    }
+    add_operator_messages(context, conversation_id, pending)
+}
+
+fn add_operator_messages(
+    context: &ToolExecutionContext,
+    conversation_id: &str,
+    pending: &[Message],
+) -> Result<()> {
     context
         .operator_messages
         .write()
         .map_err(|_| AppError::Agent("operator message context unavailable".into()))?
-        .extend(admitted);
+        .extend(pending.iter().map(|message| OperatorMessage {
+            id: message.id.clone(),
+            text: message.content.clone(),
+            conversation_id: conversation_id.to_owned(),
+            said_at: message.created_at,
+        }));
     Ok(())
 }
 

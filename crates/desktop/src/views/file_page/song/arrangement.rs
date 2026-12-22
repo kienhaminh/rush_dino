@@ -421,7 +421,7 @@ impl FilePage {
                     this.pick_track(ix, cx);
                     this.song.section = Some(sx);
                     this.song.tab = part.editor();
-                    this.sync_composer(cx);
+                    this.sync_selection(cx);
                     cx.notify();
                 }))
                 .into_any_element(),

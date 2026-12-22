@@ -237,7 +237,7 @@ impl FilePage {
                     Err(_) if this.canvas.detail.is_some() => {}
                     Err(err) => this.canvas.error = Some(err.message),
                 }
-                this.sync_composer(cx);
+                this.sync_selection(cx);
             },
         );
     }
@@ -407,19 +407,19 @@ impl FilePage {
     fn select_page(&mut self, folder: String, cx: &mut Context<Self>) {
         self.canvas.select_page(Some(folder));
         self.load_frames(cx);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
     fn select_frame(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         self.canvas.select_frame(path);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
     fn select_layer(&mut self, path: String, layer: String, cx: &mut Context<Self>) {
         self.canvas.select_layer(&path, &layer);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 

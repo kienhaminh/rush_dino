@@ -1596,6 +1596,23 @@ route /api/dreams/collisions/{}/resolve
 field InputFieldOption.description
 field InputFieldOption.recommended
 
+[level 7]
+field Detail.round
+field FileMessageRequest.parent_id
+field GroupPart.after
+field GroupPart.id
+field GroupPart.owner
+field GroupPart.status
+field GroupPart.title
+field GroupRound.listening
+field GroupRound.parts
+field GroupRound.state
+field GroupRound.working
+field GroupTurn.bot_id
+field GroupTurn.state
+field SpaceFile.group_id
+route /api/groups/{}/stop
+
 [renamed]
 # None yet.
 

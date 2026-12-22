@@ -228,7 +228,7 @@ impl FilePage {
                     }
                     Err(err) => state.error = Some(err.message),
                 }
-                this.sync_composer(cx);
+                this.sync_selection(cx);
             },
         );
     }
@@ -302,7 +302,7 @@ impl FilePage {
     fn persist_edit(&mut self, cx: &mut Context<Self>) {
         self.song.changed();
         self.save_song(cx);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -329,7 +329,7 @@ impl FilePage {
         if line.is_some() {
             self.song.track = None;
         }
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -337,7 +337,7 @@ impl FilePage {
         self.song.track = Some(ix);
         self.song.note = None;
         self.song.line = None;
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -349,7 +349,7 @@ impl FilePage {
             .song
             .as_ref()
             .and_then(|song| song.tracks.iter().position(|t| t.part == "melody"));
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 

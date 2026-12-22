@@ -270,6 +270,37 @@ impl BoardTurn<'_> {
         self.create_in_group(new, group).await
     }
 
+    /// A part of a group's work for the actor or another member. Being in the group is what
+    /// allows it, not the reporting lines.
+    pub(crate) async fn create_part(
+        &self,
+        group: &str,
+        title: String,
+        description: String,
+        owner: Option<&str>,
+    ) -> Result<BotTask> {
+        let owner = match owner {
+            Some(owner) => self.work.resolve_bot(owner)?,
+            None => self.actor.clone(),
+        };
+        let task = self
+            .work
+            .tasks
+            .create_in_group(
+                CreateBotTaskInput {
+                    title,
+                    description,
+                    assigned_agent: Some(owner.clone()),
+                    created_by: Some(self.actor.clone()),
+                    ..Default::default()
+                },
+                Some(group),
+            )
+            .await?;
+        self.work.touched_by_other(&self.actor, Some(&owner)).await;
+        Ok(task)
+    }
+
     pub(crate) async fn create_in_group(
         &self,
         new: NewTask,

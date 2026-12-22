@@ -168,8 +168,6 @@ pub(crate) struct AssistantRunJob {
 
 #[derive(Default)]
 pub struct AssistantRunOverrides {
-    /// Original operator text for a prompt enriched by a trusted server adapter.
-    pub operator_source: Option<String>,
     pub mission_id: Option<String>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,

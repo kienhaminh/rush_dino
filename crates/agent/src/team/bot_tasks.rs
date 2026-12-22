@@ -362,15 +362,27 @@ impl BotTaskStore {
         summary: Option<&str>,
         evidence: &[String],
     ) -> Result<BotTask> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let updated = Self::complete_in(&mut tx, id, author, summary, evidence).await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    pub(crate) async fn complete_in(
+        tx: &mut sqlx::SqliteConnection,
+        id: &str,
+        author: &str,
+        summary: Option<&str>,
+        evidence: &[String],
+    ) -> Result<BotTask> {
         let summary = summary.map(str::trim).filter(|s| !s.is_empty());
         if summary.is_some_and(|s| s.chars().count() > MAX_NOTE_CHARS) {
             return Err(AppError::Validation(format!(
                 "note must be at most {MAX_NOTE_CHARS} characters"
             )));
         }
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let updated = Self::update_in(
-            &mut tx,
+            tx,
             id,
             UpdateBotTaskInput {
                 status: Some("completed".into()),
@@ -378,7 +390,7 @@ impl BotTaskStore {
             },
         )
         .await?;
-        crate::task_evidence::record_in(&mut tx, id, summary, evidence).await?;
+        crate::task_evidence::record_in(tx, id, summary, evidence).await?;
         if let Some(body) = summary {
             let note_id = Uuid::new_v4().to_string();
             sqlx::query(
@@ -393,7 +405,7 @@ impl BotTaskStore {
             .await?;
             let extractor = rushdino_context::AnchorExtractor::default();
             rushdino_context::sync_task_note_in(
-                &mut tx,
+                tx,
                 &rushdino_context::TaskNoteGraphRecord {
                     id: note_id,
                     task_id: id.to_owned(),
@@ -412,11 +424,10 @@ impl BotTaskStore {
             )
             .await?;
         }
-        tx.commit().await?;
         Ok(updated)
     }
 
-    async fn update_in(
+    pub(crate) async fn update_in(
         tx: &mut sqlx::SqliteConnection,
         id: &str,
         input: UpdateBotTaskInput,
@@ -770,19 +781,6 @@ impl BotTaskStore {
         row.map(row_to_task).transpose()
     }
 
-    /// Every task carrying `label` (such as a Space file's board label), in board order.
-    pub async fn with_label(&self, label: &str) -> Result<Vec<BotTask>> {
-        let rows = sqlx::query(&format!(
-            "SELECT {TASK_COLUMNS} FROM bot_tasks \
-             WHERE EXISTS (SELECT 1 FROM json_each(labels_json) WHERE value = ?1) \
-             ORDER BY position ASC, updated_at DESC"
-        ))
-        .bind(label)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        rows.into_iter().map(row_to_task).collect()
-    }
-
     /// Tasks on the boards of `agents` that are not done, plus done ones finished after `done_since`.
     pub async fn board_for(
         &self,
@@ -822,11 +820,13 @@ impl BotTaskStore {
         rows.into_iter().map(row_to_task).collect()
     }
 
-    /// The next backlog task on `agent`'s own board: most urgent first, then board order.
+    /// The next backlog task on `agent`'s own board: most urgent first, then board order. A part
+    /// of a group's work is left to its group, which starts it.
     pub async fn next_backlog_for(&self, agent: &str) -> Result<Option<BotTask>> {
         let row = sqlx::query(&format!(
             "SELECT {TASK_COLUMNS} FROM bot_tasks \
              WHERE assigned_agent = ?1 AND status = 'todo' \
+               AND id NOT IN (SELECT task_id FROM group_parts) \
              ORDER BY {PRIORITY_ORDER}, position ASC, created_at ASC LIMIT 1"
         ))
         .bind(normalize_agent_name(agent))

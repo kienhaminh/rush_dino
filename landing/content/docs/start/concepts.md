@@ -8,7 +8,7 @@ RushDino is built for a single operator. Everything — your conversation histor
 ## Team & collaboration
 
 - **[Bots & Roles](../guides/bots.md):** You start with **Dino** (Main) in one continuous chat, and can add specialized peer teammates with their own instructions, model tier, and tool permissions.
-- **[Groups](../guides/groups.md):** Bring multiple teammates into one shared thread with quoted replies and linked Kanban cards.
+- **[Groups](../guides/groups.md):** Write once in a shared chat; the bots whose role it touches split the work and report back together.
 - **[Routines](../guides/routines.md):** Schedule recurring background checks that stay quiet until a condition is met, or post updates to Desktop or Telegram.
 
 ## Workspaces

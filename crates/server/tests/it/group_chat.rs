@@ -22,6 +22,14 @@ async fn bot(h: &ToolHarness, name: &str) -> String {
     result["id"].as_str().expect("bot id").to_owned()
 }
 
+/// The answer of the quick read that picks who a message concerns, or `None` for any other request.
+fn picks(request: &Value, members: &[&str]) -> Option<String> {
+    request["messages"]
+        .to_string()
+        .contains("open_parts")
+        .then(|| json!({ "members": members }).to_string())
+}
+
 async fn group(h: &ToolHarness, lead: &str, members: &[&str]) -> Value {
     h.api
         .post(
@@ -101,10 +109,7 @@ async fn group_history_membership_tasks_and_retries() {
 
     let task = h
         .api
-        .post(
-            &format!("{path}/tasks"),
-            json!({"title":"Follow up", "assignee":peer}),
-        )
+        .post(&format!("{path}/tasks"), json!({"title":"Follow up"}))
         .await;
     let view = h.api.get(&path).await;
     assert!(view["tasks"]
@@ -164,10 +169,12 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
     let path = format!("/api/groups/{}", g["id"].as_str().unwrap());
     h.api.turn("desktop", "private-dm-only-secret").await;
     *h.llm.responder.lock().unwrap() = Some(Arc::new(|request| {
-        request["messages"]
-            .to_string()
-            .contains("group-only")
-            .then(|| "group-only-reply-marker".to_owned())
+        picks(request, &["main"]).or_else(|| {
+            request["messages"]
+                .to_string()
+                .contains("group-only")
+                .then(|| "group-only-reply-marker".to_owned())
+        })
     }));
 
     let plain = h
@@ -198,11 +205,7 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
             .find(|m| m["id"] == id)
             .unwrap();
         let deliveries = post["deliveries"].as_array().unwrap();
-        assert_eq!(
-            deliveries.len(),
-            if id == plain_id { 2 } else { 1 },
-            "{post}"
-        );
+        assert_eq!(deliveries.len(), 1, "{post}");
         assert!(deliveries.iter().any(|d| d["botId"] == *target));
     }
     let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id NOT LIKE 'group:%' AND content LIKE '%group-only % marker%'")
@@ -218,7 +221,10 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
         let requests = h.requests.lock().unwrap();
         let group_requests: Vec<_> = requests
             .iter()
-            .filter(|r| r["messages"].to_string().contains("group-only"))
+            .filter(|r| {
+                r["tools"].as_array().is_some_and(|tools| !tools.is_empty())
+                    && r["messages"].to_string().contains("group-only")
+            })
             .collect();
         assert!(
             group_requests.len() >= 2,
@@ -433,7 +439,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
     let author = bot(&h, "card-author").await;
-    let author_marker = format!("Your member ID: {author}.");
+    let author_marker = format!("(member ID {author})");
     *h.llm.responder.lock().unwrap() = Some(Arc::new(move |request| {
         request["messages"]
             .to_string()
@@ -447,7 +453,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
         .api
         .post(
             &format!("{path}/tasks"),
-            json!({"title":"card-consultation-trigger","assignee":author}),
+            json!({"title":"card-consultation-trigger"}),
         )
         .await;
     assert_eq!(h.api.get(&path).await["messages"], json!([]));
@@ -489,7 +495,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
         .api
         .post(
             &format!("/api/tasks/{}/dispatch", task["id"].as_str().unwrap()),
-            json!({}),
+            json!({"agentId":author}),
         )
         .await;
     let receipt = dispatched["messageId"].as_str().expect("inbox delivery");
@@ -582,7 +588,7 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .api
         .post(
             &format!("/api/groups/{}/tasks", g["id"].as_str().unwrap()),
-            json!({"title":"Check the result","assignee":worker}),
+            json!({"title":"Check the result"}),
         )
         .await;
     let id = card["id"].as_str().unwrap();
@@ -649,10 +655,13 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
     let owner = bot(&h, "ops").await;
     let analyst = bot(&h, "stock").await;
     let writer = bot(&h, "comms").await;
-    let marker = format!("Your member ID: {analyst}.");
+    let marker = format!("(member ID {analyst})");
     *h.llm.responder.lock().unwrap() = Some(Arc::new(move |request| {
+        if let Some(picked) = picks(request, &["stock", "comms"]) {
+            return Some(picked);
+        }
         let messages = request["messages"].to_string();
-        messages.contains("Your member ID:").then(|| {
+        messages.contains("(member ID ").then(|| {
             if messages.contains(&marker) {
                 "We have 12 available."
             } else {

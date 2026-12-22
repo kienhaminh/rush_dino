@@ -28,7 +28,7 @@ Jump straight into the mechanism or platform guide you need.
     Configure Dino and peer teammates with roles, model tiers, and handoffs.
   </Card>
   <Card title="Groups" icon="users" href="/guides/groups">
-    Run multi-bot group chats with shared context and linked Kanban cards.
+    Write once in a shared chat and let the bots split the work.
   </Card>
   <Card title="Routines" icon="clock" href="/guides/routines">
     Schedule recurring checks with quiet mode or outbound notifications.

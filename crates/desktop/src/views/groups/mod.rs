@@ -2,6 +2,7 @@
 mod details;
 mod editor;
 pub mod feed;
+mod round;
 
 use crate::client::ApiError;
 use crate::state::{AppState, NavSection};

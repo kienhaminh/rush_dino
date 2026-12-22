@@ -299,12 +299,15 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
         if paused || !(row.get::<bool, _>("is_main") || row.get::<bool, _>("inbox_enabled")) {
             return Ok(());
         }
-        let old = previous.as_ref().filter(|msg| msg.to_agent == owner);
-        let is_group = read("origin_group_id").is_some();
-        let root = read("origin_group_id")
-            .map(|g| crate::groups::wakes::conversation_id(&g, &owner))
-            .or_else(|| old.and_then(|m| m.root_chat_conversation_id.clone()));
-        let wake=insert_structured(&mut tx,SendMessageOptions {
+        let wake_id = match crate::groups::parts::resume(&mut tx, id).await? {
+            crate::groups::parts::Resumed::Here(wake) => wake,
+            crate::groups::parts::Resumed::Elsewhere => {
+                let old = previous.as_ref().filter(|msg| msg.to_agent == owner);
+                let is_group = read("origin_group_id").is_some();
+                let root = read("origin_group_id")
+                    .map(|g| crate::groups::wakes::conversation_id(&g, &owner))
+                    .or_else(|| old.and_then(|m| m.root_chat_conversation_id.clone()));
+                let wake = insert_structured(&mut tx,SendMessageOptions {
             from:crate::team_board::BOARD_SENDER.into(),
             to:owner.clone(),
             kind:Some("handoff".into()),
@@ -316,13 +319,16 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
             content:format!("{}\n{outcome} Inspect this card's wait details and notes with team_tasks get before continuing. Verify evidence and handle only the remaining work.",task_brief_for_card(&task, is_group)),
             ..Default::default()
         }).await?;
+                BotTaskStore::mark_dispatched_in(&mut tx, id, &owner, &wake.id).await?;
+                Some(wake.id)
+            }
+        };
         sqlx::query("UPDATE task_waits SET state='resumed',outcome=?,wake_id=? WHERE task_id=?")
             .bind(&outcome)
-            .bind(&wake.id)
+            .bind(&wake_id)
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        BotTaskStore::mark_dispatched_in(&mut tx, id, &owner, &wake.id).await?;
         note(&mut tx, id, &outcome).await?;
         let now_ts = Utc::now().to_rfc3339();
         if let (Some(rev_id), Some(decision)) = (

@@ -48,7 +48,7 @@ pub async fn chat_with_context(
     // One scheduled dream can issue requests on several provider profiles.
     if matches!(
         purpose,
-        Purpose::Dreaming | Purpose::Heartbeat | Purpose::TriggerCheck
+        Purpose::Dreaming | Purpose::Heartbeat | Purpose::TriggerCheck | Purpose::GroupHearing
     ) {
         call.identity = Some(crate::background_model::trace_identity(
             provider,

@@ -25,7 +25,13 @@ pub(crate) struct TurnTools {
 }
 
 impl TurnTools {
-    pub fn new(initial: Vec<ToolDefinition>, registry: &ToolRegistry, discover: bool) -> Self {
+    /// `at_hand` names tools this turn is sure to need, offered without a search.
+    pub fn new(
+        initial: Vec<ToolDefinition>,
+        registry: &ToolRegistry,
+        discover: bool,
+        at_hand: &[&str],
+    ) -> Self {
         let name = crate::tool_catalog::TOOL_SEARCH.name;
         if !discover || registry.is_disabled(name) || registry.get(name).is_some() {
             return Self {
@@ -33,9 +39,10 @@ impl TurnTools {
                 search: None,
             };
         }
-        let (mut core, catalog): (Vec<_>, Vec<_>) = initial
-            .into_iter()
-            .partition(|def| CORE.contains(&def.name.as_str()));
+        let (mut core, catalog): (Vec<_>, Vec<_>) = initial.into_iter().partition(|def| {
+            let name = def.name.as_str();
+            CORE.contains(&name) || at_hand.contains(&name)
+        });
         if catalog.is_empty() {
             return Self {
                 initial: core,

@@ -169,7 +169,6 @@ fn build_run_overrides(
         selected_skills: Vec::new(),
         ephemeral_context: Vec::new(),
         mission_id: None,
-        operator_source: None,
         recovery_attempt: 0,
         outside_sources: Vec::new(),
     })

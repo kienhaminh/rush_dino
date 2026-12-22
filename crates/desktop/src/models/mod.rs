@@ -10,7 +10,6 @@ pub mod settings;
 pub mod setup;
 pub mod song;
 pub mod spaces;
-pub mod team_thread;
 pub mod video_media;
 
 pub use agents::*;

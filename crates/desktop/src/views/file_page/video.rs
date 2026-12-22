@@ -255,7 +255,7 @@ impl FilePage {
                         state.save_error = None;
                         state.dirty = false;
                         state.conflict = false;
-                        this.sync_composer(cx);
+                        this.sync_selection(cx);
                         if preview {
                             this.render_movie(None, false, cx);
                         }
@@ -407,7 +407,7 @@ impl FilePage {
             .detach();
         }
         self.video.dirty = true;
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         self.save_video(cx);
         cx.notify();
     }
@@ -433,7 +433,7 @@ impl FilePage {
         self.video.position = position.min(p.frames().saturating_sub(1));
         self.video.player.seek(self.video.position);
         self.tick_video(cx);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -466,7 +466,7 @@ impl FilePage {
                     v.ticking = v.player.needs_tick();
                     let ticking = v.ticking;
                     if !ticking {
-                        this.sync_composer(cx);
+                        this.sync_selection(cx);
                     }
                     cx.notify();
                     ticking

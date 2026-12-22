@@ -201,15 +201,7 @@ pub(super) fn capture(
     );
 
     let detail: FileDetail = serde_json::from_value(json!({
-        "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1" },
-        "teamMessages": [
-            { "id": "t1", "from_agent": "main", "to_agent": "architect", "kind": "request", "state": "done",
-              "content": "Anh muốn trang chủ gọn hơn, nút đăng ký nổi bật hơn. Architect xem lại bố cục và giá nhé.", "created_at": "2026-12-07T09:01:00Z" },
-            { "id": "t2", "from_agent": "architect", "to_agent": "main", "kind": "reply", "state": "done",
-              "content": "Nút Sign up nên nằm ngay dưới tiêu đề. Em sửa giá gói Pro thành $29 / month.", "created_at": "2026-12-07T09:02:00Z" },
-            { "id": "t3", "from_agent": "main", "to_agent": "builder", "kind": "request", "state": "open",
-              "content": "Builder chuyển nút Sign up lên dưới tiêu đề Hero, giữ màu xanh.", "created_at": "2026-12-07T09:03:00Z" }
-        ]
+        "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1", "groupId": "file-group" }
     }))
     .expect("file detail fixture");
 

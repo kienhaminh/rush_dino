@@ -264,27 +264,6 @@ fn presence_says_where_a_bot_works() {
 }
 
 #[test]
-fn the_team_is_everyone_with_a_post_or_task() {
-    let detail: FileDetail = serde_json::from_value(json!({
-        "file": { "id": "f", "spaceId": "s", "path": "App.canvas", "kind": "canvas", "conversationId": "c" },
-        "tasks": [ { "id": "t", "title": "Draw", "status": "todo", "assignedAgent": "qa" } ],
-        // The server sends agent message store rows as they are: snake_case, every field.
-        "teamMessages": [ {
-            "id": "p", "from_agent": "main", "to_agent": "designer", "content": "go", "read": false,
-            "created_at": "2026-12-07T01:00:00Z", "state": "processed", "reply_to_message_id": null,
-            "failure_reason": null, "assignment_tier": null, "assignment_profile_id": null,
-            "assignment_model": null, "mission_id": "m", "root_chat_conversation_id": "c",
-            "root_run_id": null, "loop_id": null, "kind": "request", "expected_proof": null,
-            "boundaries": null, "artifact_refs": [], "hop_count": 1, "channel_card": null
-        } ],
-        "activeRun": { "id": "r1", "state": "running" }
-    }))
-    .unwrap();
-    assert_eq!(file_team(&detail), ["main", "designer", "qa"]);
-    assert_eq!(detail.active_run.map(|r| r.id), Some("r1".to_owned()));
-}
-
-#[test]
 fn recent_files_come_from_every_read_space_newest_first() {
     let mut data = SpacesData {
         list: vec![FolderSpace {

@@ -594,6 +594,8 @@ impl InboxDispatcher {
                 conversation_id: conversation_id.clone(),
                 said_at,
             }]
+        } else if group_input.is_some() {
+            crate::groups::wakes::operator_words(pool.as_ref(), &conv_id, &message.id).await?
         } else {
             Vec::new()
         };
@@ -1029,10 +1031,12 @@ impl InboxDispatcher {
                     )
                     .await?;
             }
+            // A group settles its own parts.
             if crate::groups::wakes::is_group_sender(&message.from_agent) {
                 crate::groups::wakes::after_turn(&self.store, &message.id, &reply).await?;
+                continue;
             }
-            if !from_channel && !crate::groups::wakes::is_group_sender(&message.from_agent) {
+            if !from_channel {
                 self.store.mark_processed(&message.id).await?;
             }
             self.settle_board_task(&self.turn.agent_manager.get_main().id, message)
