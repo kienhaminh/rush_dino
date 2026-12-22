@@ -6,7 +6,7 @@
 
 use gpui::{ClipboardItem, Context};
 
-use super::{AppState, ServerKind, ServerStatus};
+use super::{AppState, ServerStatus};
 use crate::client::backend::CompatIssue;
 use crate::models::UpdateMode;
 use crate::models::agents::AgentMood;
@@ -91,13 +91,6 @@ impl AppState {
             .as_ref()
             .map(|s| s.current_version.clone())
             .or_else(|| self.health.as_ref().and_then(|h| h.version.clone()));
-        let server_label = match (host, self.active_server.as_ref()) {
-            (Some(h), _) if h.platform.is_some() => h.platform.clone().unwrap_or_default(),
-            (_, Some(active)) if active.kind == ServerKind::Local => "Local".to_owned(),
-            (Some(h), _) => h.name.clone(),
-            (None, Some(active)) => active.name.clone(),
-            (None, None) => String::new(),
-        };
         Inputs {
             app_version: app_version().to_owned(),
             app_latest: updates.desktop_version(),
@@ -111,7 +104,6 @@ impl AppState {
                     host,
                 )
             }),
-            server_label,
             compat: self.compat_issue(),
             server_behind: self.server_behind_app(),
             working_bots: self
@@ -126,6 +118,11 @@ impl AppState {
                 .count(),
             app: updates.app.clone(),
             server_installing: updates.server_busy && !updates.checking,
+            server_error: updates
+                .feedback
+                .as_ref()
+                .filter(|(_, is_error)| *is_error)
+                .map(|(message, _)| message.clone()),
         }
     }
 
@@ -376,7 +373,10 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn deploy_hosted_update(&mut self, cx: &mut Context<Self>) {
+    /// Asks the server's host to deploy the newest release and waits until the new server
+    /// answers. With `then_app` the desktop update follows; a server that declined or did not
+    /// come back leaves the app as it is.
+    pub fn deploy_hosted_update(&mut self, then_app: bool, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -423,6 +423,9 @@ impl AppState {
                             false,
                             cx,
                         );
+                        if then_app {
+                            state.update_app(cx);
+                        }
                     }
                     Err(message) => {
                         // A previously pending snapshot is no longer reliable after a timeout.
@@ -589,9 +592,10 @@ impl AppState {
             Action::Later => self.set_updates_open(false, cx),
             Action::UpdateApp => self.update_app(cx),
             Action::InstallServer => self.install_server_update(false, cx),
-            Action::DeployServer => self.deploy_hosted_update(cx),
+            Action::DeployServer => self.deploy_hosted_update(false, cx),
             Action::RetryServer => self.retry_server_update(cx),
             Action::UpdateBoth => self.install_server_update(true, cx),
+            Action::DeployBoth => self.deploy_hosted_update(true, cx),
             Action::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 self.set_updates_open(false, cx);

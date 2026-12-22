@@ -320,7 +320,12 @@ fn render_update_rows(
         {
             (DotTone::Live, "Updating server")
         }
-        Some(s) if s.hosted_update.is_some() && offer.is_none() => (DotTone::Idle, "Hosted server"),
+        // A deploy integration offers Update now only for a newer release; otherwise the server
+        // already runs the latest one. Old failure receipts don't apply to a hosted deploy.
+        Some(s) if s.hosted_update.is_some() && offer.is_some() => {
+            (DotTone::Live, "Update available")
+        }
+        Some(s) if s.hosted_update.is_some() => (DotTone::Ok, "Up to date"),
         Some(s) if s.interrupted_install.is_some() => (DotTone::Bad, "Repair required"),
         Some(s) if s.failure.is_some() => (DotTone::Bad, "Update failed"),
         Some(s) if s.apply_requested => (DotTone::Live, "Installing update"),
@@ -372,14 +377,21 @@ fn render_update_rows(
 
     let can_install = managed && status.is_some_and(|s| s.hosted_update.is_none());
     let mut actions: Vec<AnyElement> = Vec::new();
-    if let Some(hosted) = status.and_then(|s| s.hosted_update.as_ref()) {
+    if let Some(hosted) = status.and_then(|s| s.hosted_update.as_ref())
+        && offer.is_some()
+    {
         let app_state = view.app_state.clone();
         actions.push(
             secondary_button("settings-hosted-update")
                 .label("Update now")
                 .disabled(update_busy || update_checking || !has_api || hosted.pending)
                 .on_click(move |_, window, cx| {
-                    crate::shell::updates::confirm_hosted_update(app_state.clone(), window, cx)
+                    crate::shell::updates::confirm_hosted_update(
+                        app_state.clone(),
+                        false,
+                        window,
+                        cx,
+                    )
                 })
                 .into_any_element(),
         );

@@ -22,8 +22,10 @@ use crate::updates::decide::{
 };
 
 const FOOTER_BUTTON: f32 = 28.0;
-/// The popover is a little narrower than the 256px sidebar so it never reaches past it.
-const POPOVER_WIDTH: f32 = 244.0;
+/// The popover stays inside the sidebar: its width less this margin on each side.
+const POPOVER_MARGIN: f32 = 8.0;
+/// Title, note and part names line up after the 16px state icon and its 8px gap.
+const TEXT_INSET: f32 = 24.0;
 
 /// The update button for the sidebar footer (28px, between the spacer and the Settings
 /// button), or `None` when there is nothing to do. The footer calls this on every render.
@@ -110,11 +112,11 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
         Tone::Accent => state_icon(FooterState::Ready, &rush),
     };
 
-    let mut card = v_flex()
-        .id("sidebar-updates-card")
-        .w(px(POPOVER_WIDTH))
-        .gap_3()
-        .p_3()
+    // What this is about first: the state and what the main button does; then one row per
+    // part; then the buttons.
+    let header = v_flex()
+        .w_full()
+        .gap_1()
         .child(
             h_flex()
                 .w_full()
@@ -130,33 +132,48 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
                         .text_color(rush.text)
                         .child(spec.title.clone()),
                 ),
-        );
-    for (ix, row) in spec.rows.iter().enumerate() {
-        card = card.child(update_row(app_state, ix, row, &rush));
-    }
-    if let Some(note) = spec.note.clone() {
-        card = card.child(
-            div()
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text_muted)
-                .child(note),
-        );
-    }
-    card = card.child(h_flex().w_full().gap_1p5().justify_end().children(
-        spec.buttons.iter().enumerate().map(|(ix, spec)| {
-            action_button(
-                app_state,
-                SharedString::from(format!("update-action-{ix}")),
-                spec,
+        )
+        .when_some(spec.note.clone(), |this, note| {
+            this.child(
+                div()
+                    .pl(px(TEXT_INSET))
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_muted)
+                    .child(note),
             )
-        }),
-    ));
+        });
+    let rows = v_flex().w_full().gap_3().children(
+        spec.rows
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| update_row(app_state, ix, row, &rush)),
+    );
+    let buttons =
+        h_flex()
+            .w_full()
+            .gap_1p5()
+            .justify_end()
+            .children(spec.buttons.iter().enumerate().map(|(ix, spec)| {
+                action_button(
+                    app_state,
+                    SharedString::from(format!("update-action-{ix}")),
+                    spec,
+                )
+            }));
+    let card = v_flex()
+        .id("sidebar-updates-card")
+        .w(super::sidebar_state::APP_SIDEBAR_WIDTH - px(2.0 * POPOVER_MARGIN))
+        .gap_4()
+        .p_4()
+        .child(header)
+        .when(!spec.rows.is_empty(), |this| this.child(rows))
+        .child(buttons);
     // A floating layer in the app's one raised surface.
     crate::theme::floating_surface(card, &rush).into_any_element()
 }
 
-/// One part: its icon, name, `from → to`, an optional hint, and its own button when two
-/// parts update.
+/// One part: its icon, its name over `from → to` and an optional hint, and on the right its own
+/// button when two parts update.
 fn update_row(
     app_state: &Entity<AppState>,
     ix: usize,
@@ -180,42 +197,49 @@ fn update_row(
     };
     h_flex()
         .w_full()
-        .gap_2()
-        .items_start()
+        .gap_3()
+        .items_center()
         .child(
-            div().flex_shrink_0().pt(px(1.0)).child(
-                Icon::new(icon)
-                    .size(crate::theme::ICON_LG)
-                    .text_color(rush.icon),
-            ),
-        )
-        .child(
-            v_flex()
+            h_flex()
                 .flex_1()
                 .min_w_0()
+                .gap_2()
+                .items_start()
                 .child(
-                    div()
-                        .type_size(TYPE_SECONDARY)
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rush.text)
-                        .child(row.title.clone()),
+                    div().flex_shrink_0().pt(px(1.0)).child(
+                        Icon::new(icon)
+                            .size(crate::theme::ICON_LG)
+                            .text_color(rush.icon),
+                    ),
                 )
-                .when_some(versions, |this, versions| {
-                    this.child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .child(versions),
-                    )
-                })
-                .when_some(row.hint.clone(), |this, hint| {
-                    this.child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(hint_color)
-                            .child(hint),
-                    )
-                }),
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .type_size(TYPE_SECONDARY)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rush.text)
+                                .child(row.title.clone()),
+                        )
+                        .when_some(versions, |this, versions| {
+                            this.child(
+                                div()
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(rush.text_muted)
+                                    .child(versions),
+                            )
+                        })
+                        .when_some(row.hint.clone(), |this, hint| {
+                            this.child(
+                                div()
+                                    .type_size(TYPE_MICRO)
+                                    .text_color(hint_color)
+                                    .child(hint),
+                            )
+                        }),
+                ),
         )
         .when_some(row.action.as_ref(), |this, action| {
             this.child(div().flex_shrink_0().child(action_button(
@@ -238,7 +262,7 @@ pub(crate) fn action_button(
     let action = spec.action.clone();
     let button = if spec.primary {
         primary_button(id)
-    } else if spec.label == "Update" || spec.action == Action::DeployServer {
+    } else if spec.label == "Update" {
         secondary_button(id)
     } else {
         ghost_button(id)
@@ -246,8 +270,8 @@ pub(crate) fn action_button(
     button
         .label(spec.label.clone())
         .on_click(move |_, window, cx| {
-            if action == Action::DeployServer {
-                confirm_hosted_update(state.clone(), window, cx);
+            if matches!(action, Action::DeployServer | Action::DeployBoth) {
+                confirm_hosted_update(state.clone(), action == Action::DeployBoth, window, cx);
                 return;
             }
             state.update(cx, |s, cx| s.run_update_action(action.clone(), cx));
@@ -255,9 +279,11 @@ pub(crate) fn action_button(
         .into_any_element()
 }
 
-/// Confirm the restart against the server and deployment shown when the dialog opened.
+/// Confirm the restart against the server and deployment shown when the dialog opened. With
+/// `then_app` the app updates after the server.
 pub(crate) fn confirm_hosted_update(
     state: Entity<AppState>,
+    then_app: bool,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
@@ -273,12 +299,24 @@ pub(crate) fn confirm_hosted_update(
                 .map(|h| h.deployment_id.clone()),
         )
     };
+    let (title, body, action) = if then_app {
+        (
+            "Update server and app?",
+            "The server restarts first, then the app updates. A busy server declines the request.",
+            "Update both",
+        )
+    } else {
+        (
+            "Update server?",
+            "The server restarts on the new version. A busy server declines the request.",
+            "Update server",
+        )
+    };
     crate::theme::confirm_dialog(
         crate::theme::Confirm {
-            title: "Update server now?".into(),
-            body: "The host will restart this server, even if it is already up to date. Busy servers will decline the request."
-                .into(),
-            action: "Update now".into(),
+            title: title.into(),
+            body: body.into(),
+            action: action.into(),
             destructive: false,
         },
         move |_, cx| {
@@ -292,7 +330,7 @@ pub(crate) fn confirm_hosted_update(
                         .map(|h| &h.deployment_id)
                         == deployment.as_ref()
                 {
-                    s.deploy_hosted_update(cx);
+                    s.deploy_hosted_update(then_app, cx);
                 }
             });
         },

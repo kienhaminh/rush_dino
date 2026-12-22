@@ -249,6 +249,19 @@ fn scenes() -> Vec<Scene> {
         scene("updates_two", setup_updates_two, false),
         scene("updates_app_bound", setup_updates_app_bound, false),
         scene("updates_hosted", setup_updates_hosted, false),
+        scene("updates_hosted_deploy", setup_updates_hosted_deploy, false),
+        scene(
+            "updates_hosted_deploy_new",
+            setup_updates_hosted_deploy_new,
+            false,
+        ),
+        scene("updates_hosted_only", setup_updates_hosted_only, false),
+        scene("updates_hosted_busy", setup_updates_hosted_busy, false),
+        scene(
+            "updates_uptodate_hosted",
+            setup_updates_uptodate_hosted,
+            false,
+        ),
         scene("updates_mismatch", setup_updates_mismatch, false),
         scene("updates_server_behind", setup_updates_server_behind, false),
         scene(
@@ -4451,6 +4464,47 @@ fn setup_updates_hosted(state: &mut AppState) {
     updates_fixture(state, false, None, true, true);
     // The server's latest release is newer than what runs there.
     state.updates.latest_server = Some(semver::Version::parse("0.1.4").unwrap());
+}
+
+/// An app update while a Railway server with a deploy token already runs the latest release:
+/// only the app row, no Update now for the server.
+fn setup_updates_hosted_deploy(state: &mut AppState) {
+    setup_home(state);
+    state.updates.server_host = Some(host_fixture("web", Some("Railway")));
+    updates_fixture(state, false, None, true, true);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.hosted_update = Some(rushdino_desktop::models::chat::HostedUpdateInfo {
+            deployment_id: "example-deployment".to_owned(),
+            pending: false,
+        });
+    }
+}
+
+/// The same with a newer server release out: Update both.
+fn setup_updates_hosted_deploy_new(state: &mut AppState) {
+    setup_updates_hosted_deploy(state);
+    state.updates.latest_server = Some(semver::Version::parse("0.1.4").unwrap());
+}
+
+/// Only the server has a newer release: Update server.
+fn setup_updates_hosted_only(state: &mut AppState) {
+    setup_updates_hosted_deploy_new(state);
+    state.updates.desktop_release = None;
+}
+
+/// The server declined Update both because its bots are at work.
+fn setup_updates_hosted_busy(state: &mut AppState) {
+    setup_updates_hosted_deploy_new(state);
+    state.updates.feedback = Some((
+        "The server is busy. Try again when active work has finished.".to_owned(),
+        true,
+    ));
+}
+
+/// Check for Updates… with everything current on a Railway server with a deploy token.
+fn setup_updates_uptodate_hosted(state: &mut AppState) {
+    setup_updates_hosted_deploy(state);
+    state.updates.desktop_release = None;
 }
 
 fn setup_updates_mismatch(state: &mut AppState) {
