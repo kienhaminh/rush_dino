@@ -142,6 +142,8 @@ pub(super) fn render_parts(
             _ => rush.border_strong,
         };
         let owner = part.owner.as_deref();
+        let status = SharedString::from(round.status(part));
+        let tip = status.clone();
         h_flex()
             .id(SharedString::from(format!("group-part-{}", part.id)))
             .h(px(ROW))
@@ -185,6 +187,11 @@ pub(super) fn render_parts(
             }))
             .child(
                 div()
+                    .id(SharedString::from(format!("group-part-status-{}", part.id)))
+                    // The parts it waits for can be cut short.
+                    .when(!part.after.is_empty(), |line| {
+                        line.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    })
                     .flex_shrink_0()
                     .max_w(px(if narrow { 110.0 } else { 220.0 }))
                     .truncate()
@@ -194,7 +201,7 @@ pub(super) fn render_parts(
                     } else {
                         rush.text_subtle
                     })
-                    .child(round.status(part)),
+                    .child(status),
             )
     });
     Some(
@@ -202,6 +209,8 @@ pub(super) fn render_parts(
             .w_full()
             .rounded(RADIUS_LG)
             .bg(rush.item)
+            .border_1()
+            .border_color(rush.hair)
             .py_1()
             .child(
                 h_flex()

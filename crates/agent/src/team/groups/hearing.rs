@@ -27,7 +27,6 @@ use crate::{
     background_model::BackgroundModels,
     jev::{GroupFit, JevClient},
     tracing::{traced, Purpose, SpanOpener},
-    usage_metrics_store::UsageMetricsStore,
 };
 
 const PROMPT: &str = include_str!("../../../../catalog/prompts/jobs/group-hearing.md");
@@ -118,7 +117,6 @@ pub(crate) struct Listening {
     pub jev: Option<Arc<JevClient>>,
     pub models: Option<BackgroundModels>,
     pub agents: Arc<AgentManager>,
-    pub usage: UsageMetricsStore,
     pub spans: SpanOpener,
 }
 
@@ -197,7 +195,7 @@ async fn pick(
             Err(_) => tracing::warn!(%group, "Jev timed out on a group message; asking a model"),
         }
     }
-    match tokio::time::timeout(TIMEOUT, read(reader, group, members, input)).await {
+    match tokio::time::timeout(TIMEOUT, read(reader, members, input)).await {
         Ok(Ok(picked)) => picked,
         outcome => {
             let error = match outcome {
@@ -273,12 +271,7 @@ async fn input(
     }))
 }
 
-async fn read(
-    reader: &Listening,
-    group: &str,
-    members: &[Listener],
-    input: Value,
-) -> Result<Vec<String>> {
+async fn read(reader: &Listening, members: &[Listener], input: Value) -> Result<Vec<String>> {
     let models = reader
         .models
         .as_ref()
@@ -317,13 +310,6 @@ async fn read(
         Some(&reader.spans),
     )
     .await?;
-    crate::engine::persist_usage_metric_from_execution(
-        &reader.usage,
-        &format!("group:{group}"),
-        &response,
-        &choice.trace_identity(),
-    )
-    .await;
     picked(&response.content, members)
         .ok_or_else(|| AppError::Provider("the quick read named no members".into()))
 }

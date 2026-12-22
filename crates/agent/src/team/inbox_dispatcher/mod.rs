@@ -331,9 +331,6 @@ impl InboxDispatcher {
             jev: self.upgrade_engine().and_then(|engine| engine.jev()),
             models: self.background.clone(),
             agents: self.turn.agent_manager.clone(),
-            usage: crate::usage_metrics_store::UsageMetricsStore::new(
-                self.turn.conversation.pool().clone(),
-            ),
             spans: self.turn.spans.clone(),
         };
         match read {

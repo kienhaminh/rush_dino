@@ -358,6 +358,18 @@ esac
         .filter(|(_, body)| body.contains("takes a part"))
         .collect();
     assert_eq!(took, [(drums.as_str(), "drums takes a part.")], "{chat}");
+    // What the read cost is in the usage figures.
+    let usage = h
+        .api
+        .get("/api/metrics/compare?purpose=group_hearing&groupBy=provider")
+        .await;
+    let groups = usage["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{usage}");
+    assert_eq!(groups[0]["figures"]["calls"], 1, "{usage}");
+    assert!(
+        groups[0]["figures"]["tokensPerTurn"]["prompt"].as_f64() > Some(0.0),
+        "{usage}"
+    );
     h.stop().await;
 }
 
