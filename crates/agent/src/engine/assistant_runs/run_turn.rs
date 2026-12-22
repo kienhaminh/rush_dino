@@ -159,21 +159,13 @@ impl AgentEngine {
         } else {
             None
         };
-        let source = match &space_binding {
-            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
-            | crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => {
-                sqlx::query_scalar::<_, String>(
-                    "SELECT content FROM operator_run_sources WHERE run_id=?",
-                )
-                .bind(&run_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?
-            }
-            crate::mission_folders::SpaceBinding::None => Some(user_input.to_owned()),
-        };
-        let operator_messages = if origin == AdmissionOrigin::DirectOperator
+        let operator_messages = if crate::groups::wakes::group_of_conversation(&conversation_id)
+            .is_some()
+        {
+            crate::groups::wakes::operator_words(&self.pool, &conversation_id, &user_msg_id).await?
+        } else if origin == AdmissionOrigin::DirectOperator
             && turn == crate::caller::Turn::Main
-            && source.is_some()
+            && !space_binding.is_pinned_folder()
             && crate::caller::agent_turn(user_input).is_none()
         {
             messages
@@ -181,7 +173,7 @@ impl AgentEngine {
                 .find(|message| message.id == user_msg_id)
                 .map(|message| crate::runtime_context::OperatorMessage {
                     id: message.id.clone(),
-                    text: source.unwrap_or_default(),
+                    text: user_input.to_owned(),
                     conversation_id: conversation_id.clone(),
                     said_at: message.created_at,
                 })

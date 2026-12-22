@@ -4,8 +4,9 @@ description: >-
   message yourself. Use get for history, members and linked work. Use send_message for the group, @slug
   to address someone, or parent_id to reply to the author. Share only information appropriate for all
   members. On a card, omit group_id to use its group. In a group reply, use your final answer to post
-  and @mention teammates. Only a lead can update the group. Use create_task for a Kanban card. Creating
-  a card does not dispatch it. Group messages natively render ```ui compact YAML cards, ```mermaid
+  and @mention teammates. Only a lead can update the group. create_task adds a card to the group's work;
+  one with an owner starts by itself. In a group turn it is a part of the message's work and yours unless
+  you name an assignee. Group messages natively render ```ui compact YAML cards, ```mermaid
   diagrams, and structured data fences (`csv`/`json`/`yaml`/`toml`); load the `interactive-ui`
   skill for full YAML UI node specs.
 parameters:
@@ -19,10 +20,12 @@ parameters:
             - create
             - update
             - send_message
-            - create_task
+          type: string
+        - const: create_task
+          description: In a group turn the task is a part of its work and starts by itself.
           type: string
         - const: complete_task
-          description: Record the outcome of the currently dispatched group card only.
+          description: Record the outcome of your own part, or of the currently dispatched group card.
           type: string
     add:
       description: Members to invite on update.
@@ -31,8 +34,24 @@ parameters:
       type:
         - array
         - 'null'
+    after:
+      description: IDs of parts that must be done before this one starts (`create_task` in a group turn).
+      items:
+        type: string
+      type:
+        - array
+        - 'null'
+    area:
+      description: >-
+        The place in the shared file this part works on, named as the file names it: a track, a section,
+        a heading, a frame, a clip (`create_task`). Your cursor rests there.
+      type:
+        - string
+        - 'null'
     assignee:
-      description: A member's bot ID or slug, subject to normal board permissions.
+      description: >-
+        A member's bot ID or slug, subject to normal board permissions. In a group turn, any member; you
+        unless you name someone.
       type:
         - string
         - 'null'
@@ -102,6 +121,11 @@ parameters:
         - 'null'
     status:
       description: 'Required for complete_task: completed, in_progress or needs_you.'
+      type:
+        - string
+        - 'null'
+    task_id:
+      description: Your part to complete, when you hold several.
       type:
         - string
         - 'null'

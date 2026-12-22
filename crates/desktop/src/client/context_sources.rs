@@ -103,14 +103,14 @@ pub(crate) async fn deliver_pending(
                     .map_err(|e| e.message)?;
                 let body = crate::views::composer::attached_source_text(&record.text, &refs);
                 let serialized = match &record.target {
-                    DraftTarget::Space {
-                        path, selection, ..
-                    } => serde_json::to_string(&crate::models::spaces::FileMessageRequest {
-                        path: path.clone(),
-                        message: body.clone(),
-                        selection: selection.clone(),
-                    })
-                    .map_err(|e| e.to_string())?,
+                    DraftTarget::Space { path, parent, .. } => {
+                        serde_json::to_string(&crate::models::spaces::FileMessageRequest {
+                            path: path.clone(),
+                            message: body.clone(),
+                            parent_id: parent.clone(),
+                        })
+                        .map_err(|e| e.to_string())?
+                    }
                     _ => body.clone(),
                 };
                 let prepared = PreparedDraft {
@@ -158,22 +158,16 @@ pub(crate) async fn deliver_pending(
                 DraftTarget::Space {
                     space_id,
                     path,
-                    run_id,
-                    selection,
+                    parent,
                     ..
                 } => {
                     let request = crate::models::spaces::FileMessageRequest {
                         path: path.clone(),
                         message: prepared.body.clone(),
-                        selection: selection.clone(),
+                        parent_id: parent.clone(),
                     };
                     retry(|| {
-                        api.space_file_message_with_id(
-                            space_id,
-                            request.clone(),
-                            run_id.as_deref(),
-                            &prepared.request_id,
-                        )
+                        api.space_file_message(space_id, request.clone(), &prepared.request_id)
                     })
                     .await
                     .map_err(|e| e.message)?;

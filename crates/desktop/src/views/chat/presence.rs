@@ -15,6 +15,7 @@ mod transition;
 use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, ConversationState};
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
+use crate::views::chat::message_row::{MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP};
 use rushdino_dino::portrait::State;
 pub(super) use transition::{render_presence_avatar, static_presence_avatar};
 
@@ -410,7 +411,7 @@ pub fn render_presence_row(
     let (presence, _) = settle_presence(&element_id, presence);
     let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
     let status = SharedString::from(presence.status_line_with_work(step, work, agent));
-    let avatar = static_presence_avatar(agent, id_hint, 36.0, presence, cx);
+    let avatar = static_presence_avatar(agent, id_hint, MESSAGE_AVATAR_SIZE, presence, cx);
     let line = div()
         .type_size(TYPE_SECONDARY)
         .text_color(if presence.needs_you() {
@@ -421,12 +422,13 @@ pub fn render_presence_row(
         .child(status);
     div()
         .w_full()
+        .px_2p5()
         .child(
             gpui_component::h_flex()
                 .id(element_id)
                 .h(px(44.0))
                 .items_center()
-                .gap_2()
+                .gap(px(MESSAGE_GUTTER_GAP))
                 .cursor_default()
                 .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
                 .child(avatar)

@@ -26,7 +26,7 @@ pub const POPOVER_TRAVEL: Pixels = px(6.0);
 /// slide in or out: a little over [`MOTION_PANEL`], since it moves a whole column of the page.
 pub const SIDEBAR_SLIDE: Duration = Duration::from_millis(240);
 
-/// A bot's cursor on a canvas glides to a new spot in this long, easing out
+/// A bot's cursor on a file glides to a new spot in this long, easing out
 /// ([`ease_out_cubic`]).
 pub const CURSOR_GLIDE: Duration = Duration::from_millis(280);
 /// A finished bot's cursor fades out in this long.

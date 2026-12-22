@@ -978,11 +978,11 @@ async fn space_chat_cannot_request_arbitrary_client_commands() {
             json!({"path":"notes.txt","message":prompt.to_string()}),
         )
         .await;
-    let terminal = h
+    let chat = h
         .api
-        .wait_terminal(sent["run"]["id"].as_str().unwrap())
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(terminal["state"], "completed", "{terminal}");
+    assert_eq!(chat["round"]["state"], "done", "{chat}");
     let requests = h.api.get("/api/input-requests").await;
     assert_eq!(requests["items"], json!([]), "{requests}");
     assert!(h

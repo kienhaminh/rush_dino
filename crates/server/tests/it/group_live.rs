@@ -167,3 +167,86 @@ async fn colleagues_handoff_and_settle_via_codex_subscription() {
     }
     server.kill().await;
 }
+
+/// One message with work for two roles: the bots split it without being named, and the lead
+/// closes it. The message shares no word with any role, so only a model that read it can tell who
+/// it is for. Prints the chat, so the wording can be read as well.
+#[tokio::test]
+#[ignore = "uses the operator's real Codex subscription and consumes quota"]
+async fn bots_split_a_message_via_codex_subscription() {
+    let home = tempfile::tempdir().unwrap();
+    let (server, model) = start(home.path()).await;
+    let mut ids = Vec::new();
+    for (name, role) in [
+        ("lyrics", "Writes song lyrics and nothing else"),
+        (
+            "drums",
+            "Writes drum patterns as text grids and nothing else",
+        ),
+        ("legal", "Reviews contracts and nothing else"),
+    ] {
+        let bot = server
+            .api
+            .post(
+                "/api/agents",
+                json!({
+                    "name":name, "description":role, "systemPrompt":format!("You are {name}. {role}."),
+                    "inboxEnabled":true, "greet":false, "create":true
+                }),
+            )
+            .await;
+        ids.push(bot["id"].as_str().expect("bot id").to_owned());
+    }
+    let group = server
+        .api
+        .post(
+            "/api/groups",
+            json!({"title":"Synthetic song", "members":ids}),
+        )
+        .await;
+    let path = format!("/api/groups/{}", group["id"].as_str().expect("group id"));
+    server
+        .api
+        .post(
+            &format!("{path}/messages"),
+            json!({"body":"Viết cho mình bốn câu hát về mưa ngay trong chat này, rồi thêm một ô nhịp trống khớp với nhịp câu hát."}),
+        )
+        .await;
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(600);
+    let mut heard = None;
+    let view = loop {
+        let view = server.api.get(&path).await;
+        if view["round"]["listening"] == false {
+            heard.get_or_insert_with(|| started.elapsed());
+        }
+        if !matches!(view["round"]["state"].as_str(), Some("open" | "pausing")) {
+            break view;
+        }
+        assert!(Instant::now() < deadline, "the work did not end: {view}");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    eprintln!("Split via cli:codex model {model}, speakers picked after {heard:?}:");
+    for message in view["messages"].as_array().unwrap() {
+        eprintln!("- {}: {}", message["author"], message["body"]);
+    }
+    assert_eq!(view["round"]["state"], "done", "{view}");
+    let mut owners: Vec<_> = view["round"]["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part["owner"].as_str().unwrap_or_default())
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    assert_eq!(owners.len(), 2, "two roles, one part each: {view}");
+    assert!(
+        !view["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["author"] == ids[2]),
+        "a role the message does not concern stays silent: {view}"
+    );
+    server.kill().await;
+}

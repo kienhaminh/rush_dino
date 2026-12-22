@@ -61,10 +61,7 @@ pub fn capture(
             "tracks": tracks.iter().take(if suffix.is_empty() { 4 } else { 16 }).enumerate().map(|(i, part)| json!({"part": part, "instrument": i, "volume": 0.8, "mute": false, "solo": false})).collect::<Vec<_>>()
         });
         let song: Song = serde_json::from_value(fixture).expect("song fixture");
-        let detail: FileDetail = serde_json::from_value(json!({"file": {"id":"song-1", "spaceId":SPACE, "path":PATH, "kind":"song", "conversationId":"song-chat"}, "teamMessages": [
-            {"id":"t1", "from_agent":"main", "to_agent":"builder", "kind":"request", "state":"done", "content":"Sample: build a restrained rhythm under the verse.", "created_at":"2026-12-07T09:00:00Z"},
-            {"id":"t2", "from_agent":"builder", "to_agent":"main", "kind":"reply", "state":"done", "content":"Sample: the bass follows the chord progression.", "created_at":"2026-12-07T09:01:00Z"}
-        ]})).expect("file fixture");
+        let detail: FileDetail = serde_json::from_value(json!({"file": {"id":"song-1", "spaceId":SPACE, "path":PATH, "kind":"song", "conversationId":"song-chat", "groupId":"song-group"}})).expect("file fixture");
         cx.update(|app| {
             app.set_reduce_motion(true);
             app_state.update(app, |state, cx| {

@@ -45,11 +45,11 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
             json!({"path":"brief.txt","message":task.to_string()}),
         )
         .await;
-    let finished = h
+    let chat = h
         .api
-        .wait_terminal(sent["run"]["id"].as_str().unwrap())
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(finished["state"], "completed", "{finished}");
+    assert_eq!(chat["round"]["state"], "done", "{chat}");
     let job: String = sqlx::query_scalar(
         "SELECT state FROM space_local_jobs WHERE space_id=? AND path='offline.md'",
     )
@@ -99,13 +99,11 @@ async fn file_turns_never_use_a_server_folder() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
-    let run_id = sent["run"]["id"].as_str().unwrap().to_owned();
-    let finished = eventually(
-        || async { h.api.get(&format!("/api/runs/{run_id}")).await },
-        |run| run["snapshot"]["state"] == "completed" || run["snapshot"]["state"] == "failed",
-    )
-    .await;
-    assert_eq!(finished["snapshot"]["state"], "completed", "{finished}");
+    let chat = h
+        .api
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
+        .await;
+    assert_eq!(chat["round"]["state"], "done", "{chat}");
     let scout = eventually(
         || async { tool_results(&h, true) },
         |results| !results.is_empty(),

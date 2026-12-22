@@ -3,11 +3,11 @@ use super::super::{apply_base_fixture, click, file_page, settle};
 use gpui::{AnyWindowHandle, Entity, Modifiers, VisualTestAppContext, point, px};
 use rushdino_desktop::{
     models::{
-        canvas::cursors::CursorBoard,
         canvas::{
             CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing,
             FrameImage, FrameKind, frame_key, parse_frame,
         },
+        cursors::CursorBoard,
         spaces::{FileDetail, FolderSpace},
     },
     state::AppState,
@@ -110,7 +110,7 @@ pub(super) fn capture(
                 content: svg.clone(),
             },
         );
-        let detail: FileDetail = serde_json::from_value(json!({"file":{"id":"canvas-1", "spaceId":SPACE, "path":path, "kind":"canvas", "conversationId":"canvas-chat"}, "teamMessages":[{"id":"t1", "from_agent":"main", "to_agent":"builder", "kind":"request", "state":"done", "content":"Please make the call to action stand out.", "created_at":"2026-12-07T09:00:00Z"}]})).expect("canvas fixture");
+        let detail: FileDetail = serde_json::from_value(json!({"file":{"id":"canvas-1", "spaceId":SPACE, "path":path, "kind":"canvas", "conversationId":"canvas-chat", "groupId":"canvas-group"}})).expect("canvas fixture");
         cx.update(|app| {
             app.set_reduce_motion(true);
             app_state.update(app, |state, cx| {

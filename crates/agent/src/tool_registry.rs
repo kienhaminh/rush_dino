@@ -661,16 +661,22 @@ impl SessionToolContext {
         let discover = self.workspace_catalog
             && ctx.telegram_card_dm_id.is_none()
             && crate::channel_turn::channel_of_context(ctx).is_none();
-        let include_space = match ctx.space_binding {
-            crate::mission_folders::SpaceBinding::DesktopSpace { .. } => true,
-            crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. }
-            | crate::mission_folders::SpaceBinding::None => false,
-        };
+        let mut at_hand = Vec::new();
+        if ctx
+            .conversation_id
+            .as_deref()
+            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some())
+        {
+            at_hand.push("group_chat");
+        }
+        if ctx.is_desktop_space() {
+            at_hand.push("space");
+        }
         crate::tool_search::TurnTools::new(
             self.offered_definitions(ctx),
             registry,
             discover,
-            include_space,
+            &at_hand,
         )
     }
 

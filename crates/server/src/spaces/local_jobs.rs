@@ -1493,8 +1493,13 @@ mod tests {
         }
     }
 
+    /// The payload caches are one per process, and a test that fills them evicts what another
+    /// test still has to read.
+    static PAYLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn claims_receipts_and_revocations_obey_job_state() {
+        let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
         let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
             .await
@@ -1584,6 +1589,7 @@ mod tests {
     }
     #[tokio::test]
     async fn content_jobs_require_grant_and_are_conversation_scoped() {
+        let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
         let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
             .await
@@ -1664,6 +1670,7 @@ mod tests {
     }
     #[tokio::test]
     async fn create_jobs_are_scoped_and_require_a_capable_device() {
+        let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
         let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
             .await
@@ -1752,6 +1759,7 @@ mod tests {
 
     #[tokio::test]
     async fn canvas_children_payload_eviction_and_validation_work() {
+        let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
         let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
             .await
@@ -1983,6 +1991,7 @@ mod tests {
 
     #[tokio::test]
     async fn completed_read_retry_inline_entry_dead_letter_and_mission_scope_work() {
+        let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
         let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
             .await

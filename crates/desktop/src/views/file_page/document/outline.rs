@@ -33,6 +33,13 @@ pub(super) fn heading_level(markdown: &str) -> Option<usize> {
     ((1..=6).contains(&level) && line[level..].starts_with([' ', '\t'])).then_some(level)
 }
 
+/// The words of the heading a block is, or `None` for any other block.
+pub(super) fn heading(markdown: &str) -> Option<String> {
+    heading_level(markdown)?;
+    let line = markdown.trim_start().lines().next()?;
+    Some(plain(line.trim_start_matches('#'))).filter(|text| !text.is_empty())
+}
+
 /// The space a heading keeps from what is above it, so it stands with its own section.
 pub(super) fn space_above(markdown: &str) -> Pixels {
     match heading_level(markdown) {
@@ -47,9 +54,7 @@ fn headings(blocks: &[PageBlock]) -> Vec<Heading> {
         .iter()
         .filter_map(|block| {
             let level = heading_level(&block.markdown)?;
-            let line = block.markdown.trim_start().lines().next()?;
-            let text = plain(line.trim_start_matches('#'));
-            (!text.is_empty()).then_some((block.id, level, text))
+            Some((block.id, level, heading(&block.markdown)?))
         })
         .collect();
     let top = found.iter().map(|(_, level, _)| *level).min().unwrap_or(1);

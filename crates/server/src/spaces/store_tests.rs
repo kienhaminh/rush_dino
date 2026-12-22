@@ -2,6 +2,7 @@ use super::*;
 
 use std::fs;
 
+use rushdino_agent::AgentMessageStore;
 use rushdino_common::db;
 
 async fn store() -> (SpaceStore, Arc<SqlitePool>, tempfile::TempDir) {
@@ -16,8 +17,8 @@ async fn store() -> (SpaceStore, Arc<SqlitePool>, tempfile::TempDir) {
     (SpaceStore::new(pool.clone(), data_dir), pool, home)
 }
 
-fn runtime(pool: &Arc<SqlitePool>) -> rushdino_agent::AgentRuntime {
-    rushdino_agent::AgentRuntime::new(pool.clone())
+fn groups(pool: &Arc<SqlitePool>) -> Groups {
+    Groups::new(Arc::new(AgentMessageStore::new(pool.clone())))
 }
 
 #[tokio::test]
@@ -103,11 +104,8 @@ async fn local_files_have_chat_but_no_server_bytes() {
     assert_eq!(tree["entries"].as_array().unwrap().len(), 2);
     assert!(!tree.to_string().contains(&token));
     assert!(find_file(&pool, id, path).await.unwrap().is_none());
-    let rt = runtime(&pool);
-    let first = store.open(&rt, id, path).await.unwrap().file;
-    let prompt = file_prompt(&space, &first, "Question");
-    assert!(prompt.contains(path));
-    assert!(!prompt.contains("Folder:"));
+    let first = store.open(&groups(&pool), id, path).await.unwrap().file;
+    assert!(first.group_id.is_some());
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM context_hub_sources")
             .fetch_one(&*pool)
@@ -120,10 +118,15 @@ async fn local_files_have_chat_but_no_server_bytes() {
         .await
         .unwrap();
     assert_eq!(
-        store.open(&rt, id, renamed).await.unwrap().file.id,
+        store
+            .open(&groups(&pool), id, renamed)
+            .await
+            .unwrap()
+            .file
+            .id,
         first.id
     );
-    assert!(store.open(&rt, id, path).await.is_err());
+    assert!(store.open(&groups(&pool), id, path).await.is_err());
     crate::spaces::hybrid::apply(&pool, id, request("unlink", renamed))
         .await
         .unwrap();
@@ -132,7 +135,12 @@ async fn local_files_have_chat_but_no_server_bytes() {
         true
     );
     assert_eq!(
-        store.open(&rt, id, renamed).await.unwrap().file.id,
+        store
+            .open(&groups(&pool), id, renamed)
+            .await
+            .unwrap()
+            .file
+            .id,
         first.id
     );
 }
@@ -160,10 +168,12 @@ async fn personal_handles_existing_empty_path_and_detail_normalizes_canvas_child
     crate::spaces::hybrid::apply(&pool, &space.id, req)
         .await
         .unwrap();
-    let rt = runtime(&pool);
-    let opened = store.open(&rt, &space.id, "Deck.canvas").await.unwrap();
+    let opened = store
+        .open(&groups(&pool), &space.id, "Deck.canvas")
+        .await
+        .unwrap();
     let detail = store
-        .detail(&rt, &space.id, "Deck.canvas/Slide1.svg")
+        .detail(&space.id, "Deck.canvas/Slide1.svg")
         .await
         .unwrap();
     assert_eq!(detail.file.id, opened.file.id);
@@ -181,29 +191,27 @@ async fn working_in_preserves_state_and_deduplicates_per_bot() {
         kind: FileKind::Doc,
         conversation_id: "c1".into(),
         mission_id: "m1".into(),
+        group_id: None,
         created_at: now_iso(),
         updated_at: now_iso(),
     };
-    let main = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO agent_messages(id,from_agent,to_agent,kind,content,state,mission_id,created_at) VALUES
-         ('p1','op',?,'request','work','pending','m1','2026-01-01'),
+         ('p1','op','nova','request','work','pending','m1','2026-01-01'),
          ('p2','op','pixel','request','work1','pending','m1','2026-01-01'),
          ('p3','op','pixel','request','work2','processing','m1','2026-01-01')",
     )
-    .bind(&main)
     .execute(&*pool)
     .await
     .unwrap();
-    let mut runs = std::collections::HashMap::new();
-    runs.insert("c1".into(), ("r1".into(), "awaiting_approval".into()));
-    let working = store.working_in(&runs, &file).await.unwrap();
-    assert_eq!(working.len(), 2);
-    assert_eq!(working[0].bot_id, main);
-    assert_eq!(working[0].state, "awaiting_approval");
-    assert_eq!(working[0].run_id.as_deref(), Some("r1"));
-    assert_eq!(working[1].bot_id, "pixel");
-    assert_eq!(working[1].state, "processing");
+    let working = store.working_in(&[file]).await.unwrap();
+    assert_eq!(
+        working
+            .iter()
+            .map(|entry| (entry.bot_id.as_str(), entry.state.as_str()))
+            .collect::<Vec<_>>(),
+        [("pixel", "processing"), ("nova", "pending")]
+    );
 }
 
 #[tokio::test]
@@ -231,8 +239,7 @@ async fn presence_batches_active_files_and_excludes_archived_rows() {
     .execute(&*pool)
     .await
     .unwrap();
-    let rt = runtime(&pool);
-    let presence = store.presence(&rt, &space.id).await.unwrap();
+    let presence = store.presence(&space.id).await.unwrap();
     assert_eq!(presence.len(), 1);
     assert_eq!(presence[0].path, "a.md");
     assert_eq!(presence[0].bot_id, "pixel");

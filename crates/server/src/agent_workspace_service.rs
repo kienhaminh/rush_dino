@@ -545,7 +545,8 @@ async fn decorate_origins(pool: &sqlx::SqlitePool, items: &mut [Value]) -> Resul
         .map(|item| (&item["id"], &item["labels"]))
         .collect();
     let rows = sqlx::query(
-        "SELECT card.key AS idx, g.id AS originGroupId, g.title AS groupName,
+        "SELECT card.key AS idx, CASE g.kind WHEN 'group' THEN g.id END AS originGroupId,
+                CASE g.kind WHEN 'group' THEN g.title END AS groupName,
                 s.id AS spaceId, s.name AS spaceName
          FROM json_each(?) card
          JOIN bot_tasks t ON t.id = json_extract(card.value, '$[0]')

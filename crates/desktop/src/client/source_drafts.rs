@@ -21,8 +21,9 @@ pub enum DraftTarget {
         space_id: String,
         path: String,
         conversation: String,
-        run_id: Option<String>,
-        selection: Option<String>,
+        /// The message it answers.
+        #[serde(default)]
+        parent: Option<String>,
     },
 }
 

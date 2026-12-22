@@ -6,7 +6,6 @@ mod editor;
 mod inspector;
 mod vector_paint;
 
-pub(super) use cursors::CursorPollState;
 pub(super) use editor::CanvasEditorState;
 pub(super) use inspector::Inspector;
 
@@ -181,8 +180,6 @@ impl FilePage {
         };
         self.canvas_editor.reset_for_retarget();
         self.inspector = Inspector::new(self.kind, window, cx);
-        self.cursors = crate::models::canvas::cursors::CursorBoard::default();
-        self.cursor_poll.reset();
     }
     pub(super) fn load_canvas(&mut self, cx: &mut Context<Self>) {
         if self.detached_reason.is_some() {
@@ -268,7 +265,7 @@ impl FilePage {
                     Err(_) if this.canvas.detail.is_some() => {}
                     Err(err) => this.canvas.error = Some(err.message),
                 }
-                this.sync_composer(cx);
+                this.sync_selection(cx);
             },
         );
     }
@@ -449,19 +446,19 @@ impl FilePage {
     fn select_page(&mut self, folder: String, cx: &mut Context<Self>) {
         self.canvas.select_page(Some(folder));
         self.load_frames(cx);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
     fn select_frame(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         self.canvas.select_frame(path);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
     fn select_layer(&mut self, path: String, layer: String, cx: &mut Context<Self>) {
         self.canvas.select_layer(&path, &layer);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 

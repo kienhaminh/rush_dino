@@ -238,24 +238,16 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
         assert!(unsafe_context.operator_messages.read().unwrap().is_empty());
         assert_eq!(unsafe_context.desktop_cli_closed.get().is_some(), fenced);
     }
-    sqlx::query("INSERT INTO operator_message_sources(message_id,content) VALUES('s2','brief')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
     let space_context = ToolExecutionContext {
         mission_id: Some("space-file-note".into()),
         space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-note"),
         operator_messages: Default::default(),
         ..context.clone()
     };
-    let mut messages = Vec::new();
-    inject_steering(&space_context, &mut messages, &[], false)
+    inject_steering(&space_context, &mut Vec::new(), &[], false)
         .await
         .unwrap();
-    let sources = space_context.operator_messages.read().unwrap();
-    assert_eq!(sources.len(), 1);
-    assert_eq!(sources[0].id, "s2");
-    assert_eq!(sources[0].text, "brief");
+    assert_eq!(space_context.operator_messages.read().unwrap().len(), 2);
 }
 
 #[test]

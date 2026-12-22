@@ -19,6 +19,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use super::buffer::{FileBuffer, ReadOutcome, SaveOutcome};
 use super::header::notice_line;
 use super::{FilePage, piece_id, spawn_api};
+use crate::models::song::changes::{changes, place};
 use crate::models::song::{Song, Track, part_label, pitch_to_midi};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, action_icon, ghost_button,
@@ -54,7 +55,10 @@ pub(super) struct SongState {
     buffer: FileBuffer,
     tab: SongTab,
     subdivision: u8,
+    /// The section the editor shows.
     section: Option<usize>,
+    /// The user picked it, so it goes with a message to the team.
+    picked: bool,
     line: Option<usize>,
     track: Option<usize>,
     note: Option<usize>,
@@ -112,7 +116,11 @@ impl SongState {
     pub(super) fn selection_label(&self) -> Option<String> {
         let song = self.song.as_ref()?;
         let mut context = Vec::new();
-        if let Some(section) = self.section.and_then(|ix| song.sections.get(ix)) {
+        if let Some(section) = self
+            .section
+            .filter(|_| self.picked)
+            .and_then(|ix| song.sections.get(ix))
+        {
             context.push(format!(
                 "{}, bars {}–{}",
                 section.name,
@@ -139,6 +147,14 @@ impl SongState {
         (!context.is_empty()).then(|| context.join(", "))
     }
 
+    /// Keeps the section on screen, but nothing goes with a message.
+    pub(super) fn unpick(&mut self) {
+        self.picked = false;
+        self.note = None;
+        self.track = None;
+        self.line = None;
+    }
+
     fn changed(&mut self) {
         self.buffer.mark_dirty();
         self.transport.stop();
@@ -150,16 +166,15 @@ impl SongState {
             .song
             .as_ref()
             .and_then(|s| s.sections.get(self.section?));
-        self.section = section
-            .and_then(|old| {
-                song.sections.iter().position(|new| {
-                    (new.name.as_str(), new.start_bar) == (old.name.as_str(), old.start_bar)
-                })
+        let kept = section.and_then(|old| {
+            song.sections.iter().position(|new| {
+                (new.name.as_str(), new.start_bar) == (old.name.as_str(), old.start_bar)
             })
-            .or_else(|| (!song.sections.is_empty()).then_some(0));
-        self.note = None;
-        self.track = None;
-        self.line = None;
+        });
+        let picked = self.picked && kept.is_some();
+        self.section = kept.or_else(|| (!song.sections.is_empty()).then_some(0));
+        self.unpick();
+        self.picked = picked;
         self.transport.stop();
         self.history.reset(&song);
         self.song = Some(song);
@@ -215,6 +230,7 @@ impl FilePage {
                     state.buffer.reading = false;
                     return;
                 }
+                let mut changed = Vec::new();
                 match result {
                     Ok(content) => {
                         let file = content.file;
@@ -232,12 +248,18 @@ impl FilePage {
                         };
                         match song {
                             Ok(song) => {
+                                let edits = state
+                                    .song
+                                    .as_ref()
+                                    .map(|old| changes(old, &song))
+                                    .unwrap_or_default();
                                 if state.buffer.finish_read_ok(
                                     revision,
                                     file.modified_at,
                                     effective_reload,
                                 ) == ReadOutcome::Applied
                                 {
+                                    changed = edits;
                                     state.accept_remote(song);
                                 }
                             }
@@ -253,7 +275,9 @@ impl FilePage {
                     }
                     Err(err) => state.buffer.finish_read_err(err.message, false),
                 }
-                this.sync_composer(cx);
+                this.cursors
+                    .note_changes(&this.path, changed, std::time::Instant::now());
+                this.sync_selection(cx);
             },
         );
     }
@@ -350,7 +374,7 @@ impl FilePage {
     fn persist_edit(&mut self, cx: &mut Context<Self>) {
         self.song.changed();
         self.save_song(cx);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -363,21 +387,25 @@ impl FilePage {
             .section
             .filter(|ix| *ix < song.sections.len())
             .or_else(|| (!song.sections.is_empty()).then_some(0));
-        self.song.note = None;
-        self.song.track = None;
-        self.song.line = None;
+        self.song.unpick();
         self.song.song = Some(song);
         self.persist_edit(cx);
     }
 
-    fn pick_line(&mut self, section: usize, line: Option<usize>, cx: &mut Context<Self>) {
+    pub(super) fn pick_line(
+        &mut self,
+        section: usize,
+        line: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         self.song.section = Some(section);
+        self.song.picked = true;
         self.song.line = line;
         self.song.note = None;
         if line.is_some() {
             self.song.track = None;
         }
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -385,7 +413,7 @@ impl FilePage {
         self.song.track = Some(ix);
         self.song.note = None;
         self.song.line = None;
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -397,7 +425,7 @@ impl FilePage {
             .song
             .as_ref()
             .and_then(|song| song.tracks.iter().position(|t| t.part == "melody"));
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -663,6 +691,12 @@ mod tests {
         score.add_note(2, 3.5, 69).unwrap();
         let mut state = SongState::default();
         state.accept_remote(score.clone());
+        assert_eq!(
+            state.selection_label(),
+            None,
+            "nobody picked the first section"
+        );
+        state.picked = true;
         state.track = Some(0);
         state.note = Some(0);
         let label = state.selection_label().unwrap();
@@ -677,5 +711,8 @@ mod tests {
             state.selection_label().as_deref(),
             Some("Section 1, bars 1–4")
         );
+        state.unpick();
+        assert_eq!(state.selection_label(), None);
+        assert_eq!(state.section, Some(0), "the editor still shows it");
     }
 }

@@ -1,0 +1,1 @@
+The message asks nothing of this role, another member's role covers the same part better, the message is small talk, or it is about an entry in `open_parts` this member already owns.

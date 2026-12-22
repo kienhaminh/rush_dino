@@ -122,26 +122,6 @@ impl AgentMessageStore {
         rows.into_iter().map(Self::map_row).collect()
     }
 
-    pub async fn list_for_chat_or_mission(
-        &self,
-        conversation_id: &str,
-        mission_id: &str,
-        limit: i64,
-    ) -> Result<Vec<AgentMessage>> {
-        let sql = format!(
-            "SELECT {SELECT_COLUMNS} FROM agent_messages \
-             WHERE mission_id = ?1 OR root_chat_conversation_id = ?2 \
-             ORDER BY created_at ASC, id ASC LIMIT ?3"
-        );
-        let rows = sqlx::query(&sql)
-            .bind(mission_id)
-            .bind(conversation_id)
-            .bind(limit)
-            .fetch_all(self.pool.as_ref())
-            .await?;
-        rows.into_iter().map(Self::map_row).collect()
-    }
-
     pub async fn replies(&self, message_id: &str) -> Result<(Vec<AgentMessage>, bool)> {
         const REPLY_LIMIT: i64 = 100;
         let sql = format!(
@@ -169,12 +149,14 @@ impl AgentMessageStore {
              WHERE id = ( \
                  SELECT id FROM agent_messages \
                  WHERE queue_key = ?1 AND state = 'pending' \
+                   AND (not_before IS NULL OR not_before <= ?2) \
                  ORDER BY created_at ASC, rowid ASC LIMIT 1 \
              ) AND state = 'pending' \
              RETURNING {SELECT_COLUMNS}"
         );
         let row = sqlx::query(&sql)
             .bind(agent_name)
+            .bind(chrono::Utc::now().to_rfc3339())
             .fetch_optional(self.pool.as_ref())
             .await?;
 

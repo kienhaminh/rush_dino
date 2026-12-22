@@ -71,6 +71,10 @@ impl BoardTurn<'_> {
         let Some(manager) = self.org.manager_of(&self.actor) else {
             return Ok(());
         };
+        // The lead closes a group's work and looks at every part there.
+        if crate::groups::parts::is_part(&self.work.pool, &task.id).await? {
+            return Ok(());
+        }
         // The regular deliverable carries the request when the manager dispatched this turn.
         if let Some(message_id) = &task.last_message_id {
             if self.work.messages.get(message_id).await?.is_some_and(|m| {

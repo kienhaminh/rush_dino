@@ -223,6 +223,11 @@ async fn reconcile_stalled_tasks(
               SELECT 1 FROM task_waits w
               WHERE w.task_id = t.id AND w.state IN ('waiting', 'overdue')
           )
+          -- A group goes on with its own parts.
+          AND NOT EXISTS (
+              SELECT 1 FROM group_parts p JOIN group_rounds g ON g.id = p.round_id
+              WHERE p.task_id = t.id AND g.state IN ('open', 'pausing', 'paused')
+          )
           AND NOT EXISTS (
               SELECT 1 FROM runtime_runs r
               WHERE (r.source = 'agent:' || t.assigned_agent

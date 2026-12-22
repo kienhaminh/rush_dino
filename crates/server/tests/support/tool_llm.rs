@@ -300,8 +300,10 @@ pub fn strip_sent_header(content: &str) -> &str {
 fn json_in(message: &Value) -> Option<Value> {
     let content = message["content"].as_str()?;
     let start = content.find("{\"")?;
-    let end = content.rfind('}')?;
-    serde_json::from_str(&content[start..=end]).ok()
+    serde_json::Deserializer::from_str(&content[start..])
+        .into_iter()
+        .next()?
+        .ok()
 }
 
 /// The calls of the next unanswered step when the latest request is `{"steps": ...}`.

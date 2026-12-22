@@ -19,6 +19,19 @@ pub async fn trusted_chat(pool: &SqlitePool, ctx: &ToolExecutionContext) -> Resu
     if ctx.turn == Turn::Main || (ctx.is_workspace_fenced() && ctx.action_request.is_some()) {
         return Ok(ctx.conversation_id.clone());
     }
+    // Every bot in a file's chat reads what is attached to that file.
+    if let Some(group) = ctx
+        .conversation_id
+        .as_deref()
+        .and_then(crate::groups::wakes::group_of_conversation)
+    {
+        return Ok(
+            sqlx::query_scalar("SELECT conversation_id FROM space_files WHERE group_id=?")
+                .bind(group)
+                .fetch_optional(pool)
+                .await?,
+        );
+    }
     if ctx.is_main() {
         if let Some(chat) = ctx.conversation_id.as_deref() {
             let is_space_file_chat: bool = sqlx::query_scalar(

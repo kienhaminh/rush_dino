@@ -163,11 +163,12 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
             json!({"path":"chart.txt", "message":SPACE}),
         )
         .await;
-    let terminal = h
+    // The quick read names nobody here, so Main takes the message.
+    let chat = h
         .api
-        .wait_terminal(sent["run"]["id"].as_str().unwrap())
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(terminal["state"], "completed", "{terminal}");
+    assert_eq!(chat["round"]["state"], "done", "{chat}");
     let rows = h.api.get(PINS).await;
     assert!(
         rows["pins"]

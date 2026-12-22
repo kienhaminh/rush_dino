@@ -85,9 +85,10 @@ pub struct SpaceArgs {
     /// v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
     /// syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
     /// solo}. Bars and beats start at 1, duration is in beats, and pitch is a name like C4 or
-    /// null for a rest. Instruments are General MIDI program numbers. Drum tracks can include
-    /// steps {kick, snare, hat}, each with 16 booleans per bar. Read the song before editing,
-    /// preserve other fields, and use the read revision. On conflict, reread and merge the edit.
+    /// null for a rest. Instruments are General MIDI program numbers. A drum track holds one bar,
+    /// repeated through the song, in steps {kick, snare, hat}: arrays of exactly 16 booleans; a
+    /// row of any other length is not played. Read the song before editing, preserve other
+    /// fields, and use the read revision. On conflict, reread and merge the edit.
     pub content: Option<String>,
     /// `modified_at` from your last completed `local_job_status` response for this path; required
     /// to replace an existing file (write_file)

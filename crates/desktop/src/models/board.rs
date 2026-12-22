@@ -992,10 +992,6 @@ mod tests {
         .unwrap();
         assert_eq!(legacy.purged, PurgedStats::default());
         assert_eq!(legacy.items[0].board_stage(), "completed");
-        assert_eq!(
-            crate::models::team_thread::work_items_done(&legacy.items),
-            1
-        );
         assert_eq!(legacy.items[0].archived_at, None);
         assert_eq!(
             serde_json::to_value(TaskRetentionPolicy::default()).unwrap(),

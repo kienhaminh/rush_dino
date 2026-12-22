@@ -1,13 +1,18 @@
-//! Persistent group conversations between the operator and bots.
+//! Persistent group conversations between the operator and bots, who split the work themselves.
 
+pub(crate) mod hearing;
+pub(crate) mod parts;
+pub(crate) mod rounds;
 mod store;
 pub mod wakes;
 
 use crate::agent_message_store::AgentMessageStore;
-use rushdino_common::Result;
+use rushdino_common::{chat_prompt, Result};
 use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqliteConnection};
 use std::sync::Arc;
 
+pub use parts::working_areas;
 pub use wakes::{is_group_sender, turn_input};
 
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
@@ -77,12 +82,74 @@ pub struct GroupMessage {
     pub created_at: String,
     pub deliveries: Vec<Delivery>,
 }
+/// A part of the work and who holds it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupPart {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub owner: Option<String>,
+    /// Titles of the parts it waits for.
+    pub after: Vec<String>,
+}
+/// A bot with a turn queued or running.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupTurn {
+    pub bot_id: String,
+    /// `pending`, `processing`, or `retrying`: it failed, and starts again shortly.
+    pub state: String,
+    /// The part this turn works on.
+    pub task_id: Option<String>,
+}
+/// Where the newest message's work stands.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupRound {
+    pub id: String,
+    /// `open`, `pausing`, `paused` (out of turns, asks the operator), `stopped` or `done`.
+    pub state: String,
+    /// The group is still choosing who speaks.
+    pub listening: bool,
+    pub parts: Vec<GroupPart>,
+    pub working: Vec<GroupTurn>,
+}
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupView {
     pub group: Group,
     pub messages: Vec<GroupMessage>,
     pub has_more: bool,
+    pub round: Option<GroupRound>,
+}
+
+/// The mission of a file's chat, so its turns work on that file. Other groups have none.
+pub(crate) async fn mission(conn: &mut SqliteConnection, group: &str) -> Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT mission_id FROM space_files WHERE group_id=?")
+            .bind(group)
+            .fetch_optional(conn)
+            .await?,
+    )
+}
+
+/// What a file's chat is about, for its turns.
+async fn file_card(conn: &mut SqliteConnection, group: &str) -> Result<Option<String>> {
+    Ok(sqlx::query(
+        "SELECT f.path,s.name,s.id FROM space_files f JOIN spaces s ON s.id=f.space_id WHERE f.group_id=?",
+    )
+    .bind(group)
+    .fetch_optional(conn)
+    .await?
+    .map(|row| {
+        format!(
+            chat_prompt!(group.file),
+            path = row.get::<String, _>("path"),
+            space = row.get::<String, _>("name"),
+            id = row.get::<String, _>("id"),
+        )
+    }))
 }
 
 #[derive(Clone)]
@@ -117,6 +184,14 @@ impl Groups {
     }
     pub async fn post(&self, actor: &str, id: &str, req: PostMessage) -> Result<GroupMessage> {
         store::post(self, actor, id, req).await
+    }
+    /// Stops every bot in the group. Returns the runs to abort.
+    pub async fn stop(&self, id: &str) -> Result<Vec<String>> {
+        rounds::stop(&self.messages, id).await
+    }
+    /// The chat of a file, made on first use with every bot in it.
+    pub async fn for_file(&self, file_id: &str) -> Result<String> {
+        store::for_file(self, file_id).await
     }
 }
 

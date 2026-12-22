@@ -4,8 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::board::BotTask;
-
 /// My Space uses a stable ID. Only the desktop knows its absolute path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -316,7 +314,8 @@ pub struct SpacePresence {
     pub state: String,
 }
 
-/// A file opened on its own page: its shared conversation and mission.
+/// A file opened on its own page: where its attachments are kept and the group its team works
+/// in, which a file pinned to an old server folder does not have.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceFile {
@@ -326,24 +325,7 @@ pub struct SpaceFile {
     pub kind: FileKind,
     pub conversation_id: String,
     #[serde(default)]
-    pub mission_id: String,
-}
-
-/// A post one bot sent another in a file's team thread ("Dino → Designer · request"). The
-/// server sends the agent message store's rows as they are, in snake_case.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct TeamPost {
-    pub id: String,
-    pub from_agent: String,
-    pub to_agent: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub content: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub created_at: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub state: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub kind: String,
+    pub group_id: Option<String>,
 }
 
 /// A field the server may send as `null`, read as its default.
@@ -355,27 +337,13 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActiveRun {
-    pub id: String,
-    #[serde(default)]
-    pub state: String,
-}
-
-/// `files/open` and `files/detail`: the file with its team thread.
+/// `files/open` and `files/detail`: the file and the check it waits for.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
     #[serde(default)]
     pub pending_check: Option<PendingCheck>,
     pub file: SpaceFile,
-    #[serde(default)]
-    pub tasks: Vec<BotTask>,
-    #[serde(default)]
-    pub team_messages: Vec<TeamPost>,
-    #[serde(default)]
-    pub active_run: Option<ActiveRun>,
 }
 
 /// One file's text, or that it is binary or cut short.
@@ -409,8 +377,9 @@ pub struct FileContent {
 pub struct FileMessageRequest {
     pub path: String,
     pub message: String,
+    /// The message of the file's chat it answers.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selection: Option<String>,
+    pub parent_id: Option<String>,
 }
 
 /// The last segment of a `/`-separated path.
@@ -419,6 +388,15 @@ pub fn file_name(path: &str) -> &str {
         .rsplit('/')
         .next()
         .unwrap_or(path)
+}
+
+/// A file's name without its extension; a name that is all extension stays whole.
+pub fn file_stem(path: &str) -> &str {
+    let name = file_name(path);
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
 }
 
 /// Everything before the last segment; empty at the Space root.
@@ -680,26 +658,6 @@ pub fn presence_line(p: &SpacePresence) -> String {
         (None, Some(title)) if !title.is_empty() => format!("in chat “{title}”"),
         _ => "in a chat".to_owned(),
     }
-}
-
-/// The team the file page's header shows: bots with a post, a task or a live presence there.
-pub fn file_team(detail: &FileDetail) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    let mut push = |id: &str| {
-        if !id.is_empty() && id != "user" && !ids.iter().any(|x| x == id) {
-            ids.push(id.to_owned());
-        }
-    };
-    for post in &detail.team_messages {
-        push(&post.from_agent);
-        push(&post.to_agent);
-    }
-    for task in &detail.tasks {
-        if let Some(agent) = &task.assigned_agent {
-            push(agent);
-        }
-    }
-    ids
 }
 
 /// One read a page makes, with its answer or its error.

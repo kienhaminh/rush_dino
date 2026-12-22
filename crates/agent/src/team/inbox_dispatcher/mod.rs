@@ -46,6 +46,24 @@ fn is_operator_cancelled(error: &AppError) -> bool {
     matches!(error, AppError::Refused { code, .. } if *code == RUN_ABORTED_CODE)
 }
 
+/// Something in a group that waits for the right bot to be picked.
+enum GroupRead {
+    /// A new message: who speaks about it.
+    Post { round: String, post: String },
+    /// A part whose owner could not finish it: who takes over.
+    Part(String),
+}
+
+impl GroupRead {
+    /// Names the worker that picks, so one thing is read once at a time.
+    fn key(&self) -> String {
+        match self {
+            Self::Post { round, .. } => format!("group-hearing:{round}"),
+            Self::Part(task) => format!("group-hearing:{task}"),
+        }
+    }
+}
+
 pub(crate) struct InboxTask {
     pub task: tokio::task::JoinHandle<()>,
     pub stop: tokio::sync::watch::Sender<bool>,
@@ -172,6 +190,9 @@ impl InboxDispatcher {
                     if let Err(error) = crate::task_waits::tick(&self.store).await {
                         tracing::warn!(%error, "could not reconcile board waits");
                     }
+                    if let Err(error) = crate::groups::rounds::tick(&self.store).await {
+                        tracing::warn!(%error, "could not move group rounds on");
+                    }
                     let goals = crate::heartbeat::HeartbeatStore::new(
                         self.turn.conversation.pool().as_ref().clone(),
                     );
@@ -236,6 +257,24 @@ impl InboxDispatcher {
                         tracing::warn!(%error, "failed to flush deferred proactive deliveries");
                     }
                 }
+                match self.unread().await {
+                    Ok(reads) => {
+                        for read in reads {
+                            let key = read.key();
+                            if !active.insert(key.clone()) {
+                                continue;
+                            }
+                            let dispatcher = self.clone();
+                            let worker_key = key.clone();
+                            let handle = workers.spawn(async move {
+                                let result = dispatcher.hear(&read).await;
+                                (key, result)
+                            });
+                            worker_names.insert(handle.id(), worker_key);
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "could not read new group messages"),
+                }
                 let queue_keys = match self.pending_agents().await {
                     Ok(queue_keys) => queue_keys,
                     Err(error) => {
@@ -274,6 +313,34 @@ impl InboxDispatcher {
         InboxTask { task, stop }
     }
 
+    /// Everything in the groups that waits for someone to be picked.
+    async fn unread(&self) -> Result<Vec<GroupRead>> {
+        let pool = self.store.pool();
+        let posts = crate::groups::hearing::waiting(pool).await?;
+        let parts = crate::groups::parts::ownerless(pool).await?;
+        Ok(posts
+            .into_iter()
+            .map(|(round, post)| GroupRead::Post { round, post })
+            .chain(parts.into_iter().map(GroupRead::Part))
+            .collect())
+    }
+
+    async fn hear(&self, read: &GroupRead) -> Result<()> {
+        use crate::groups::hearing;
+        let reader = hearing::Listening {
+            jev: self.upgrade_engine().and_then(|engine| engine.jev()),
+            models: self.background.clone(),
+            agents: self.turn.agent_manager.clone(),
+            spans: self.turn.spans.clone(),
+        };
+        match read {
+            GroupRead::Post { round, post } => {
+                hearing::listen(&self.store, &reader, round, post).await
+            }
+            GroupRead::Part(task) => hearing::reassign(&self.store, &reader, task).await,
+        }
+    }
+
     pub async fn tick_agent_loops(&self) -> Result<usize> {
         let store = crate::agent_loops::AgentLoopStore::new(self.turn.conversation.pool().clone());
         store
@@ -289,6 +356,9 @@ impl InboxDispatcher {
 
     #[cfg(test)]
     async fn poll_once(&self) -> Result<()> {
+        for read in self.unread().await? {
+            self.hear(&read).await?;
+        }
         for queue_key in self.pending_agents().await? {
             self.process_agent(&queue_key).await?;
         }

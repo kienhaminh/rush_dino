@@ -375,8 +375,11 @@ api_routes! {
     "/api/groups/:id/messages" {
         POST routes::groups::post [body rushdino_agent::groups::PostMessage] => "Post a group message or reply",
     }
+    "/api/groups/:id/stop" {
+        POST routes::groups::stop => "Stop every bot working in a group",
+    }
     "/api/groups/:id/tasks" {
-        POST routes::groups::create_task [body crate::routes::groups::TaskRequest] => "Add a group task to Kanban",
+        POST routes::groups::create_task [body crate::routes::groups::TaskRequest] => "Add a group task to Kanban; one with an owner starts at once",
     }
     "/api/agents/:id/telegram" {
         GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
@@ -645,7 +648,7 @@ api_routes! {
         GET routes::spaces::file_detail => "Read an opened file's team chat, tasks and team posts",
     }
     "/api/spaces/:id/files/messages" {
-        POST routes::spaces::send_message [body crate::spaces::FileMessageRequest] => "Send or steer a message to Main on one file of a Space",
+        POST routes::spaces::send_message [body crate::spaces::FileMessageRequest] => "Send a message to the team of one file of a Space",
     }
     "/api/spaces/:id/presence" {
         GET routes::spaces::presence => "List the bots working on a Space's files now",

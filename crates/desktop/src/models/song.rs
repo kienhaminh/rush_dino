@@ -9,6 +9,7 @@ pub const SONG_FORMAT: &str = "rushdino.song";
 /// Upper bound on dimensions exposed to the editor for untrusted song files.
 pub const MAX_BARS: u32 = 4096;
 pub mod audio;
+pub mod changes;
 pub mod rhythm;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -110,6 +111,29 @@ pub struct Track {
 
 fn default_volume() -> f64 {
     0.8
+}
+
+/// What a track is heard as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Melody,
+    Chords,
+    Bass,
+    Drums,
+    /// The player has no voice for it yet.
+    Silent,
+}
+
+impl Track {
+    pub fn heard_as(&self) -> Part {
+        match self.part.to_ascii_lowercase().as_str() {
+            "melody" | "voice" | "vocal" | "vocals" => Part::Melody,
+            "chord" | "chords" | "accompaniment" => Part::Chords,
+            "bass" => Part::Bass,
+            "drum" | "drums" | "percussion" => Part::Drums,
+            _ => Part::Silent,
+        }
+    }
 }
 
 impl Song {

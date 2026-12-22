@@ -1600,6 +1600,25 @@ field InputFieldOption.recommended
 # Canvas cursor steps mark failed tool calls so the board does not show them as done.
 field CursorStep.failed
 
+[level 8]
+# A file's team chat is a group whose bots share out each message; cursors name their place.
+field Detail.round
+field FileCursor.area
+field FileMessageRequest.parent_id
+field GroupPart.after
+field GroupPart.id
+field GroupPart.owner
+field GroupPart.status
+field GroupPart.title
+field GroupRound.listening
+field GroupRound.parts
+field GroupRound.state
+field GroupRound.working
+field GroupTurn.bot_id
+field GroupTurn.state
+field SpaceFile.group_id
+route /api/groups/{}/stop
+
 [renamed]
 # None yet.
 

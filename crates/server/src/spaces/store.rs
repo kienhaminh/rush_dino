@@ -1,4 +1,5 @@
 //! My Space stores a desktop catalog, file chats and presence.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,15 +9,13 @@ use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use rushdino_agent::conversation::ConversationManager;
-use rushdino_agent::{AgentMessage, AgentMessageStore, BotTask, BotTaskStore};
-use rushdino_common::{chat_prompt, models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
+use rushdino_agent::groups::{working_areas, Groups, PostMessage};
+use rushdino_agent::team_hierarchy::OPERATOR;
+use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
 
 use super::files;
 use super::kinds::{self, FileKind};
 use super::now_iso;
-use super::turns::{require_turn_message, submit_or_steer_turn, FileTurn};
-use crate::run_operations::SteeringInput;
-use crate::runtime_state::RuntimeState;
 
 pub(crate) const PERSONAL_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -31,7 +30,7 @@ pub struct Space {
     pub updated_at: String,
 }
 
-/// An opened file: its team chat's conversation and mission.
+/// An opened file, its mission and its team chat.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceFile {
@@ -39,36 +38,23 @@ pub struct SpaceFile {
     pub space_id: String,
     pub path: String,
     pub kind: FileKind,
+    /// Its chat with Main from before every bot answered there.
     pub conversation_id: String,
     pub mission_id: String,
+    /// The group chat its team works in. None when it was never opened, or is pinned to a
+    /// server folder.
+    pub group_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
-impl SpaceFile {
-    /// The board label the file's tasks carry, named in every turn's header.
-    pub fn board_label(&self) -> String {
-        format!("space-file:{}", self.id)
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActiveRun {
-    pub id: String,
-    pub state: String,
-}
-
-/// A file window's state: the file, its board tasks, the team's posts and any running turn.
+/// An opened file: its team chat is the group in `file`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_check: Option<Value>,
     pub file: SpaceFile,
-    pub tasks: Vec<BotTask>,
-    pub team_messages: Vec<AgentMessage>,
-    pub active_run: Option<ActiveRun>,
 }
 
 /// A bot working on one of the Space's files right now.
@@ -79,20 +65,19 @@ pub struct Presence {
     pub bot_name: Option<String>,
     pub path: String,
     pub conversation_id: String,
-    /// `running` (Main's turn on the file) or the team post's state (`pending`, `processing`).
+    /// `processing`, or `pending` while its turn waits.
     pub state: String,
-    pub run_id: Option<String>,
 }
 
-/// A message (or steering) on one file of a Space.
+/// A message to the team of one file of a Space.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMessageRequest {
     pub path: String,
     pub message: String,
+    /// The message of the file's chat it answers.
+    pub parent_id: Option<String>,
     pub request_id: Option<String>,
-    #[schemars(skip)]
-    pub steering: Option<SteeringInput>,
 }
 
 pub(crate) fn require_personal(id: &str) -> Result<()> {
@@ -100,6 +85,14 @@ pub(crate) fn require_personal(id: &str) -> Result<()> {
         return Err(AppError::NotFound("Space".into()));
     }
     Ok(())
+}
+
+fn require_turn_message(raw: &str) -> Result<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation("message is required".into()));
+    }
+    Ok(trimmed)
 }
 
 fn local_path(raw: &str) -> Result<String> {
@@ -115,13 +108,14 @@ fn map_file(row: &sqlx::sqlite::SqliteRow) -> Result<SpaceFile> {
         path,
         conversation_id: row.try_get("conversation_id")?,
         mission_id: row.try_get("mission_id")?,
+        group_id: row.try_get("group_id")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
 }
 
 const FILE_COLUMNS: &str =
-    "id, space_id, path, conversation_id, mission_id, created_at, updated_at";
+    "id, space_id, path, conversation_id, mission_id, group_id, created_at, updated_at";
 
 async fn find_file(pool: &SqlitePool, space_id: &str, path: &str) -> Result<Option<SpaceFile>> {
     let row = sqlx::query(&format!(
@@ -221,56 +215,40 @@ impl SpaceStore {
         Ok(json!({"space":space,"entries":entries,"truncated":truncated}))
     }
 
-    /// The file's team chat, made the first time it is opened, with its board and team posts.
+    /// Opens a file, making its team chat the first time.
     pub(crate) async fn open(
         &self,
-        runtime: &rushdino_agent::AgentRuntime,
+        groups: &Groups,
         id: &str,
         raw_path: &str,
     ) -> Result<FileDetail> {
-        let file = self.open_row(id, raw_path).await?;
-        self.detail_of(runtime, file).await
+        let mut file = self.open_row(id, raw_path).await?;
+        if ensure_local_mission(self.pool(), &file.mission_id)
+            .await
+            .is_ok()
+        {
+            file.group_id = Some(self.chat_of(groups, &file).await?);
+        }
+        self.detail_of(file).await
     }
 
     /// A file window's state, for a file that was opened before.
-    pub(crate) async fn detail(
-        &self,
-        runtime: &rushdino_agent::AgentRuntime,
-        id: &str,
-        raw_path: &str,
-    ) -> Result<FileDetail> {
+    pub(crate) async fn detail(&self, id: &str, raw_path: &str) -> Result<FileDetail> {
         self.get(id).await?;
         let path = local_path(raw_path)?;
         let path = kinds::canvas_root(&path).unwrap_or(path);
         let file = find_file(self.pool.as_ref(), id, &path)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("`{path}` has not been opened yet")))?;
-        self.detail_of(runtime, file).await
+        self.detail_of(file).await
     }
 
-    async fn detail_of(
-        &self,
-        runtime: &rushdino_agent::AgentRuntime,
-        file: SpaceFile,
-    ) -> Result<FileDetail> {
-        let tasks = BotTaskStore::new(self.pool.clone())
-            .with_label(&file.board_label())
-            .await?;
-        let team_messages = AgentMessageStore::new(self.pool.clone())
-            .list_for_chat_or_mission(&file.conversation_id, &file.mission_id, 100)
-            .await?;
-        let active_run = super::active_runs(runtime, Some(&file.conversation_id))
-            .await
-            .remove(&file.conversation_id)
-            .map(|(id, state)| ActiveRun { id, state });
+    async fn detail_of(&self, file: SpaceFile) -> Result<FileDetail> {
         let pending_check =
             super::local_jobs::pending(&self.pool, &file.space_id, Some(&file.path)).await?;
         Ok(FileDetail {
             pending_check,
             file,
-            tasks,
-            team_messages,
-            active_run,
         })
     }
 
@@ -323,8 +301,7 @@ impl SpaceStore {
 
     pub(crate) async fn send_message(
         &self,
-        runtime: &RuntimeState,
-        operator_id: &str,
+        groups: &Groups,
         id: &str,
         payload: FileMessageRequest,
     ) -> Result<Value> {
@@ -335,63 +312,51 @@ impl SpaceStore {
         }
         let message = require_turn_message(&payload.message)?;
         let mut file = self.open_row(id, &payload.path).await?;
-        let space = self.get(id).await?;
         ensure_local_mission(self.pool(), &file.mission_id).await?;
-        let prompt = file_prompt(&space, &file, message);
-        let turn = match payload.steering {
-            Some(mut steering) => {
-                if let Some(request_id) = payload.request_id {
-                    if steering
-                        .request_id
-                        .as_ref()
-                        .is_some_and(|id| id != &request_id)
-                    {
-                        return Err(AppError::Validation("conflicting requestId values".into()));
-                    }
-                    steering.request_id = Some(request_id);
-                }
-                FileTurn::Steer(steering)
-            }
-            None => FileTurn::Start {
-                request_id: payload.request_id,
-            },
-        };
-        let outcome = submit_or_steer_turn(
-            runtime,
-            operator_id,
-            &file.conversation_id,
-            &file.mission_id,
-            prompt,
-            message.to_owned(),
-            turn,
-        )
-        .await?;
-        if !outcome.steered {
-            let now = now_iso();
-            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-            sqlx::query("UPDATE space_files SET updated_at = ?1 WHERE id = ?2")
-                .bind(&now)
-                .bind(&file.id)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("UPDATE spaces SET updated_at = ?1 WHERE id = ?2")
-                .bind(&now)
-                .bind(&file.space_id)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
-            file.updated_at = now;
-        }
-        Ok(json!({ "file": file, "run": outcome.run }))
+        let group = self.chat_of(groups, &file).await?;
+        file.group_id = Some(group.clone());
+        let sent = groups
+            .post(
+                OPERATOR,
+                &group,
+                PostMessage {
+                    body: message.to_owned(),
+                    parent_id: payload.parent_id,
+                    request_id: payload.request_id,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let now = now_iso();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("UPDATE space_files SET updated_at = ?1 WHERE id = ?2")
+            .bind(&now)
+            .bind(&file.id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE spaces SET updated_at = ?1 WHERE id = ?2")
+            .bind(&now)
+            .bind(&file.space_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        file.updated_at = now;
+        Ok(json!({ "file": file, "message": sent }))
     }
 
-    /// Who is working on the Space's files now: Main's running turn on a file's chat, and every
-    /// teammate holding a team post on a file's mission.
-    pub(crate) async fn presence(
-        &self,
-        runtime: &rushdino_agent::AgentRuntime,
-        id: &str,
-    ) -> Result<Vec<Presence>> {
+    /// The group every bot answers this file in. Its turns recall the Space's memory.
+    async fn chat_of(&self, groups: &Groups, file: &SpaceFile) -> Result<String> {
+        rushdino_agent::memory_scope::set_project(
+            self.pool(),
+            &file.mission_id,
+            Some(&file.space_id),
+        )
+        .await?;
+        groups.for_file(&file.id).await
+    }
+
+    /// Who is working on the Space's files now.
+    pub(crate) async fn presence(&self, id: &str) -> Result<Vec<Presence>> {
         self.get(id).await?;
         let rows = sqlx::query(&format!(
             "SELECT {FILE_COLUMNS} FROM space_files \
@@ -401,154 +366,78 @@ impl SpaceStore {
         .fetch_all(self.pool.as_ref())
         .await?;
         let files: Vec<SpaceFile> = rows.iter().map(map_file).collect::<Result<_>>()?;
-        if files.is_empty() {
-            return Ok(Vec::new());
+        let mut presence = self.working_in(&files).await?;
+        let mut bots: Vec<&str> = presence.iter().map(|entry| entry.bot_id.as_str()).collect();
+        bots.sort_unstable();
+        bots.dedup();
+        if bots.is_empty() {
+            return Ok(presence);
         }
-        let runs = super::active_runs(runtime, None).await;
-        let has_active_file_run = files.iter().any(|f| runs.contains_key(&f.conversation_id));
-        let main = if has_active_file_run {
-            Some(rushdino_common::bot_identity::main_id(&self.pool).await?)
-        } else {
-            None
-        };
-
-        // Batch-load active agent_messages for all active Space file missions (eliminates N+1).
-        let mut posts_by_mission: std::collections::HashMap<String, Vec<(String, String)>> =
-            std::collections::HashMap::new();
-        let mut mission_ids: Vec<&str> = files.iter().map(|f| f.mission_id.as_str()).collect();
-        mission_ids.sort_unstable();
-        mission_ids.dedup();
-        for batch in mission_ids.chunks(500) {
-            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                "SELECT mission_id, to_agent, state FROM agent_messages \
-                 WHERE state IN ('pending', 'processing') AND mission_id IN (",
-            );
-            let mut sep = qb.separated(", ");
-            for mission_id in batch {
-                sep.push_bind(*mission_id);
-            }
-            sep.push_unseparated(") ORDER BY CASE state WHEN 'processing' THEN 0 ELSE 1 END");
-            let post_rows = qb.build().fetch_all(self.pool.as_ref()).await?;
-            for row in post_rows {
-                let mission_id: String = row.try_get("mission_id")?;
-                let to_agent: String = row.try_get("to_agent")?;
-                let state: String = row.try_get("state")?;
-                posts_by_mission
-                    .entry(mission_id)
-                    .or_default()
-                    .push((to_agent, state));
-            }
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT id, display_name FROM bots WHERE display_name != '' AND id IN (",
+        );
+        let mut ids = query.separated(", ");
+        for bot in bots {
+            ids.push_bind(bot);
         }
-
-        let mut presence = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for file in &files {
-            if let (Some((run_id, state)), Some(main_id)) =
-                (runs.get(&file.conversation_id), main.as_ref())
-            {
-                if seen.insert((main_id.clone(), file.path.clone())) {
-                    presence.push(Presence {
-                        bot_id: main_id.clone(),
-                        bot_name: None,
-                        path: file.path.clone(),
-                        conversation_id: file.conversation_id.clone(),
-                        state: state.clone(),
-                        run_id: Some(run_id.clone()),
-                    });
-                }
-            }
-            if let Some(posts) = posts_by_mission.get(&file.mission_id) {
-                for (bot, state) in posts {
-                    if seen.insert((bot.clone(), file.path.clone())) {
-                        presence.push(Presence {
-                            bot_id: bot.clone(),
-                            bot_name: None,
-                            path: file.path.clone(),
-                            conversation_id: file.conversation_id.clone(),
-                            state: state.clone(),
-                            run_id: None,
-                        });
-                    }
-                }
-            }
-        }
-        let mut bot_ids: Vec<&str> = presence.iter().map(|p| p.bot_id.as_str()).collect();
-        bot_ids.sort_unstable();
-        bot_ids.dedup();
-        if !bot_ids.is_empty() {
-            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                "SELECT id, display_name FROM bots WHERE id IN (",
-            );
-            let mut separated = query.separated(", ");
-            for bot_id in &bot_ids {
-                separated.push_bind(*bot_id);
-            }
-            separated.push_unseparated(")");
-            let rows = query.build().fetch_all(self.pool.as_ref()).await?;
-            let names: std::collections::HashMap<String, String> = rows
-                .into_iter()
-                .filter_map(|row| {
-                    let id: String = row.try_get("id").ok()?;
-                    let name: String = row.try_get("display_name").ok()?;
-                    (!name.is_empty()).then_some((id, name))
-                })
-                .collect();
-            for entry in &mut presence {
-                entry.bot_name = names.get(&entry.bot_id).cloned();
-            }
+        ids.push_unseparated(")");
+        let names: HashMap<String, String> = query
+            .build_query_as::<(String, String)>()
+            .fetch_all(self.pool.as_ref())
+            .await?
+            .into_iter()
+            .collect();
+        for entry in &mut presence {
+            entry.bot_name = names.get(&entry.bot_id).cloned();
         }
         Ok(presence)
     }
 
-    /// Who works on one opened file now: Main's running turn on its chat, and every teammate
-    /// holding a team post on its mission. `runs` are the active runs by conversation.
-    async fn working_in(
-        &self,
-        runs: &std::collections::HashMap<String, (String, String)>,
-        file: &SpaceFile,
-    ) -> Result<Vec<Presence>> {
-        let mut presence = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        if let Some((run_id, state)) = runs.get(&file.conversation_id) {
-            let main = rushdino_common::bot_identity::main_id(&self.pool).await?;
-            seen.insert(main.clone());
-            presence.push(Presence {
-                bot_id: main,
-                bot_name: None,
-                path: file.path.clone(),
-                conversation_id: file.conversation_id.clone(),
-                state: state.clone(),
-                run_id: Some(run_id.clone()),
-            });
-        }
-        let posts: Vec<(String, String)> = sqlx::query_as(
-            "SELECT to_agent, state FROM agent_messages \
-             WHERE mission_id = ?1 AND state IN ('pending', 'processing') \
-             ORDER BY CASE state WHEN 'processing' THEN 0 ELSE 1 END",
-        )
-        .bind(&file.mission_id)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        for (bot, state) in posts {
-            if seen.insert(bot.clone()) {
-                presence.push(Presence {
-                    bot_id: bot,
-                    bot_name: None,
-                    path: file.path.clone(),
-                    conversation_id: file.conversation_id.clone(),
-                    state,
-                    run_id: None,
-                });
+    /// Who works on each of these opened files now: every bot with a turn on its mission, once
+    /// per file, as `processing` when any of its turns there runs.
+    async fn working_in(&self, files: &[SpaceFile]) -> Result<Vec<Presence>> {
+        let mut turns: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for batch in files.chunks(500) {
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "SELECT mission_id, to_agent, state FROM agent_messages \
+                 WHERE state IN ('pending', 'processing') AND mission_id IN (",
+            );
+            let mut missions = query.separated(", ");
+            for file in batch {
+                missions.push_bind(file.mission_id.as_str());
+            }
+            missions.push_unseparated(") ORDER BY state DESC, to_agent");
+            let rows: Vec<(String, String, String)> =
+                query.build_query_as().fetch_all(self.pool.as_ref()).await?;
+            for (mission, bot, state) in rows {
+                let working = turns.entry(mission).or_default();
+                if !working.iter().any(|(other, _)| *other == bot) {
+                    working.push((bot, state));
+                }
             }
         }
-        Ok(presence)
+        Ok(files
+            .iter()
+            .flat_map(|file| {
+                turns
+                    .get(&file.mission_id)
+                    .into_iter()
+                    .flatten()
+                    .map(|(bot, state)| Presence {
+                        bot_id: bot.clone(),
+                        bot_name: None,
+                        path: file.path.clone(),
+                        conversation_id: file.conversation_id.clone(),
+                        state: state.clone(),
+                    })
+            })
+            .collect())
     }
 
     /// Each bot's cursor in an opened file, from its recent tool calls on the file's mission
     /// (`activity`, the engine's log); a file never opened has none.
     pub(crate) async fn cursors(
         &self,
-        runtime: &rushdino_agent::AgentRuntime,
         activity: Option<&rushdino_agent::tool_activity::ToolActivityLog>,
         id: &str,
         raw_path: &str,
@@ -559,9 +448,8 @@ impl SpaceStore {
         let Some(file) = find_file(self.pool.as_ref(), id, &path).await? else {
             return Ok(Vec::new());
         };
-        let runs = super::active_runs(runtime, Some(&file.conversation_id)).await;
         let mut working: Vec<String> = self
-            .working_in(&runs, &file)
+            .working_in(std::slice::from_ref(&file))
             .await?
             .into_iter()
             .map(|p| p.bot_id)
@@ -571,12 +459,17 @@ impl SpaceStore {
         let calls = activity
             .map(|log| log.for_mission(&file.mission_id))
             .unwrap_or_default();
+        let areas = match &file.group_id {
+            Some(group) => working_areas(self.pool.as_ref(), group).await?,
+            None => HashMap::new(),
+        };
         Ok(super::cursors::file_cursors(
             Path::new(&space.path),
             &space.id,
             &file.path,
             calls,
             &working,
+            &areas,
             chrono::Utc::now(),
         ))
     }
@@ -596,19 +489,6 @@ async fn ensure_local_mission(pool: &SqlitePool, mission: &str) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-fn file_prompt(space: &Space, file: &SpaceFile, message: &str) -> String {
-    let path = file.path.replace(['|', ']', '\n', '\r'], " ");
-    format!(
-        chat_prompt!(space.file),
-        path = path,
-        message = message,
-        id = space.id,
-        kind = file.kind.as_str(),
-        mission = file.mission_id,
-        label = file.board_label(),
-    )
 }
 
 #[cfg(test)]

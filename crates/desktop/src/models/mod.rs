@@ -3,6 +3,7 @@ pub mod board;
 pub mod brain;
 pub mod canvas;
 pub mod chat;
+pub mod cursors;
 pub mod evals;
 pub mod media;
 pub mod pull_request;
@@ -10,7 +11,6 @@ pub mod settings;
 pub mod setup;
 pub mod song;
 pub mod spaces;
-pub mod team_thread;
 pub mod video_media;
 
 pub use agents::*;

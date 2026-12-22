@@ -1,6 +1,6 @@
 use super::{
-    wakes, CreateGroup, Delivery, Group, GroupMessage, GroupView, Groups, Member, PostMessage,
-    UpdateGroup,
+    parts, rounds, wakes, CreateGroup, Delivery, Group, GroupMessage, GroupPart, GroupRound,
+    GroupTurn, GroupView, Groups, Member, PostMessage, UpdateGroup,
 };
 use rushdino_common::{AppError, Result};
 use sqlx::{Row, SqliteConnection};
@@ -49,7 +49,7 @@ async fn rosters(conn: &mut SqliteConnection, actor: &str, id: Option<&str>) -> 
     let rows=sqlx::query(
         "SELECT g.id,g.title,g.lead,g.space_id,g.created_at,g.updated_at,b.id AS bot_id,b.slug,b.display_name
          FROM group_chats g JOIN group_members m ON m.group_id=g.id JOIN bots b ON b.id=m.bot_id
-         WHERE (?1 IS NULL OR g.id=?1) AND (?2='operator' OR EXISTS (
+         WHERE (g.id=?1 OR (?1 IS NULL AND g.kind='group')) AND (?2='operator' OR EXISTS (
              SELECT 1 FROM group_members own WHERE own.group_id=g.id AND own.bot_id=?2))
          ORDER BY g.updated_at DESC,g.id,b.slug,b.id")
          .bind(id).bind(actor).fetch_all(conn).await?;
@@ -109,7 +109,7 @@ async fn message(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<GroupMessage> {
     let id: String = row.get("id");
-    let deliveries = sqlx::query("SELECT w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id WHERE w.group_message_id=?1 ORDER BY w.bot_id").bind(&id).fetch_all(conn).await?.into_iter().map(|r| Delivery { bot_id:r.get("bot_id"),state:r.get("state"),error:r.get("failure_reason") }).collect();
+    let deliveries = sqlx::query("SELECT w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id WHERE w.group_message_id=?1 AND a.failure_reason IS NOT ?2 ORDER BY w.bot_id").bind(&id).bind(rounds::STOPPED).fetch_all(conn).await?.into_iter().map(|r| Delivery { bot_id:r.get("bot_id"),state:r.get("state"),error:r.get("failure_reason") }).collect();
     Ok(GroupMessage {
         id,
         group_id: row.get("group_id"),
@@ -158,8 +158,9 @@ pub(super) async fn get(
         })
         .collect();
     if let (Some(newest), Some(oldest)) = (messages.first(), messages.last()) {
-        let deliveries = sqlx::query("SELECT w.group_message_id,w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN group_messages m ON m.id=w.group_message_id JOIN agent_messages a ON a.id=w.message_id WHERE m.group_id=?1 AND m.seq BETWEEN ?2 AND ?3 ORDER BY w.bot_id")
-            .bind(id).bind(oldest.seq).bind(newest.seq).fetch_all(&mut *conn).await?;
+        // A turn the operator stopped did not fail.
+        let deliveries = sqlx::query("SELECT w.group_message_id,w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN group_messages m ON m.id=w.group_message_id JOIN agent_messages a ON a.id=w.message_id WHERE m.group_id=?1 AND m.seq BETWEEN ?2 AND ?3 AND a.failure_reason IS NOT ?4 ORDER BY w.bot_id")
+            .bind(id).bind(oldest.seq).bind(newest.seq).bind(rounds::STOPPED).fetch_all(&mut *conn).await?;
         let mut by_post: std::collections::HashMap<String, Vec<Delivery>> =
             std::collections::HashMap::new();
         for row in deliveries {
@@ -176,14 +177,183 @@ pub(super) async fn get(
             post.deliveries = by_post.remove(&post.id).unwrap_or_default();
         }
     }
+    let round = round_view(&mut conn, id).await?;
     conn.commit().await?;
     messages.reverse();
     Ok(GroupView {
         group,
         messages,
         has_more,
+        round,
     })
 }
+
+async fn round_view(conn: &mut SqliteConnection, group: &str) -> Result<Option<GroupRound>> {
+    let newest: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT id,state,hearing_id IS NOT NULL FROM group_rounds WHERE group_id=? \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(group)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((id, state, listening)) = newest else {
+        return Ok(None);
+    };
+    let working = sqlx::query(
+        "SELECT w.bot_id,w.task_id, \
+           CASE WHEN a.state='pending' AND a.not_before IS NOT NULL THEN 'retrying' ELSE a.state END AS state \
+         FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+         WHERE w.root_operator_id=? AND w.cancelled=0 AND a.state IN ('pending','processing') \
+         ORDER BY a.state DESC,w.created_at",
+    )
+    .bind(&id)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|row| GroupTurn {
+        bot_id: row.get("bot_id"),
+        state: row.get("state"),
+        task_id: row.get("task_id"),
+    })
+    .collect();
+    let parts = parts::list(conn, &id)
+        .await?
+        .into_iter()
+        .map(|part| GroupPart {
+            id: part.id,
+            title: part.title,
+            status: part.status,
+            owner: part.owner,
+            after: part.after,
+        })
+        .collect();
+    Ok(Some(GroupRound {
+        id,
+        state,
+        listening,
+        parts,
+        working,
+    }))
+}
+
+/// The chat of a file: one group per file. Bots added since it was last used join it, except
+/// those the operator removed there.
+pub(super) async fn for_file(this: &Groups, file_id: &str) -> Result<String> {
+    let mut tx = this.messages.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let row = sqlx::query(
+        "SELECT path,space_id,group_id,conversation_id,mission_id FROM space_files WHERE id=?",
+    )
+    .bind(file_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("file {file_id}")))?;
+    let path: String = row.get("path");
+    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    let group = match row.get::<Option<String>, _>("group_id") {
+        Some(group) => {
+            sqlx::query("UPDATE group_chats SET title=?2 WHERE id=?1 AND title<>?2")
+                .bind(&group)
+                .bind(&name)
+                .execute(&mut *tx)
+                .await?;
+            group
+        }
+        None => {
+            let group = id();
+            sqlx::query(
+                "INSERT INTO group_chats(id,title,lead,space_id,kind,created_at,updated_at) \
+                 SELECT ?1,?2,id,?3,'file',?4,?4 FROM bots WHERE is_main=1",
+            )
+            .bind(&group)
+            .bind(&name)
+            .bind(row.get::<String, _>("space_id"))
+            .bind(now())
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE space_files SET group_id=? WHERE id=?")
+                .bind(&group)
+                .bind(file_id)
+                .execute(&mut *tx)
+                .await?;
+            carry_over(
+                &mut tx,
+                &group,
+                &row.get::<String, _>("conversation_id"),
+                &row.get::<String, _>("mission_id"),
+            )
+            .await?;
+            group
+        }
+    };
+    sqlx::query(
+        "INSERT OR IGNORE INTO group_members(group_id,bot_id) \
+         SELECT ?1,b.id FROM bots b WHERE (b.is_main=1 OR b.inbox_enabled=1) \
+           AND NOT EXISTS(SELECT 1 FROM group_absences a WHERE a.group_id=?1 AND a.bot_id=b.id)",
+    )
+    .bind(&group)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(group)
+}
+
+/// Brings what was said about a file before every bot answered in its chat: the operator's
+/// messages, Main's replies and what the bots sent each other.
+async fn carry_over(
+    conn: &mut SqliteConnection,
+    group: &str,
+    conversation: &str,
+    mission: &str,
+) -> Result<()> {
+    let said: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT author,body,created_at FROM ( \
+           SELECT CASE m.role WHEN 'user' THEN 'operator' ELSE b.id END AS author, \
+             m.content AS body, m.created_at \
+           FROM messages m JOIN bots b ON b.is_main=1 \
+           WHERE m.conversation_id=?1 AND m.role IN ('user','assistant') \
+           UNION ALL \
+           SELECT a.from_agent, \
+             CASE WHEN a.kind IN ('request','handoff') THEN '@'||t.slug||' '||a.content ELSE a.content END, \
+             a.created_at \
+           FROM agent_messages a JOIN bots f ON f.id=a.from_agent JOIN bots t ON t.id=a.to_agent \
+           WHERE a.mission_id=?2 OR a.root_chat_conversation_id=?1 \
+         ) WHERE trim(body)<>'' ORDER BY created_at",
+    )
+    .bind(conversation)
+    .bind(mission)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (seq, (author, body, created_at)) in (1i64..).zip(said) {
+        let body = if author == "operator" {
+            without_file_header(&body)
+        } else {
+            &body
+        };
+        sqlx::query(
+            "INSERT INTO group_messages(id,group_id,seq,author,body,created_at) VALUES(?,?,?,?,?,?)",
+        )
+        .bind(id())
+        .bind(group)
+        .bind(seq)
+        .bind(author)
+        .bind(body)
+        .bind(created_at)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// What the operator typed, without the `[Space: … | File: …]` line that went to Main with it.
+fn without_file_header(content: &str) -> &str {
+    content
+        .strip_prefix("[Space: ")
+        .and_then(|rest| rest.split_once(']'))
+        .filter(|(header, _)| !header.contains('\n'))
+        .and_then(|(_, body)| body.strip_prefix("\n\n"))
+        .unwrap_or(content)
+}
+
 pub(super) async fn create(this: &Groups, actor: &str, req: CreateGroup) -> Result<Group> {
     let title = title(&req.title)?;
     let mut tx = this.messages.pool().begin_with("BEGIN IMMEDIATE").await?;
@@ -245,6 +415,11 @@ pub(super) async fn update(
         let b = bot(&mut tx, &selector).await?;
         sqlx::query("INSERT OR IGNORE INTO group_members(group_id,bot_id) VALUES(?1,?2)")
             .bind(id)
+            .bind(&b)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM group_absences WHERE group_id=?1 AND bot_id=?2")
+            .bind(id)
             .bind(b)
             .execute(&mut *tx)
             .await?;
@@ -267,9 +442,18 @@ pub(super) async fn update(
         sqlx::query("UPDATE agent_messages SET state='failed', failure_reason='removed from group' WHERE state IN ('pending','processing') AND id IN (SELECT message_id FROM group_wakes WHERE group_id=?1 AND bot_id=?2)").bind(id).bind(&b).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM group_members WHERE group_id=?1 AND bot_id=?2")
             .bind(id)
-            .bind(b)
+            .bind(&b)
             .execute(&mut *tx)
             .await?;
+        // A file's chat takes in every bot, so its removals are kept.
+        sqlx::query(
+            "INSERT OR IGNORE INTO group_absences(group_id,bot_id) \
+             SELECT id,?2 FROM group_chats WHERE id=?1 AND kind='file'",
+        )
+        .bind(id)
+        .bind(b)
+        .execute(&mut *tx)
+        .await?;
     }
     sqlx::query("UPDATE group_chats SET title=?2,lead=?3,space_id=?4,updated_at=?5 WHERE id=?1")
         .bind(id)
@@ -279,8 +463,13 @@ pub(super) async fn update(
         .bind(now())
         .execute(&mut *tx)
         .await?;
+    // Parts of a removed bot find another owner.
+    if let Some(round) = rounds::live(&mut tx, id).await? {
+        rounds::advance(&mut tx, &round.id).await?;
+    }
     let result = group(&mut tx, id).await?;
     tx.commit().await?;
+    this.messages.notify_pending();
     Ok(result)
 }
 pub(super) async fn post(
@@ -325,16 +514,16 @@ pub(super) async fn post(
             return Err(invalid("parent message does not belong to this group"));
         }
     }
-    let targets = if silent {
-        Vec::new()
-    } else {
-        wakes::recipients(&mut tx, id, body, actor, req.parent_id.as_deref()).await?
-    };
     let post = self::id();
     let now = now();
-    let root = (!silent).then_some(post.as_str());
+    let operator = actor == "operator";
+    let mut round = if silent {
+        None
+    } else {
+        Some(rounds::join(&mut tx, id, &post, operator).await?)
+    };
     sqlx::query("INSERT INTO group_messages(id,group_id,seq,author,body,parent_id,root_operator_id,request_id,silent,created_at) SELECT ?1,?2,COALESCE(MAX(seq),0)+1,?3,?4,?5,?6,?7,?8,?9 FROM group_messages WHERE group_id=?2")
-        .bind(&post).bind(id).bind(actor).bind(body).bind(&req.parent_id).bind(root).bind(request_id).bind(silent).bind(&now).execute(&mut *tx).await?;
+        .bind(&post).bind(id).bind(actor).bind(body).bind(&req.parent_id).bind(round.as_ref().map(|r| &r.id)).bind(request_id).bind(silent).bind(&now).execute(&mut *tx).await?;
     let extractor = rushdino_context::AnchorExtractor::default();
     rushdino_context::sync_group_message_in(
         &mut tx,
@@ -349,8 +538,9 @@ pub(super) async fn post(
         &extractor,
     )
     .await?;
-    if !targets.is_empty() {
-        wakes::enqueue(&mut tx, id, &post, &post, &targets).await?;
+    if let Some(round) = &mut round {
+        let to = wakes::addressed(&mut tx, id, body, actor, req.parent_id.as_deref()).await?;
+        rounds::deliver(&mut tx, round, &post, operator, to).await?;
     }
     sqlx::query("UPDATE group_chats SET updated_at=?2 WHERE id=?1")
         .bind(id)
@@ -365,7 +555,7 @@ pub(super) async fn post(
     .await?;
     let result = message(&mut tx, row).await?;
     tx.commit().await?;
-    if !targets.is_empty() {
+    if round.is_some() {
         this.messages.notify_pending();
     }
     Ok(result)

@@ -1,9 +1,10 @@
 //! A file as a page of My Space: one header with the file's place, its edits and what can be
 //! done with it; the editor or the viewer for its kind; and the file's team chat at the side,
-//! where the user sends a prompt and the bots talk it out.
+//! where the user writes and the bots split the work.
 
 mod buffer;
 mod canvas;
+mod cursors;
 pub mod document;
 mod header;
 mod leave;
@@ -21,24 +22,20 @@ use std::future::Future;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::Value;
 
-use crate::models::InputRequest;
 use crate::models::canvas::CanvasState;
-use crate::models::canvas::cursors::CursorBoard;
-use crate::models::spaces::{FileDetail, FileKind, FileMessageRequest, file_name};
-use crate::models::team_thread::{ThreadMessages, turn_active};
+use crate::models::cursors::CursorBoard;
+use crate::models::spaces::{FileDetail, FileKind, file_name};
 use crate::state::AppState;
 use crate::theme::{ActiveRushTheme as _, RushTheme};
-use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
-use crate::views::team_feed::{FeedHost, FeedState};
+use crate::views::groups::feed::GroupFeed;
 
-/// How often an open file rereads its team thread and its contents.
+/// How often an open file rereads what the server and the disk hold of it.
 const POLL: Duration = Duration::from_secs(2);
 
 /// Fixture seam for `capture_ui`: fills a page opened without a server.
@@ -48,7 +45,7 @@ pub mod snapshot {
 
     use super::{AppState, FileKind, FilePage, FileRequest};
     use crate::models::canvas::CanvasState;
-    use crate::models::canvas::cursors::CursorBoard;
+    use crate::models::cursors::CursorBoard;
     use crate::models::song::Song;
     use crate::models::spaces::FileDetail;
 
@@ -109,8 +106,23 @@ pub mod snapshot {
                     view.load_viewer(cx);
                 }
             }
-            view.sync_composer(cx);
+            view.sync_selection(cx);
             cx.notify();
+        });
+    }
+
+    /// Puts bots at work on the page.
+    pub fn cursors(view: &Entity<FilePage>, cursors: CursorBoard, cx: &mut App) {
+        view.update(cx, |view, cx| {
+            view.cursors = cursors;
+            cx.notify();
+        });
+    }
+
+    /// Puts a group's detail in the file's team chat, in place of the server's answer.
+    pub fn chat(view: &Entity<FilePage>, detail: serde_json::Value, cx: &mut App) {
+        view.update(cx, |view, cx| {
+            view.team.update(cx, |team, cx| team.fill(detail, cx));
         });
     }
 
@@ -294,13 +306,10 @@ pub struct FilePage {
     path: String,
     kind: FileKind,
     detail: Option<FileDetail>,
-    thread: ThreadMessages,
-    /// The last error from the team thread or a send, shown over the chat box.
+    /// The last error about the file itself, shown over its chat.
     error: Option<String>,
-    sending: bool,
-    feed: FeedState,
-    client_request_state: crate::views::chat::client_request::ClientRequestState,
-    composer: Entity<Composer>,
+    /// The chat of the file's team.
+    team: Entity<GroupFeed>,
     canvas: CanvasState,
     board: canvas::BoardState,
     canvas_editor: canvas::CanvasEditorState,
@@ -309,9 +318,10 @@ pub struct FilePage {
     path_epoch: u64,
     /// Set when an open file with unsaved edits becomes orphaned or changes kind on rename.
     detached_reason: Option<String>,
-    /// The bots' cursors on a canvas.
+    /// The bots' cursors on the file, and what they can rest on.
     cursors: CursorBoard,
-    cursor_poll: canvas::CursorPollState,
+    marks: cursors::Marks,
+    cursor_poll: cursors::CursorPollState,
     song: song::SongState,
     video: video::VideoState,
     document: document::DocumentState,
@@ -328,8 +338,8 @@ pub struct FilePage {
     /// The question about unsaved edits is up.
     asking: bool,
     _poll: Task<()>,
-    /// Asks where the bots are, on a canvas only.
-    _cursor_poll: Option<Task<()>>,
+    /// Asks where the bots are.
+    _cursor_poll: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -343,26 +353,7 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> Self {
         let connection = app_state.read(cx).server_identity();
-        let scope = app_state.read(cx).file_draft_scope(&space_id, &path);
-        let composer = cx.new(|cx| {
-            let prompt = if kind == FileKind::Song {
-                "Ask the team about this song…"
-            } else {
-                "Ask the team…"
-            };
-            let mut composer =
-                Composer::new(app_state.clone(), "file-composer", prompt, window, cx)
-                    .hold_until_sent();
-            composer.set_draft_scope(scope, window, cx);
-            composer
-        });
-        let composer_sub = cx.subscribe(
-            &composer,
-            |this, _, event: &ComposerEvent, cx| match event {
-                ComposerEvent::Send(message) => this.send_composed(message.clone(), cx),
-                ComposerEvent::Stop => this.stop(cx),
-            },
-        );
+        let team = Self::team_chat(&app_state, (&space_id, &path), kind, window, cx);
         let document = document::DocumentState::new(kind, window, cx);
         let document_sub = document.subscribe(window, cx);
         let poll = cx.spawn(async move |this, cx| {
@@ -388,12 +379,8 @@ impl FilePage {
             path,
             kind,
             detail: None,
-            thread: ThreadMessages::default(),
             error: None,
-            sending: false,
-            feed: FeedState::default(),
-            client_request_state: Default::default(),
-            composer,
+            team,
             canvas: CanvasState::default(),
             board: canvas::BoardState::default(),
             canvas_editor: canvas::CanvasEditorState::default(),
@@ -401,7 +388,8 @@ impl FilePage {
             path_epoch: 0,
             detached_reason: None,
             cursors: CursorBoard::default(),
-            cursor_poll: canvas::CursorPollState::default(),
+            marks: cursors::Marks::default(),
+            cursor_poll: cursors::CursorPollState::default(),
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
             document,
@@ -413,10 +401,9 @@ impl FilePage {
             leaving: None,
             asking: false,
             _poll: poll,
-            _cursor_poll: (kind == FileKind::Canvas).then(|| Self::poll_cursors(cx)),
-            _subscriptions: vec![composer_sub],
+            _cursor_poll: Self::poll_cursors(cx),
+            _subscriptions: document_sub,
         };
-        this._subscriptions.extend(document_sub);
         let weak = cx.entity().downgrade();
         this.app_state.update(cx, |state, _| {
             state.open_file_page = Some(weak);
@@ -445,7 +432,7 @@ impl FilePage {
         self.app_state.read(cx).api.clone()
     }
 
-    /// Joins the file's team thread (the server makes it on first open).
+    /// Joins the file's team chat (the server makes it on first open).
     fn open(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api(cx) else { return };
         let (id, path) = (self.space_id.clone(), self.path.clone());
@@ -498,8 +485,11 @@ impl FilePage {
         let new_kind = self.app_state.read(cx).file_kind(&self.space_id, &new_path);
         let old_is_mdx = self.path.to_ascii_lowercase().ends_with(".mdx");
         self.path_epoch = self.path_epoch.wrapping_add(1);
-        self.sending = false;
         self.path = new_path.clone();
+        self.cursors = CursorBoard::default();
+        self.cursor_poll = cursors::CursorPollState::default();
+        self.team
+            .update(cx, |team, cx| team.file_moved(&new_path, window, cx));
         let new_is_mdx = self.path.to_ascii_lowercase().ends_with(".mdx");
         if new_kind != self.kind {
             if self.unsaved(cx) {
@@ -524,19 +514,12 @@ impl FilePage {
             }
             return;
         }
-        let scope = self
-            .app_state
-            .read(cx)
-            .file_draft_scope(&self.space_id, &self.path);
         let space_id = self.space_id.clone();
         self.app_state.update(cx, |state, cx| {
             if let Some(place) = state.file_page.as_mut() {
                 place.path = self.path.clone();
             }
             state.load_space_tree(&space_id, cx);
-        });
-        self.composer.update(cx, |composer, cx| {
-            composer.set_draft_scope(scope, window, cx);
         });
         if self.kind == FileKind::Canvas {
             if self.canvas_editor.dirty() || self.is_editing_canvas_field(cx) {
@@ -576,7 +559,7 @@ impl FilePage {
 
     fn detach(&mut self, reason: String, cx: &mut Context<Self>) {
         self.detached_reason = Some(reason);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
         cx.notify();
     }
 
@@ -600,90 +583,32 @@ impl FilePage {
     }
 
     fn apply_detail(&mut self, detail: FileDetail, cx: &mut Context<Self>) {
-        if self.thread.conversation_id != detail.file.conversation_id {
-            self.thread = ThreadMessages::new(&detail.file.conversation_id);
+        if let Some(group) = &detail.file.group_id {
+            self.team.update(cx, |team, cx| {
+                team.join(group, &detail.file.conversation_id, cx)
+            });
         }
         self.detail = Some(detail);
-        self.load_thread(cx);
-        self.sync_composer(cx);
+        self.sync_selection(cx);
     }
 
-    fn load_thread(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        if self.thread.conversation_id.is_empty() {
-            return;
-        }
-        let conversation_id = self.thread.conversation_id.clone();
-        let cursor = self.thread.cursor.clone();
-        let wanted = conversation_id.clone();
-        spawn_api(
-            &self.app_state,
-            cx,
-            async move {
-                api.conversation_updates(&conversation_id, cursor.as_deref())
-                    .await
-            },
-            move |this, result, cx| {
-                if this.thread.conversation_id != wanted {
-                    return;
-                }
-                match result {
-                    Ok(updates) => this.thread.apply(updates),
-                    Err(err) if err.is_resync_required() => this.thread.cursor = None,
-                    Err(err) => this.error = Some(err.message),
-                }
-                this.sync_composer(cx);
-            },
-        );
-    }
-
-    fn working(&self) -> bool {
-        let fallback = self
-            .detail
-            .as_ref()
-            .and_then(|d| d.active_run.as_ref())
-            .map(|run| run.state.as_str());
-        turn_active(self.thread.state.as_ref(), fallback)
-    }
-
-    fn run_id(&self) -> Option<String> {
-        if !self.working() {
-            return None;
-        }
-        self.thread
-            .state
-            .as_ref()
-            .and_then(|s| s.active_run.as_ref().map(|r| r.id.clone()))
-            .or_else(|| {
-                self.detail
-                    .as_ref()
-                    .and_then(|d| d.active_run.as_ref())
-                    .map(|r| r.id.clone())
-            })
-    }
-
-    /// The chat box shows Stop and who is at work while the team's turn runs.
-    fn sync_composer(&mut self, cx: &mut Context<Self>) {
-        let working = self.working();
-        let label = working.then(|| self.working_label(cx)).flatten();
+    /// The team chat knows what the user has picked in the editor.
+    fn sync_selection(&mut self, cx: &mut Context<Self>) {
         let selection = self.selection_label();
-        self.composer.update(cx, |composer, cx| {
-            composer.set_working(working, label, cx);
-            composer.set_selection(selection, cx);
-        });
+        self.team
+            .update(cx, |team, cx| team.set_selection(selection, cx));
     }
 
-    fn working_label(&self, cx: &App) -> Option<String> {
-        let state = self.app_state.read(cx);
-        let here = state.spaces.presence.get(&self.space_id)?;
-        let bot = here
-            .iter()
-            .find(|p| p.path.as_deref() == Some(self.path.as_str()))?;
-        Some(format!(
-            "{} is editing {}",
-            bot.bot_name,
-            file_name(&self.path)
-        ))
+    /// Nothing is picked any more, whatever the editor goes on showing.
+    fn drop_selection(&mut self, cx: &mut Context<Self>) {
+        match self.kind {
+            FileKind::Canvas => self.canvas.select_frame(None),
+            FileKind::Song => self.song.unpick(),
+            FileKind::Video => self.video.picked = false,
+            _ => {}
+        }
+        self.sync_selection(cx);
+        cx.notify();
     }
 
     /// What the user has picked in the editor, sent along so the team knows what "this" is.
@@ -694,121 +619,6 @@ impl FilePage {
             FileKind::Video => self.video.selection_label(),
             _ => None,
         }
-    }
-
-    fn file_message_request(&self, message: String) -> FileMessageRequest {
-        FileMessageRequest {
-            path: self.path.clone(),
-            message,
-            selection: None,
-        }
-    }
-
-    /// Stage attachment bytes before handing delivery to the shared worker.
-    fn send_composed(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
-        let request_id = message.request_id.clone();
-        if message.attachments.is_empty() {
-            self.send(message.into_text(), request_id, cx);
-            return;
-        }
-        if self.song.dirty() || self.video.dirty() || self.canvas_editor.dirty() {
-            self.error = Some("Save your edits before sending them to the team.".into());
-            self.finish_composer(request_id, false, cx);
-            return;
-        }
-        if self.thread.conversation_id.is_empty() {
-            self.error = Some("The file chat is still loading. Try again.".into());
-            self.finish_composer(request_id, false, cx);
-            return;
-        }
-        let target = crate::client::source_drafts::DraftTarget::Space {
-            space_id: self.space_id.clone(),
-            path: self.path.clone(),
-            conversation: self.thread.conversation_id.clone(),
-            run_id: self.run_id(),
-            selection: self.file_message_request(String::new()).selection,
-        };
-        let composer = self.composer.clone();
-        let handle = self.window_handle;
-        self.app_state.update(cx, |state, cx| {
-            state.stage_attachment_draft(
-                message,
-                target,
-                move |_, ok, cx| {
-                    cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, cx| {
-                            composer.update(cx, |composer, cx| {
-                                composer.finish_send_for(&request_id, ok, window, cx)
-                            });
-                        });
-                    });
-                },
-                cx,
-            );
-        });
-    }
-
-    fn send(&mut self, message: String, request_id: String, cx: &mut Context<Self>) {
-        if self.song.dirty() || self.video.dirty() || self.canvas_editor.dirty() {
-            self.error = Some("Save your edits before sending them to the team.".into());
-            self.finish_composer(request_id, false, cx);
-            return;
-        }
-        let Some(api) = self.api(cx).filter(|_| !self.sending) else {
-            self.finish_composer(request_id, false, cx);
-            return;
-        };
-        self.sending = true;
-        self.error = None;
-        let request = self.file_message_request(message);
-        let id = self.space_id.clone();
-        let run_id = self.run_id();
-        spawn_api(
-            &self.app_state,
-            cx,
-            async move {
-                api.space_file_message(&id, request, run_id.as_deref())
-                    .await
-            },
-            move |this, result, cx| {
-                this.sending = false;
-                let ok = result.is_ok();
-                match result {
-                    Ok(_) => this.refresh(cx),
-                    Err(err) => this.error = Some(format!("Could not send: {}", err.message)),
-                }
-                this.finish_composer(request_id, ok, cx);
-            },
-        );
-    }
-
-    /// Tells the chat box whether its held message reached the server.
-    /// Deferred, since a send can fail while the window is still handling the chat box's event.
-    fn finish_composer(&mut self, request_id: String, ok: bool, cx: &mut Context<Self>) {
-        let composer = self.composer.clone();
-        let handle = self.window_handle;
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| {
-                composer.update(cx, |composer, cx| {
-                    composer.finish_send_for(&request_id, ok, window, cx)
-                });
-            });
-        });
-    }
-
-    fn stop(&mut self, cx: &mut Context<Self>) {
-        let (Some(api), Some(run_id)) = (self.api(cx), self.run_id()) else {
-            return;
-        };
-        spawn_api(
-            &self.app_state,
-            cx,
-            async move { api.abort_run(&run_id).await },
-            |this, result, cx| match result {
-                Ok(_) => this.refresh(cx),
-                Err(err) => this.error = Some(err.message),
-            },
-        );
     }
 
     fn render_editor(
@@ -825,25 +635,6 @@ impl FilePage {
             FileKind::Doc | FileKind::Text => self.render_document(rush, width, cx),
             _ => self.render_viewer(rush, width, window, cx),
         }
-    }
-}
-
-impl FeedHost for FilePage {
-    fn feed_state(&mut self) -> &mut FeedState {
-        &mut self.feed
-    }
-
-    fn answer(&mut self, request_id: String, values: Option<Value>, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        spawn_api(
-            &self.app_state,
-            cx,
-            async move { api.answer_chat_input(&request_id, values).await },
-            |this, result, cx| match result {
-                Ok(_) => this.load_thread(cx),
-                Err(err) => this.error = Some(err.message),
-            },
-        );
     }
 }
 
@@ -865,7 +656,9 @@ impl Render for FilePage {
             0.0
         };
         let header = self.render_header(rush, &panel, window, cx);
+        self.marks.clear();
         let editor = self.render_editor(rush, self.width - taken, window, cx);
+        let cursors = self.cursor_layer(rush, cx);
         let side = (share > 0.0)
             .then(|| self.render_panel(rush, window, cx))
             .and_then(|side| crate::theme::side_panel(share, px(panel.width), side));
@@ -890,7 +683,15 @@ impl Render for FilePage {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(div().flex_1().min_w_0().h_full().child(editor))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(editor)
+                            .children(cursors),
+                    )
                     .when_some(side, |row, side| {
                         if panel.docked {
                             row.child(side)
@@ -941,64 +742,4 @@ impl FilePage {
 /// Element ids per page piece, so two lists on one page never collide.
 fn piece_id(prefix: &str, ix: impl std::fmt::Display) -> SharedString {
     SharedString::from(format!("{prefix}-{ix}"))
-}
-
-impl crate::views::chat::client_request::ClientRequestHost for FilePage {
-    fn client_request_app_state(&self) -> &Entity<AppState> {
-        &self.app_state
-    }
-    fn client_request_state(&self) -> &crate::views::chat::client_request::ClientRequestState {
-        &self.client_request_state
-    }
-    fn client_request_state_mut(
-        &mut self,
-    ) -> &mut crate::views::chat::client_request::ClientRequestState {
-        &mut self.client_request_state
-    }
-    fn client_request_present(&self, request: &InputRequest, cx: &App) -> bool {
-        !self.orphaned(cx)
-            && matches_file_client_request(request, &self.thread.conversation_id)
-            && self
-                .thread
-                .state
-                .as_ref()
-                .is_some_and(|s| s.pending_input_requests.contains(request))
-    }
-    fn client_request_sent(&mut self, cx: &mut Context<Self>) {
-        self.load_thread(cx);
-    }
-}
-
-fn matches_file_client_request(request: &InputRequest, conversation: &str) -> bool {
-    request.conversation_id.as_deref() == Some(conversation)
-        && matches!(
-            request.computer,
-            Some(crate::client::computer::ClientTask::Read { .. })
-        )
-}
-
-#[cfg(test)]
-mod client_request_tests {
-    use super::*;
-    use crate::client::computer::ClientTask;
-
-    #[test]
-    fn file_chat_only_accepts_file_reads_for_its_own_conversation() {
-        let mut request: InputRequest = serde_json::from_value(serde_json::json!({
-            "requestId": "request", "conversationId": "thread",
-            "payload": {"spec": {"title": "Task", "fields": []}},
-            "computer": {"kind": "codex", "task": "read", "timeout_seconds": 30}
-        }))
-        .unwrap();
-        assert!(!matches_file_client_request(&request, "thread"));
-        request.computer = Some(ClientTask::Capabilities);
-        assert!(!matches_file_client_request(&request, "thread"));
-        request.computer = Some(ClientTask::Read {
-            path: "notes.txt".into(),
-            offset: 0,
-            limit: 1,
-        });
-        assert!(matches_file_client_request(&request, "thread"));
-        assert!(!matches_file_client_request(&request, "other"));
-    }
 }
