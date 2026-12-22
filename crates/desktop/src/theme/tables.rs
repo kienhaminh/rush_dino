@@ -1,8 +1,9 @@
 //! The one table for a grid of data in a chat: a Markdown table in a bot's reply, a widget's
 //! table, a CSV or JSON list of records. It sits open on the page like the prose around it (no
 //! frame or fill), its columns take the room their content needs, numbers line up on the right,
-//! and long text wraps no tighter than a comfortable line. A table wider than the chat scrolls
-//! sideways: it fades out on the side that holds more and shows a scrollbar under its last row.
+//! and text never wraps into a sliver. A table that would need slivers to fit the chat opens up
+//! and scrolls sideways instead: it fades out on the side that holds more and shows a scrollbar
+//! under its last row.
 
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -23,9 +24,12 @@ pub const MESSAGE_GROUP: &str = "message-row";
 /// How much room one column takes and how its cells line up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableColumn {
-    /// The narrowest the column gets: its longest cell on one line, or a comfortable line of a
-    /// longer text. Short of that the table scrolls.
+    /// The narrowest the column gets to fit the chat: a short cell on one line (its header may
+    /// wrap), a short line of a longer text. Short of that the table scrolls.
     pub min: Pixels,
+    /// The narrowest it gets once the table scrolls anyway: its header on one line too, and a
+    /// comfortable line of a longer text.
+    pub roomy: Pixels,
     /// Room for the column's longest cell on one line.
     pub max: Pixels,
     /// Every cell is a number, an amount, a share or a time, so cells line up on the right.
@@ -40,9 +44,10 @@ const CELL_GAP: f32 = 16.0;
 pub const TABLE_CELL_INSET: Pixels = px(6.0);
 /// The widest a column grows before its cells wrap: about seventy characters.
 const MAX_COLUMN: f32 = 480.0;
-/// The tightest a text wraps to make room for other columns: about thirty-five characters. Shorter
-/// cells keep their one line.
-const COMFORT_COLUMN: f32 = 260.0;
+/// The tightest a text wraps to fit the chat: about twenty-five characters.
+const TIGHT_COLUMN: f32 = 200.0;
+/// The tightest it wraps in a table that scrolls: about forty characters.
+const ROOMY_COLUMN: f32 = 280.0;
 /// The longest a single word (a path, an address) may hold its column open before it breaks.
 const MAX_WORD: f32 = 320.0;
 /// Headers are semibold, a little wider than body text.
@@ -65,25 +70,27 @@ pub fn table_columns(headers: &[String], rows: &[Vec<String>]) -> Vec<TableColum
                 .filter_map(|row| row.get(col))
                 .map(|cell| plain_text(cell))
                 .collect();
-            let widest = |measure: fn(&str) -> f32| {
-                cells
-                    .iter()
-                    .map(|cell| measure(cell))
-                    .fold(measure(&header) * HEADER_WIDTH, f32::max)
-                    * size
-                    + CELL_GAP
+            let ems = |measure: fn(&str) -> f32| {
+                cells.iter().map(|cell| measure(cell)).fold(0.0, f32::max)
             };
             let longest_word =
-                widest(|text| text.split_whitespace().map(text_ems).fold(0.0, f32::max));
-            let longest_cell = widest(text_ems);
-            let max = longest_cell.min(MAX_COLUMN);
-            let min = max.min(COMFORT_COLUMN.max(longest_word.min(MAX_WORD)));
+                |text: &str| text.split_whitespace().map(text_ems).fold(0.0, f32::max);
+            let room = |ems: f32| ems * size + CELL_GAP;
+            let word = room(ems(longest_word).max(longest_word(&header) * HEADER_WIDTH));
+            let cell = room(ems(text_ems));
+            let line = cell.max(room(text_ems(&header) * HEADER_WIDTH));
+            let max = line.min(MAX_COLUMN);
+            // A word may hold the column open, up to a point; past that it breaks.
+            let word_held = word.min(MAX_WORD);
+            let min = cell.min(TIGHT_COLUMN).max(word_held).min(max);
+            let roomy = max.min(ROOMY_COLUMN.max(word_held));
             let filled: Vec<&String> = cells.iter().filter(|cell| !cell.is_empty()).collect();
             TableColumn {
                 min: px(min.ceil()),
+                roomy: px(roomy.ceil()),
                 max: px(max.ceil()),
                 numeric: !filled.is_empty() && filled.iter().all(|cell| is_numeric(cell)),
-                one_word: longest_cell <= longest_word && longest_cell <= max,
+                one_word: line <= word && line <= max,
             }
         })
         .collect()
@@ -142,10 +149,12 @@ pub struct DataTable {
     rush: RushTheme,
 }
 
-/// What a table keeps between frames: how far it is scrolled, and how far it can be.
+/// What a table keeps between frames: how far it is scrolled, how wide a part of it shows, and
+/// how much more there is.
 #[derive(Default)]
 struct TableScroll {
     handle: ScrollHandle,
+    shown: Pixels,
     room: Pixels,
 }
 
@@ -170,23 +179,25 @@ impl DataTable {
 
     /// One cell's box. Each column starts at its widest. Short of room, columns give it up in
     /// proportion to the cube of what they could lose, so the longest text wraps first.
-    fn cell(columns: &[TableColumn], ix: usize) -> Div {
+    fn cell(columns: &[TableColumn], roomy: bool, ix: usize) -> Div {
         let col = columns.get(ix).copied().unwrap_or(TableColumn {
             min: px(CELL_GAP),
+            roomy: px(CELL_GAP),
             max: px(CELL_GAP),
             numeric: false,
             one_word: false,
         });
+        let least = if roomy { col.roomy } else { col.min };
         let mut cell = div()
             .flex_basis(col.max)
             .flex_grow_0()
-            .min_w(col.min)
+            .min_w(least)
             .py(TABLE_CELL_INSET)
             .when(ix > 0, |d| d.pl(px(CELL_GAP / 2.0)))
             .when(ix + 1 < columns.len(), |d| d.pr(px(CELL_GAP / 2.0)))
             .when(col.numeric, |d| d.text_right())
             .when(col.one_word, |d| d.whitespace_nowrap());
-        let room = f32::from(col.max) - f32::from(col.min);
+        let room = f32::from(col.max) - f32::from(least);
         cell.style().flex_shrink = Some(room.powi(3) / f32::from(col.max).max(1.0));
         cell
     }
@@ -221,13 +232,20 @@ impl RenderOnce for DataTable {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rush = self.rush;
         let width = self.width();
-        let least: Pixels = self.columns.iter().map(|col| col.min).sum();
         let state = window.use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| {
             TableScroll::default()
         });
-        let (handle, room) = {
+        let (handle, shown, room) = {
             let scroll = state.read(cx);
-            (scroll.handle.clone(), scroll.room)
+            (scroll.handle.clone(), scroll.shown, scroll.room)
+        };
+        // Fit the chat while that leaves readable columns; past that, scroll, and open them up.
+        let least: Pixels = self.columns.iter().map(|col| col.min).sum();
+        let roomy = shown > px(0.0) && least > shown;
+        let least = if roomy {
+            self.columns.iter().map(|col| col.roomy).sum()
+        } else {
+            least
         };
         let overflows = room >= px(1.0);
         let (more_left, more_right) = more_beside(handle.offset().x, room);
@@ -237,7 +255,7 @@ impl RenderOnce for DataTable {
             cells
                 .into_iter()
                 .enumerate()
-                .map(|(ix, content)| Self::cell(&columns, ix).child(content))
+                .map(|(ix, content)| Self::cell(&columns, roomy, ix).child(content))
                 .collect::<Vec<_>>()
         };
         let header = h_flex()
@@ -267,11 +285,14 @@ impl RenderOnce for DataTable {
             .min_w_0()
             .on_children_prepainted({
                 let handle = handle.clone();
-                move |_, window, cx| {
+                move |bounds, window, cx| {
+                    let shown = bounds.first().map_or(px(0.0), |b| b.size.width);
                     let room = handle.max_offset().x;
                     let changed = state.update(cx, |scroll, _| {
-                        let changed = (scroll.room - room).abs() >= px(1.0);
+                        let changed = (scroll.room - room).abs() >= px(1.0)
+                            || (scroll.shown - shown).abs() >= px(1.0);
                         scroll.room = room;
+                        scroll.shown = shown;
                         changed
                     });
                     if changed {

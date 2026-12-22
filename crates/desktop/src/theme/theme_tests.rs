@@ -874,16 +874,21 @@ fn a_table_sizes_columns_by_their_text() {
     );
     assert!(link_only[0].max < gpui::px(60.0), "{:?}", link_only[0]);
 
-    // Short text keeps its one line whatever its neighbours hold; a longer one wraps, but no
-    // tighter than a comfortable line.
-    for short in [0, 2, 3] {
-        assert_eq!(
-            columns[short].min, columns[short].max,
-            "{:?}",
-            columns[short]
-        );
+    // Short text keeps its one line whatever its neighbours hold; a longer one wraps, but never
+    // into a sliver, and more loosely once the table scrolls anyway.
+    assert_eq!(columns[0].min, columns[0].max, "{:?}", columns[0]);
+    for short in [&columns[2], &columns[3]] {
+        assert_eq!(short.roomy, short.max, "{short:?}");
     }
-    assert!(columns[1].min >= gpui::px(200.0) && columns[1].min < columns[1].max);
+    assert!(columns[1].min >= gpui::px(200.0) && columns[1].min < columns[1].roomy);
+    assert!(columns[1].roomy < columns[1].max);
+    // To fit the chat a header may wrap over its shorter cells; in a table that scrolls it keeps
+    // its one line.
+    let tokens = &table_columns(&owned(&["Token đầu vào"]), &[owned(&["182,340"])])[0];
+    assert!(
+        tokens.min < tokens.roomy && tokens.roomy == tokens.max,
+        "{tokens:?}"
+    );
     // Only single words are held to one line outright.
     assert_eq!(
         columns.iter().map(|c| c.one_word).collect::<Vec<_>>(),
