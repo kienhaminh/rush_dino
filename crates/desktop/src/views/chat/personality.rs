@@ -41,7 +41,7 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
         let confirm = editor.clone();
         let cancel = editor.clone();
         dialog_frame(
-            dialog.title(dialog_title("Edit personality")),
+            crate::theme::titled(dialog, dialog_title("Edit personality")),
             DialogWidth::Large,
             cx,
         )

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement,
     ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, StyleRefinement,
-    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
+    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::motion::Presence;
 use gpui_component::{
@@ -20,7 +20,10 @@ use serde_json::Value;
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
+use crate::theme::{
+    RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button, side_panel, side_panel_share,
+    side_panel_width,
+};
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{
     INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options,
@@ -122,9 +125,7 @@ impl Render for ChatInspectorView {
         let Some(chat) = self.chat.upgrade() else {
             return div().size_full().into_any_element();
         };
-        chat.update(cx, |view, view_cx| {
-            render_inspector(view, view_cx).unwrap_or_else(|| div().size_full().into_any_element())
-        })
+        chat.update(cx, |view, view_cx| render_inspector(view, view_cx))
     }
 }
 
@@ -338,10 +339,6 @@ impl ChatView {
 
     pub(crate) fn search_open(&self) -> bool {
         self.search_open
-    }
-
-    pub(crate) fn inspector_open(&self) -> bool {
-        self.inspector_open
     }
 
     pub(crate) fn model_picker(&self) -> &Entity<ModelPicker> {
@@ -1067,16 +1064,13 @@ impl Render for ChatView {
                         )),
                 )
         });
-        let inspector = self.inspector_open.then(|| {
-            self.inspector_view.clone().cached(
-                StyleRefinement::default()
-                    .w(relative(0.34))
-                    .min_w(px(340.0))
-                    .max_w(px(400.0))
-                    .h_full()
-                    .flex_shrink_0(),
-            )
-        });
+        let inspector = side_panel(
+            side_panel_share("chat-inspector-share", self.inspector_open, window, cx),
+            side_panel_width(crate::shell::page_width(self.app_state.read(cx), window)),
+            self.inspector_view
+                .clone()
+                .cached(StyleRefinement::default().size_full()),
+        );
         self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
         if self.drag_over && !cx.has_active_drag() {

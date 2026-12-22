@@ -31,7 +31,7 @@ use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, EmbeddedField, RADIUS_SM, RushTheme, TYPE_MICRO, embedded_search,
-    icon_button, segmented_labeled,
+    icon_button, segmented_labeled, side_panel_share, toolbar_title,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -81,6 +81,10 @@ pub struct BrainView {
     /// Search was asked for (its button or `/`); with no query it hides once it loses focus.
     search_open: bool,
     selected: Option<Selected>,
+    /// What the inspector showed last, still in it while it slides shut.
+    leaving: Option<Selected>,
+    /// How much of the inspector is on screen, from this render's slide.
+    inspector_share: f32,
     /// Memory shows the changelog instead of the list.
     history: bool,
     /// Whether Brain was the open page at the last state change; opening it reloads.
@@ -141,6 +145,8 @@ impl BrainView {
             query: String::new(),
             search_open: false,
             selected: None,
+            leaving: None,
+            inspector_share: 0.0,
             history: false,
             was_open: false,
             needs_focus: open,
@@ -169,6 +175,7 @@ impl BrainView {
         }
         self.tab = tab;
         self.selected = None;
+        self.leaving = None;
         self.history = false;
         self.agenda_form_open = false;
         self.search_open = false;
@@ -198,12 +205,23 @@ impl BrainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if selected.is_none() {
+            self.leaving = self.selected.take();
+        }
         self.selected = selected;
         // Keep focus on a row the keyboard is on; otherwise take it so Esc and `/` work.
         if !self.focus_handle.contains_focused(window, cx) {
             window.focus(&self.focus_handle, cx);
         }
         cx.notify();
+    }
+
+    /// What the inspector shows: the selection, or the one it is sliding shut over.
+    pub(super) fn inspected(&self) -> Option<&Selected> {
+        self.selected
+            .as_ref()
+            .or(self.leaving.as_ref())
+            .filter(|_| self.inspector_share > 0.0)
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -282,8 +300,8 @@ impl BrainView {
             .into_any_element()
     }
 
-    /// The first header row (46px, drags the window): the tabs with their counts at the left,
-    /// the search at the right.
+    /// The first header row (46px, drags the window): the page's name and the tabs with their
+    /// counts at the left, the search at the right.
     pub(super) fn top_row(
         &self,
         data: &BrainData,
@@ -334,6 +352,7 @@ impl BrainView {
             .pr(pad)
             .gap_3()
             .items_center()
+            .child(toolbar_title(div()).text_color(rush.text).child("Brain"))
             .child(tabs)
             .child(window_drag(div().id("brain-drag")).flex_1().h_full())
             .child(search)
@@ -406,6 +425,13 @@ impl Render for BrainView {
             (s.brain.clone(), context)
         };
 
+        // A selection that no longer exists (undone, reloaded away) closes the inspector.
+        if self.selected.is_some() && !self.selection_exists(cx) {
+            self.selected = None;
+        }
+        self.inspector_share =
+            side_panel_share("brain-inspector", self.selected.is_some(), window, cx);
+
         let content = match self.tab {
             BrainTab::Memory => memory::render(self, &data, &context, floating, rush, window, cx),
             BrainTab::Skills => skills::render(self, &data, &context, floating, rush, window, cx),
@@ -413,11 +439,6 @@ impl Render for BrainView {
                 learning::render(self, &data, &context, floating, rush, window, cx)
             }
         };
-        // A selection that no longer exists (undone, reloaded away) closes the inspector.
-        if self.selected.is_some() && !self.selection_exists(cx) {
-            self.selected = None;
-        }
-
         div()
             .id("brain")
             .key_context("Brain")

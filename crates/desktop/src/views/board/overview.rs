@@ -81,10 +81,6 @@ impl Progress {
         result.total = result.counts.iter().sum();
         result
     }
-
-    pub fn active(&self) -> usize {
-        self.total - self.counts[3]
-    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -128,57 +124,35 @@ impl BoardView {
         self.page = page;
         cx.notify();
     }
-    pub(super) fn tabs(
+    /// Board, List and Archived, beside the page's title.
+    pub(super) fn page_switch(
         &self,
         progress: &Progress,
         ready: bool,
-        padding: gpui::Pixels,
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        h_flex()
-            .flex_shrink_0()
-            .px(padding)
-            .gap_4()
-            .border_b_1()
-            .border_color(rush.hair)
-            .children(
-                [
-                    (Page::Board, "Board", KitIcon::Columns3),
-                    (Page::List, "List", KitIcon::List),
-                    (Page::Archived, "Archived", KitIcon::Archive),
-                ]
-                .into_iter()
-                .map(|(page, label, icon)| {
-                    let active = self.page == page;
-                    div()
-                        .pb_1()
-                        .border_b_2()
-                        .border_color(if active {
-                            rush.accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .child(
-                            ghost_button(("board-tab", page as usize))
-                                .icon(icon)
-                                .label(if page == Page::Archived && ready {
-                                    format!("Archived  {}", progress.archived)
-                                } else {
-                                    label.to_string()
-                                })
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.switch_page(page, cx)),
-                                ),
-                        )
-                }),
-            )
-            .child(div().flex_1())
-            .child(self.range_picker(rush, cx))
-            .into_any_element()
+        let board = cx.entity();
+        let archived = if ready && progress.archived > 0 {
+            format!("Archived ({})", progress.archived)
+        } else {
+            "Archived".to_owned()
+        };
+        theme::segmented_labeled(
+            "board-page",
+            vec![
+                (Page::Board, "Board".into()),
+                (Page::List, "List".into()),
+                (Page::Archived, archived.into()),
+            ],
+            self.page,
+            &rush,
+            move |page, _, cx| board.update(cx, |this, cx| this.switch_page(page, cx)),
+        )
+        .into_any_element()
     }
 
-    fn range_picker(&self, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn range_picker(&self, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let board = cx.entity();
         let selected = self.range;
         ghost_button("board-created-range")
@@ -221,7 +195,7 @@ impl BoardView {
             rush.attention_fill,
             rush.success_fill,
         ];
-        let mut bar = h_flex().w_full().gap(px(3.)).h(px(6.));
+        let mut bar = h_flex().w_full().gap(px(2.)).h(px(4.));
         let mut legend = h_flex().w_full().gap_1().flex_wrap().items_center();
         for (i, column) in BOARD_COLUMNS.iter().enumerate() {
             let status = column.statuses[0];
@@ -257,11 +231,11 @@ impl BoardView {
                             } else {
                                 rush.text_muted
                             })
-                            .child(div().size(px(8.)).rounded(RADIUS_PILL).bg(color))
+                            .child(div().size(px(6.)).rounded(RADIUS_PILL).bg(color))
                             .child(label)
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .tabular_nums()
                                     .text_color(rush.text)
                                     .child(n.to_string()),
                             )
@@ -279,7 +253,7 @@ impl BoardView {
         v_flex()
             .flex_shrink_0()
             .px(padding)
-            .pt_3()
+            .pt_2()
             .gap_1p5()
             .child(bar)
             .child(
@@ -444,8 +418,8 @@ impl BoardView {
                             gpui::transparent_black()
                         })
                         .cursor_pointer()
-                        .tab_index(0)
-                        .focus_visible(|s| s.border_color(rush.accent))
+                        .keyboard_stop_on(&self.focus_handle)
+                        .focus_visible(|s| s.border_color(rush.focus_edge()))
                         .hover(|s| s.bg(rush.fill))
                         .flex()
                         .items_center()
@@ -494,7 +468,7 @@ mod tests {
         let progress = Progress::new(&tasks, purged, Range::All);
         assert_eq!(progress.counts, [1, 1, 1, 9]);
         assert_eq!(progress.archived, 1);
-        assert_eq!(progress.active(), 3);
+        assert_eq!(progress.total - progress.counts[3], 3);
         assert_eq!(progress.total, 12);
         assert_eq!(Progress::new(&tasks, purged, Range::Today).total, 1);
     }

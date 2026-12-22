@@ -21,10 +21,10 @@ use gpui_component::{
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
-    ActiveRushTheme as _, DialogWidth, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button, dialog_footer, dialog_frame,
-    error_line, field_area, field_control, field_invalid, form_field, form_label, ghost_button,
-    primary_button, section_heading, segmented, toolbar_title,
+    ActiveRushTheme as _, DialogWidth, KeyboardStop as _, RADIUS_MD, RushTheme, SmoothDiv,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button,
+    dialog_footer, dialog_frame, error_line, field_area, field_control, field_invalid, form_field,
+    form_label, ghost_button, primary_button, section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -1477,7 +1477,7 @@ fn open_dialog(settings: Entity<SettingsView>, window: &mut Window, cx: &mut App
             Some(SettingsDialog::MoveData) => DialogWidth::Large,
             _ => DialogWidth::Medium,
         };
-        dialog_frame(dialog.title(parts.title), width, cx)
+        dialog_frame(crate::theme::titled(dialog, parts.title), width, cx)
             .child(parts.body)
             .footer(parts.footer)
             .close_button(!parts.busy)
@@ -1531,7 +1531,7 @@ fn option_row(
     selected: bool,
     rush: &RushTheme,
 ) -> SmoothDiv {
-    let accent = rush.accent;
+    let focus_edge = rush.focus_edge();
     h_flex()
         .id(("dialog-option", idx))
         .w_full()
@@ -1553,8 +1553,8 @@ fn option_row(
         .when(!selected, |row| row.hover_bg(rush.fill))
         .active_bg(rush.selection)
         .cursor_pointer()
-        .tab_index(0)
-        .focus_visible(move |s| s.border_color(accent))
+        .keyboard_stop()
+        .focus_visible(move |s| s.border_color(focus_edge))
         .child(
             div()
                 .mt(px(1.0))

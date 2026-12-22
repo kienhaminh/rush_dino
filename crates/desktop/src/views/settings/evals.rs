@@ -6,9 +6,8 @@ use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, PathPromptOptions, Styled, div, px,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _, h_flex,
+    Disableable as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -23,7 +22,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, detail_list, error_line, form_field,
     ghost_button, meta_row, note, plain_reason, primary_button, removal_button, secondary_button,
-    segmented_control, select_button, tag,
+    segmented_control, select_button, tag, toggle,
 };
 
 use super::SettingsView;
@@ -928,10 +927,8 @@ fn render_models_and_guards_section(
             "Score open-ended replies alongside deterministic assertions using the Judge model."
                 .to_owned(),
         ),
-        [Switch::new("eval-rubric-judge")
+        [toggle("eval-rubric-judge", rush)
             .checked(view.evals.rubric_judge_enabled)
-            .small()
-            .color(rush.accent)
             .on_change(move |checked: &bool, _, cx| {
                 let on = *checked;
                 settings_judge.update(cx, |this, cx| {

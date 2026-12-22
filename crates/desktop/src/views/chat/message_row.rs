@@ -15,7 +15,6 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -26,6 +25,9 @@ use crate::views::chat::avatar::render_bot_avatar;
 
 pub(crate) const MESSAGE_AVATAR_SIZE: f32 = 32.0;
 pub(crate) const MESSAGE_GUTTER_GAP: f32 = 10.0;
+/// Room above a message that starts a new group (another sender, or minutes later). Space alone
+/// separates the groups: the avatar and name at the head of each already mark where it starts.
+pub(crate) const MESSAGE_GROUP_GAP: gpui::Pixels = px(10.0);
 pub(crate) const GROUP_WINDOW_SECS: i64 = 300;
 /// Half the toolbar's height: it sits across the message's top edge, as in Slack, so it covers
 /// the gap between messages rather than the message's first line.
@@ -136,16 +138,6 @@ pub(crate) struct MessageAuthor {
     pub name: SharedString,
     pub name_muted: bool,
     pub badge: Option<SharedString>,
-}
-
-/// Subtle hairline rule separating distinct message groups, inset to align with
-/// `SlackMessageRow`'s avatar left edge and content right edge (`px_2p5`).
-pub(crate) fn message_divider(rush: RushTheme) -> AnyElement {
-    div()
-        .w_full()
-        .px_2p5()
-        .child(div().w_full().h(px(1.0)).bg(rush.hair))
-        .into_any_element()
 }
 
 /// Slack-style full-width workplace message row with avatar/gutter, sender header,
@@ -292,7 +284,7 @@ impl RenderOnce for SlackMessageRow {
         }
 
         let row_bg = SmoothColor(gpui::transparent_black())
-            .interpolate(&SmoothColor(rush.tonal.opacity(0.55)), progress)
+            .interpolate(&SmoothColor(rush.message_hover()), progress)
             .0;
         let has_actions = !actions.is_empty();
 
@@ -312,7 +304,7 @@ impl RenderOnce for SlackMessageRow {
                 .when_some(timestamp.clone(), |el, ts| {
                     el.child(
                         div()
-                            .font_family(MONO_FONT_FAMILY)
+                            .tabular_nums()
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
                             .opacity(progress)
@@ -359,7 +351,7 @@ impl RenderOnce for SlackMessageRow {
                         .when_some(timestamp, |hdr, ts| {
                             hdr.child(
                                 div()
-                                    .font_family(MONO_FONT_FAMILY)
+                                    .tabular_nums()
                                     .type_size(TYPE_MICRO)
                                     .text_color(rush.text_subtle)
                                     .child(ts),
@@ -380,6 +372,7 @@ impl RenderOnce for SlackMessageRow {
         let toolbar_state = pointer;
         let row = div()
             .id(ElementId::Name(id.clone()))
+            .group(crate::theme::MESSAGE_GROUP)
             .relative()
             .w_full()
             .min_w_0()
@@ -420,7 +413,7 @@ impl RenderOnce for SlackMessageRow {
                         .bg(rush.raised)
                         .border_1()
                         .border_color(rush.hair)
-                        .shadow(rush.shadow_control())
+                        .shadow(rush.shadow_lift())
                         .opacity(progress)
                         .when(progress <= 0.01 && !active, |s| s.invisible())
                         .on_hover(move |hovered, _, cx| {

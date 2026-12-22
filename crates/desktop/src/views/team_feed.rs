@@ -24,7 +24,7 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::message_row::{
-    MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_divider,
+    MESSAGE_GROUP_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button,
     operator_avatar, should_group_consecutive,
 };
 
@@ -110,18 +110,13 @@ pub(crate) fn render_feed<V: FeedHost>(
                 );
                 let row = user_message(id, index, m, compact, now, rush, cx);
                 if !compact && !rows.is_empty() {
-                    if prev_sender.is_some() {
-                        rows.push(
-                            div()
-                                .w_full()
-                                .py(px(3.0))
-                                .child(message_divider(rush))
-                                .into_any_element(),
-                        );
-                        rows.push(row);
-                    } else {
-                        rows.push(div().w_full().pt_1p5().child(row).into_any_element());
-                    }
+                    rows.push(
+                        div()
+                            .w_full()
+                            .pt(MESSAGE_GROUP_GAP)
+                            .child(row)
+                            .into_any_element(),
+                    );
                 } else {
                     rows.push(row);
                 }
@@ -136,18 +131,13 @@ pub(crate) fn render_feed<V: FeedHost>(
                 );
                 let row = dino_message(id, index, m, compact, &agents, now, rush, cx);
                 if !compact && !rows.is_empty() {
-                    if prev_sender.is_some() {
-                        rows.push(
-                            div()
-                                .w_full()
-                                .py(px(3.0))
-                                .child(message_divider(rush))
-                                .into_any_element(),
-                        );
-                        rows.push(row);
-                    } else {
-                        rows.push(div().w_full().pt_1p5().child(row).into_any_element());
-                    }
+                    rows.push(
+                        div()
+                            .w_full()
+                            .pt(MESSAGE_GROUP_GAP)
+                            .child(row)
+                            .into_any_element(),
+                    );
                 } else {
                     rows.push(row);
                 }

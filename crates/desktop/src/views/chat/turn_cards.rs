@@ -10,13 +10,14 @@ use gpui_component::{
     v_flex,
 };
 
-use crate::fonts::{MONO_FONT_FAMILY, mono_font};
+use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADLINE,
     TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
 };
+use crate::views::chat::message_row::{MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP};
 use crate::views::chat::transcript::RenderedReply;
 use crate::views::chat::view::ChatView;
 
@@ -569,19 +570,27 @@ pub fn trace_button(key: &str, trace_id: String, cx: &mut Context<ChatView>) -> 
 }
 
 pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElement {
-    // Inline borderless alert: status colour paired with an icon and label.
+    // Laid out as a message is: the mark in the avatar's place, the words in the text column.
     h_flex()
         .w_full()
         .min_w_0()
         .items_start()
-        .gap_2()
-        .py_1()
+        .px_2p5()
+        .py_1p5()
+        .gap(px(MESSAGE_GUTTER_GAP))
         .child(
-            div().h(px(18.0)).flex().items_center().child(
-                Icon::new(IconName::CircleAlert)
-                    .size(crate::theme::ICON_MD)
-                    .text_color(rush.danger),
-            ),
+            div()
+                .w(px(MESSAGE_AVATAR_SIZE))
+                .flex_shrink_0()
+                .h(px(18.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(IconName::CircleAlert)
+                        .size(crate::theme::ICON_MD)
+                        .text_color(rush.danger),
+                ),
         )
         .child(
             // Takes the rest of the row so a long reason wraps instead of running off the column.
@@ -599,8 +608,7 @@ pub fn render_failed_run_notice(error: Option<&str>, rush: RushTheme) -> AnyElem
                 .when_some(error.filter(|e| !e.trim().is_empty()), |this, err| {
                     this.child(
                         div()
-                            .font(mono_font(gpui::FontWeight::NORMAL))
-                            .type_size(TYPE_MICRO)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
                             .child(err.to_owned()),
                     )
@@ -651,8 +659,9 @@ pub(crate) fn build_markdown_style(rush: &RushTheme) -> TextViewStyle {
         .table_head(table_head)
         .table_cell(table_cell)
         .inline_code(HighlightStyle {
-            background_color: Some(rush.fill),
-            color: Some(rush.accent_text),
+            // Neutral ink on its own face: code is a word in the sentence, not a link.
+            background_color: Some(rush.tonal),
+            color: Some(rush.text),
             ..Default::default()
         });
     style.is_dark = rush.is_dark;

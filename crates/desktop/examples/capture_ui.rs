@@ -66,13 +66,13 @@ const SMALL: (f32, f32) = (960.0, 680.0);
 type ClickAt = fn(f32, f32) -> (f32, f32);
 
 /// The app sidebar header's Hide sidebar, Search and New chat buttons (centres; header row 46 px).
-const HIDE_SIDEBAR: f32 = 174.0;
+const HIDE_SIDEBAR: f32 = 214.0;
 const SIDEBAR_SEARCH: f32 = 204.0;
 
 /// The width the app sidebar takes at window width `w`: 256 px, but none below 1000 px, where it
 /// hides itself.
 fn side_width(w: f32) -> f32 {
-    if w < 1000.0 { 0.0 } else { 256.0 }
+    if w < 1000.0 { 0.0 } else { 296.0 }
 }
 
 /// Where Settings' work area starts: right after the app sidebar (it has no sidebar of its own).
@@ -84,16 +84,16 @@ fn page_x0(w: f32) -> f32 {
 /// sidebar, or after the notch when it is hidden.
 fn tab_x(w: f32, index: usize) -> f32 {
     let first = if side_width(w) > 0.0 {
-        side_width(w) + 66.0
+        side_width(w) + 112.0
     } else {
-        174.0
+        221.0
     };
-    first + [0.0, 74.0, 151.0][index]
+    first + [0.0, 72.0, 144.0][index]
 }
 
 /// Centre of Learning's section `index` (Health, Agenda, Research) in the second row.
 fn sub_x(w: f32, index: usize) -> f32 {
-    side_width(w) + 52.0 + [0.0, 58.0, 124.0][index]
+    side_width(w) + 55.0 + [0.0, 60.0, 129.0][index]
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -199,7 +199,7 @@ fn scenes() -> Vec<Scene> {
             ..scene("home_routine_hover", setup_home, false)
         },
         Scene {
-            final_hover: Some(|w, _| (w - 195.0, 325.0)),
+            final_hover: Some(|w, _| (w - 195.0, 460.0)),
             ..scene("home_routine_label", setup_home, false)
         },
         // Keep all 16 peers visible even on displays that cap offscreen window height.
@@ -299,6 +299,24 @@ fn scenes() -> Vec<Scene> {
             ..click_scene("composer_long", setup_home, COMPOSER)
         },
         scene("home_table", setup_home_table, false),
+        scene("home_table_wide", setup_home_table_wide, false),
+        Scene {
+            final_hover: Some(|w, _| (w / 2.0, 420.0)),
+            ..scene("home_table_wide_hover", setup_home_table_wide, false)
+        },
+        // The button at the end of the cut-off table's header opens it whole.
+        Scene {
+            small: true,
+            ..click_scene("home_table_whole", setup_home_table_wide, |w, _| {
+                if w < 1000.0 {
+                    (w - 376.0, 249.0)
+                } else {
+                    (w - 384.0, 257.0)
+                }
+            })
+        },
+        scene("home_table_long", setup_home_table_long, false),
+        scene("home_data", setup_home_data, false),
         // A research reply: a two-column table, then sources as links on lines of their own.
         scene("home_sources", setup_home_sources, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
@@ -318,7 +336,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_computer", setup_home_computer, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
-            (w - 30.0, 475.0)
+            (w - 40.0, 547.0)
         }),
         click_scene("home_bot_edit_name", setup_home_bot, |w, _| {
             (w - 170.0, 133.0)
@@ -346,12 +364,12 @@ fn scenes() -> Vec<Scene> {
             true,
         ),
         click_scene("server_connect_tailscale", setup_server_connect, |w, _| {
-            (w / 2.0 + 160.0, 290.0)
+            (w / 2.0 + 172.0, 317.0)
         }),
         steps_scene(
             "server_connect_tailscale_manual",
             setup_server_connect,
-            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            Some(|w, _| (w / 2.0 + 172.0, 317.0)),
             &[|w, _| (w / 2.0 - 190.0, 502.0)],
             None,
         ),
@@ -361,7 +379,7 @@ fn scenes() -> Vec<Scene> {
                 setup_server_connect(state);
                 connect_snapshot::set_mock_discovery(true);
             },
-            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            Some(|w, _| (w / 2.0 + 172.0, 317.0)),
             &[|w, _| (w / 2.0 + 210.0, 546.0)],
             None,
         ),
@@ -371,7 +389,7 @@ fn scenes() -> Vec<Scene> {
                 setup_server_connect(state);
                 connect_snapshot::set_mock_discovery(true);
             },
-            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
+            Some(|w, _| (w / 2.0 + 172.0, 317.0)),
             &[
                 |w, _| (w / 2.0 + 210.0, 546.0),
                 |w, _| (w / 2.0 + 210.0, 493.0),
@@ -547,46 +565,44 @@ fn scenes() -> Vec<Scene> {
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work button opens that task's dialog on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 30.0, 221.0)),
+        click_scene("home_work_board", setup_home, |w, _| (w - 40.0, 357.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 431.0)),
+        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 691.0)),
         // Board: view picker, columns, dialog, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
         Scene {
             small: true,
-            ..click_scene("board_list", setup_board, |w, _| {
-                (board_start(w) + 132., 61.)
-            })
+            ..click_scene("board_list", setup_board, |w, _| (board_page_x(w, 1), 23.))
         },
         Scene {
             small: true,
             ..click_scene("board_archived", setup_board, |w, _| {
-                (board_start(w) + 217., 61.)
+                (board_page_x(w, 2), 23.)
             })
         },
         click_scene("board_filters", setup_board, |w, _| {
-            (board_start(w) + 252., 153.)
+            (board_start(w) + 252., 114.)
         }),
         click_scene("board_needs_you", setup_board, |w, _| {
-            (board_start(w) + 260., 113.)
+            (board_start(w) + 222., 78.)
         }),
-        click_scene("board_merge_offline", setup_board, |w, _| (w - 158., 320.)),
+        click_scene("board_merge_offline", setup_board, |w, _| (w - 158., 277.)),
         click_scene("board_card_dialog", setup_board, |w, _| {
-            (board_start(w) + 90., 248.)
+            (board_start(w) + 90., 209.)
         }),
         steps_scene(
             "board_list_dialog",
             setup_board,
-            Some(|w, _| (board_start(w) + 132., 61.)),
-            &[|w, _| (board_start(w) + 166., 223.)],
+            Some(|w, _| (board_page_x(w, 1), 23.)),
+            &[|w, _| (board_start(w) + 166., 184.)],
             None,
         ),
         steps_scene(
             "board_archive_dialog",
             setup_board,
-            Some(|w, _| (board_start(w) + 217., 61.)),
-            &[|w, _| (board_start(w) + 166., 175.)],
+            Some(|w, _| (board_page_x(w, 2), 23.)),
+            &[|w, _| (board_start(w) + 166., 136.)],
             None,
         ),
         scene("board_task", setup_board_task, true),
@@ -685,27 +701,27 @@ fn scenes() -> Vec<Scene> {
         }),
         // The view picker's menu (All tasks, then each bot with its count).
         click_scene("board_view_menu", setup_board, |w, _| {
-            (board_start(w) + 330., 153.)
+            (board_start(w) + 330., 114.)
         }),
         // A bot view: open the picker, choose the first bot (Dino).
         steps_scene(
             "board_view_bot",
             setup_board,
-            Some(|w, _| (board_start(w) + 330., 153.)),
-            &[|w, _| (board_start(w) + 330., 244.)],
+            Some(|w, _| (board_start(w) + 330., 114.)),
+            &[|w, _| (board_start(w) + 330., 205.)],
             None,
         ),
         // Walk the open picker with the arrow keys and confirm the focused view.
         steps_scene(
             "board_keyboard_view",
             setup_board,
-            Some(|w, _| (board_start(w) + 330., 153.)),
+            Some(|w, _| (board_start(w) + 330., 114.)),
             &[],
             Some("down down enter"),
         ),
         // Many bots: the picker's menu lists them all.
         click_scene("board_many_bots", setup_board_many_bots, |w, _| {
-            (board_start(w) + 330., 153.)
+            (board_start(w) + 330., 114.)
         }),
         // A click on the scrim closes the modal without opening the card under it.
         click_scene("board_task_scrim", setup_board_task, |_, _| (48.0, 160.0)),
@@ -721,7 +737,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|w, _| (board_start(w) + 90., 153.)),
+            Some(|w, _| (board_start(w) + 90., 114.)),
             &[],
             Some("z z z"),
         ),
@@ -729,7 +745,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|w, _| (board_start(w) + 90., 153.)),
+            Some(|w, _| (board_start(w) + 90., 114.)),
             &[],
             Some("z z z escape"),
         ),
@@ -1483,7 +1499,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_connectors_github_sign_in",
             setup_settings_connectors_github_signed_out,
-            |w, _| (w - 220., 217.),
+            |w, _| (w - 215., 183.),
         ),
         scene(
             "settings_connectors_add_supabase",
@@ -2471,6 +2487,94 @@ Các bot đang chạy:\n\n\
     ]);
 }
 
+/// A table with more text than the chat is wide: it scrolls sideways instead of squeezing its
+/// columns, and the same records as JSON in their data card.
+fn setup_home_table_wide(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "tw1",
+            ChatRole::User,
+            "so sánh giúp anh các gói triển khai server",
+            "2026-12-22T03:10:00Z",
+        ),
+        message(
+            "tw2",
+            ChatRole::Assistant,
+            "Đây là bốn cách chạy server, kèm việc phải làm và rủi ro chính:\n\n\
+| Cách chạy | Phù hợp khi | Cần chuẩn bị | Rủi ro chính | Chi phí tháng | Độ trễ |\n\
+| --- | --- | --- | --- | ---: | ---: |\n\
+| Máy cá nhân | Chỉ một người dùng, máy luôn bật | Không cần gì thêm, app tự chạy server | Tắt máy là bot dừng, việc theo lịch bị lỡ | $0 | 2 ms |\n\
+| Railway | Muốn chạy liên tục mà không tự quản máy | Token deploy, volume cho `data.db`, tên miền | Quên gắn volume thì mất dữ liệu sau mỗi lần deploy | $5.20 | 48 ms |\n\
+| VPS riêng | Cần toàn quyền với máy và mạng | Docker, HTTPS, sao lưu hằng ngày | Tự cập nhật bản vá, tự theo dõi ổ đĩa | $12.00 | 31 ms |\n\
+| Mac mini ở nhà | Có sẵn máy, cần chạy công cụ macOS | Tailscale hoặc mở cổng, chống ngủ | Mất điện hoặc mất mạng ở nhà | $3.10 | 9 ms |\n\n\
+Dữ liệu gốc:\n\n\
+```json\n\
+[{\"name\":\"Railway\",\"region\":\"asia-southeast1\",\"image\":\"ghcr.io/kienhaminh/dinobot:latest\",\"volume\":\"/data\",\"cpu\":2,\"memory_mb\":1024,\"last_deploy\":\"2026-12-22T02:41:09Z\"},\n\
+{\"name\":\"VPS\",\"region\":\"sgp1\",\"image\":\"ghcr.io/kienhaminh/dinobot:latest\",\"volume\":null,\"cpu\":4,\"memory_mb\":8192,\"last_deploy\":\"2026-12-20T11:05:44Z\"}]\n\
+```",
+            "2026-12-22T03:10:20Z",
+        ),
+    ]);
+}
+
+/// Data and a diagram in a reply: a CSV, one YAML record and a flowchart.
+fn setup_home_data(state: &mut AppState) {
+    state.messages = Arc::new(vec![message(
+        "da1",
+        ChatRole::Assistant,
+        "Chi phí ba tháng qua:\n\n\
+```csv\n\
+month,runs,cost\n\
+October,182,$41.20\n\
+November,240,$58.75\n\
+December,96,$22.10\n\
+```\n\n\
+Cấu hình đang chạy:\n\n\
+```yaml\n\
+service: dinobot\n\
+region: asia-southeast1\n\
+replicas: 1\n\
+volume:\n  mount: /data\n  size_gb: 5\n\
+```\n\n\
+Luồng triển khai:\n\n\
+```mermaid\n\
+flowchart LR\n  A[Push] --> B[Build image] --> C{Checks pass?}\n  C -->|yes| D[Deploy]\n  C -->|no| E[Tell Dino]\n\
+```",
+        "2026-12-22T04:10:00Z",
+    )]);
+}
+
+/// A table both longer and wider than any window.
+fn setup_home_table_long(state: &mut AppState) {
+    let mut table = String::from(
+        "Bốn mươi lần chạy gần nhất:\n\n\
+| # | Bot | Việc đang làm | Model | Bắt đầu | Thời gian | Token vào | Token ra | Chi phí | Kết quả |\n\
+| ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- |\n",
+    );
+    for run in 1..=40 {
+        table.push_str(&format!(
+            "| {run} | {} | Kiểm tra lại các bài test của phần giao diện sau lần sửa thứ {run} | claude-opus-5-5 | 2026-12-22 {:02}:{:02} | {} phút | {},340 | {},904 | ${}.21 | {} |\n",
+            if run % 2 == 0 { "Architect" } else { "Builder" },
+            run / 4,
+            run % 60,
+            run % 9 + 1,
+            100 + run,
+            10 + run,
+            run % 7,
+            if run % 5 == 0 { "Lỗi ở bước cài đặt, đã tự chạy lại một lần" } else { "Xong" },
+        ));
+    }
+    state.messages = Arc::new(vec![
+        message(
+            "tl1",
+            ChatRole::User,
+            "liệt kê các lần chạy gần đây",
+            "2026-12-22T03:20:00Z",
+        ),
+        message("tl2", ChatRole::Assistant, &table, "2026-12-22T03:20:20Z"),
+    ]);
+}
+
 fn setup_home_sources(state: &mut AppState) {
     state.messages = Arc::new(vec![
         message(
@@ -2989,9 +3093,9 @@ fn setup_member_queue(state: &mut AppState) {
     setup_home_bot(state);
     for (id, title, status, priority) in [
         ("w1", "Verify migration rollback", "in_progress", "high"),
-        ("w2", "Document the schema changes", "backlog", "medium"),
-        ("w3", "Check index coverage", "backlog", "high"),
-        ("w4", "Confirm the lock order", "blocked", "high"),
+        ("w2", "Document the schema changes", "todo", "medium"),
+        ("w3", "Check index coverage", "todo", "high"),
+        ("w4", "Confirm the lock order", "needs_you", "high"),
     ] {
         state.bot_tasks.push(BotTask {
             id: id.into(),
@@ -3186,6 +3290,13 @@ fn setup_board_many_bots(state: &mut AppState) {
     ] {
         state.agents.push(fixture_agent(id, name, "", None, None));
     }
+}
+
+/// Centre of the Board header's page `index` (Board, List, Archived); in a small window the row
+/// starts past the window controls.
+fn board_page_x(w: f32, index: usize) -> f32 {
+    let first = if w < 1000. { 226. } else { 402. };
+    first + [0., 48., 110.][index]
 }
 
 fn board_start(w: f32) -> f32 {
@@ -3972,11 +4083,11 @@ fn setup_settings_add_account(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram and "Create a routine" buttons (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 30.0, 555.0);
-const NEW_GROUP: ClickAt = |_, _| (236., 244.);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 50.0, 628.0);
+const NEW_GROUP: ClickAt = |_, _| (274., 243.);
 /// The + beside "Bots" in the app sidebar.
-const NEW_BOT: ClickAt = |_, _| (236.0, 280.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 30.0, 325.0);
+const NEW_BOT: ClickAt = |_, _| (274.0, 279.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 40.0, 460.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -4160,7 +4271,7 @@ fn channels_fixture() -> serde_json::Value {
         "tasks": [
             work("task:t1", "task", "Confirm the A-1042 ship date with the warehouse", Some(builder), "in_progress", Some("t1")),
             work("input:req-1", "question", "Ana asks for 10% off her next order", Some(dino), "needs_you", None),
-            work("task:t2", "task", "Resend the November invoice", None, "backlog", Some("t2")),
+            work("task:t2", "task", "Resend the November invoice", None, "todo", Some("t2")),
         ],
         "people": [
             person("777", "Kien", None, "operator"),
@@ -6444,32 +6555,32 @@ fn apply_base_fixture(state: &mut AppState) {
         task(
             "t3",
             "Fix SSE reconnect cursor",
-            "done",
+            "completed",
             Some("builder"),
             Some("2026-11-29T17:40:00Z"),
         ),
         task(
             "t4",
             "Review PR #482",
-            "done",
+            "completed",
             Some("reviewer"),
             Some("2026-11-29T17:20:00Z"),
         ),
         task(
             "t5",
             "Remove legacy icon rail",
-            "done",
+            "completed",
             Some("architect"),
             Some("2026-11-29T16:00:00Z"),
         ),
         task(
             "t6",
             "Migrate bots to SQLite",
-            "done",
+            "completed",
             Some("build-lead"),
             Some("2026-11-29T15:00:00Z"),
         ),
-        task("t7", "Plan Q1 roadmap", "backlog", Some("main"), None),
+        task("t7", "Plan Q1 roadmap", "todo", Some("main"), None),
     ];
     state.work_loaded = true;
     state.work_error = None;

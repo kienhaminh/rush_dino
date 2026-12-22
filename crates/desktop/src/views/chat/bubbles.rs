@@ -18,12 +18,13 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::content_render::markdown::inline_text;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, data_table,
-    table_columns,
+    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TableCells,
+    data_table, table_columns, table_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -721,6 +722,7 @@ fn with_part_menu(
         .id(id)
         .when(full_width, |d| d.w_full())
         .min_w_0()
+        .max_w_full()
         .child(content)
         .context_menu(move |menu, window, cx| build(menu.min_w(px(176.0)), window, cx))
         .into_any_element()
@@ -728,7 +730,7 @@ fn with_part_menu(
 
 fn table_actions(headers: &[String], rows: &[Vec<String>], raw_markdown: String) -> PartActions {
     let csv = table_to_csv(headers, rows);
-    let tsv = table_to_tsv(headers, rows);
+    let tsv = table_text(headers, rows);
     let json = table_to_json(headers, rows);
     PartActions::new("Table", move |menu, _, _| {
         let raw_markdown = raw_markdown.clone();
@@ -736,9 +738,11 @@ fn table_actions(headers: &[String], rows: &[Vec<String>], raw_markdown: String)
         let csv_save = csv.clone();
         let tsv = tsv.clone();
         let json = json.clone();
-        menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
-            copy_to_clipboard(raw_markdown.clone(), cx);
-        }))
+        menu.item(
+            PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+                copy_to_clipboard(raw_markdown.clone(), cx);
+            }),
+        )
         .item(PopupMenuItem::new("Copy as CSV").on_click(move |_, _, cx| {
             copy_to_clipboard(csv_copy.clone(), cx);
         }))
@@ -948,26 +952,6 @@ fn table_to_csv(headers: &[String], rows: &[Vec<String>]) -> String {
     lines.join("\n")
 }
 
-fn table_to_tsv(headers: &[String], rows: &[Vec<String>]) -> String {
-    let sanitize = |value: &str| value.replace(['\t', '\r', '\n'], " ");
-    let col_count = headers.len();
-    let mut lines = Vec::with_capacity(rows.len() + 1);
-    lines.push(
-        headers
-            .iter()
-            .map(|h| sanitize(h))
-            .collect::<Vec<_>>()
-            .join("\t"),
-    );
-    for row in rows {
-        let cells: Vec<String> = (0..col_count)
-            .map(|ix| sanitize(row.get(ix).map(String::as_str).unwrap_or("")))
-            .collect();
-        lines.push(cells.join("\t"));
-    }
-    lines.join("\n")
-}
-
 fn table_to_json(headers: &[String], rows: &[Vec<String>]) -> String {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let keys: Vec<String> = headers
@@ -1059,31 +1043,49 @@ fn render_data_table_bubble(
     let scroll_id = SharedString::from(format!("{element_id}-table-scroll"));
     let actions = table_actions(&headers, &rows, raw_markdown);
     let columns = table_columns(&headers, &rows);
-    let cell = |id: String, value: &str| -> AnyElement {
-        if value.contains(['*', '`', '[', '_', '~', '<']) {
-            render_table_cell_content(SharedString::from(id), value, rush, md_style.clone())
-        } else {
-            div().child(value.to_owned()).into_any_element()
-        }
+    let table = Rc::new((headers, rows));
+    let contents = table.clone();
+    let cells = move |prefix: &str| -> TableCells {
+        let cell = |id: String, value: &str| -> AnyElement {
+            if value.contains(['*', '`', '[', '_', '~', '<']) {
+                render_table_cell_content(SharedString::from(id), value, rush, md_style.clone())
+            } else {
+                div().child(value.to_owned()).into_any_element()
+            }
+        };
+        let (headers, rows) = &*table;
+        let header = headers
+            .iter()
+            .enumerate()
+            .map(|(ix, value)| cell(format!("{prefix}-th-{ix}"), value))
+            .collect();
+        let count = rows.iter().map(Vec::len).fold(headers.len(), usize::max);
+        let body = rows
+            .iter()
+            .enumerate()
+            .map(|(row_ix, row)| {
+                (0..count)
+                    .map(|ix| {
+                        let value = row.get(ix).map(String::as_str).unwrap_or("");
+                        cell(format!("{prefix}-td-{row_ix}-{ix}"), value)
+                    })
+                    .collect()
+            })
+            .collect();
+        (header, body)
     };
-    let header = headers
-        .iter()
-        .enumerate()
-        .map(|(ix, value)| cell(format!("{element_id}-th-{ix}"), value))
-        .collect();
-    let body = rows
-        .iter()
-        .enumerate()
-        .map(|(row_ix, row)| {
-            (0..columns.len())
-                .map(|ix| {
-                    let value = row.get(ix).map(String::as_str).unwrap_or("");
-                    cell(format!("{element_id}-td-{row_ix}-{ix}"), value)
-                })
-                .collect()
+    let (header, body) = cells(&element_id);
+    let card = data_table(scroll_id, &columns, header, body, &rush)
+        .viewable(move || cells("whole-table"))
+        // As the cells read, without their Markdown markers.
+        .copyable(move || {
+            let read = |cells: &Vec<String>| -> Vec<String> {
+                cells.iter().map(|cell| inline_text(cell)).collect()
+            };
+            let (headers, rows) = &*contents;
+            table_text(&read(headers), &rows.iter().map(read).collect::<Vec<_>>())
         })
-        .collect();
-    let card = data_table(scroll_id, &columns, header, body, &rush).into_any_element();
+        .into_any_element();
 
     with_part_menu(card_id, true, card, actions)
 }
@@ -2104,7 +2106,7 @@ mod tests {
             "Name,Notes,Name\n\"Alice, \"\"A\"\"\",\"line 1\nline 2\tok\",x\nBob,,"
         );
         assert_eq!(
-            table_to_tsv(&headers, &rows),
+            table_text(&headers, &rows),
             "Name\tNotes\tName\nAlice, \"A\"\tline 1 line 2 ok\tx\nBob\t\t"
         );
         let parsed: serde_json::Value = serde_json::from_str(&table_to_json(&headers, &rows))

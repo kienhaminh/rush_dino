@@ -6,6 +6,7 @@ use gpui::{
     IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
 };
+use gpui_base::motion::Interpolate as _;
 use gpui_component::{
     Colorize as _, Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
     h_flex,
@@ -20,13 +21,17 @@ use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 mod animation;
 mod choices;
 mod dialogs;
+mod focus;
 mod motion;
+mod sideways;
 mod states;
 mod tables;
 pub use animation::*;
 pub use choices::*;
 pub use dialogs::*;
+pub use focus::*;
 pub use motion::*;
+pub use sideways::Sideways;
 pub use states::*;
 pub use tables::*;
 
@@ -128,6 +133,12 @@ pub trait TypeScale: Styled + Sized {
     /// UI text: one of the `TYPE_*` sizes on [`line_height`].
     fn type_size(self, size: Pixels) -> Self {
         self.text_size(size).line_height(line_height(size))
+    }
+
+    /// Text inside a drawing shown at `zoom`: a `TYPE_*` size and its line, scaled with it.
+    fn zoomed_size(self, size: Pixels, zoom: f32) -> Self {
+        self.text_size(size * zoom)
+            .line_height(line_height(size) * zoom)
     }
 
     /// Paragraph text: one of the `TYPE_*` sizes on [`prose_line_height`].
@@ -379,7 +390,7 @@ impl RushTheme {
     }
 
     pub fn dark() -> Self {
-        let text = hex(0xF5F5F5);
+        let text = hex(0xF2F2F5);
         // Indigo: primary actions and the state/focus accent share it.
         let indigo = hex(0x5B5BD6);
         let indigo_hover = hex(0x6461DE);
@@ -390,26 +401,26 @@ impl RushTheme {
             is_dark: true,
             chrome_vibrant: false,
 
-            chrome: hex(0x0E0E0E),
-            canvas: hex(0x141414),
-            surface: hex(0x1F1F1F),
-            raised: hex(0x262626),
-            sunken: hex(0x0E0E0E),
-            item: hex(0x1F1F1F),
-            item_raised: hex(0x292929),
-            fill: hex(0x2A2A2A),
-            selection: hex(0x2C2C2C),
+            chrome: hex(0x0D0D10),
+            canvas: hex(0x131316),
+            surface: hex(0x1B1B20),
+            raised: hex(0x222228),
+            sunken: hex(0x0E0E11),
+            item: hex(0x1B1B20),
+            item_raised: hex(0x26262C),
+            fill: hex(0x26262C),
+            selection: hex(0x2A2A31),
             tonal: text.alpha(0.08),
             tonal_hover: text.alpha(0.12),
             tonal_press: text.alpha(0.16),
             segment_selected: text.alpha(0.14),
-            border: hex(0x2E2E2E),
-            border_strong: hex(0x444444),
+            border: hex(0x2A2A31),
+            border_strong: hex(0x43434C),
 
             text,
-            text_muted: hex(0xA8A8A8),
-            text_subtle: hex(0x969696),
-            icon: hex(0x8D8D8D),
+            text_muted: hex(0xA5A5B0),
+            text_subtle: hex(0x94949F),
+            icon: hex(0x8C8C97),
 
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
@@ -429,7 +440,7 @@ impl RushTheme {
             on_user_bubble: text,
 
             attention,
-            on_attention: hex(0x141414),
+            on_attention: hex(0x131316),
             attention_surface: hex(0x37270F),
             attention_fill: attention,
 
@@ -452,7 +463,7 @@ impl RushTheme {
     }
 
     pub fn light() -> Self {
-        let text = hex(0x1C1C1C);
+        let text = hex(0x1A1A20);
         // Indigo: primary actions and the state/focus accent share it.
         let indigo = hex(0x4F46E5);
         let indigo_hover = hex(0x4338CA);
@@ -463,26 +474,26 @@ impl RushTheme {
             is_dark: false,
             chrome_vibrant: false,
 
-            chrome: hex(0xF5F5F5),
+            chrome: hex(0xF5F5F8),
             canvas: hex(0xFFFFFF),
             surface: hex(0xFFFFFF),
             raised: hex(0xFFFFFF),
-            sunken: hex(0xF9F9F9),
-            item: hex(0xF5F5F7),
+            sunken: hex(0xF9F9FB),
+            item: hex(0xF6F6F9),
             item_raised: hex(0xFFFFFF),
-            fill: hex(0xECECEC),
-            selection: hex(0xE6E6EE),
+            fill: hex(0xECECF1),
+            selection: hex(0xE5E5ED),
             tonal: text.alpha(0.06),
             tonal_hover: text.alpha(0.1),
             tonal_press: text.alpha(0.14),
             segment_selected: hex(0xFFFFFF),
-            border: hex(0xE6E6EA),
-            border_strong: hex(0xC6C6C6),
+            border: hex(0xE8E8EE),
+            border_strong: hex(0xC6C6CF),
 
             text,
-            text_muted: hex(0x5F5F5F),
-            text_subtle: hex(0x656569),
-            icon: hex(0x7E7E7E),
+            text_muted: hex(0x5B5B66),
+            text_subtle: hex(0x63636E),
+            icon: hex(0x7B7B87),
 
             hair: text.alpha(0.09),
             hair2: text.alpha(0.15),
@@ -547,20 +558,78 @@ impl RushTheme {
             .shadow(self.shadow_panel())
     }
 
-    /// Match gpui-component's built-in dialog_shadow at full visibility.
-    /// A dialog paints its own border and animated drop, so only popovers need the ring here.
-    #[allow(clippy::disallowed_methods)]
+    /// A layer over the page (popover, menu, card): a 1px ring that keeps its edge crisp, a tight
+    /// contact shadow and two wide ones that place it well above the page.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_float(&self) -> Vec<BoxShadow> {
-        let ink = gpui::black().opacity(0.10);
+        let ink = self.shadow_ink();
+        let [contact, near, far] = if self.is_dark {
+            [0.30, 0.28, 0.36]
+        } else {
+            [0.05, 0.07, 0.12]
+        };
         vec![
-            BoxShadow::new(px(0.0), px(20.0), ink)
-                .blur_radius(px(25.0))
-                .spread_radius(px(-5.0)),
-            BoxShadow::new(px(0.0), px(8.0), ink)
-                .blur_radius(px(10.0))
-                .spread_radius(px(-6.0)),
+            BoxShadow::new(px(0.0), px(1.0), ink.opacity(contact)).blur_radius(px(3.0)),
+            BoxShadow::new(px(0.0), px(6.0), ink.opacity(near))
+                .blur_radius(px(16.0))
+                .spread_radius(px(-4.0)),
+            BoxShadow::new(px(0.0), px(20.0), ink.opacity(far))
+                .blur_radius(px(40.0))
+                .spread_radius(px(-10.0)),
             BoxShadow::new(px(0.0), px(0.0), self.float_ring()).spread_radius(px(1.0)),
         ]
+    }
+
+    /// What floats just over the content it belongs to (the chat box, the name pill above a
+    /// conversation, "Jump to latest"): the same light as [`Self::shadow_float`], closer to the
+    /// page and without its ring, since these draw their own edge.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
+    pub fn shadow_lift(&self) -> Vec<BoxShadow> {
+        let ink = self.shadow_ink();
+        let [contact, soft] = if self.is_dark {
+            [0.24, 0.30]
+        } else {
+            [0.04, 0.07]
+        };
+        vec![
+            BoxShadow::new(px(0.0), px(1.0), ink.opacity(contact)).blur_radius(px(2.0)),
+            BoxShadow::new(px(0.0), px(6.0), ink.opacity(soft))
+                .blur_radius(px(20.0))
+                .spread_radius(px(-6.0)),
+        ]
+    }
+
+    /// The soft light a bot's portrait gives off in its own `color`, painted behind the portrait
+    /// as the shadow of a shape a little smaller than it.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
+    pub fn aura(&self, color: Hsla) -> Vec<BoxShadow> {
+        let [core, spill] = if self.is_dark {
+            [0.20, 0.12]
+        } else {
+            [0.22, 0.14]
+        };
+        vec![
+            BoxShadow::new(px(0.0), px(0.0), color.opacity(core)).blur_radius(px(48.0)),
+            BoxShadow::new(px(0.0), px(0.0), color.opacity(spill))
+                .blur_radius(px(96.0))
+                .spread_radius(px(24.0)),
+        ]
+    }
+
+    /// Shadows are the text ink in light mode, so they stay in the neutrals' tint instead of
+    /// greying the page; black in dark mode.
+    fn shadow_ink(&self) -> Hsla {
+        if self.is_dark {
+            gpui::black()
+        } else {
+            self.text
+        }
+    }
+
+    /// Behind a dialog: dims the page so the dialog is the brightest thing on screen.
+    pub fn scrim(&self) -> Hsla {
+        self.shadow_ink()
+            .opacity(if self.is_dark { 0.55 } else { 0.28 })
     }
 
     /// The 1px ring `shadowFloat` draws around a floating layer, for shapes that must continue
@@ -580,6 +649,22 @@ impl RushTheme {
             self.hair2.mix_oklab(gpui::transparent_black(), 0.3)
         } else {
             self.canvas
+        }
+    }
+
+    /// The tint over the page behind the message under the pointer.
+    pub fn message_hover(&self) -> Hsla {
+        self.tonal.opacity(0.55)
+    }
+
+    /// Edge of whatever holds focus: a text field being typed in, or a control the keyboard is on.
+    /// A neutral just strong enough to read (3:1 on every surface), so typing in a field never
+    /// looks like a selection or an alert.
+    pub fn focus_edge(&self) -> Hsla {
+        if self.is_dark {
+            hex(0x787883)
+        } else {
+            hex(0x8B8B96)
         }
     }
 
@@ -610,16 +695,16 @@ impl RushTheme {
         c.foreground = self.text;
         c.muted = self.fill;
         // Soften light-mode input placeholders and muted component chrome while keeping >= 4.5:1
-        // contrast on both `canvas` (#FFFFFF, 5.07:1) and `item` (#F5F5F7, 4.66:1).
+        // contrast on both `canvas` and `item`.
         c.muted_foreground = if self.is_dark {
             self.text_muted
         } else {
-            hex(0x6E6E73)
+            hex(0x6C6C77)
         };
         c.border = self.border;
         // Field ring is `hairStrong` (web `border-hair-strong`).
         c.input = self.hair2;
-        c.ring = self.accent_text;
+        c.ring = self.focus_edge();
         c.caret = self.primary;
         c.selection = self.accent.alpha(0.25);
 
@@ -757,7 +842,7 @@ impl RushTheme {
 
         c.drag_border = self.accent;
         c.drop_target = self.accent.alpha(0.18);
-        c.overlay = self.chrome.alpha(0.6);
+        c.overlay = self.scrim();
         c.window_border = self.hair;
 
         c.scrollbar = gpui::transparent_black();
@@ -1001,6 +1086,7 @@ pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
 pub struct EmbeddedField<T: Styled + IntoElement + 'static> {
     frame: T,
     editor: AnyInputState,
+    floating: Option<ElementId>,
 }
 
 impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
@@ -1008,16 +1094,37 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
         Self {
             frame,
             editor: editor.into(),
+            floating: None,
         }
+    }
+
+    /// For a field that floats over the content it writes into (the chat box): it sits on
+    /// [`RushTheme::shadow_lift`], and focus only firms up its edge, since this field holds focus
+    /// most of the time.
+    pub fn floating(mut self, id: impl Into<ElementId>) -> Self {
+        self.floating = Some(id.into());
+        self
     }
 }
 
 impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.editor.focus_handle(cx).is_focused(window);
-        self.frame.border_1().when(focused, |frame| {
-            frame.border_color(cx.rush_theme().accent_text)
-        })
+        let rush = *cx.rush_theme();
+        let Some(id) = self.floating else {
+            return self
+                .frame
+                .border_1()
+                .when(focused, |frame| frame.border_color(rush.focus_edge()));
+        };
+        let focus = transition_f32(id, if focused { 1.0 } else { 0.0 }, window, cx);
+        let edge = SmoothColor(rush.hair2)
+            .interpolate(&SmoothColor(rush.border_strong), focus)
+            .0;
+        self.frame
+            .border_1()
+            .border_color(edge)
+            .shadow(rush.shadow_lift())
     }
 }
 
@@ -1059,6 +1166,28 @@ pub fn select_button(
             .gap_1p5()
             .items_center()
             .justify_between()
+            .child(div().min_w_0().truncate().child(label.into()))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(crate::theme::ICON_SM)
+                    .text_color(rush.icon),
+            ),
+    )
+}
+
+/// A button that opens a menu to choose from (a filter, a period): its current choice on the
+/// secondary face, then a chevron at the end. A choice that fills in a form is a
+/// [`select_button`]. Add `.dropdown_menu(..)`.
+pub fn menu_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> ThemeButton {
+    secondary_button(id).child(
+        h_flex()
+            .min_w_0()
+            .gap_1p5()
+            .items_center()
             .child(div().min_w_0().truncate().child(label.into()))
             .child(
                 Icon::new(IconName::ChevronDown)
@@ -1257,6 +1386,19 @@ pub fn action_icon(
         .accessibility_label(label)
 }
 
+/// [`action_icon`] at the 20px size, for the corner of a table, a diagram or data in a message.
+pub fn corner_icon(
+    id: impl Into<ElementId>,
+    icon: gpui_kit_assets::IconName,
+    label: impl Into<SharedString>,
+) -> ThemeButton {
+    let label = label.into();
+    icon_button_xs(id)
+        .icon(icon)
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
 /// Navigation uses a single selection fill. Keep inactive destinations quieter than the page.
 pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, rush: &RushTheme) -> SmoothDiv {
     let rush = *rush;
@@ -1268,7 +1410,7 @@ pub fn sidebar_row(id: impl Into<ElementId>, selected: bool, rush: &RushTheme) -
         .px_2()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_MD)
         .cursor_pointer()
         .type_size(TYPE_BODY)
         .text_color(rush.text_muted)
@@ -1388,6 +1530,23 @@ pub fn list_row() -> Div {
         .items_center()
 }
 
+/// A list row that opens beside its list: `selection` behind the open one, `fill` under the
+/// pointer. The fill alone says which one is open, so rows carry no marker of their own.
+pub fn pick_row(row: gpui::Stateful<Div>, selected: bool, rush: &RushTheme) -> SmoothDiv {
+    let hover = rush.fill;
+    row.rounded(RADIUS_MD)
+        .cursor_pointer()
+        .bg(if selected {
+            rush.selection
+        } else {
+            gpui::transparent_black()
+        })
+        .smooth()
+        .transition_bg()
+        .when(!selected, |row| row.hover_bg(hover))
+        .active_bg(rush.selection)
+}
+
 /// Where a list row's name starts when a logo leads it: past the [`ICON_TILE`] logo and the
 /// row's 12px gap.
 pub const ROW_NAME_INSET: Pixels = px(32.0);
@@ -1451,9 +1610,9 @@ pub fn meta_row(
 }
 
 /// Segmented control: a `tonal` track as tall as the controls beside it (`CONTROL_HEIGHT`) with
-/// 2px padding; the chosen segment sits on
-/// `segment_selected` with a `hair` ring and `shadowControl`. One tab stop; arrows, Home and End
-/// choose a segment.
+/// 2px padding; the chosen segment sits on a `segment_selected` thumb with a `hair` ring and
+/// `shadowControl`, which slides to the next choice. One tab stop; arrows, Home and End choose
+/// a segment.
 pub fn segmented_control<T: Copy + PartialEq + 'static, L: Clone + Into<SharedString>>(
     id_prefix: impl Into<SharedString>,
     options: &[(T, L)],
@@ -1520,6 +1679,27 @@ pub fn segment_key_target(len: usize, current: Option<usize>, key: &str) -> Opti
     (current != Some(target)).then_some(target)
 }
 
+/// What a segmented control keeps between frames: its focus, and where each segment sits in the
+/// track (left edge and width), so the thumb can slide from one to the next.
+struct SegmentTrack {
+    focus: gpui::FocusHandle,
+    spans: Vec<(f32, f32)>,
+}
+
+/// Where each segment sits from its track's left edge, from the bounds of the segments alone.
+fn segment_spans(segments: &[gpui::Bounds<Pixels>]) -> Vec<(f32, f32)> {
+    let Some(first) = segments.first() else {
+        return Vec::new();
+    };
+    segments
+        .iter()
+        .map(|segment| {
+            let left = segment.origin.x - first.origin.x + SEGMENT_INSET;
+            (f32::from(left), f32::from(segment.size.width))
+        })
+        .collect()
+}
+
 type SegmentHandler<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -1554,19 +1734,57 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let rush = self.rush;
         let disabled = self.disabled;
         let fill = self.fill;
-        let focus = window
-            .use_keyed_state(ElementId::from(self.id_prefix.clone()), cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
+        let state = window.use_keyed_state(ElementId::from(self.id_prefix.clone()), cx, |_, cx| {
+            SegmentTrack {
+                focus: cx.focus_handle(),
+                spans: Vec::new(),
+            }
+        });
+        let focus = state.read(cx).focus.clone();
         // Keep arrow keys active after a click, but only show the ring for keyboard input.
         let focus_visible =
             !disabled && window.last_input_was_keyboard() && focus.is_focused(window);
         let values: Vec<T> = self.options.iter().map(|(v, _)| *v).collect();
         let current = values.iter().position(|v| *v == self.selected);
 
+        // Once the segments have been measured the choice is one thumb behind them; until then
+        // (and in still captures) the chosen segment wears the same face itself.
+        let span = (state.read(cx).spans.len() == values.len())
+            .then(|| current.map(|index| state.read(cx).spans[index]))
+            .flatten()
+            .filter(|_| motion_allowed(cx));
+        let thumb = span.map(|(left, width)| {
+            let left = slide_value((self.id_prefix.clone(), "thumb-left"), left, window, cx);
+            let width = slide_value((self.id_prefix.clone(), "thumb-width"), width, window, cx);
+            div()
+                .absolute()
+                .top(SEGMENT_INSET)
+                .left(px(left))
+                .w(px(width))
+                .h(CONTROL_HEIGHT - SEGMENT_INSET * 2.0)
+                .rounded(RADIUS_SM - SEGMENT_INSET)
+                .border_1()
+                .border_color(rush.hair)
+                .bg(rush.segment_selected)
+                .shadow(rush.shadow_control())
+        });
+        let has_thumb = thumb.is_some();
+
         let mut track = h_flex()
+            .relative()
+            .on_children_prepainted(move |bounds, window, cx| {
+                let spans = segment_spans(bounds.get(usize::from(has_thumb)..).unwrap_or(&[]));
+                let moved = state.update(cx, |track, _| {
+                    let moved = track.spans != spans;
+                    track.spans = spans;
+                    moved
+                });
+                if moved {
+                    let state = state.clone();
+                    window.on_next_frame(move |_, cx| state.update(cx, |_, cx| cx.notify()));
+                }
+            })
+            .children(thumb)
             .id((self.id_prefix.clone(), usize::MAX))
             .items_center()
             .h(CONTROL_HEIGHT)
@@ -1593,6 +1811,7 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
 
         for (idx, (value, label)) in self.options.into_iter().enumerate() {
             let is_selected = value == self.selected;
+            let wears_face = is_selected && !has_thumb;
             let handler = self.on_select.clone();
             let focus = focus.clone();
             let seg_id = (self.id_prefix.clone(), idx);
@@ -1607,12 +1826,12 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                 .border_1()
                 .type_size(BUTTON_TEXT)
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .bg(if is_selected {
+                .bg(if wears_face {
                     rush.segment_selected
                 } else {
                     gpui::transparent_black()
                 })
-                .border_color(if is_selected {
+                .border_color(if wears_face {
                     rush.hair
                 } else {
                     gpui::transparent_black()
@@ -1622,10 +1841,8 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                 } else {
                     rush.text_muted
                 })
-                .when(is_selected, |this| this.shadow(rush.shadow_control()))
+                .when(wears_face, |this| this.shadow(rush.shadow_control()))
                 .smooth()
-                .transition_bg()
-                .transition_border()
                 .transition_text()
                 .disabled(disabled)
                 .when(!disabled, |this| {

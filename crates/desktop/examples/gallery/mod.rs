@@ -9,7 +9,6 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState, TextareaState},
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -118,13 +117,12 @@ impl Gallery {
                         )),
                     )
                     .child(
-                        t::icon_button_xs("small")
-                            .icon(IconName::Copy)
-                            .tooltip("Compact")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.feedback = "Compact button pressed".into();
+                        t::corner_icon("corner", IconName::Code, "View source").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.feedback = "View source pressed".into();
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     )
                     .child(t::action_icon("off", IconName::Copy, "Unavailable").disabled(true)),
             )
@@ -249,17 +247,17 @@ impl Gallery {
             .child(
                 row("Switch", r)
                     .child(
-                        Switch::new("switch")
-                            .label("Notifications")
+                        t::toggle("switch", r)
+                            .accessibility_label("Notifications")
                             .checked(self.enabled)
-                            .on_click(cx.listener(|this, v: &bool, _, cx| {
+                            .on_change(cx.listener(|this, v: &bool, _, cx| {
                                 this.enabled = *v;
                                 cx.notify();
                             })),
                     )
                     .child(
-                        Switch::new("locked-switch")
-                            .label("Disabled")
+                        t::toggle("locked-switch", r)
+                            .accessibility_label("Locked")
                             .checked(true)
                             .disabled(true),
                     ),
@@ -307,6 +305,7 @@ impl Gallery {
                 .map(|row| row.map(String::from).to_vec())
                 .to_vec();
                 let columns = t::table_columns(&headers, &rows);
+                let text = t::table_text(&headers, &rows);
                 let cell = |text: &String| gpui::div().child(text.clone()).into_any_element();
                 t::data_table(
                     "table",
@@ -317,6 +316,42 @@ impl Gallery {
                         .collect(),
                     r,
                 )
+                .copyable(move || text.clone())
+            }))
+            .child(row("Table too wide to fit", r).child({
+                let headers: Vec<String> = ["Host", "Good for", "What to prepare", "Main risk"]
+                    .map(String::from)
+                    .to_vec();
+                let rows: Vec<Vec<String>> = [
+                    [
+                        "Railway",
+                        "A server that stays on without a machine to look after",
+                        "A deploy token, a volume for the database, a domain name",
+                        "Without a volume, every deploy starts from an empty database",
+                    ],
+                    [
+                        "Own VPS",
+                        "Full control over the machine and its network",
+                        "Docker, a certificate, a daily backup somewhere else",
+                        "Updates and disk space are yours to watch",
+                    ],
+                ]
+                .map(|row| row.map(String::from).to_vec())
+                .to_vec();
+                let columns = t::table_columns(&headers, &rows);
+                let text = t::table_text(&headers, &rows);
+                let cells = move || {
+                    let draw = |row: &Vec<String>| {
+                        row.iter()
+                            .map(|text| gpui::div().child(text.clone()).into_any_element())
+                            .collect::<Vec<_>>()
+                    };
+                    (draw(&headers), rows.iter().map(draw).collect())
+                };
+                let (header, body) = cells();
+                t::data_table("wide-table", &columns, header, body, r)
+                    .viewable(cells)
+                    .copyable(move || text.clone())
             }))
             .child(
                 row("Pick several", r).child(
@@ -513,9 +548,9 @@ impl Gallery {
                 "Notifications",
                 None,
                 Some("Let me know when a task finishes.".into()),
-                [Switch::new("details-notifications")
+                [t::toggle("details-notifications", r)
                     .checked(self.enabled)
-                    .on_click(cx.listener(|this, v: &bool, _, cx| {
+                    .on_change(cx.listener(|this, v: &bool, _, cx| {
                         this.enabled = *v;
                         cx.notify();
                     }))
@@ -536,7 +571,32 @@ impl Gallery {
         if let Some(meta) = t::meta_row(["Dino", "1 task", "2 occurrences"], r) {
             group = group.child(meta);
         }
+        let open = self.checked;
         group
+            .child(
+                v_flex()
+                    .w_full()
+                    .child(
+                        t::disclosure_row("details-checks", "Checks", "3 passing", open, r)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.checked = !this.checked;
+                                cx.notify();
+                            })),
+                    )
+                    .child(t::reveal(
+                        "details-checks-part",
+                        open,
+                        div()
+                            .pl(t::DISCLOSURE_INSET)
+                            .py_1()
+                            .child(t::note("What the row opens unfolds from it.", r)),
+                    )),
+            )
+            .child(v_flex().w(px(320.)).children(
+                [("Release notes", true), ("Code review", false)].map(|(name, open)| {
+                    t::pick_row(h_flex().id(name).px_2().py_2(), open, r).child(name)
+                }),
+            ))
     }
 
     /// Every control at the one size, then the same size in a dialog, a row and a toolbar
@@ -606,6 +666,7 @@ impl Gallery {
                     .icon(IconName::ListFilter)
                     .label("Filters"),
             )
+            .child(t::menu_button("size-toolbar-menu", "All files", r))
             .child(t::segmented(
                 "size-toolbar-seg",
                 &choices,
@@ -658,7 +719,26 @@ impl Gallery {
             )
             .child(
                 row("Elevation", r)
+                    .child(
+                        div()
+                            .px_4()
+                            .py_3()
+                            .rounded(t::RADIUS_LG)
+                            .bg(r.surface)
+                            .border_1()
+                            .border_color(r.hair)
+                            .shadow(r.shadow_lift())
+                            .child("Lifted"),
+                    )
                     .child(t::floating_surface(div().px_4().py_3(), r).child("Floating surface")),
+            )
+            .child(
+                row("Portrait light", r).child(div().p_4().child(t::portrait_aura(
+                    div().size(px(72.)).rounded(t::RADIUS_PILL).bg(r.accent),
+                    px(72.),
+                    r.accent,
+                    r,
+                ))),
             )
     }
 }

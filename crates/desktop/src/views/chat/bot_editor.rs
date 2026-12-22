@@ -67,7 +67,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                 "Choose a look",
                 v_flex()
                     .gap_1p5()
-                    .child(note("Optional — we’ll choose one if you skip this.", &rush))
+                    .child(note("Optional. We’ll choose one if you skip this.", &rush))
                     .child(shape_picker(&view, &rush, cx)),
                 &rush,
             ))
@@ -88,7 +88,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
             view.clone(),
         );
         dialog_frame(
-            dialog.title(dialog_title("New bot")),
+            crate::theme::titled(dialog, dialog_title("New bot")),
             DialogWidth::Medium,
             cx,
         )

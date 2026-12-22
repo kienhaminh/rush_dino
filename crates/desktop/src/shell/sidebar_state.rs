@@ -136,6 +136,11 @@ pub fn app_sidebar_width(state: &AppState) -> Pixels {
     sidebar_width_for(state.sidebar.shown(Instant::now()))
 }
 
+/// The width left for the page beside the app sidebar, following the edge while it slides.
+pub fn page_width(state: &AppState, window: &gpui::Window) -> Pixels {
+    window.viewport_size().width - app_sidebar_width(state)
+}
+
 /// [`header_inset_for`] for the current state and window: add it to the row's own padding, or
 /// use [`row_start`].
 pub fn header_inset(state: &AppState, window: &gpui::Window) -> Pixels {
@@ -229,33 +234,34 @@ mod tests {
         );
     }
 
-    // Failure cases: a slide jumps to its end, runs past the panel step, ends somewhere else
+    // Failure cases: a slide jumps to its end, runs past its time, ends somewhere else
     // than the new state, or does not start from where the sidebar stood.
     #[test]
-    fn a_toggle_slides_the_sidebar_out_and_back_over_the_panel_step() {
+    fn a_toggle_slides_the_sidebar_out_and_back() {
         let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
+        let half = start + SIDEBAR_SLIDE / 2;
+        let end = start + SIDEBAR_SLIDE;
         let mut sidebar = SidebarState::default();
         assert_eq!(sidebar.shown(start), 1.0);
 
         sidebar.toggle(Some(start));
         assert!(!sidebar.visible(), "the state flips at once");
         assert_eq!(sidebar.shown(start), 1.0, "the slide starts where it stood");
-        let mid = sidebar.shown(at(100));
+        let mid = sidebar.shown(half);
         assert!(mid > 0.0 && mid < 1.0, "half way it is part shown: {mid}");
-        assert!(sidebar.sliding(at(199)));
-        assert!(!sidebar.sliding(at(200)));
-        assert_eq!(sidebar.shown(at(200)), 0.0);
+        assert!(sidebar.sliding(end - Duration::from_millis(1)));
+        assert!(!sidebar.sliding(end));
+        assert_eq!(sidebar.shown(end), 0.0);
         assert!(SIDEBAR_SLIDE <= Duration::from_millis(300));
 
         // Shown again half way out: it turns back from where it is, without a jump.
         let mut sidebar = SidebarState::default();
         sidebar.toggle(Some(start));
-        sidebar.toggle(Some(at(100)));
+        sidebar.toggle(Some(half));
         assert!(sidebar.visible());
-        assert_eq!(sidebar.shown(at(100)), mid);
-        assert!(sidebar.shown(at(150)) > mid);
-        assert_eq!(sidebar.shown(at(300)), 1.0);
+        assert_eq!(sidebar.shown(half), mid);
+        assert!(sidebar.shown(half + SIDEBAR_SLIDE / 4) > mid);
+        assert_eq!(sidebar.shown(half + SIDEBAR_SLIDE), 1.0);
     }
 
     // Failure cases: Reduce Motion or a window resize still slides.

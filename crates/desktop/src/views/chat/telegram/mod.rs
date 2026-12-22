@@ -118,7 +118,8 @@ pub fn open_telegram_dialog(
         let guard_ok = dialog.clone();
         let title = dialog.read(cx).title();
         let footer = dialog.update(cx, |view, cx| view.footer(cx));
-        let titled = d.title(
+        let titled = crate::theme::titled(
+            d,
             h_flex()
                 .mr_6()
                 .min_w_0()

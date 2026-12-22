@@ -7,7 +7,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 1. Reuse the surface's design system and tokens before writing custom styles or controls; copy an existing caller so patterns stay uniform.
 2. Add missing components to the shared system first (with a doc comment, test, and gallery/example where the surface has one).
 3. Fix visual issues in the shared component, never one screen; record recurring operator corrections here or as a lint.
-4. Keep one consistent control size and flat button fills across the surface; avoid ad-hoc sizes, outlines, or decorative shadows.
+4. Keep one consistent control size and flat button fills across the surface; avoid ad-hoc sizes or outlines.
 
 ## Layout and containers
 
@@ -18,10 +18,11 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 
 ## Visuals and motion
 
-- **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, sparklines, and polish extras.
-- **Color**: Neutral surfaces; accent for state, focus, and one primary button per view; status color beside its word. Keep gradients, glows, glass, and tinted panels out of the work area; one-sided stripes only for selection/status; shadows only on floating layers.
+- **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, and sparklines.
+- **Color**: Neutral surfaces; accent for state and one primary button per view; status color beside its word. A chosen row is told by its fill alone; one-sided stripes only for quotes and status; shadows only on floating layers.
 - **Icons**: App icon set for chrome, service logos for services (emoji for user content only); familiar glyphs (pencil, plus, chevron), text for ambiguous actions, icon tile only for a missing logo/picture.
-- **Motion**: Animate only for feedback, state change, or spatial origin; keep keyboard actions, frequent surfaces, and data refreshes still; spinners only for noticeably slow work; respect reduced motion.
+- **Focus**: A mouse press never outlines anything: rows, cards and links are `keyboard_stop()`, switches are `toggle()`, and only the keyboard shows where it is. Text fields firm up their neutral edge.
+- **Motion**: Animate only for feedback, state change, or spatial origin: a panel slides from its edge, a part unfolds from its row, a choice glides to the next; spinners only for noticeably slow work; respect reduced motion.
 
 ## Copy and inline separators
 
@@ -49,7 +50,9 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 ## Desktop (`crates/desktop/`)
 
 - **Theme**: List exports (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read doc comments, and add new components to `crates/desktop/src/theme/` with a test and `crates/desktop/examples/gallery/` entry.
-- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`.
+- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `reveal()`, `side_panel()`, `pick_row()`, `menu_button()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`, `toggle()`, `keyboard_stop()`.
 - **Animation**: Define all durations, easings, and springs in `crates/desktop/src/theme/animation.rs`.
-- **Desktop specifics**: A chat message acts like a Slack message: on hover, one toolbar across its top-right edge (Copy, then More when the message has tables, code, data, images or widgets); right-click opens the same menu. Parts of a message show no buttons of their own: their actions open on right-click and from More. Links read as links (link colour, underline on hover), never a filled row. Chat inspector puts the click target and visible verb on the trailing control. Server switching connects in the dialog first (showing attempt and error) and switches the window only once the new server answers.
+- **Tables**: One `data_table()` for replies, widgets and records. It fits the chat while its text still reads well; past that its columns open up and it scrolls sideways, with the cut-off side faded, a scrollbar showing, and a button at its top right that opens the whole table in a dialog (`viewable()`). The button beside it copies the contents (`copyable()`), on any table. Never squeeze text into slivers.
+- **Diagrams**: Drawn whole: when the chat is narrower, the steps move closer, then the drawing shrinks while its text still reads; past that it scrolls sideways like a table (`Sideways`). Zoom scales the text with its boxes. Whatever a bot names a step, in any language, it shows; never leave a step out.
+- **Desktop specifics**: A chat message acts like a Slack message: on hover, one toolbar across its top-right edge (Copy, then More when the message has tables, code, data, images or widgets); right-click opens the same menu. Parts of a message show no buttons of their own (only tables, data and diagrams do, small and at their top right: copy, source, zoom, open whole): their actions open on right-click and from More. Nothing in a message is labelled with its kind (JSON, Flowchart, Table): the message says what it is, and only a title its bot wrote shows. Links read as links (link colour, underline on hover), never a filled row. Chat inspector puts the click target and visible verb on the trailing control. Server switching connects in the dialog first (showing attempt and error) and switches the window only once the new server answers.
 - **Automated gates**: `crates/desktop/clippy.toml` and `crates/desktop/src/design_rules_tests.rs`.

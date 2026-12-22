@@ -221,13 +221,7 @@ impl BoardView {
                     .w_full()
                     .gap_2()
                     .when(!task.evidence.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .type_size(theme::TYPE_HEADLINE)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rush.text)
-                                .child("Evidence"),
-                        )
+                        row.child(theme::detail_heading("Evidence", &rush))
                     })
                     .child(
                         ghost_button("task-link")

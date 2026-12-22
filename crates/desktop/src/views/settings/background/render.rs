@@ -4,14 +4,14 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div,
     px,
 };
-use gpui_component::{Disableable as _, Sizable as _, h_flex, switch::Switch, v_flex};
+use gpui_component::{Disableable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::json;
 
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TagTone, action_icon, disclosure_row, loading_line, secondary_button,
-    segmented, tag,
+    RushTheme, TYPE_MICRO, TagTone, action_icon, disclosure_row, loading_line, reveal,
+    secondary_button, segmented, tag, toggle,
 };
 
 use super::super::components::{
@@ -400,11 +400,9 @@ fn render_attention_guard_group(
                     "Batch into digest",
                     None,
                     Some("Deliver quiet-hours notices together when the window ends.".to_owned()),
-                    [Switch::new("settings-batch-digest")
+                    [toggle("settings-batch-digest", rush)
                         .checked(policy.batch_digest_during_quiet_hours)
-                        .small()
                         .disabled(busy)
-                        .color(rush.accent)
                         .on_change(cx.listener(|this, checked: &bool, _, cx| {
                             this.patch_runtime_config(
                                 json!({ "notifications": { "batch_digest_during_quiet_hours": *checked } }),
@@ -519,11 +517,9 @@ fn render_heartbeat_controls(
                      No progress reports are sent."
                         .to_owned(),
                 ),
-                [Switch::new("settings-heartbeat-enabled")
+                [toggle("settings-heartbeat-enabled", rush)
                     .checked(settings.enabled)
-                    .small()
                     .disabled(busy)
-                    .color(rush.accent)
                     .on_change(cx.listener(|this, checked: &bool, _, cx| {
                         this.update_heartbeat_settings(json!({ "enabled": *checked }), cx);
                     }))
@@ -540,11 +536,9 @@ fn render_heartbeat_controls(
                      Uses zero model tokens when healthy."
                         .to_owned(),
                 ),
-                [Switch::new("settings-self-heal-enabled")
+                [toggle("settings-self-heal-enabled", rush)
                     .checked(settings.self_heal_enabled)
-                    .small()
                     .disabled(busy || !settings.enabled)
-                    .color(rush.accent)
                     .on_change(cx.listener(|this, checked: &bool, _, cx| {
                         this.update_heartbeat_settings(json!({ "selfHealEnabled": *checked }), cx);
                     }))
@@ -646,73 +640,74 @@ fn render_goal_loops_group(
                     cx.notify();
                 }));
 
-                let mut container = v_flex().w_full().py_2().gap(px(6.0)).child(header);
-                if open {
-                    let mut trailing: Vec<AnyElement> = Vec::new();
-                    if goal.goal_status == "active" {
-                        let id = loop_item.id.clone();
-                        if loop_item.enabled {
-                            trailing.push(
-                                action_icon(("goal-pause", idx), KitIcon::Pause, "Pause")
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_goal_loop_enabled(id.clone(), false, cx);
-                                    }))
-                                    .into_any_element(),
-                            );
-                        } else {
-                            trailing.push(
-                                action_icon(("goal-resume", idx), KitIcon::Play, "Resume")
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_goal_loop_enabled(id.clone(), true, cx);
-                                    }))
-                                    .into_any_element(),
-                            );
-                        }
+                let mut trailing: Vec<AnyElement> = Vec::new();
+                if goal.goal_status == "active" {
+                    let id = loop_item.id.clone();
+                    if loop_item.enabled {
+                        trailing.push(
+                            action_icon(("goal-pause", idx), KitIcon::Pause, "Pause")
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_goal_loop_enabled(id.clone(), false, cx);
+                                }))
+                                .into_any_element(),
+                        );
+                    } else {
+                        trailing.push(
+                            action_icon(("goal-resume", idx), KitIcon::Play, "Resume")
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_goal_loop_enabled(id.clone(), true, cx);
+                                }))
+                                .into_any_element(),
+                        );
                     }
-                    let id_del = loop_item.id.clone();
-                    trailing.push(
-                        action_icon(("goal-delete", idx), KitIcon::Trash, "Delete")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.background.confirm_delete =
-                                    Some(ConfirmDeleteTarget::GoalLoop(id_del.clone()));
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
+                }
+                let id_del = loop_item.id.clone();
+                trailing.push(
+                    action_icon(("goal-delete", idx), KitIcon::Trash, "Delete")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.background.confirm_delete =
+                                Some(ConfirmDeleteTarget::GoalLoop(id_del.clone()));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
 
-                    let detail_text = goal
-                        .current_state
-                        .as_deref()
-                        .unwrap_or(&goal.desired_outcome)
-                        .to_owned();
-                    let mut details = v_flex().pl(px(22.0)).gap(px(4.0)).child(
+                let detail_text = goal
+                    .current_state
+                    .as_deref()
+                    .unwrap_or(&goal.desired_outcome)
+                    .to_owned();
+                let mut details = v_flex().pl(px(22.0)).pt(px(6.0)).gap(px(4.0)).child(
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(detail_text),
+                );
+                if let Some(next_step) = goal.next_step.as_deref().filter(|s| !s.is_empty()) {
+                    details = details.child(
                         div()
                             .type_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .child(detail_text),
+                            .text_color(rush.text_subtle)
+                            .child(format!("Next: {next_step}")),
                     );
-                    if let Some(next_step) = goal.next_step.as_deref().filter(|s| !s.is_empty()) {
-                        details = details.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(format!("Next: {next_step}")),
-                        );
-                    }
-                    if let Some(blocker) = goal.blocker.as_deref().filter(|s| !s.is_empty()) {
-                        details = details.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.danger)
-                                .child(format!("Blocker: {blocker}")),
-                        );
-                    }
-                    details = details.child(h_flex().gap(px(4.0)).pt_1().children(trailing));
-                    container = container.child(details);
                 }
+                if let Some(blocker) = goal.blocker.as_deref().filter(|s| !s.is_empty()) {
+                    details = details.child(
+                        div()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.danger)
+                            .child(format!("Blocker: {blocker}")),
+                    );
+                }
+                details = details.child(h_flex().gap(px(4.0)).pt_1().children(trailing));
+                let container = v_flex().w_full().py_2().child(header).child(reveal(
+                    format!("bg-goal-{}", key),
+                    open,
+                    details,
+                ));
                 Some(container.into_any_element())
             })
             .collect(),
@@ -771,70 +766,71 @@ fn render_follow_ups_group(
                     cx.notify();
                 }));
 
-                let mut container = v_flex().w_full().py_2().gap(px(6.0)).child(header);
-                if open {
-                    let mut trailing: Vec<AnyElement> = Vec::new();
-                    if item.status == "active" {
-                        let id = item.id.clone();
-                        trailing.push(
-                            action_icon(("fu-pause", idx), KitIcon::Pause, "Pause")
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_follow_up_status(id.clone(), "paused", cx);
-                                }))
-                                .into_any_element(),
-                        );
-                    } else if matches!(item.status.as_str(), "paused" | "waiting_input") {
-                        let id = item.id.clone();
-                        trailing.push(
-                            action_icon(("fu-resume", idx), KitIcon::Play, "Resume")
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_follow_up_status(id.clone(), "active", cx);
-                                }))
-                                .into_any_element(),
-                        );
-                    }
-                    if matches!(item.status.as_str(), "active" | "paused" | "waiting_input") {
-                        let id = item.id.clone();
-                        trailing.push(
-                            action_icon(("fu-cancel", idx), KitIcon::Ban, "Cancel")
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_follow_up_status(id.clone(), "cancelled", cx);
-                                }))
-                                .into_any_element(),
-                        );
-                    }
-                    let id_del = item.id.clone();
+                let mut trailing: Vec<AnyElement> = Vec::new();
+                if item.status == "active" {
+                    let id = item.id.clone();
                     trailing.push(
-                        action_icon(("fu-delete", idx), KitIcon::Trash, "Delete")
+                        action_icon(("fu-pause", idx), KitIcon::Pause, "Pause")
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.background.confirm_delete =
-                                    Some(ConfirmDeleteTarget::FollowUp(id_del.clone()));
-                                cx.notify();
+                                this.set_follow_up_status(id.clone(), "paused", cx);
                             }))
                             .into_any_element(),
                     );
+                } else if matches!(item.status.as_str(), "paused" | "waiting_input") {
+                    let id = item.id.clone();
+                    trailing.push(
+                        action_icon(("fu-resume", idx), KitIcon::Play, "Resume")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_follow_up_status(id.clone(), "active", cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                if matches!(item.status.as_str(), "active" | "paused" | "waiting_input") {
+                    let id = item.id.clone();
+                    trailing.push(
+                        action_icon(("fu-cancel", idx), KitIcon::Ban, "Cancel")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_follow_up_status(id.clone(), "cancelled", cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                let id_del = item.id.clone();
+                trailing.push(
+                    action_icon(("fu-delete", idx), KitIcon::Trash, "Delete")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.background.confirm_delete =
+                                Some(ConfirmDeleteTarget::FollowUp(id_del.clone()));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
 
-                    let mut details = v_flex().pl(px(22.0)).gap(px(4.0)).child(
+                let mut details = v_flex().pl(px(22.0)).pt(px(6.0)).gap(px(4.0)).child(
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(item.request.clone()),
+                );
+                if let Some(blocker) = item.blocker.as_deref().filter(|s| !s.is_empty()) {
+                    details = details.child(
                         div()
                             .type_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .child(item.request.clone()),
+                            .text_color(rush.danger)
+                            .child(format!("Blocker: {blocker}")),
                     );
-                    if let Some(blocker) = item.blocker.as_deref().filter(|s| !s.is_empty()) {
-                        details = details.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.danger)
-                                .child(format!("Blocker: {blocker}")),
-                        );
-                    }
-                    details = details.child(h_flex().gap(px(4.0)).pt_1().children(trailing));
-                    container = container.child(details);
                 }
+                details = details.child(h_flex().gap(px(4.0)).pt_1().children(trailing));
+                let container = v_flex().w_full().py_2().child(header).child(reveal(
+                    format!("bg-follow-up-{}", key),
+                    open,
+                    details,
+                ));
                 container.into_any_element()
             })
             .collect(),

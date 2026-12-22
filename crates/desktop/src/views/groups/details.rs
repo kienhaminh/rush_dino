@@ -6,7 +6,7 @@ use crate::theme::{
     TypeScale as _, icon_button, toolbar_title,
 };
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
-use gpui::{App, relative};
+use gpui::App;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -59,14 +59,14 @@ impl GroupsView {
                     .pl_1p5()
                     .pr_2()
                     .rounded(RADIUS_PILL)
-                    .bg(rush.surface.opacity(0.86))
+                    .bg(rush.raised)
                     .border_1()
-                    .border_color(rush.accent.opacity(0.5))
-                    .shadow(rush.shadow_control())
+                    .border_color(rush.hair)
+                    .shadow(rush.shadow_lift())
                     .cursor_pointer()
                     .smooth()
-                    .hover_bg(rush.surface)
-                    .hover_border(rush.accent)
+                    .hover_bg(rush.raised)
+                    .hover_border(rush.border_strong)
                     .active_bg(rush.selection)
                     .tooltip(|window, cx| {
                         gpui_component::tooltip::Tooltip::new("Group details").build(window, cx)
@@ -214,17 +214,9 @@ impl GroupsView {
         }
         div()
             .relative()
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .bg(rush.canvas)
-            .when(compact, |s| s.w_full())
-            .when(!compact, |s| {
-                s.w(relative(0.34))
-                    .min_w(px(340.))
-                    .max_w(px(400.))
-                    .border_l_1()
-                    .border_color(rush.hair)
-            })
+            .when(!compact, |s| s.border_l_1().border_color(rush.hair))
             .child(
                 v_flex()
                     .id("group-inspector")
@@ -243,7 +235,7 @@ impl GroupsView {
                         v_flex()
                             .w_full()
                             .items_center()
-                            .pt(px(64.))
+                            .pt(px(44.))
                             .pb_1()
                             .gap_2()
                             .child(self.portraits(&group, 72., cx))
@@ -275,10 +267,7 @@ impl GroupsView {
                 div().absolute().top(px(18.)).right(px(18.)).child(
                     icon_button("group-inspector-close")
                         .icon(IconName::Close)
-                        .rounded(RADIUS_PILL)
                         .bg(rush.canvas)
-                        .border_1()
-                        .border_color(rush.hair)
                         .tooltip("Close panel")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.inspector = false;

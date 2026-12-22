@@ -22,8 +22,9 @@ pub const MOTION_SHEET: Duration = Duration::from_millis(300);
 pub const DIALOG_TRAVEL: Pixels = px(12.0);
 /// How far a popover built in a view (the model picker) drops while it fades in.
 pub const POPOVER_TRAVEL: Pixels = px(6.0);
-/// How long the app sidebar takes to slide in or out.
-pub const SIDEBAR_SLIDE: Duration = MOTION_PANEL;
+/// How long a panel at the window's edge (the app sidebar, a conversation's details) takes to
+/// slide in or out: a little over [`MOTION_PANEL`], since it moves a whole column of the page.
+pub const SIDEBAR_SLIDE: Duration = Duration::from_millis(240);
 
 /// A bot's cursor on a canvas glides to a new spot in this long, easing out
 /// ([`ease_out_cubic`]).
@@ -87,6 +88,21 @@ pub fn interaction_policy() -> Transition {
     ease_out(MOTION_FAST)
 }
 
+/// A mark that moves to the new choice instead of jumping (a segmented control's thumb).
+pub fn choice_slide() -> Transition {
+    Transition::new(MOTION_PANEL).easing(motion_tokens().easing_move)
+}
+
+/// A part that opens under its row and closes back into it, over [`MOTION_PANEL`].
+pub fn part_reveal() -> Transition {
+    Transition::new(MOTION_PANEL).easing(motion_tokens().easing_enter)
+}
+
+/// A panel that slides in from the page's edge, on the sidebar's time and curve.
+pub fn panel_slide() -> Transition {
+    Transition::new(SIDEBAR_SLIDE).easing(motion_tokens().easing_move)
+}
+
 /// A popover built in a view fades in and drops [`POPOVER_TRAVEL`] over [`MOTION_FAST`].
 pub fn popover_entrance() -> Animation {
     Animation::new(MOTION_FAST).with_easing(gpui::ease_out_quint())
@@ -132,9 +148,10 @@ pub fn sidebar_slide_eased(t: f32) -> f32 {
 }
 
 /// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
-/// layer mid-way) and never while the system asks to reduce motion.
+/// layer mid-way) and never while the system asks to reduce motion. Unit tests that draw a
+/// window need the screenshot build too, and step through the motion on the test clock.
 pub fn motion_allowed(cx: &App) -> bool {
-    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
+    (cfg!(test) || !cfg!(feature = "visual-snapshot")) && !cx.reduce_motion()
 }
 
 /// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
@@ -158,7 +175,7 @@ fn system_reduces_motion() -> bool {
 /// settle, skipped under Reduce Motion; none in screenshot builds, so captures never catch a
 /// dialog mid-entrance.
 pub fn dialog_entrance() -> DialogEntrance {
-    if cfg!(feature = "visual-snapshot") {
+    if cfg!(all(feature = "visual-snapshot", not(test))) {
         DialogEntrance::None
     } else {
         DialogEntrance::FadeSlide

@@ -6,7 +6,6 @@ use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, h_flex, popover::Popover,
     scroll::ScrollableElement as _, spinner::Spinner, v_flex,
 };
-use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::{
     AgentSummary, ConversationRun, WorkMark, effort_label, effort_options, selected_effort_index,
@@ -16,8 +15,9 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
     TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, icon_button,
-    secondary_button,
+    portrait_aura, reveal, secondary_button,
 };
+use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::avatar_picker::avatar_picker;
 use crate::views::chat::model_picker::ModelPicker;
 use crate::views::chat::routines::open_routines_dialog;
@@ -26,11 +26,8 @@ use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 
 /// Bot info column with avatar and name, Work, Suggested, Communication and Setup.
-pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<AnyElement> {
-    if !view.inspector_open() {
-        return None;
-    }
-
+/// The chat view decides when it shows, and keeps it while it slides away.
+pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
     let rush = *cx.rush_theme();
     let app_state = view.app_state().read(cx);
     let active_bot_id = app_state
@@ -70,7 +67,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
             };
             let task_id = Some(item.id.clone());
             let open = secondary_button(("inspector-work", index))
-                .icon(KitIcon::Columns3)
                 .label("Open")
                 .accessibility_label(format!("Open task: {}", item.title))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -96,9 +92,9 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
     };
     let telegram = app_state.telegram_status.get(&active_bot_id);
     let telegram_line = telegram_summary(telegram);
-    let (telegram_icon, telegram_action) = match telegram.map(|s| s.state.as_str()) {
-        Some("connected" | "pairing" | "error") => (KitIcon::Settings, "Manage"),
-        _ => (KitIcon::Link, "Connect"),
+    let telegram_action = match telegram.map(|s| s.state.as_str()) {
+        Some("connected" | "pairing" | "error") => "Manage",
+        _ => "Connect",
     };
 
     let needs_provider = view.app_state().read(cx).needs_model_provider();
@@ -120,7 +116,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
             property_row("Personality", summary, rush)
                 .child(
                     secondary_button("inspector-personality")
-                        .icon(KitIcon::Pencil)
                         .label("Edit")
                         .accessibility_label("Edit personality")
                         .on_click(move |_, window, cx| {
@@ -137,7 +132,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
             property_row("Telegram", telegram_line, rush)
                 .child(
                     secondary_button("inspector-telegram")
-                        .icon(telegram_icon)
                         .label(telegram_action)
                         .accessibility_label(format!("{telegram_action} Telegram"))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -167,143 +161,140 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> Option<A
         ));
     }
 
-    Some(
-        div()
-            .relative()
-            .size_full()
-            .bg(rush.canvas)
-            .border_l_1()
-            .border_color(rush.hair)
-            .child(
-                v_flex()
-                    .id("chat-inspector-scroll")
-                    .size_full()
-                    .px_4()
-                    .pb_4()
-                    .gap_4()
-                    .overflow_y_scrollbar()
-                    // The panel's blank top drags the window; it scrolls away with the panel.
-                    .child(
-                        crate::shell::window_drag(div().id("chat-inspector-top"))
-                            .w_full()
-                            .h(px(20.0))
-                            .flex_shrink_0(),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_1()
-                            .pt(px(72.0))
-                            .pb(px(56.0))
-                            .when(loading, |column| {
-                                column
-                                    .child(crate::theme::skeleton_circle(
-                                        "inspector-avatar-skeleton",
-                                        px(INSPECTOR_AVATAR_SIZE),
-                                        &rush,
-                                        cx,
-                                    ))
-                                    .child(div().pt_1().child(crate::theme::skeleton_text(
-                                        "inspector-name-skeleton",
-                                        px(96.0),
-                                        crate::theme::TYPE_TITLE,
-                                        &rush,
-                                        cx,
-                                    )))
-                            })
-                            .when(!loading, |column| {
-                                column.child(avatar_picker(
-                                    view.app_state().clone(),
-                                    agent.as_ref(),
-                                    &active_bot_id,
-                                    INSPECTOR_AVATAR_SIZE,
+    div()
+        .relative()
+        .size_full()
+        .bg(rush.canvas)
+        .border_l_1()
+        .border_color(rush.hair)
+        .child(
+            v_flex()
+                .id("chat-inspector-scroll")
+                .size_full()
+                .px_4()
+                .pb_4()
+                .gap_4()
+                .overflow_y_scrollbar()
+                // The panel's blank top drags the window; it scrolls away with the panel.
+                .child(
+                    crate::shell::window_drag(div().id("chat-inspector-top"))
+                        .w_full()
+                        .h(px(20.0))
+                        .flex_shrink_0(),
+                )
+                .child(
+                    v_flex()
+                        .w_full()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_1()
+                        .pt(px(44.0))
+                        .pb(px(28.0))
+                        .when(loading, |column| {
+                            column
+                                .child(crate::theme::skeleton_circle(
+                                    "inspector-avatar-skeleton",
+                                    px(INSPECTOR_AVATAR_SIZE),
+                                    &rush,
                                     cx,
                                 ))
-                            })
-                            .when_some(agent.as_ref(), |column, agent| {
-                                column
-                                    .child(super::main_name::identity_field(view, agent, rush, cx))
-                            })
-                            .when(agent.is_none() && !loading, |column| {
-                                column.child(
-                                    crate::theme::page_title(div())
-                                        .text_color(rush.text)
-                                        .child(bot_name.clone()),
-                                )
-                            }),
-                    )
-                    .child(inspector_section(
-                        "Task queue",
-                        v_flex().w_full().children(
-                            work_rows
-                                .into_iter()
-                                .chain(work_loading.then(|| {
-                                    skeleton_property_row("inspector-work-skeleton", 0, rush, cx)
-                                }))
-                                .chain(work_status.map(|text| {
-                                    h_flex()
-                                        .h(px(INSPECTOR_ROW_HEIGHT))
-                                        .px(px(INSPECTOR_ROW_PAD_X))
-                                        .type_size(TYPE_SECONDARY)
-                                        .text_color(rush.text_muted)
-                                        .child(text)
-                                        .into_any_element()
-                                }))
-                                .chain(has_more_work.then(|| {
-                                    h_flex()
-                                        .w_full()
-                                        .justify_center()
-                                        .child(
-                                            ghost_button("inspector-work-more")
-                                                .label("Show more")
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.show_more_work(cx);
-                                                })),
-                                        )
-                                        .into_any_element()
-                                })),
-                        ),
-                        rush,
-                    ))
-                    .child(suggested_section(
-                        view.suggested_hidden(),
-                        &active_bot_id,
-                        &bot_name,
-                        rush,
-                        cx,
-                    ))
-                    .child(inspector_section(
-                        "Configuration",
-                        v_flex().w_full().children(settings),
-                        rush,
-                    )),
-            )
-            .child(
-                // Round close control floating top-right: `canvas` with a `hair` ring (mock `.ins .x`).
-                // Same inset from the top and the right, centred on the chat's bot pill.
-                div()
-                    .absolute()
-                    .top(px(CLOSE_INSET))
-                    .right(px(CLOSE_INSET))
-                    .child(
-                        icon_button("chat-inspector-close")
-                            .icon(IconName::Close)
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.canvas)
-                            .border_1()
-                            .border_color(rush.hair)
-                            .tooltip("Close panel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_inspector(cx);
+                                .child(div().pt_1().child(crate::theme::skeleton_text(
+                                    "inspector-name-skeleton",
+                                    px(96.0),
+                                    crate::theme::TYPE_TITLE,
+                                    &rush,
+                                    cx,
+                                )))
+                        })
+                        .when(!loading, |column| {
+                            let portrait = avatar_picker(
+                                view.app_state().clone(),
+                                agent.as_ref(),
+                                &active_bot_id,
+                                INSPECTOR_AVATAR_SIZE,
+                                cx,
+                            );
+                            let accent = bot_accent(agent.as_ref(), &active_bot_id, rush.is_dark);
+                            column.child(portrait_aura(
+                                portrait,
+                                px(INSPECTOR_AVATAR_SIZE),
+                                accent.fill,
+                                &rush,
+                            ))
+                        })
+                        .when_some(agent.as_ref(), |column, agent| {
+                            column.child(super::main_name::identity_field(view, agent, rush, cx))
+                        })
+                        .when(agent.is_none() && !loading, |column| {
+                            column.child(
+                                crate::theme::page_title(div())
+                                    .text_color(rush.text)
+                                    .child(bot_name.clone()),
+                            )
+                        }),
+                )
+                .child(inspector_section(
+                    "Task queue",
+                    v_flex().w_full().children(
+                        work_rows
+                            .into_iter()
+                            .chain(work_loading.then(|| {
+                                skeleton_property_row("inspector-work-skeleton", 0, rush, cx)
+                            }))
+                            .chain(work_status.map(|text| {
+                                h_flex()
+                                    .h(px(INSPECTOR_ROW_HEIGHT))
+                                    .px(px(INSPECTOR_ROW_PAD_X))
+                                    .type_size(TYPE_SECONDARY)
+                                    .text_color(rush.text_muted)
+                                    .child(text)
+                                    .into_any_element()
+                            }))
+                            .chain(has_more_work.then(|| {
+                                h_flex()
+                                    .w_full()
+                                    .justify_center()
+                                    .child(
+                                        ghost_button("inspector-work-more")
+                                            .label("Show more")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.show_more_work(cx);
+                                            })),
+                                    )
+                                    .into_any_element()
                             })),
                     ),
-            )
-            .into_any_element(),
-    )
+                    rush,
+                ))
+                .child(suggested_section(
+                    view.suggested_hidden(),
+                    &active_bot_id,
+                    &bot_name,
+                    rush,
+                    cx,
+                ))
+                .child(inspector_section(
+                    "Configuration",
+                    v_flex().w_full().children(settings),
+                    rush,
+                )),
+        )
+        .child(
+            // Close floats over the panel as it scrolls, on the row of the chat's bot pill.
+            div()
+                .absolute()
+                .top(px(CLOSE_INSET))
+                .right(px(CLOSE_INSET))
+                .child(
+                    icon_button("chat-inspector-close")
+                        .icon(IconName::Close)
+                        .tooltip("Close panel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_inspector(cx);
+                        })),
+                ),
+        )
+        .into_any_element()
 }
 
 /// Top and right inset of the close control: centres the 28px button on the bot pill's row
@@ -336,7 +327,6 @@ fn suggested_section(
     let bot_name = bot_name.to_owned();
     let row = property_row("Routine", "Schedule recurring work", rush).child(
         secondary_button("inspector-suggest-routine")
-            .icon(KitIcon::Plus)
             .label("Create")
             .accessibility_label("Create a routine")
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -352,7 +342,6 @@ fn suggested_section(
     );
     v_flex()
         .w_full()
-        .gap_2()
         .child(
             h_flex()
                 .w_full()
@@ -360,7 +349,11 @@ fn suggested_section(
                 .child(detail_heading("Suggested", &rush).px(px(2.0)))
                 .child(toggle),
         )
-        .when(!hidden, |this| this.child(row))
+        .child(reveal(
+            "inspector-suggested",
+            !hidden,
+            div().w_full().pt_2().child(row),
+        ))
         .into_any_element()
 }
 

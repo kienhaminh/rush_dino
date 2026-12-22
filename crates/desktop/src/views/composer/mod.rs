@@ -2238,7 +2238,10 @@ impl Render for Composer {
                     ),
                 )
             })
-            .child(EmbeddedField::new(field, self.input.clone()))
+            .child(
+                EmbeddedField::new(field, self.input.clone())
+                    .floating(SharedString::from(format!("{}-focus", self.id))),
+            )
     }
 }
 

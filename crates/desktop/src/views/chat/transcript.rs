@@ -22,8 +22,8 @@ use crate::models::{
 use crate::shell::window_drag;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, hover_scope,
+    ActiveRushTheme as _, POPOVER_TRAVEL, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
+    TYPE_SECONDARY, ghost_button, hover_scope, portrait_aura, reveal_share,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::bubbles::{
@@ -36,8 +36,8 @@ use crate::views::chat::helpers::{
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
-    MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar,
-    copy_action_button, message_clock_time, message_divider, operator_avatar,
+    MESSAGE_AVATAR_SIZE, MESSAGE_GROUP_GAP, MESSAGE_GUTTER_GAP, MessageAuthor, SlackMessageRow,
+    bot_message_avatar, copy_action_button, message_clock_time, operator_avatar,
     should_group_consecutive,
 };
 use crate::views::chat::motion::{EnterMotion, animate_enter};
@@ -56,8 +56,6 @@ use crate::views::chat::view::ChatView;
 const SAME_SENDER_GAP: Pixels = px(2.0);
 /// Extra top space on a non-compact row (sender change or >5m gap), reaching `8px` total.
 const SENDER_CHANGE_EXTRA: Pixels = px(6.0);
-/// Symmetric vertical padding above and below a message-group divider (`5px` each side + `1px` hair).
-const MESSAGE_DIVIDER_GAP: Pixels = px(5.0);
 /// Extra top space before a team line on a row of its own, so it sits `12px` from the bubble
 /// above.
 const NOTE_EXTRA: Pixels = px(8.0);
@@ -237,10 +235,9 @@ impl TranscriptRow {
     }
 }
 
-pub(crate) fn should_show_message_divider(
-    prev: Option<&TranscriptRow>,
-    curr: &TranscriptRow,
-) -> bool {
+/// Whether a message opens a new group after another message, so it takes [`MESSAGE_GROUP_GAP`]
+/// above it: another sender, or the same one minutes later.
+pub(crate) fn starts_message_group(prev: Option<&TranscriptRow>, curr: &TranscriptRow) -> bool {
     prev.is_some_and(TranscriptRow::is_message) && curr.is_message() && !curr.is_compact_message()
 }
 
@@ -990,7 +987,7 @@ fn render_reply_team(
 #[allow(clippy::too_many_arguments)]
 fn render_transcript_row(
     row: &TranscriptRow,
-    show_divider: bool,
+    starts_group: bool,
     padding: Pixels,
     ix: usize,
     agents: &[AgentSummary],
@@ -1262,8 +1259,8 @@ fn render_transcript_row(
 
     let top_pad = if ix == 0 {
         px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP) + padding
-    } else if show_divider {
-        MESSAGE_DIVIDER_GAP
+    } else if starts_group {
+        MESSAGE_GROUP_GAP
     } else {
         SAME_SENDER_GAP + row.extra_top()
     };
@@ -1272,14 +1269,6 @@ fn render_transcript_row(
         .w_full()
         .px(padding)
         .pt(top_pad)
-        .when(show_divider, |col| {
-            col.child(
-                div()
-                    .w_full()
-                    .pb(MESSAGE_DIVIDER_GAP)
-                    .child(message_divider(rush)),
-            )
-        })
         .child(v_flex().w_full().min_w_0().child(inner))
         .into_any_element();
 
@@ -1348,17 +1337,22 @@ pub(crate) fn should_show_active_run_bubble(
 }
 
 pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyElement {
+    let rule = || div().flex_1().h(px(1.0)).bg(rush.hair);
     h_flex()
         .w_full()
-        .justify_center()
+        .items_center()
+        .gap_3()
+        .px_2p5()
         .pt_3()
-        .pb_1()
+        .pb_2()
+        .child(rule())
         .child(
             div()
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(label),
         )
+        .child(rule())
         .into_any_element()
 }
 
@@ -1674,6 +1668,9 @@ pub fn render_transcript_area(
     let scrolled_up =
         !list_state.is_following_tail() && max_y > px(40.0) && (max_y - cur_y) > px(48.0);
 
+    // The pill rises out of the chat box when the reader scrolls away, and sinks back.
+    let jump_share = reveal_share("chat-jump-latest-share", scrolled_up, window, cx);
+
     let rows_arc = Arc::clone(&view.transcript_rows);
     let agents_arc = Arc::clone(&view.transcript_agents);
     let md_style = view.markdown_style(&rush);
@@ -1695,13 +1692,13 @@ pub fn render_transcript_area(
                             return div().into_any_element();
                         };
                         let prev = ix.checked_sub(1).and_then(|i| rows_arc.get(i));
-                        let show_divider = should_show_message_divider(prev, row);
+                        let starts_group = starts_message_group(prev, row);
                         let agents_ref = agents_arc.clone();
                         let style = md_style.clone();
                         view_entity.update(cx, |this, cx| {
                             render_transcript_row(
                                 row,
-                                show_divider,
+                                starts_group,
                                 padding,
                                 ix,
                                 &agents_ref,
@@ -1717,17 +1714,18 @@ pub fn render_transcript_area(
                     .pb(composer_inset + px(16.0)),
                 )
                 .vertical_scrollbar(&list_state)
-                .when(scrolled_up, |this| {
+                .when(jump_share > 0.0, |this| {
                     this.child(
                         div()
                             .absolute()
-                            .bottom(composer_inset + px(12.0))
+                            .bottom(composer_inset + px(12.0) - POPOVER_TRAVEL * (1.0 - jump_share))
+                            .opacity(jump_share)
                             .left_0()
                             .right_0()
                             .flex()
                             .justify_center()
                             .child(
-                                // Same frosted pill as the bot header pill, so the two
+                                // Same lifted pill as the bot header pill, so the two
                                 // floating controls over the transcript read as one family.
                                 h_flex()
                                     .id("chat-jump-latest")
@@ -1737,13 +1735,13 @@ pub fn render_transcript_area(
                                     .pl(px(10.0))
                                     .pr(px(14.0))
                                     .rounded(RADIUS_PILL)
-                                    .bg(rush.surface.opacity(0.86))
+                                    .bg(rush.raised)
                                     .border_1()
                                     .border_color(rush.hair)
-                                    .shadow(rush.shadow_control())
+                                    .shadow(rush.shadow_lift())
                                     .cursor_pointer()
                                     .smooth()
-                                    .hover_bg(rush.surface)
+                                    .hover_bg(rush.fill)
                                     .active_bg(rush.selection)
                                     .child(
                                         Icon::new(IconName::ArrowDown)
@@ -1912,21 +1910,16 @@ fn render_transcript_header(
                             .pl(px(5.0))
                             .pr(px(14.0 - 6.0 * progress))
                             .rounded(RADIUS_PILL)
-                            // Solid opaque `surface` pill with an accent border ring so scrolled text stays cleanly hidden.
-                            .bg(rush.surface)
+                            // Opaque, so text scrolling under it stays hidden; the portrait
+                            // carries the bot's color and the shadow lifts the pill.
+                            .bg(rush.raised)
                             .border_1()
-                            // The ring carries the bot's color, like its avatar and the send button;
-                            // neutral until the bot list says which colour that is.
-                            .border_color(if loading {
-                                rush.border
-                            } else {
-                                accent.fill.opacity(0.75)
-                            })
-                            .shadow(rush.shadow_control())
+                            .border_color(rush.hair)
+                            .shadow(rush.shadow_lift())
                             .cursor_pointer()
                             .smooth()
-                            .hover_bg(rush.surface)
-                            .hover_border(accent.fill)
+                            .hover_bg(rush.raised)
+                            .hover_border(accent.fill.opacity(0.45))
                             .active_bg(rush.selection)
                             .on_click(on_click)
                             .child(avatar_el)
@@ -2044,7 +2037,12 @@ fn render_empty_state(
                 .justify_center()
                 .px(padding)
                 .gap_4()
-                .child(super::avatar::render_bot_avatar(agent, &bot.id, 104., cx))
+                .child(portrait_aura(
+                    super::avatar::render_bot_avatar(agent, &bot.id, 104., cx),
+                    px(104.),
+                    bot_accent(agent, &bot.id, rush.is_dark).fill,
+                    &rush,
+                ))
                 .child(
                     v_flex()
                         .max_w(px(360.))

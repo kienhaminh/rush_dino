@@ -96,11 +96,10 @@ impl GroupsView {
             let submit = editor.clone();
             let enter = editor.clone();
             theme::dialog_frame(
-                dialog.title(theme::dialog_title(if editing {
-                    "Edit group"
-                } else {
-                    "New group"
-                })),
+                theme::titled(
+                    dialog,
+                    theme::dialog_title(if editing { "Edit group" } else { "New group" }),
+                ),
                 DialogWidth::Medium,
                 cx,
             )

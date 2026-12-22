@@ -825,10 +825,11 @@ fn a_choice_card_is_one_unfilled_frame_whose_rows_fill_only_when_ticked() {
 }
 
 // Failure cases: every column gets the same share however long its text, numbers sit on the
-// left, a word must break before the table scrolls, or the table is framed or filled.
+// left, a short cell wraps to make room for its neighbours, or a long one wraps into a sliver
+// before the table scrolls.
 #[test]
-fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
-    use super::{data_table, table_columns};
+fn a_table_sizes_columns_by_their_text() {
+    use super::table_columns;
     let owned = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
     let headers = owned(&["Hạng mục", "Kết quả", "Chi phí", "Bắt đầu"]);
     let rows = vec![
@@ -873,18 +874,152 @@ fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
     );
     assert!(link_only[0].max < gpui::px(60.0), "{:?}", link_only[0]);
 
+    // Short text keeps its one line whatever its neighbours hold; a longer one wraps, but never
+    // into a sliver, and more loosely once the table scrolls anyway.
+    assert_eq!(columns[0].min, columns[0].max, "{:?}", columns[0]);
+    for short in [&columns[2], &columns[3]] {
+        assert_eq!(short.roomy, short.max, "{short:?}");
+    }
+    assert!(columns[1].min >= gpui::px(200.0) && columns[1].min < columns[1].roomy);
+    assert!(columns[1].roomy < columns[1].max);
+    // To fit the chat a header may wrap over its shorter cells; in a table that scrolls it keeps
+    // its one line.
+    let tokens = &table_columns(&owned(&["Token đầu vào"]), &[owned(&["182,340"])])[0];
+    assert!(
+        tokens.min < tokens.roomy && tokens.roomy == tokens.max,
+        "{tokens:?}"
+    );
+    // Only single words are held to one line outright.
+    assert_eq!(
+        columns.iter().map(|c| c.one_word).collect::<Vec<_>>(),
+        [false, false, false, false],
+        "each of these headers or cells holds a space"
+    );
+    let model = &table_columns(&owned(&["Model"]), &[owned(&["claude-opus-5-5"])])[0];
+    assert!(model.one_word && model.min == model.max);
+    // A path too long to hold its column open may break.
+    let path = &table_columns(
+        &owned(&["Path"]),
+        &[owned(&["a/very/long/".repeat(12).as_str()])],
+    )[0];
+    assert!(!path.one_word && path.min < path.max, "{path:?}");
+}
+
+#[test]
+fn a_table_fades_only_the_sides_that_hold_more() {
+    use super::sideways::more_beside;
+    let (at, room) = (|x: f32| gpui::px(-x), gpui::px(120.0));
+    assert_eq!(
+        more_beside(at(0.0), gpui::px(0.0)),
+        (false, false),
+        "it fits"
+    );
+    assert_eq!(more_beside(at(0.0), room), (false, true));
+    assert_eq!(more_beside(at(60.0), room), (true, true));
+    assert_eq!(more_beside(at(120.0), room), (true, false));
+}
+
+#[test]
+fn shadows_rise_from_lift_to_float_in_the_neutrals_tint() {
+    let reach = |shadows: &[gpui::BoxShadow]| {
+        shadows
+            .iter()
+            .map(|shadow| f32::from(shadow.blur_radius))
+            .fold(0.0, f32::max)
+    };
     for rush in [RushTheme::light(), RushTheme::dark()] {
-        let mut table = data_table("probe-table", &columns, Vec::new(), Vec::new(), &rush);
-        let style = table.style();
-        assert!(style.background.is_none(), "the table sits on the page");
-        assert!(style.border_color.is_none(), "the table has no frame");
-        assert_eq!(style.overflow.x, Some(gpui::Overflow::Scroll));
-        assert!(
-            matches!(
-                style.size.width,
-                Some(gpui::Length::Definite(gpui::DefiniteLength::Absolute(_)))
-            ),
-            "the table is as wide as its text, so what sits beside it sits next to it"
+        let (control, lift, float) = (
+            rush.shadow_control(),
+            rush.shadow_lift(),
+            rush.shadow_float(),
         );
+        // The higher a layer floats, the wider its light falls.
+        assert!(reach(&control) < reach(&lift) && reach(&lift) < reach(&float));
+        // Light falls from above, never sideways, and stays soft.
+        for shadow in lift.iter().chain(&float) {
+            assert_eq!(shadow.offset.x, px(0.0));
+            assert!(shadow.offset.y >= px(0.0));
+            assert!(shadow.color.a <= 0.4, "{shadow:?}");
+        }
+    }
+}
+
+#[test]
+fn a_dialog_stands_out_from_the_page_it_dims() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let dimmed = relative_luminance(over(rush.scrim(), rush.canvas));
+        assert!(dimmed < relative_luminance(rush.canvas));
+        assert!(dimmed < relative_luminance(rush.raised));
+        // The page stays there to come back to.
+        assert!(rush.scrim().a < 0.6);
+    }
+}
+
+#[test]
+fn a_portraits_light_stays_a_hint_of_its_colour() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let light = rush.aura(rush.accent);
+        assert!(light.iter().all(|shadow| shadow.color.a <= 0.25));
+        // No edge: every layer is blurred far wider than it is offset.
+        assert!(light.iter().all(|shadow| shadow.offset.y == px(0.0)));
+        assert!(light.iter().all(|shadow| shadow.blur_radius >= px(40.0)));
+    }
+}
+
+#[test]
+fn a_segments_thumb_knows_where_every_segment_sits() {
+    let segment = |x: f32, width: f32| gpui::Bounds {
+        origin: gpui::point(px(x), px(5.0)),
+        size: gpui::size(px(width), px(24.0)),
+    };
+    // The track sits anywhere in the window; spans count from its own left edge.
+    let spans = super::segment_spans(&[segment(102.0, 40.0), segment(144.0, 64.0)]);
+    let inset = f32::from(super::SEGMENT_INSET);
+    assert_eq!(spans, vec![(inset, 40.0), (inset + 42.0, 64.0)]);
+    assert!(super::segment_spans(&[]).is_empty());
+}
+
+#[test]
+fn a_side_panel_leaves_the_page_the_larger_part_and_never_reflows() {
+    use super::{side_panel, side_panel_width};
+    for page in [900.0, 1240.0, 1600.0, 2400.0] {
+        let width = side_panel_width(px(page));
+        assert!((px(340.0)..=px(400.0)).contains(&width));
+        assert!(width < px(page) / 2.0, "{page}: {width:?}");
+    }
+    let width = px(340.0);
+    assert!(side_panel(0.0, width, gpui::div()).is_none());
+    let shown = |share: f32| {
+        let mut panel = side_panel(share, width, gpui::div()).expect("a panel on screen");
+        let style = panel.style();
+        (style.size.width, style.overflow.x)
+    };
+    // Half way in, half its width is on screen and the rest is cut.
+    assert_eq!(
+        shown(0.5),
+        (
+            Some(gpui::Length::from(px(170.0))),
+            Some(gpui::Overflow::Hidden)
+        )
+    );
+    // At rest nothing is cut, so a panel over the page keeps its shadow.
+    assert_eq!(shown(1.0), (Some(gpui::Length::from(width)), None));
+}
+
+#[test]
+fn a_picked_row_is_told_by_its_fill() {
+    use gpui::InteractiveElement as _;
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let fill = |selected: bool| {
+            let mut row = super::pick_row(gpui::div().id("row"), selected, &rush);
+            let style = row.style();
+            assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+            style.background.as_ref().and_then(|fill| fill.color())
+        };
+        assert_eq!(fill(true), Some(rush.selection.into()));
+        assert_eq!(fill(false), Some(gpui::transparent_black().into()));
+        // Open and hovered rows stay apart from each other and from the page.
+        assert_ne!(rush.selection, rush.fill);
+        assert_ne!(rush.fill, rush.canvas);
     }
 }

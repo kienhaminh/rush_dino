@@ -13,8 +13,8 @@ use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    self, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADLINE,
-    TYPE_MICRO, TYPE_SECONDARY, icon_button,
+    self, KeyboardStop as _, RADIUS_SM, RushTheme, SmoothDiv, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, icon_button,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
@@ -57,12 +57,13 @@ pub(super) fn group<R: IntoElement>(
         .w_full()
         .gap_1p5()
         .child(heading(title, count, rush))
-        .child(v_flex().w_full().children(rows))
+        // Rows reach past the group by their inset, so their text lines up with its heading.
+        .child(v_flex().mx(px(-ROW_PAD_X)).children(rows))
         .into_any_element()
 }
 
-/// A list row (mock `.br-m`): a title over a meta line, on `selection` while its item is in
-/// the inspector and `fill` on hover. Tab reaches it; choosing it again closes the inspector.
+/// A list row (mock `.br-m`): a title over a meta line. Tab reaches it; choosing it again
+/// closes the inspector.
 pub(super) fn list_row(
     id: impl Into<SharedString>,
     item: Selected,
@@ -75,33 +76,16 @@ pub(super) fn list_row(
         .w_full()
         .gap(px(2.0))
         .px(px(ROW_PAD_X))
-        .py(px(ROW_PAD_Y))
-        .cursor_pointer()
-        .bg(if selected {
-            rush.selection
-        } else {
-            gpui::transparent_black()
-        })
-        .when(selected, |this| {
-            this.relative().child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_2()
-                    .bottom_2()
-                    .w(px(3.0))
-                    .rounded(RADIUS_SM)
-                    .bg(rush.accent),
-            )
-        })
-        .smooth()
-        .transition_bg()
-        .when(!selected, |this| this.hover_bg(rush.fill))
-        .active_bg(rush.selection);
-    activatable(row, rush, cx, move |this, window, cx| {
-        let toggled = (this.selected.as_ref() != Some(&item)).then(|| item.clone());
-        this.select(toggled, window, cx);
-    })
+        .py(px(ROW_PAD_Y));
+    activatable(
+        theme::pick_row(row, selected, &rush),
+        rush,
+        cx,
+        move |this, window, cx| {
+            let toggled = (this.selected.as_ref() != Some(&item)).then(|| item.clone());
+            this.select(toggled, window, cx);
+        },
+    )
 }
 
 /// A row's one-line title: one step above its meta line.
@@ -143,7 +127,15 @@ pub(super) fn kv_row(label: &'static str, value: impl IntoElement, rush: RushThe
         .into_any_element()
 }
 
-/// A mono value: ids, paths, timestamps.
+/// When something happened, in figures that keep their column.
+pub(super) fn time(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .type_size(TYPE_MICRO)
+        .tabular_nums()
+        .child(text.into())
+}
+
+/// A mono value: ids and paths.
 pub(super) fn mono(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .font_family(MONO_FONT_FAMILY)
@@ -161,8 +153,6 @@ pub(super) fn stats(tiles: [(&'static str, String); 3], rush: RushTheme) -> AnyE
                 .flex_1()
                 .min_w_0()
                 .gap_1()
-                .px(px(10.0))
-                .py_2()
                 .child(
                     // Labels stay on one line so the three tiles keep one height.
                     div()
@@ -301,16 +291,34 @@ pub(super) fn inspector(
                         .children(body),
                 ),
         );
+    panel.into_any_element()
+}
+
+/// A tab's page with its inspector, `share` of it on screen: a column beside the page, or a
+/// layer over it when `floating`.
+pub(super) fn with_inspector(
+    page: impl IntoElement,
+    inspector: Option<AnyElement>,
+    share: f32,
+    floating: bool,
+) -> AnyElement {
+    let panel = inspector.and_then(|panel| theme::side_panel(share, px(INSPECTOR_WIDTH), panel));
     if floating {
         div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .bottom_0()
-            .child(panel)
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(page)
+            .when_some(panel, |this, panel| {
+                this.child(panel.absolute().top_0().right_0().bottom_0())
+            })
             .into_any_element()
     } else {
-        panel.into_any_element()
+        h_flex()
+            .size_full()
+            .child(page)
+            .children(panel)
+            .into_any_element()
     }
 }
 
@@ -438,7 +446,7 @@ pub(super) fn trail(steps: Vec<TrailStep>, rush: RushTheme) -> Vec<AnyElement> {
                                             .h(px(24.0))
                                             .flex_shrink_0()
                                             .items_center()
-                                            .child(mono(time).text_color(rush.text_subtle)),
+                                            .child(self::time(time).text_color(rush.text_subtle)),
                                     )
                                 })
                                 .children(step.control),
@@ -504,7 +512,7 @@ pub(super) fn avatar_stack(
         .into_any_element()
 }
 
-/// Makes a list row keyboard-reachable: a Tab stop with an `accent` ring when focused from the
+/// Makes a list row keyboard-reachable: a Tab stop with a ring when focused from the
 /// keyboard. GPUI turns Enter and Space on a focused element into its click. Rows keep a clear
 /// 1px border so the ring does not move them; take 1px off their padding.
 pub(super) fn activatable<T>(
@@ -516,10 +524,14 @@ pub(super) fn activatable<T>(
 where
     T: InteractiveElement + StatefulInteractiveElement + Styled,
 {
-    row.tab_index(0)
+    row.keyboard_stop()
+        // A press hands focus to the page, so Esc and `/` reach it and the search lets go.
+        .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+            window.focus(&this.focus_handle, cx);
+        }))
         .rounded(theme::RADIUS_MD)
         .border_1()
         .border_color(gpui::transparent_black())
-        .focus_visible(move |s| s.border_color(rush.accent))
+        .focus_visible(move |s| s.border_color(rush.focus_edge()))
         .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
 }

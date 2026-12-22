@@ -11,7 +11,6 @@ use gpui_component::{
     Icon, h_flex,
     input::{Input, InputEvent, InputState},
     slider::{Slider, SliderEvent, SliderState, SliderValue},
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -29,7 +28,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
     SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    data_table, ghost_button, primary_button, secondary_button, table_columns,
+    data_table, ghost_button, primary_button, secondary_button, table_columns, table_text, toggle,
 };
 
 /// Sends a text as the user's next message: what a `send` button does.
@@ -873,15 +872,18 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                         }),
                 )
                 .child(
-                    Switch::new(SharedString::from(format!("{}-{path}-sw", ctx.root_id)))
-                        .checked(checked)
-                        .on_click(move |next, _, cx| {
-                            let val = *next;
-                            se.update(cx, |s, cx| {
-                                s.values.insert(sk.clone(), StateVal::Bool(val));
-                                cx.notify();
-                            });
-                        }),
+                    toggle(
+                        SharedString::from(format!("{}-{path}-sw", ctx.root_id)),
+                        &rush,
+                    )
+                    .checked(checked)
+                    .on_change(move |next, _, cx| {
+                        let val = *next;
+                        se.update(cx, |s, cx| {
+                            s.values.insert(sk.clone(), StateVal::Bool(val));
+                            cx.notify();
+                        });
+                    }),
                 )
                 .into_any_element()
         }
@@ -1074,7 +1076,6 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 input,
                 rush,
                 Some(ctx.on_action.clone()),
-                true,
             )
             .into_any_element()
         }
@@ -1130,8 +1131,7 @@ fn render_table(
         format!("{matched} / {total} rows")
     };
     // Drawing thousands of rows at once would stall the chat; a search reaches the rest.
-    row_strings.truncate(MAX_SHOWN_ROWS);
-    let shown = row_strings.len();
+    let shown = matched.min(MAX_SHOWN_ROWS);
     let cut_note = (shown < matched || dropped_rows > 0)
         .then(|| format!("Showing {shown} of {} rows.", matched + dropped_rows));
 
@@ -1163,7 +1163,15 @@ fn render_table(
             )
         })
         .child({
-            let column_sizes = table_columns(columns, &row_strings);
+            // A sortable header keeps room for its arrow, so sorting never moves a column.
+            let sized: Vec<String> = columns
+                .iter()
+                .map(|name| match sortable {
+                    true => format!("{name} ▲"),
+                    false => name.to_string(),
+                })
+                .collect();
+            let column_sizes = table_columns(&sized, &row_strings[..shown]);
             let header = columns
                 .iter()
                 .enumerate()
@@ -1198,21 +1206,36 @@ fn render_table(
                         .into_any_element()
                 })
                 .collect();
-            let body = row_strings
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(|cell| div().tabular_nums().child(cell).into_any_element())
-                        .collect()
-                })
-                .collect();
+            let names = columns.to_vec();
+            let contents = Rc::new((names.clone(), row_strings));
+            let all = contents.clone();
+            let body = move || -> Vec<Vec<AnyElement>> {
+                all.1[..shown]
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|cell| div().tabular_nums().child(cell.clone()).into_any_element())
+                            .collect()
+                    })
+                    .collect()
+            };
             data_table(
                 SharedString::from(format!("{}-{path}-tbl-scroll", ctx.root_id)),
                 &column_sizes,
                 header,
-                body,
+                body(),
                 &rush,
             )
+            // The whole table keeps the order it was sorted in; sorting stays in the widget.
+            .viewable(move || {
+                let header = names
+                    .iter()
+                    .map(|name| div().child(name.clone()).into_any_element())
+                    .collect();
+                (header, body())
+            })
+            // Every row the search leaves, also those past the ones drawn.
+            .copyable(move || table_text(&contents.0, &contents.1))
         })
         .when_some(cut_note, |col, note| col.child(muted_note(note, rush)))
         .into_any_element()

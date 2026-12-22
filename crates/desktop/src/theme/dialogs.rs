@@ -63,6 +63,13 @@ pub fn dialog_title(text: impl Into<SharedString>) -> Div {
     toolbar_title(div()).min_w_0().truncate().child(text.into())
 }
 
+/// Puts `title` (a [`dialog_title`], or a row that holds one) over a dialog's content, 12px above
+/// it. A confirmation sets its title directly: its question and its sentence read as one.
+pub fn titled(dialog: Dialog, title: impl IntoElement) -> Dialog {
+    // The dialog itself leaves 8px under a title.
+    dialog.title(div().w_full().pb_1().child(title))
+}
+
 /// A dialog's footer row: what it holds sits at the right end, 8px apart. Put Cancel (ghost)
 /// before the action.
 pub fn dialog_footer() -> Div {

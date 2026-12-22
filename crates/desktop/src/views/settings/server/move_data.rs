@@ -11,10 +11,9 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
+    Disableable as _, Icon, IconName, WindowExt as _, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::{Notification, NotificationDelivery},
-    switch::Switch,
     v_flex,
 };
 
@@ -26,8 +25,9 @@ use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
 use crate::theme::{
-    RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button, detail_heading,
-    detail_list, ghost_button, primary_button, secondary_button, segmented_control,
+    ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button,
+    detail_heading, detail_list, ghost_button, menu_button, primary_button, secondary_button,
+    segmented_control, toggle,
 };
 
 use crate::theme::TypeScale as _;
@@ -748,9 +748,7 @@ fn server_picker(
         })
         .collect();
     let entity = cx.entity();
-    secondary_button(id)
-        .label(data.servers[chosen].name.clone())
-        .icon(IconName::ChevronDown)
+    menu_button(id, data.servers[chosen].name.clone(), cx.rush_theme())
         .dropdown_menu(move |menu, _, _| {
             names
                 .iter()
@@ -878,10 +876,8 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
                 label,
                 vec![(detail, false)],
                 vec![
-                    Switch::new(id)
+                    toggle(id, rush)
                         .checked(on)
-                        .small()
-                        .color(rush.accent)
                         .on_change(move |checked: &bool, _, cx| {
                             let checked = *checked;
                             settings.update(cx, |this, cx| {

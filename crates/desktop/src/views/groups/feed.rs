@@ -24,8 +24,8 @@ use crate::{
         field_area, ghost_button, secondary_button,
     },
     views::chat::message_row::{
-        MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button, message_clock_time,
-        message_divider, operator_avatar, should_group_consecutive,
+        MESSAGE_GROUP_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button,
+        message_clock_time, operator_avatar, should_group_consecutive,
     },
     views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
 };
@@ -780,16 +780,16 @@ impl Render for GroupFeed {
                     Some(&message.created_at),
                 );
             let row = self.message_row(index, compact, rush, cx);
-            if !compact && index > 0 && !show_day && !has_seq_gap {
-                rows.push(
-                    div()
-                        .w_full()
-                        .py(px(3.0))
-                        .child(message_divider(rush))
-                        .into_any_element(),
-                );
-            }
-            rows.push(row);
+            let starts_group = !compact && index > 0 && !show_day && !has_seq_gap;
+            rows.push(if starts_group {
+                div()
+                    .w_full()
+                    .pt(MESSAGE_GROUP_GAP)
+                    .child(row)
+                    .into_any_element()
+            } else {
+                row
+            });
             prev_author = Some(message.author.as_str());
             prev_created_at = Some(&message.created_at);
         }

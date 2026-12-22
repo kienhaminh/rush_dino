@@ -505,11 +505,11 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             agent.and_then(|a| a.current_step.as_deref())
                         };
                         let status = if presence.needs_you() {
-                            presence.status_line(None)
+                            Some(presence.status_line(None))
                         } else if presence.is_busy() {
-                            presence.status_line_with_work(step, work, agent)
+                            Some(presence.status_line_with_work(step, work, agent))
                         } else {
-                            last_preview.unwrap_or_else(|| "No messages yet".to_owned())
+                            last_preview
                         };
                         let id = id.clone();
                         let row_group = SharedString::from(format!("bot-row-{id}"));
@@ -531,11 +531,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .when(!has_role_tag, |el| el.min_w_0())
                             .truncate()
                             .type_size(TYPE_BODY)
-                            .text_color(if selected || presence.needs_you() {
-                                rush.text
-                            } else {
-                                rush.text_muted
-                            })
+                            .text_color(rush.text)
                             .when(selected || presence.needs_you(), |label| {
                                 label.font_weight(gpui::FontWeight::MEDIUM)
                             })
@@ -588,17 +584,15 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             .gap(px(6.0))
                                             .child(name_label)
                                             .when_some(role_tag, |this, role| {
-                                                let tone = if is_main {
-                                                    crate::theme::TagTone::Accent
-                                                } else {
-                                                    crate::theme::TagTone::Neutral
-                                                };
                                                 this.child(crate::theme::truncating_tag(
-                                                    role, tone, &rush,
+                                                    role,
+                                                    crate::theme::TagTone::Neutral,
+                                                    &rush,
                                                 ))
                                             }),
                                     )
-                                    .child(
+                                    // A bot nobody has written to yet is just its name.
+                                    .children(status.map(|status| {
                                         div()
                                             .truncate()
                                             .type_size(TYPE_MICRO)
@@ -609,8 +603,8 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             } else {
                                                 rush.text_subtle
                                             })
-                                            .child(status),
-                                    ),
+                                            .child(status)
+                                    })),
                             )
                             .into_any_element()
                     }
