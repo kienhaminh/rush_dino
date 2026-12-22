@@ -85,6 +85,12 @@ required-features = ["visual-snapshot"]
 harness = false
 
 [[test]]
+name = "space_page"
+path = "tests/space_page.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
+[[test]]
 name = "composer_restart"
 path = "tests/composer_restart.rs"
 required-features = ["visual-snapshot"]
@@ -101,6 +107,11 @@ name = "chat_render_isolation"
 path = "tests/chat_render_isolation.rs"
 required-features = ["visual-snapshot"]
 harness = false
+
+[[example]]
+name = "page_window"
+path = "examples/page_window.rs"
+required-features = ["visual-snapshot"]
 
 [[example]]
 name = "frame_sandbox_check"

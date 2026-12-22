@@ -52,6 +52,18 @@ impl PageState {
         RUNS && !self.source && self.failed.is_none()
     }
 
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn snapshot(&self) -> Result<(Option<String>, Vec<String>), String> {
+        if let Some(failed) = &self.failed {
+            return Err(failed.clone());
+        }
+        #[cfg(target_os = "macos")]
+        let shown = self.running.as_ref().and_then(Running::shown);
+        #[cfg(not(target_os = "macos"))]
+        let shown = None;
+        Ok((shown, self.problems.clone()))
+    }
+
     /// The page left the screen: it goes on, without a sound.
     pub(super) fn hidden(&self) {
         #[cfg(target_os = "macos")]
@@ -383,16 +395,17 @@ mod tests {
 
     #[gpui::test]
     fn an_earlier_version_is_looked_at_and_put_back(cx: &mut gpui::TestAppContext) {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().canonicalize().unwrap().join("plan.html");
-        std::fs::write(&file, "<p>first").unwrap();
+        // Nothing listens there: My Space needs no server.
         let api = ApiClient::new("http://127.0.0.1:1", &"55".repeat(32)).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            api.link_local_space("pages", folder.path()).await.unwrap();
-            api.space_write_file_force("pages", "plan.html", "<p>second".into())
+        let (space, file) = runtime.block_on(async {
+            let space = api.personal_space().await.unwrap().id;
+            let file = api.local_space_path(&space, "").unwrap().join("plan.html");
+            std::fs::write(&file, "<p>first").unwrap();
+            api.space_write_file_force(&space, "plan.html", "<p>second".into())
                 .await
                 .unwrap();
+            (space, file)
         });
         cx.executor().allow_parking();
         let state = cx.update(|cx| {
@@ -405,7 +418,7 @@ mod tests {
             })
         });
         let (page, cx) = cx.add_window_view(|window, cx| {
-            let (space, path) = ("pages".into(), "plan.html".into());
+            let path = "plan.html".into();
             FilePage::new(state, space, path, FileKind::Text, window, cx)
         });
         let versions = |page: &FilePage| page.document.page.versions.clone();

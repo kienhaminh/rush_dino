@@ -264,6 +264,11 @@ impl DocumentState {
         self.page.hidden();
     }
 
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn running_page(&self) -> Result<(Option<String>, Vec<String>), String> {
+        self.page.snapshot()
+    }
+
     pub fn is_saving(&self) -> bool {
         self.buffer.saving
     }

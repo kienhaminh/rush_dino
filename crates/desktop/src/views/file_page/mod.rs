@@ -182,6 +182,14 @@ pub mod snapshot {
         });
     }
 
+    /// The text the page runs now and what failed in it, or why it does not run.
+    pub fn running_page(
+        view: &Entity<FilePage>,
+        cx: &App,
+    ) -> Result<(Option<String>, Vec<String>), String> {
+        view.read(cx).document.running_page()
+    }
+
     pub fn song_state(view: &Entity<FilePage>, cx: &App) -> (String, Option<Song>) {
         view.read(cx).song.fixture_state()
     }

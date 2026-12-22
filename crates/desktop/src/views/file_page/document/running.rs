@@ -24,6 +24,11 @@ pub(super) struct Running {
 }
 
 impl Running {
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn shown(&self) -> Option<String> {
+        self.shown.clone()
+    }
+
     pub(super) fn quiet(&self, quiet: bool) {
         self.page.quiet(quiet);
     }

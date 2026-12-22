@@ -921,10 +921,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_edit_changes_its_passage_once_and_a_miss_says_why() {
-        let root = tempfile::tempdir().unwrap();
+        // Nothing listens there: My Space needs no server.
         let api = ApiClient::new("http://127.0.0.1:1", &"54".repeat(32)).unwrap();
-        api.link_local_space("edit", root.path()).await.unwrap();
-        let root = root.path().canonicalize().unwrap();
+        let space = api.personal_space().await.unwrap().id;
+        let root = api.local_space_root(&space).unwrap();
         std::fs::write(root.join("plan.html"), "<h1>Plan</h1>\n<p>one</p>").unwrap();
         // As the server sends it.
         let job = |old: &str, new: &str| {
@@ -936,8 +936,8 @@ mod tests {
             .unwrap()
         };
         let run = |job: &Job| {
-            let receipt = job.receipt_path(&api, "edit");
-            job.change_once(&api, "edit", &root, &receipt)
+            let receipt = job.receipt_path(&api, &space);
+            job.change_once(&api, &space, &root, &receipt)
         };
         let text = || std::fs::read_to_string(root.join("plan.html")).unwrap();
 
@@ -951,11 +951,11 @@ mod tests {
         assert!(why.contains("three") || why.contains("not found"), "{why}");
         assert_eq!(text(), "<h1>Plan</h1>\n<p>one, two</p>");
 
-        let versions = api.space_versions("edit", "plan.html").await.unwrap();
+        let versions = api.space_versions(&space, "plan.html").await.unwrap();
         let by: Vec<_> = versions.iter().map(|version| version.by.clone()).collect();
         assert_eq!(by, [SavedBy::Bot("mira".into()), SavedBy::Elsewhere]);
         let first = api
-            .space_version_text("edit", "plan.html", &versions[1].id)
+            .space_version_text(&space, "plan.html", &versions[1].id)
             .await
             .unwrap();
         assert_eq!(first, "<h1>Plan</h1>\n<p>one</p>");
