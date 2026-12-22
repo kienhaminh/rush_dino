@@ -111,9 +111,8 @@ impl AppState {
         );
     }
 
-    /// Rereads who is present in each Space with an open file window, other than the one the
-    /// Spaces page already rereads.
-    pub fn refresh_window_presence(&mut self, cx: &mut Context<Self>) {
+    /// Rereads who is present in the open file's Space, unless the page on screen already does.
+    pub fn refresh_file_presence(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -125,15 +124,8 @@ impl AppState {
         let shown = (self.active_section == crate::state::NavSection::Spaces)
             .then(|| self.spaces.current_folder().map(|s| s.id.clone()))
             .flatten();
-        let mut ids: Vec<String> = self
-            .file_windows
-            .keys()
-            .map(|(space_id, _)| space_id.clone())
-            .collect();
-        ids.sort();
-        ids.dedup();
-        for id in ids.into_iter().filter(|id| Some(id) != shown.as_ref()) {
-            let api = api.clone();
+        let id = self.file_page.as_ref().map(|file| file.space_id.clone());
+        if let Some(id) = id.filter(|id| Some(id) != shown.as_ref()) {
             let wanted = id.clone();
             self.spawn_tokio(
                 cx,
@@ -173,7 +165,7 @@ impl AppState {
                 match result {
                     Ok(mut page) => {
                         page.release = release;
-                        crate::views::file_window::document::revision::open_knowledge(page, cx)
+                        crate::views::file_page::document::revision::open_knowledge(page, cx)
                     }
                     Err(err) => state.spaces.action_error = Some(message(err)),
                 }
@@ -260,7 +252,7 @@ impl AppState {
         };
         self.space_edit(space_id, cx, edit, move |state, _, cx| {
             if kind != NewFileKind::File {
-                state.open_file_window(&id, &join_path(&parent, &name), cx);
+                state.open_file(&id, &join_path(&parent, &name), cx);
             }
         });
     }

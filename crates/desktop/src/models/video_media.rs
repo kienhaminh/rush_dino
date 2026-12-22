@@ -18,6 +18,8 @@ use serde_json::Value;
 
 // Do not allow playlist or concat demuxers to open additional local files.
 const MEDIA_FORMATS: &str = "mov,matroska,avi,mpegts,image2,png_pipe,jpeg_pipe,webp_pipe";
+/// The same rule for sound: the containers a sound may come in, a video's included.
+pub(crate) const SOUND_FORMATS: &str = "mov,matroska,avi,mpegts,mp3,wav,flac,aiff,aac,ogg";
 
 /// Locate command-line media tools for desktop apps launched without a shell PATH.
 pub(crate) fn tool(name: &str) -> Command {
@@ -37,6 +39,10 @@ pub(crate) fn tool(name: &str) -> Command {
 }
 
 fn metadata(path: &Path) -> Result<Value, String> {
+    metadata_as(path, MEDIA_FORMATS)
+}
+
+fn metadata_as(path: &Path, formats: &str) -> Result<Value, String> {
     let output = tool("ffprobe")
         .args([
             "-v",
@@ -44,9 +50,9 @@ fn metadata(path: &Path) -> Result<Value, String> {
             "-protocol_whitelist",
             "file,pipe",
             "-format_whitelist",
-            MEDIA_FORMATS,
+            formats,
             "-show_entries",
-            "format=duration:stream=codec_type,width,height,duration,nb_frames",
+            "format=duration:stream=codec_type,width,height,duration,nb_frames,sample_aspect_ratio:stream_side_data=rotation",
             "-of",
             "json",
         ])
@@ -82,6 +88,67 @@ pub fn probe(path: &Path) -> Result<u64, String> {
         return Err("Media duration is too large".into());
     }
     Ok((seconds * 1_000_000.0).round() as u64)
+}
+
+/// A video file as it plays: its length and the size of its picture, turned the way it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Footage {
+    pub duration_us: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn footage(path: &Path) -> Result<Footage, String> {
+    let info = metadata(path)?;
+    let seconds = video_seconds(&info)?;
+    let (width, height) = shown_size(&info).ok_or("Video has no usable size")?;
+    Ok(Footage {
+        duration_us: (seconds * 1_000_000.0).round() as u64,
+        width,
+        height,
+    })
+}
+
+/// The picture's size on screen: a phone's video is stored on its side with a note on how to
+/// turn it, and some cameras store pixels that aren't square.
+fn shown_size(info: &Value) -> Option<(u32, u32)> {
+    let video = info["streams"]
+        .as_array()?
+        .iter()
+        .find(|s| s["codec_type"] == "video")?;
+    let side = |name: &str| video[name].as_u64().filter(|n| (1..=32_768).contains(n));
+    let (width, height) = (side("width")? as f64, side("height")? as f64);
+    let stretch = video["sample_aspect_ratio"]
+        .as_str()
+        .and_then(|ratio| ratio.split_once(':'))
+        .and_then(|(w, h)| Some(w.parse::<f64>().ok()? / h.parse::<f64>().ok()?))
+        .filter(|ratio| ratio.is_finite() && (0.1..=10.0).contains(ratio))
+        .unwrap_or(1.0);
+    let turned = video["side_data_list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|data| data["rotation"].as_f64())
+        .is_some_and(|degrees| (degrees.abs() / 90.0).round() as i64 % 2 == 1);
+    let (width, height) = ((width * stretch).round() as u32, height as u32);
+    Some(if turned {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
+/// How long the sound in `path` is.
+pub(crate) fn sound_seconds(path: &Path) -> Result<f64, String> {
+    let info = metadata_as(path, SOUND_FORMATS)?;
+    if !has_audio(&info) {
+        return Err("This file has no sound.".into());
+    }
+    info["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .ok_or_else(|| "This sound has no usable length.".into())
 }
 
 fn has_audio(info: &Value) -> bool {

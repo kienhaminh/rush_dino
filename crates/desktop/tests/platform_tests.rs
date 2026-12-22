@@ -11,27 +11,56 @@ use rushdino_desktop::models::{
 
 #[cfg(feature = "visual-snapshot")]
 #[gpui::test]
-fn opening_a_markdown_document_twice_reuses_one_file_window(cx: &mut gpui::TestAppContext) {
+fn a_file_opens_as_a_page_of_the_main_window(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
-    use rushdino_desktop::{state::AppState, theme};
+    use rushdino_desktop::state::{AppState, NavSection};
+    use rushdino_desktop::views::file_page::{FilePlace, FileRequest};
 
-    let state = cx.update(|app| {
-        gpui_component::init(app);
-        theme::init_theme(app);
-        app.new(|_| AppState::new_idle())
-    });
+    let state = cx.update(|app| app.new(|_| AppState::new_idle()));
+    let asked = |cx: &mut gpui::TestAppContext, path: &str| {
+        cx.update(|app| {
+            state.update(app, |state, cx| {
+                state.open_file("space", path, cx);
+                state.file_request.take()
+            })
+        })
+    };
+    let Some(FileRequest::Open(place)) = asked(cx, "Notes.md") else {
+        panic!("a document opens as a page");
+    };
+    assert_eq!(
+        (place.path.as_str(), place.from),
+        ("Notes.md", NavSection::Chat)
+    );
     cx.update(|app| {
-        state.update(app, |state, cx| {
-            state.open_file_window("space", "Notes.md", cx);
-            state.open_file_window("space", "Notes.md", cx);
+        assert!(app.windows().is_empty(), "no window of its own");
+        state.update(app, |state, _| {
+            assert_eq!(state.active_section, NavSection::Spaces);
+            state.file_page = Some(place.clone());
         });
     });
-    cx.run_until_parked();
+    // The same file again stays as it is; another one still goes Back to the chat.
+    assert_eq!(asked(cx, "Notes.md"), None);
+    assert_eq!(
+        asked(cx, "Theme.song"),
+        Some(FileRequest::Open(FilePlace {
+            path: "Theme.song".into(),
+            ..place
+        }))
+    );
+    // The file has the window without the sidebar, which every other page keeps.
     cx.update(|app| {
-        let windows = &state.read(app).file_windows;
-        assert!(windows.contains_key(&("space".into(), "Notes.md".into())));
-        assert_eq!(app.windows().len(), 1);
+        state.update(app, |state, cx| {
+            state.navigate(NavSection::Chat, cx);
+            assert!(state.sidebar.visible());
+            state.navigate(NavSection::Spaces, cx);
+            assert!(!state.sidebar.visible());
+            state.navigate(NavSection::Chat, cx);
+            assert!(state.sidebar.visible());
+        })
     });
+    // A path that leaves the Space opens nothing.
+    assert_eq!(asked(cx, "../secrets.md"), None);
 }
 
 #[test]

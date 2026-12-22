@@ -54,6 +54,8 @@ chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
 open = "5"
 dirs = "5"
+# PDF pages as pictures, in pure Rust: the viewer needs no system library.
+hayro = "0.10.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 rushdino-dino = { path = "dino" }
 

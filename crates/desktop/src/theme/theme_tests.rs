@@ -1023,3 +1023,36 @@ fn a_picked_row_is_told_by_its_fill() {
         assert_ne!(rush.fill, rush.canvas);
     }
 }
+
+#[test]
+fn text_on_a_lit_stage_keeps_its_contrast_whatever_the_stage_shows() {
+    let levels = [0, 128, 255];
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        for r in levels {
+            for g in levels {
+                for b in levels {
+                    let [lr, lg, lb] = crate::models::media::picture::light_tone([r, g, b]);
+                    let light: Hsla = gpui::Rgba {
+                        r: f32::from(lr) / 255.0,
+                        g: f32::from(lg) / 255.0,
+                        b: f32::from(lb) / 255.0,
+                        a: super::STAGE_LIGHT,
+                    }
+                    .into();
+                    let ratio = contrast_ratio(rush.text_muted, over(light, rush.canvas));
+                    assert!(ratio >= 4.5, "{ratio:.2} on the light of {r} {g} {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dock_floats_over_the_bottom_of_its_stage() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut dock = super::dock([super::dock_number("100%".into(), 44.0, &rush)], &rush);
+        let inset = &dock.style().inset;
+        assert!(inset.bottom.is_some() && inset.left.is_some() && inset.right.is_some());
+        assert!(inset.top.is_none(), "a dock takes no row from the stage");
+    }
+}

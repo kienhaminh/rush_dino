@@ -1,8 +1,12 @@
 //! Browse the personal folder on this computer.
 
+mod file;
 mod folder_browser;
 mod load;
 mod panel;
+mod trail;
+
+pub(crate) use trail::{TRAIL_PAD_X, trail};
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
@@ -27,10 +31,11 @@ use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, field_control, menu_button, primary_button,
+    TYPE_SECONDARY, field_control, menu_button, primary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
+use crate::views::file_page::{FilePage, FilePlace, FileRequest, Leave, LeaveNow};
 
 const MY_SPACE: &str = "My Space";
 const ROOT: &str = "";
@@ -58,6 +63,11 @@ pub struct SpacesView {
     folder_limit: usize,
     file_limit: usize,
     focus_handle: FocusHandle,
+    /// The open file's page, in place of the folder. It stays while another section shows, with
+    /// its unsaved edits.
+    file: Option<(Entity<FilePage>, Subscription)>,
+    /// My Space was the section on screen at the last change of state.
+    on_screen: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -70,12 +80,18 @@ impl SpacesView {
                 cx.notify();
             }
         });
-        let state_sub = cx.observe(&app_state, |_, state, cx| {
+        let state_sub = cx.observe_in(&app_state, window, |this, state, window, cx| {
+            this.take_file_request(window, cx);
             if state.read(cx).active_section == NavSection::Spaces {
                 cx.notify();
+            } else if this.on_screen
+                && let Some((file, _)) = &this.file
+            {
+                file.update(cx, |file, cx| file.hidden(cx));
             }
+            this.on_screen = state.read(cx).active_section == NavSection::Spaces;
         });
-        Self {
+        let mut this = Self {
             app_state,
             filter: FileFilter::All,
             library_search,
@@ -86,8 +102,12 @@ impl SpacesView {
             folder_limit: folder_browser::FOLDER_PAGE,
             file_limit: folder_browser::FILE_PAGE,
             focus_handle: cx.focus_handle(),
+            file: None,
+            on_screen: true,
             _subscriptions: vec![state_sub, library_search_sub],
-        }
+        };
+        this.take_file_request(window, cx);
+        this
     }
 
     fn selected(&self, cx: &gpui::App) -> Option<FolderSpace> {
@@ -445,7 +465,7 @@ impl SpacesView {
                             return;
                         }
                         this.app_state
-                            .update(cx, |state, cx| state.open_file_window(&id, &path, cx))
+                            .update(cx, |state, cx| state.open_file(&id, &path, cx))
                     }))
                     .child(file_icon(kind_icon(entry.kind), is_folder, rush))
                     .child(
@@ -656,6 +676,18 @@ fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
 impl Render for SpacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
+        if let Some((file, _)) = &self.file {
+            return div()
+                .id("spaces")
+                .size_full()
+                .child(crate::shell::work_area(
+                    file.clone().into_any_element(),
+                    rush,
+                    self.app_state.read(cx),
+                    window,
+                ))
+                .into_any_element();
+        }
         let padding = crate::theme::page_content_padding(window);
         let state = self.app_state.read(cx);
         let space = self.selected(cx);
@@ -704,7 +736,7 @@ impl Render for SpacesView {
             .items_center()
             .gap_2()
             .pl(row_start(
-                padding - px(folder_browser::TRAIL_PAD_X),
+                padding - px(TRAIL_PAD_X),
                 self.app_state.read(cx),
                 window,
             ))
@@ -767,5 +799,6 @@ impl Render for SpacesView {
                 self.app_state.read(cx),
                 window,
             ))
+            .into_any_element()
     }
 }

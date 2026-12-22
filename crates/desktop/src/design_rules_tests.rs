@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Files that may still ask through a native alert (`window.prompt`): save/discard prompts of
-/// file windows, the desktop update restart and the copy/upload choices in Spaces follow the
+/// file pages, the desktop update restart and the copy/upload choices in Spaces follow the
 /// macOS alert convention. Every other confirmation is `theme::confirm_dialog`.
 const NATIVE_PROMPT_ALLOWLIST: &[&str] = &[
     "crates/desktop/src/state_updates.rs",
-    "crates/desktop/src/views/file_window/mod.rs",
-    "crates/desktop/src/views/file_window/video/ui.rs",
+    "crates/desktop/src/views/file_page/leave.rs",
+    "crates/desktop/src/views/file_page/video/ui.rs",
     "crates/desktop/src/views/spaces/mod.rs",
     "crates/desktop/src/views/spaces/folder_browser.rs",
 ];

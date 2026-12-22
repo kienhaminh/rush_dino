@@ -1,0 +1,364 @@
+//! The page's one header row: Back and the trail to the file, whether its edits are saved, who
+//! is in it, and what can be done with it. A kind's own actions (Export, Properties) sit in the
+//! same row, so no page stacks a second bar under it.
+
+use gpui::{
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{
+    Icon, Selectable as _, h_flex,
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+};
+use gpui_kit_assets::IconName as KitIcon;
+
+use super::canvas::Panel;
+use super::{FileKind, FilePage, Leave};
+use crate::models::spaces::{ago, file_name, parent_path};
+use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
+use crate::theme::TypeScale as _;
+use crate::theme::{RushTheme, TYPE_MICRO, action_icon, page_content_padding, toolbar_title};
+use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::composer::kind_icon;
+use crate::views::spaces::{TRAIL_PAD_X, trail};
+
+/// Bots shown at work in the file before the rest go uncounted.
+const FACES: usize = 4;
+/// Below this page width the trail keeps only the closest folder.
+const TRAIL_COMPACT: f32 = 760.0;
+
+/// The panel at the page's side: the team chat, or a canvas's properties.
+pub(super) struct SidePanel {
+    pub open: bool,
+    /// Beside the editor, or floating over it when the page has no room for both.
+    pub docked: bool,
+    pub width: f32,
+}
+
+/// What a kind's editor keeps when the team chat docks beside it; with less, the chat floats
+/// over it.
+fn room(kind: FileKind) -> f32 {
+    match kind {
+        FileKind::Doc | FileKind::Text => 560.0,
+        FileKind::Song | FileKind::Video => 700.0,
+        _ => 520.0,
+    }
+}
+
+impl FilePage {
+    pub(super) fn panel(&mut self, cx: &App) -> SidePanel {
+        if self.kind == FileKind::Canvas {
+            self.canvas_editor.narrow = self.width < super::canvas::INSPECTOR_FROM;
+            return SidePanel {
+                open: self.canvas_panel_open(),
+                docked: true,
+                width: self.canvas_editor.panel.width(),
+            };
+        }
+        SidePanel {
+            open: self.app_state.read(cx).file_panel,
+            docked: self.width - super::team::TEAM_WIDTH >= room(self.kind),
+            width: super::team::TEAM_WIDTH,
+        }
+    }
+
+    pub(super) fn render_header(
+        &self,
+        rush: RushTheme,
+        panel: &SidePanel,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let padding = page_content_padding(window);
+        let folder = parent_path(&self.path).to_owned();
+        let title = h_flex()
+            .min_w_0()
+            .px(px(TRAIL_PAD_X))
+            .gap_1p5()
+            .items_center()
+            .child(
+                Icon::new(kind_icon(self.kind))
+                    .size(crate::theme::ICON_MD)
+                    .flex_shrink_0()
+                    .text_color(rush.icon),
+            )
+            .child(
+                toolbar_title(div())
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rush.text)
+                    .child(file_name(&self.path).to_owned()),
+            )
+            .into_any_element();
+        let page = cx.entity().downgrade();
+        let place = trail(
+            &folder,
+            title,
+            self.width < TRAIL_COMPACT,
+            &rush,
+            move |path, window, cx| {
+                let to = Leave::Folder(path.to_owned());
+                let _ = page.update(cx, |this, cx| this.leave(to, window, cx));
+            },
+        );
+        window_drag(h_flex().id("file-header"))
+            .relative()
+            .w_full()
+            .h(WINDOW_HEADER_HEIGHT)
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .pl(row_start(px(12.0), self.app_state.read(cx), window))
+            .pr(padding.min(px(16.0)))
+            .child(
+                header_icon_button("file-back", KitIcon::ArrowLeft, "Back").on_click(
+                    cx.listener(|this, _, window, cx| this.leave(Leave::Back, window, cx)),
+                ),
+            )
+            .child(place)
+            .children(self.edits_line(cx).map(|line| {
+                div()
+                    .flex_shrink_0()
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_muted)
+                    .child(line)
+            }))
+            .when(self.width >= TRAIL_COMPACT, |row| {
+                row.children(self.viewer.facts().into_iter().map(|fact| {
+                    div()
+                        .flex_shrink_0()
+                        .pr_2()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(fact)
+                }))
+            })
+            .child(div().flex_1())
+            .children(self.faces(cx))
+            .children(self.kind_actions(panel, cx))
+            .child(self.more_menu(cx))
+            .into_any_element()
+    }
+
+    /// What became of the edits: "Edited", "Saving…" or, on a document, when it was saved.
+    fn edits_line(&self, cx: &App) -> Option<String> {
+        if self.saving() {
+            return Some("Saving…".to_owned());
+        }
+        if self.unsaved(cx) {
+            return Some("Edited".to_owned());
+        }
+        let saved = self.document.saved_at()?;
+        (self.width >= TRAIL_COMPACT).then(|| format!("Saved {}", ago(saved, chrono::Utc::now())))
+    }
+
+    fn saving(&self) -> bool {
+        self.document.is_saving()
+            || self.song.is_saving()
+            || self.video.is_saving()
+            || self.canvas_editor.is_saving()
+    }
+
+    /// The bots at work in the file now.
+    fn faces(&self, cx: &App) -> Option<AnyElement> {
+        let state = self.app_state.read(cx);
+        let here = state.spaces.presence.get(&self.space_id)?;
+        let mut faces = here
+            .iter()
+            .filter(|p| p.path.as_deref() == Some(self.path.as_str()))
+            .take(FACES)
+            .map(|p| {
+                div().ml(px(-6.0)).child(render_bot_avatar(
+                    state.agents.iter().find(|a| a.id == p.bot_id),
+                    &p.bot_id,
+                    24.0,
+                    cx,
+                ))
+            })
+            .peekable();
+        faces.peek()?;
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .pl(px(6.0))
+                .pr_1()
+                .children(faces)
+                .into_any_element(),
+        )
+    }
+
+    /// The kind's own actions, then the side panel's switches.
+    fn kind_actions(&self, panel: &SidePanel, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut actions = match self.kind {
+            FileKind::Video => self.video_actions(cx),
+            FileKind::Song => self.song_actions(cx),
+            FileKind::Canvas => self.canvas_actions(cx),
+            FileKind::Doc | FileKind::Text => self.document_actions(cx),
+            _ => Vec::new(),
+        };
+        if self.kind == FileKind::Canvas {
+            actions.extend(
+                [
+                    (
+                        Panel::Properties,
+                        KitIcon::SlidersHorizontal,
+                        "properties",
+                        "canvas-properties",
+                    ),
+                    (
+                        Panel::Team,
+                        KitIcon::MessagesSquare,
+                        "team chat",
+                        "canvas-team",
+                    ),
+                ]
+                .map(|(which, icon, name, id)| {
+                    let shown = panel.open && self.canvas_editor.panel == which;
+                    let label = format!("{} {name}", if shown { "Hide" } else { "Show" });
+                    action_icon(id, icon, label)
+                        .selected(shown)
+                        .toggled(shown)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.canvas_editor.open = Some(!shown);
+                            this.canvas_editor.panel = which;
+                            if !shown && !which.fits_with_layers(this.width) {
+                                this.board.layers_open = Some(false);
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }),
+            );
+            return actions;
+        }
+        let open = panel.open;
+        actions.push(
+            action_icon(
+                "file-team",
+                KitIcon::MessagesSquare,
+                if open {
+                    "Hide team chat"
+                } else {
+                    "Show team chat"
+                },
+            )
+            .selected(open)
+            .toggled(open)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.app_state.update(cx, |state, cx| {
+                    state.file_panel = !open;
+                    cx.notify();
+                });
+            }))
+            .into_any_element(),
+        );
+        actions
+    }
+
+    /// What there is to say about the file itself, in one line under the header: it could not
+    /// be saved, it changed elsewhere, only a part of it is shown.
+    pub(super) fn render_notice(
+        &self,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match self.kind {
+            FileKind::Canvas => self.canvas_notice(rush, cx),
+            FileKind::Song => self.song_notice(rush, cx),
+            FileKind::Video => self.video_notice(rush, cx),
+            FileKind::Doc | FileKind::Text => self.document_notice(rush, cx),
+            _ => None,
+        }
+    }
+
+    fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = cx.entity().downgrade();
+        let shortcuts = self.kind == FileKind::Doc && self.document.is_loaded();
+        action_icon("file-more", KitIcon::Ellipsis, "More")
+            .dropdown_menu(move |menu: PopupMenu, _, _| {
+                let on = |act: fn(&mut FilePage, &mut Context<FilePage>)| {
+                    let page = page.clone();
+                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = page.update(cx, act);
+                    }
+                };
+                menu.item(
+                    PopupMenuItem::new("Show in Finder").on_click(on(|this, cx| {
+                        let (id, path) = (this.space_id.clone(), this.path.clone());
+                        this.app_state
+                            .update(cx, |state, cx| state.reveal_file(&id, &path, cx));
+                    })),
+                )
+                .item(
+                    PopupMenuItem::new("Open in default app")
+                        .on_click(on(|this, cx| this.open_elsewhere(cx))),
+                )
+                .item(PopupMenuItem::new("Copy path").on_click(on(|this, cx| {
+                    if let Some(file) = this.local_file(cx) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            file.to_string_lossy().into_owned(),
+                        ));
+                    }
+                })))
+                .when(shortcuts, |menu| {
+                    menu.separator().item(
+                        PopupMenuItem::new("Keyboard shortcuts  ⌘/")
+                            .on_click(on(|this, cx| this.toggle_shortcuts(cx))),
+                    )
+                })
+            })
+            .into_any_element()
+    }
+
+    /// The file on this computer.
+    pub(super) fn local_file(&self, cx: &App) -> Option<std::path::PathBuf> {
+        self.api(cx)?
+            .local_space_path(&self.space_id, &self.path)
+            .ok()
+    }
+
+    /// Hands the file to the app the system opens it with.
+    pub(super) fn open_elsewhere(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.local_file(cx) else {
+            return;
+        };
+        if let Err(err) = open::that(file) {
+            self.error = Some(format!("Could not open the file: {err}"));
+            cx.notify();
+        }
+    }
+}
+
+/// The line [`FilePage::render_notice`] shows: tinted when something went wrong, with what can
+/// be done about it at its end.
+pub(super) fn notice_line(
+    text: impl Into<gpui::SharedString>,
+    wrong: bool,
+    actions: Vec<AnyElement>,
+    rush: &RushTheme,
+) -> AnyElement {
+    let (face, ink) = if wrong {
+        (rush.danger_surface, rush.danger)
+    } else {
+        (rush.item, rush.text_muted)
+    };
+    h_flex()
+        .flex_shrink_0()
+        .w_full()
+        .min_h(px(36.0))
+        .px_4()
+        .py_1()
+        .gap_2()
+        .items_center()
+        .bg(face)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .type_size(TYPE_MICRO)
+                .text_color(ink)
+                .child(text.into()),
+        )
+        .children(actions)
+        .into_any_element()
+}

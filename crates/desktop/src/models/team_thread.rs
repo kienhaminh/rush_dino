@@ -1,4 +1,4 @@
-//! A file window's team thread: the operator's messages and Dino's replies from the file's
+//! A file page's team thread: the operator's messages and Dino's replies from the file's
 //! conversation, the team posts bots sent each other, work items and open questions.
 
 use std::collections::{BTreeMap, HashMap};

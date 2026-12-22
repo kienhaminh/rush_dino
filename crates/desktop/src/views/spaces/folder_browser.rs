@@ -5,22 +5,11 @@ use crate::models::spaces::{
     parent_path,
 };
 use crate::theme::TypeScale as _;
-use crate::theme::{KeyboardStop as _, LIST_ROW_HEIGHT, RADIUS_MD, ghost_button, secondary_button};
+use crate::theme::{KeyboardStop as _, LIST_ROW_HEIGHT, RADIUS_MD, secondary_button};
 use gpui::Div;
 
 pub(super) const FOLDER_PAGE: usize = 12;
 pub(super) const FILE_PAGE: usize = 50;
-
-fn ancestors(parent: &str) -> Vec<(&str, &str)> {
-    let mut route = Vec::new();
-    let mut path = parent;
-    while !path.is_empty() {
-        route.push((path, file_name(path)));
-        path = parent_path(path);
-    }
-    route.reverse();
-    route
-}
 
 impl SpacesView {
     pub(super) fn reset_listing(&mut self) {
@@ -38,82 +27,38 @@ impl SpacesView {
         cx.notify();
     }
 
-    pub(super) fn location(&self, parent: &str, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
-        let route = ancestors(parent);
-        // The open folder is the page's title; the ones above it lead back up.
-        let here = |name: &str| {
-            crate::theme::toolbar_title(div())
-                .min_w_0()
-                .px(px(TRAIL_PAD_X))
-                .truncate()
-                .text_color(rush.text)
-                .child(name.to_owned())
-        };
-        let mut trail = h_flex()
+    /// The trail to the open folder, which is the page's title.
+    pub(super) fn location(&self, folder: &str, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
+        let title = crate::theme::toolbar_title(div())
             .min_w_0()
-            .flex_1()
-            .items_center()
-            .gap_0p5()
-            .map(|trail| {
-                if route.is_empty() {
-                    return trail.child(here(MY_SPACE));
-                }
-                trail.child(
-                    ghost_button("spaces-back")
-                        .px(px(TRAIL_PAD_X))
-                        .label(MY_SPACE)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.library_search
-                                .update(cx, |input, cx| input.set_value("", window, cx));
-                            this.browse(ROOT, cx);
-                        })),
-                )
-            });
-        for (index, &(path, name)) in route.iter().enumerate() {
-            if route.len() > 4 && index > 1 && index < route.len() - 2 {
-                continue;
-            }
-            trail = trail.child(
-                Icon::new(IconName::ChevronRight)
-                    .size(crate::theme::ICON_SM)
-                    .flex_shrink_0()
-                    .text_color(rush.text_subtle),
-            );
-            if index + 1 == route.len() {
-                trail = trail.child(here(name));
-            } else if route.len() > 4 && index == 1 {
-                let ancestors: Vec<_> = route[1..route.len() - 2]
-                    .iter()
-                    .map(|(path, name)| (path.to_string(), name.to_string()))
-                    .collect();
-                let entity = cx.entity().downgrade();
-                trail = trail.child(
-                    action_icon("spaces-ancestors", KitIcon::Ellipsis, "Parent folders")
-                        .dropdown_menu(move |menu, _, _| {
-                            ancestors.iter().fold(menu, |menu, (path, name)| {
-                                let (entity, path) = (entity.clone(), path.clone());
-                                menu.item(PopupMenuItem::new(name.clone()).on_click(
-                                    move |_, _, cx| {
-                                        let _ =
-                                            entity.update(cx, |this, cx| this.browse(&path, cx));
-                                    },
-                                ))
-                            })
-                        }),
-                );
+            .px(px(TRAIL_PAD_X))
+            .truncate()
+            .text_color(rush.text)
+            .child(if folder.is_empty() {
+                MY_SPACE.to_owned()
             } else {
-                let path = path.to_owned();
-                trail = trail.child(
-                    ghost_button(("spaces-ancestor", index))
-                        .px(px(TRAIL_PAD_X))
-                        .max_w(px(136.0))
-                        .min_w_0()
-                        .child(div().min_w_0().truncate().child(name.to_owned()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.browse(&path, cx))),
-                );
-            }
+                file_name(folder).to_owned()
+            })
+            .into_any_element();
+        let entity = cx.entity().downgrade();
+        if folder.is_empty() {
+            return h_flex().flex_1().min_w_0().child(title).into_any_element();
         }
-        trail.into_any_element()
+        trail(
+            parent_path(folder),
+            title,
+            false,
+            &rush,
+            move |path, window, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.library_search
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    this.browse(path, cx);
+                });
+            },
+        )
+        .flex_1()
+        .into_any_element()
     }
 
     /// Both folder tiles and file rows use the same open, import and context menu actions.
@@ -151,9 +96,8 @@ impl SpacesView {
                 if folder {
                     this.browse(&open_path, cx);
                 } else {
-                    this.app_state.update(cx, |state, cx| {
-                        state.open_file_window(&open_id, &open_path, cx)
-                    });
+                    this.app_state
+                        .update(cx, |state, cx| state.open_file(&open_id, &open_path, cx));
                 }
             }))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
@@ -675,9 +619,6 @@ impl SpacesView {
     }
 }
 
-/// Side padding of the header trail's links. The header starts the trail this much early, so
-/// its first word lines up with other pages' titles.
-pub(super) const TRAIL_PAD_X: f32 = 6.0;
 /// Side inset of list rows, so icons, names and labels line up down the page.
 pub(super) const ROW_PAD_X: f32 = 2.0;
 /// Trailing columns of a file row.
@@ -738,12 +679,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trail_hides_mount_and_preserves_folder_targets() {
-        assert!(ancestors(ROOT).is_empty());
-        assert_eq!(
-            ancestors("Photos/2026"),
-            vec![("Photos", "Photos"), ("Photos/2026", "2026")]
-        );
+    fn a_folder_reads_as_a_place_in_my_space() {
         assert_eq!(display_local_path(ROOT), MY_SPACE);
         assert_eq!(display_local_path("Photos/2026"), "My Space/Photos/2026");
     }

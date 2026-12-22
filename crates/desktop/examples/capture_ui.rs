@@ -40,6 +40,7 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind, TransferServer,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
+use rushdino_desktop::views::file_page::snapshot::Contents as FileContents;
 use rushdino_desktop::views::settings::snapshot::{
     self as settings_snapshot, ConnectorPanel, ExportChatsShown, MoveDataFixture, MoveDataShown,
     ServerAuth, SettingsFixture,
@@ -54,7 +55,11 @@ use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
 #[path = "capture_ui/canvas/mod.rs"]
 mod canvas;
+#[path = "capture_ui/file_page.rs"]
+mod file_page;
 mod gallery;
+#[path = "capture_ui/media.rs"]
+mod media;
 #[path = "capture_ui/song.rs"]
 mod song;
 
@@ -151,6 +156,44 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         text: None,
     }
 }
+
+/// A document long enough to show an outline, with the blocks a team's notes use.
+const LAUNCH_NOTES: &str = "# Launch notes
+
+The team will publish the new workspace on Friday. Everything below is agreed; **open questions** are at the end.
+
+## Review checklist
+
+- [x] Review the desktop layout
+- [x] Confirm the publishing date
+- [ ] Record the short tour
+
+## Schedule
+
+| Day | What | Who |
+| --- | --- | --- |
+| Wednesday | Freeze the copy | Architect |
+| Thursday | Render the film | Build Lead |
+| Friday | Publish | Dino |
+
+## How it ships
+
+Run the release from a clean checkout:
+
+```sh
+scripts/release.sh --dmg
+```
+
+> The old build stays up until the new one has answered for an hour.
+
+### If something goes wrong
+
+Roll back first, then look for the cause.
+
+## Open questions
+
+1. Who writes the reply to early users?
+2. Does the tour need captions?";
 
 const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickAt) -> Scene {
     Scene {
@@ -1747,8 +1790,8 @@ fn main() {
             ("file_document_markdown", "Launch.md", "doc"),
             ("file_document_plain_text", "notes.txt", "text"),
             ("file_document_revision", "Launch.md", "doc"),
-            ("file_video_empty", "Launch.video", "video"),
-            ("file_video_error", "Launch.video", "video"),
+            ("file_video_empty", "Launch.rdvideo", "video"),
+            ("file_video_error", "Launch.rdvideo", "video"),
         ] {
             if std::env::args().nth(2).is_some_and(|prefix| {
                 let key = match prefix.as_str() {
@@ -1760,7 +1803,7 @@ fn main() {
             }) {
                 continue;
             }
-            let body = "# Launch notes\n\nThe team will publish the new workspace on Friday.\n\n## Review checklist\n\n- Review the desktop layout\n- Confirm the publishing date";
+            let body = LAUNCH_NOTES;
             cx.update(|app| {
                 app_state.update(app, |s, cx| {
                     apply_base_fixture(s);
@@ -1772,26 +1815,33 @@ fn main() {
                 "file": {"id":"preview", "spaceId":"studio", "path":path, "kind":kind, "conversationId":"studio-chat"},
                 "teamMessages":[]
             });
-            let handle: AnyWindowHandle = cx
-                .open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
-                    if scene == "file_document_revision" {
-                        return rushdino_desktop::views::file_window::document::revision::preview(
-                            body, window, app,
-                        );
-                    }
-                    let detail = serde_json::from_value(detail).expect("file detail");
-                    let view = rushdino_desktop::views::file_window::snapshot::gallery_window(
-                        app_state.clone(),
-                        detail,
-                        body,
-                        scene == "file_video_error",
-                        window,
-                        app,
-                    );
-                    app.new(|cx| Root::new(view, window, cx))
+            let handle: AnyWindowHandle = if scene == "file_document_revision" {
+                cx.open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
+                    rushdino_desktop::views::file_page::document::revision::preview(
+                        body, window, app,
+                    )
                 })
                 .expect("open file preview")
-                .into();
+                .into()
+            } else {
+                let contents = if kind == "video" {
+                    FileContents::Video {
+                        failed: scene == "file_video_error",
+                    }
+                } else {
+                    FileContents::Document(body.to_owned())
+                };
+                let detail = serde_json::from_value(detail).expect("file detail");
+                file_page::open(
+                    &mut cx,
+                    &app_state,
+                    ("studio", path),
+                    (1240.0, 820.0),
+                    Some(detail),
+                    contents,
+                )
+                .0
+            };
             settle(&mut cx);
             let file = format!("{scene}_{mode}.png");
             cx.capture_screenshot(handle)
@@ -1799,9 +1849,7 @@ fn main() {
                 .save(out_dir.join(&file))
                 .unwrap();
             saved.push(file);
-            cx.update_window(handle, |_, w, _| w.remove_window())
-                .unwrap();
-            cx.run_until_parked();
+            file_page::close(&mut cx, &app_state, handle);
         }
         let only = std::env::args().nth(2);
         saved.extend(canvas::capture(
@@ -1818,6 +1866,14 @@ fn main() {
         {
             saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
+        saved.extend(media::capture(
+            &mut cx,
+            &app_state,
+            pref,
+            mode,
+            &out_dir,
+            only.as_deref(),
+        ));
     }
 
     // Keep the comparison page portable: each link is relative to this capture directory.

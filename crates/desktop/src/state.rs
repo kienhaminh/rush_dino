@@ -367,13 +367,17 @@ pub struct AppState {
     pub(crate) board_task_action_error: Option<(String, String)>,
     pub(crate) deleting_task: Option<String>,
     pub(crate) task_delete_error: Option<(String, String)>,
-    /// Pages whose sidebar is hidden (⌘\), for this session only.
-    /// Whether the app sidebar shows (window-wide, every page).
+    /// Whether the app sidebar shows (every page but an open file's), for this session only.
     pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
-    /// The file windows open now, by (Space id, path), so opening a file again focuses it.
-    pub file_windows: HashMap<(String, String), gpui::AnyWindowHandle>,
+    /// The file My Space shows as a page now, if one is open.
+    pub file_page: Option<crate::views::file_page::FilePlace>,
+    /// What was asked of My Space's page; the page takes it.
+    pub file_request: Option<crate::views::file_page::FileRequest>,
+    /// The team chat beside an open file, as the operator last left it. It starts closed, so a
+    /// file opens with the whole window. For this session only.
+    pub file_panel: bool,
     /// Telegram status per bot id, for the inspector's Communication row.
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
@@ -822,7 +826,9 @@ impl AppState {
             task_delete_error: None,
             sidebar: Default::default(),
             brain: Default::default(),
-            file_windows: HashMap::new(),
+            file_page: None,
+            file_request: None,
+            file_panel: false,
             telegram_status: HashMap::new(),
             hand_over: None,
             server_gate_waived: None,
@@ -1561,7 +1567,21 @@ impl AppState {
         );
     }
 
+    /// Goes to a section. My Space from a file's page there goes back to the folder.
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        if section == NavSection::Spaces
+            && self.active_section == section
+            && self.file_page.is_some()
+        {
+            self.file_request = Some(crate::views::file_page::FileRequest::ShowFolder);
+            cx.notify();
+            return;
+        }
+        self.show_section(section, cx);
+    }
+
+    /// Shows a section as it was left.
+    pub(crate) fn show_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
         if self.active_section != section {
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
@@ -1576,6 +1596,7 @@ impl AppState {
                 self.settings_return = self.active_section;
             }
             self.active_section = section;
+            self.cover_sidebar(cx);
             #[cfg(target_os = "macos")]
             if section != NavSection::Settings
                 && matches!(self.server_status, ServerStatus::Unconfigured)
@@ -1623,6 +1644,16 @@ impl AppState {
         let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
         self.sidebar.toggle(slide_from);
         cx.notify();
+    }
+
+    /// An open file's page has the whole window, without the app sidebar. Called wherever a
+    /// file opens or closes, or the section changes.
+    pub(crate) fn cover_sidebar(&mut self, cx: &mut Context<Self>) {
+        let covered = self.active_section == NavSection::Spaces && self.file_page.is_some();
+        let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
+        if self.sidebar.cover(covered, slide_from) {
+            cx.notify();
+        }
     }
 
     /// The window's width changed: the sidebar hides itself in a narrow window.
@@ -2400,7 +2431,7 @@ impl AppState {
     }
 
     /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
-    /// Space's tree and presence while Spaces is, presence for open file windows, and
+    /// Space's tree and presence while Spaces is, presence for an open file page, and
     /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {
@@ -2422,8 +2453,8 @@ impl AppState {
                         }
                     }
                     if state.server_status.is_ready() {
-                        // Open file windows show who is in their file from any page.
-                        state.refresh_window_presence(cx);
+                        // An open file page shows who is in its file.
+                        state.refresh_file_presence(cx);
                         // Needs you counts what waits in every chat, from any page.
                         state.refresh_needs_you(cx);
                     }

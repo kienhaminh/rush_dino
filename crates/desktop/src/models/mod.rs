@@ -4,6 +4,7 @@ pub mod brain;
 pub mod canvas;
 pub mod chat;
 pub mod evals;
+pub mod media;
 pub mod pull_request;
 pub mod settings;
 pub mod setup;
