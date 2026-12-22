@@ -23,6 +23,7 @@ mod choices;
 mod dialogs;
 mod focus;
 mod motion;
+mod sideways;
 mod states;
 mod tables;
 pub use animation::*;
@@ -30,6 +31,7 @@ pub use choices::*;
 pub use dialogs::*;
 pub use focus::*;
 pub use motion::*;
+pub use sideways::Sideways;
 pub use states::*;
 pub use tables::*;
 
@@ -131,6 +133,12 @@ pub trait TypeScale: Styled + Sized {
     /// UI text: one of the `TYPE_*` sizes on [`line_height`].
     fn type_size(self, size: Pixels) -> Self {
         self.text_size(size).line_height(line_height(size))
+    }
+
+    /// Text inside a drawing shown at `zoom`: a `TYPE_*` size and its line, scaled with it.
+    fn zoomed_size(self, size: Pixels, zoom: f32) -> Self {
+        self.text_size(size * zoom)
+            .line_height(line_height(size) * zoom)
     }
 
     /// Paragraph text: one of the `TYPE_*` sizes on [`prose_line_height`].

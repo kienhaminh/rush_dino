@@ -907,7 +907,7 @@ fn a_table_sizes_columns_by_their_text() {
 
 #[test]
 fn a_table_fades_only_the_sides_that_hold_more() {
-    use super::tables::more_beside;
+    use super::sideways::more_beside;
     let (at, room) = (|x: f32| gpui::px(-x), gpui::px(120.0));
     assert_eq!(
         more_beside(at(0.0), gpui::px(0.0)),

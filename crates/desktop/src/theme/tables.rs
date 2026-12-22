@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled,
-    Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, RenderOnce, StatefulInteractiveElement as _, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     WindowExt as _,
@@ -21,6 +21,9 @@ use gpui_component::{
     v_flex,
 };
 
+use super::sideways::{
+    SCROLLBAR_ROOM, SideScroll, Sideways, fade, measure, more_beside, on_surface, side_fade,
+};
 use super::{
     ActiveRushTheme as _, DIALOG_WIDTH_MD, DialogWidth, RushTheme, TYPE_SECONDARY, TypeScale as _,
     corner_icon, dialog_frame, dialog_title, line_height, titled,
@@ -60,11 +63,6 @@ const ROOMY_COLUMN: f32 = 280.0;
 const MAX_WORD: f32 = 320.0;
 /// Headers are semibold, a little wider than body text.
 const HEADER_WIDTH: f32 = 1.05;
-/// How far the fade at a cut-off side reaches in.
-const EDGE_FADE: Pixels = px(28.0);
-/// Room a scrollbar takes beside what it scrolls.
-const SCROLLBAR_ROOM: Pixels = px(14.0);
-
 /// Space between a table's buttons.
 const BUTTON_GAP: Pixels = px(4.0);
 /// One of a table's buttons and the space before it.
@@ -198,22 +196,6 @@ pub struct DataTable {
     rush: RushTheme,
 }
 
-/// What a table keeps between frames: how far it is scrolled, how wide a part of it shows, and
-/// how much more there is.
-#[derive(Default)]
-struct TableScroll {
-    handle: ScrollHandle,
-    shown: Pixels,
-    room: gpui::Point<Pixels>,
-}
-
-/// Whether a part scrolled sideways by `offset` (0 at rest, negative once scrolled) out of
-/// `room` holds more on its left and on its right.
-pub(super) fn more_beside(offset: Pixels, room: Pixels) -> (bool, bool) {
-    let scrolled = -offset;
-    (scrolled >= px(1.0), room - scrolled >= px(1.0))
-}
-
 impl DataTable {
     /// What the table sits on, for its fade; the page unless said otherwise.
     pub fn on(mut self, surface: Hsla) -> Self {
@@ -316,44 +298,6 @@ fn body_rows(
         .collect()
 }
 
-/// Paints `d` with what the table sits on, through `paint`: `surface`, or the page and the tint
-/// it takes under the pointer.
-fn on_surface(
-    d: Div,
-    surface: Option<Hsla>,
-    rush: &RushTheme,
-    paint: impl Fn(Hsla) -> gpui::Background,
-) -> Div {
-    let hovered = paint(rush.canvas.blend(rush.message_hover()));
-    d.bg(paint(surface.unwrap_or(rush.canvas)))
-        .when(surface.is_none(), |d| {
-            d.group_hover(MESSAGE_GROUP, move |s| s.bg(hovered))
-        })
-}
-
-/// A fade towards the side that holds more.
-fn fade(left: bool, surface: Option<Hsla>, rush: &RushTheme) -> Div {
-    #[allow(clippy::disallowed_methods)] // The table's own fade; pages take it from here.
-    let over = |surface: Hsla| {
-        gpui::linear_gradient(
-            if left { 90.0 } else { 270.0 },
-            gpui::linear_color_stop(surface, 0.0),
-            gpui::linear_color_stop(surface.opacity(0.0), 1.0),
-        )
-    };
-    on_surface(div().w(EDGE_FADE), surface, rush, over)
-}
-
-/// [`fade`], laid over a table's side above its scrollbar.
-fn side_fade(left: bool, surface: Option<Hsla>, rush: &RushTheme) -> Div {
-    fade(left, surface, rush)
-        .absolute()
-        .top_0()
-        .bottom(SCROLLBAR_ROOM)
-        .map(|d| if left { d.left_0() } else { d.right_0() })
-        .debug_selector(move || format!("table-more-{}", if left { "left" } else { "right" }))
-}
-
 /// The button that copies a table, which shows a check for a moment once it has.
 fn copy_button(id: impl Into<ElementId>, text: Rc<dyn Fn() -> String>) -> Clipboard {
     Clipboard::new(id)
@@ -362,42 +306,12 @@ fn copy_button(id: impl Into<ElementId>, text: Rc<dyn Fn() -> String>) -> Clipbo
         .accessibility_label("Copy table")
 }
 
-/// Keeps `state` up to date once its scrolling part has been laid out, and draws again when the
-/// room to scroll or the part that shows has changed.
-fn measure(
-    state: gpui::Entity<TableScroll>,
-) -> impl Fn(Vec<gpui::Bounds<Pixels>>, &mut Window, &mut App) + 'static {
-    move |bounds, window, cx| {
-        let changed = state.update(cx, |scroll, _| {
-            let shown = bounds.first().map_or(px(0.0), |b| b.size.width);
-            let room = scroll.handle.max_offset();
-            let moved = |a: Pixels, b: Pixels| (a - b).abs() >= px(1.0);
-            let changed = moved(scroll.shown, shown)
-                || moved(scroll.room.x, room.x)
-                || moved(scroll.room.y, room.y);
-            scroll.shown = shown;
-            scroll.room = room;
-            changed
-        });
-        if changed {
-            let state = state.clone();
-            window.on_next_frame(move |_, cx| state.update(cx, |_, cx| cx.notify()));
-        }
-    }
-}
-
 impl RenderOnce for DataTable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rush = self.rush;
         let surface = self.surface;
         let widest = self.width();
-        let state = window.use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| {
-            TableScroll::default()
-        });
-        let (handle, shown, room) = {
-            let scroll = state.read(cx);
-            (scroll.handle.clone(), scroll.shown, scroll.room.x)
-        };
+        let sideways = Sideways::new(self.id.clone(), window, cx);
         // Fit the chat while that leaves readable columns; past that, scroll, and open them up.
         // Rows end short of the table's edge, so its buttons never hide the last column.
         let room_for = |buttons: usize| match buttons {
@@ -406,7 +320,9 @@ impl RenderOnce for DataTable {
         };
         let always = usize::from(self.text.is_some()) + usize::from(self.button.is_some());
         let least: Pixels = self.columns.iter().map(|col| col.min).sum();
-        let roomy = shown > px(0.0) && least + room_for(always) > shown;
+        let roomy = sideways
+            .shown()
+            .is_some_and(|shown| least + room_for(always) > shown);
         let whole = self.whole.filter(|_| roomy);
         let end = room_for(always + usize::from(whole.is_some()));
         let least = end
@@ -416,8 +332,6 @@ impl RenderOnce for DataTable {
                 least
             };
         let width = widest + end;
-        let (more_left, more_right) = more_beside(handle.offset().x, room);
-
         let copy = self.text.clone().map(|text| {
             div()
                 .debug_selector(|| "table-copy".into())
@@ -443,7 +357,7 @@ impl RenderOnce for DataTable {
                 .top_0()
                 .right_0()
                 .h(line_height(TYPE_SECONDARY) + TABLE_CELL_INSET * 2.0)
-                .when(more_right, |d| {
+                .when(sideways.more_right(), |d| {
                     d.child(fade(false, surface, &rush).h_full())
                 })
                 .child(
@@ -458,49 +372,22 @@ impl RenderOnce for DataTable {
                 )
         });
 
-        // The box is as wide as its text, so whatever sits beside the table sits next to it.
-        div()
-            .relative()
+        let content = v_flex()
             .w(width)
             .max_w_full()
-            .min_w_0()
-            .on_children_prepainted(measure(state))
-            .child(
-                div()
-                    .id(self.id.clone())
-                    .w_full()
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .track_scroll(&handle)
-                    .when(roomy, |d| d.pb(SCROLLBAR_ROOM))
-                    .child(
-                        v_flex()
-                            .w(width)
-                            .max_w_full()
-                            .min_w(least)
-                            .type_size(TYPE_SECONDARY)
-                            .text_color(rush.text)
-                            .child(header_row(&self.columns, roomy, self.header, &rush).pr(end))
-                            .children(
-                                body_rows(&self.columns, roomy, self.rows, &rush)
-                                    .into_iter()
-                                    .map(|row| row.pr(end)),
-                            ),
-                    ),
-            )
-            .when(more_left, |d| d.child(side_fade(true, surface, &rush)))
-            .when(more_right, |d| d.child(side_fade(false, surface, &rush)))
-            // Always shown, so the table tells it scrolls sideways before anyone tries.
-            .when(roomy, |d| {
-                d.child(
-                    div().absolute().inset_0().child(
-                        Scrollbar::horizontal(&handle)
-                            .id((self.id.clone(), "scrollbar"))
-                            .mode(ScrollbarMode::Always)
-                            .viewport_from_layout(),
-                    ),
-                )
-            })
+            .min_w(least)
+            .type_size(TYPE_SECONDARY)
+            .text_color(rush.text)
+            .child(header_row(&self.columns, roomy, self.header, &rush).pr(end))
+            .children(
+                body_rows(&self.columns, roomy, self.rows, &rush)
+                    .into_iter()
+                    .map(|row| row.pr(end)),
+            );
+        // The box is as wide as its text, so whatever sits beside the table sits next to it.
+        sideways
+            .show(content, roomy, surface, &rush)
+            .w(width)
             .children(buttons)
     }
 }
@@ -559,7 +446,7 @@ struct WholeTable {
 impl RenderOnce for WholeTable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rush = self.rush;
-        let state = window.use_keyed_state("whole-table-scroll", cx, |_, _| TableScroll::default());
+        let state = window.use_keyed_state("whole-table-scroll", cx, |_, _| SideScroll::default());
         let (handle, room) = {
             let scroll = state.read(cx);
             (scroll.handle.clone(), scroll.room)
@@ -738,8 +625,8 @@ mod tests {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
             (
-                cx.debug_bounds("table-more-left").is_some(),
-                cx.debug_bounds("table-more-right"),
+                cx.debug_bounds("more-left").is_some(),
+                cx.debug_bounds("more-right"),
             )
         };
         let (left, right) = more(cx);

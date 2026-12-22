@@ -3,8 +3,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    ParentElement as _, PathBuilder, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -14,8 +15,8 @@ use serde_json::Value;
 use super::spec::{UiTone, parse_tone_name, tone_palette};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, corner_icon,
+    ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, Sideways,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, corner_icon,
 };
 
 pub type DiagramActionHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -300,6 +301,11 @@ fn estimate_text_width(text: &str, font_size: f32) -> f32 {
     (units * font_size).ceil()
 }
 
+/// The tag an arrow's label sits in.
+fn edge_label_width(label: &str) -> f32 {
+    (estimate_text_width(label, 11.0) + 14.0).max(30.0)
+}
+
 fn wrap_lines(raw: &str, max_chars: usize) -> Vec<String> {
     let normalized = raw
         .replace("<br/>", "\n")
@@ -386,11 +392,25 @@ fn split_statements(src: &str) -> Vec<String> {
     out
 }
 
+/// A name as Mermaid writes it: one word, in any language.
 fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        && id.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '.' | '-')
+                || (!c.is_ascii() && !c.is_whitespace())
+        })
+}
+
+/// What a bot may call a step at either end of an arrow. Mermaid wants one word there, but bots
+/// also write whole phrases, and a step left out changes what the diagram says. Only what
+/// belongs to a shape or to an arrow we do not read is no name.
+fn is_step_name(name: &str) -> bool {
+    is_valid_id(name)
+        || (!name.is_empty()
+            && !name.contains(['[', ']', '(', ')', '{', '}', '<', '>', '|', '"'])
+            && !name.contains("--")
+            && !name.contains("=="))
 }
 
 #[derive(Debug)]
@@ -401,7 +421,8 @@ struct NodeToken {
     tone: Option<UiTone>,
 }
 
-fn parse_node_token(raw: &str) -> Option<NodeToken> {
+/// Reads a node, whose name `is_name` accepts, with its shape, label and tone.
+fn parse_node_token(raw: &str, is_name: fn(&str) -> bool) -> Option<NodeToken> {
     let mut rest = raw.trim();
     if rest.is_empty() {
         return None;
@@ -436,7 +457,7 @@ fn parse_node_token(raw: &str) -> Option<NodeToken> {
             && rest.len() >= pos + open.len() + close.len()
         {
             let id = rest[..pos].trim();
-            if is_valid_id(id) {
+            if is_name(id) {
                 let inner = unquote(&rest[pos + open.len()..rest.len() - close.len()]);
                 let label = if inner.is_empty() {
                     id.to_owned()
@@ -453,9 +474,10 @@ fn parse_node_token(raw: &str) -> Option<NodeToken> {
         }
     }
 
-    if is_valid_id(rest) {
+    let name = unquote(rest);
+    if is_name(&name) {
         return Some(NodeToken {
-            id: rest.to_owned(),
+            id: name,
             label: None,
             shape: None,
             tone,
@@ -727,7 +749,7 @@ fn parse_mermaid_flowchart(lines: &[String]) -> ParsedDiagram {
                 let from_ids: Vec<String> = chain[idx]
                     .0
                     .split('&')
-                    .filter_map(parse_node_token)
+                    .filter_map(|raw| parse_node_token(raw, is_step_name))
                     .map(|tok| {
                         ensure_flow_node(
                             tok,
@@ -741,7 +763,7 @@ fn parse_mermaid_flowchart(lines: &[String]) -> ParsedDiagram {
                 let to_ids: Vec<String> = chain[idx + 1]
                     .0
                     .split('&')
-                    .filter_map(parse_node_token)
+                    .filter_map(|raw| parse_node_token(raw, is_step_name))
                     .map(|tok| {
                         ensure_flow_node(
                             tok,
@@ -767,7 +789,7 @@ fn parse_mermaid_flowchart(lines: &[String]) -> ParsedDiagram {
             continue;
         }
 
-        if let Some(tok) = parse_node_token(stmt) {
+        if let Some(tok) = parse_node_token(stmt, is_valid_id) {
             ensure_flow_node(tok, &mut nodes, &mut node_order, &mut groups, &group_stack);
         }
     }
@@ -1032,11 +1054,11 @@ fn parse_mermaid_er(lines: &[String]) -> ParsedDiagram {
             }
             continue;
         }
-        if let Some(open) = stmt.strip_suffix('{').map(str::trim)
-            && is_valid_id(open)
+        if let Some(open) = stmt.strip_suffix('{').map(unquote)
+            && is_step_name(&open)
         {
-            ensure_er_entity(open, &mut entities, &mut order);
-            current = Some(open.to_owned());
+            ensure_er_entity(&open, &mut entities, &mut order);
+            current = Some(open);
             continue;
         }
         // Relationship like `BOT ||--o{ MESSAGE : sends`
@@ -1045,15 +1067,23 @@ fn parse_mermaid_er(lines: &[String]) -> ParsedDiagram {
         } else {
             (stmt.as_str(), None)
         };
-        let parts: Vec<&str> = rel_part.split_whitespace().collect();
-        if parts.len() == 3 && (parts[1].contains("--") || parts[1].contains("..")) {
-            ensure_er_entity(parts[0], &mut entities, &mut order);
-            ensure_er_entity(parts[2], &mut entities, &mut order);
+        // Quoted names may hold spaces, so the ends are what surrounds the connector.
+        let connector = rel_part
+            .split_whitespace()
+            .find(|word| word.contains("--") || word.contains(".."));
+        if let Some(connector) = connector
+            && let Some((from, to)) = rel_part.split_once(connector)
+            && let (from, to) = (unquote(from), unquote(to))
+            && !from.is_empty()
+            && !to.is_empty()
+        {
+            ensure_er_entity(&from, &mut entities, &mut order);
+            ensure_er_entity(&to, &mut entities, &mut order);
             edges.push(FlowEdge {
-                from: parts[0].to_owned(),
-                to: parts[2].to_owned(),
+                from,
+                to,
                 label: lbl.filter(|s| !s.is_empty()),
-                style: if parts[1].contains("..") {
+                style: if connector.contains("..") {
                     EdgeStyle::Dashed
                 } else {
                     EdgeStyle::Solid
@@ -1434,11 +1464,13 @@ fn parse_diagram(input: &DiagramInput) -> Result<ParsedDiagram, String> {
     }
 }
 
+/// `tight` draws the steps of a sideways flow only as far apart as their arrows need.
 fn layout_flowchart(
     direction: FlowDirection,
     groups: &[FlowGroup],
     nodes: &[FlowNode],
     edges: &[FlowEdge],
+    tight: bool,
 ) -> Result<DiagramLayout, String> {
     if nodes.is_empty() {
         return Err("Diagram has no nodes to display.".to_owned());
@@ -1669,7 +1701,13 @@ fn layout_flowchart(
     }
 
     let has_labels = valid_edges.iter().any(|e| e.label.is_some());
-    let rank_gap = if horizontal {
+    let rank_gap = if horizontal && tight {
+        let label_w = valid_edges
+            .iter()
+            .filter_map(|e| Some(edge_label_width(e.label.as_ref()?)))
+            .fold(0.0_f32, f32::max);
+        (label_w + 24.0).clamp(44.0, 86.0)
+    } else if horizontal {
         if has_labels { 86.0 } else { 64.0 }
     } else if has_labels {
         64.0
@@ -2170,14 +2208,22 @@ fn layout_timeline(title: Option<String>, items: &[TimelineItem]) -> Result<Diag
     })
 }
 
-fn build_layout(input: &DiagramInput) -> Result<DiagramLayout, String> {
+/// Lays a diagram out for a place `room` wide, once that is known.
+fn build_layout(input: &DiagramInput, room: Option<f32>) -> Result<DiagramLayout, String> {
     match parse_diagram(input)? {
         ParsedDiagram::Flow {
             direction,
             groups,
             nodes,
             edges,
-        } => layout_flowchart(direction, &groups, &nodes, &edges),
+        } => {
+            let layout = |tight| layout_flowchart(direction, &groups, &nodes, &edges, tight);
+            let roomy = layout(false)?;
+            if room.is_some_and(|room| roomy.dimensions().0 > room) {
+                return layout(true);
+            }
+            Ok(roomy)
+        }
         ParsedDiagram::Sequence {
             participants,
             events,
@@ -2233,6 +2279,30 @@ fn paint_arrow_head(ex: f32, ey: f32, dx: f32, dy: f32, color: Hsla, window: &mu
     }
 }
 
+/// The smallest a diagram is drawn to fit its place: its text stays readable. Past that it
+/// scrolls sideways.
+const LEAST_FIT: f32 = 0.7;
+/// How far the zoom buttons go, and one press of them.
+const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.55..=2.0;
+const ZOOM_STEP: f32 = 1.15;
+
+/// The room the last diagram had.
+struct DiagramRoom(Pixels);
+
+impl gpui::Global for DiagramRoom {}
+
+/// The zoom that shows a diagram `width` wide whole in `shown`, never larger than drawn.
+fn zoom_to_fit(width: f32, shown: f32) -> f32 {
+    (shown / width).clamp(LEAST_FIT, 1.0)
+}
+
+/// `zoom` after one press of a zoom button. It stops at 100% on its way past.
+fn zoom_step(zoom: f32, step: f32) -> f32 {
+    let next = (zoom * step).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
+    let passes = (zoom < 0.995 && next > 1.0) || (zoom > 1.005 && next < 1.0);
+    if passes { 1.0 } else { next }
+}
+
 #[derive(IntoElement)]
 pub struct NativeDiagram {
     id: SharedString,
@@ -2274,7 +2344,7 @@ impl RenderOnce for NativeDiagram {
         let zoom_state = window.use_keyed_state(
             (ElementId::from(self.id.clone()), "diagram-zoom"),
             cx,
-            |_, _| 1.0_f32,
+            |_, _| None::<f32>,
         );
         let hover_state = window.use_keyed_state(
             (ElementId::from(self.id.clone()), "diagram-hover"),
@@ -2282,10 +2352,20 @@ impl RenderOnce for NativeDiagram {
             |_, _| None::<String>,
         );
 
-        let zoom = (*zoom_state.read(cx)).clamp(0.55, 2.0);
+        let sideways = Sideways::new(
+            SharedString::from(format!("{}-scroll", self.id)),
+            window,
+            cx,
+        );
         let hovered_id = hover_state.read(cx).clone();
 
-        let layout = match build_layout(&self.input) {
+        // Until this diagram has been laid out once, it most likely gets the room the last one had.
+        if let Some(shown) = sideways.shown() {
+            cx.set_global(DiagramRoom(shown));
+        }
+        let shown = cx.try_global::<DiagramRoom>().map(|room| room.0);
+
+        let layout = match build_layout(&self.input, shown.map(f32::from)) {
             Ok(l) => l,
             Err(err) => {
                 return v_flex()
@@ -2321,12 +2401,22 @@ impl RenderOnce for NativeDiagram {
         };
 
         let (base_w, base_h) = layout.dimensions();
+        let zoom = zoom_state
+            .read(cx)
+            .unwrap_or_else(|| shown.map_or(1.0, |shown| zoom_to_fit(base_w, shown.into())));
         let stage_w = base_w * zoom;
         let stage_h = base_h * zoom;
+        let wide = shown.is_some_and(|shown| px(stage_w) - shown >= px(1.0));
 
-        let zoom_out_state = zoom_state.clone();
-        let zoom_in_state = zoom_state.clone();
-        let zoom_reset_state = zoom_state;
+        let zoom_to = |to: Option<f32>| {
+            let zoom_state = zoom_state.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                zoom_state.update(cx, |zoom, cx| {
+                    *zoom = to;
+                    cx.notify();
+                });
+            }
+        };
 
         let hovered_detail = match &layout {
             DiagramLayout::Flow { nodes, .. } => hovered_id.as_ref().and_then(|hid| {
@@ -2363,7 +2453,7 @@ impl RenderOnce for NativeDiagram {
                             .absolute()
                             .left(px(g.x * zoom + 10.0 * zoom))
                             .top(px(g.y * zoom + 5.0 * zoom))
-                            .type_size(TYPE_MICRO)
+                            .zoomed_size(TYPE_MICRO, zoom)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text_muted)
                             .child(g.title.clone())
@@ -2375,8 +2465,8 @@ impl RenderOnce for NativeDiagram {
                     .iter()
                     .filter_map(|e| {
                         let lbl = e.label.as_ref()?.clone();
-                        let lw = (estimate_text_width(&lbl, 11.0) + 14.0).max(30.0);
-                        let lh = 20.0_f32;
+                        let lw = edge_label_width(&lbl) * zoom;
+                        let lh = 20.0 * zoom;
                         let dimmed = hovered_id
                             .as_ref()
                             .is_some_and(|hid| &e.from != hid && &e.to != hid);
@@ -2395,7 +2485,7 @@ impl RenderOnce for NativeDiagram {
                                 .border_1()
                                 .border_color(rush.border)
                                 .when(dimmed, |d| d.opacity(0.35))
-                                .type_size(TYPE_MICRO)
+                                .zoomed_size(TYPE_MICRO, zoom)
                                 .text_color(rush.text)
                                 .child(lbl)
                                 .into_any_element(),
@@ -2486,27 +2576,31 @@ impl RenderOnce for NativeDiagram {
                                     .child(
                                         div()
                                             .w_full()
-                                            .px_2p5()
-                                            .py_1()
+                                            .px(px(10.0 * zoom))
+                                            .py(px(4.0 * zoom))
                                             .bg(rush.sunken)
                                             .border_b_1()
                                             .border_color(palette.border)
                                             .text_center()
                                             .truncate()
-                                            .type_size(TYPE_MICRO)
+                                            .zoomed_size(TYPE_MICRO, zoom)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rush.text)
                                             .child(n.lines.join(" ")),
                                     )
-                                    .child(v_flex().px_2p5().py_1().gap_0p5().children(
-                                        n.attrs.into_iter().map(|attr| {
-                                            div()
-                                                .truncate()
-                                                .type_size(TYPE_MICRO)
-                                                .text_color(rush.text_muted)
-                                                .child(attr)
-                                        }),
-                                    ))
+                                    .child(
+                                        v_flex()
+                                            .px(px(10.0 * zoom))
+                                            .py(px(4.0 * zoom))
+                                            .gap(px(2.0 * zoom))
+                                            .children(n.attrs.into_iter().map(|attr| {
+                                                div()
+                                                    .truncate()
+                                                    .zoomed_size(TYPE_MICRO, zoom)
+                                                    .text_color(rush.text_muted)
+                                                    .child(attr)
+                                            })),
+                                    )
                                     .into_any_element()
                             } else {
                                 v_flex()
@@ -2517,7 +2611,7 @@ impl RenderOnce for NativeDiagram {
                                     .child(
                                         div()
                                             .text_center()
-                                            .type_size(TYPE_MICRO)
+                                            .zoomed_size(TYPE_MICRO, zoom)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rush.text)
                                             .child(n.lines.join("\n")),
@@ -2526,7 +2620,7 @@ impl RenderOnce for NativeDiagram {
                                         col.child(
                                             div()
                                                 .text_center()
-                                                .type_size(TYPE_MICRO)
+                                                .zoomed_size(TYPE_MICRO, zoom)
                                                 .text_color(rush.text_muted)
                                                 .child(n.sub_lines.join(", ")),
                                         )
@@ -2760,7 +2854,7 @@ impl RenderOnce for NativeDiagram {
                             .border_1()
                             .border_color(rush.border_strong)
                             .truncate()
-                            .type_size(TYPE_MICRO)
+                            .zoomed_size(TYPE_MICRO, zoom)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rush.text)
                             .child(p.label)
@@ -2775,13 +2869,13 @@ impl RenderOnce for NativeDiagram {
                         els.push(
                             div()
                                 .absolute()
-                                .left(px(b.x * zoom + 8.0))
-                                .top(px(b.y * zoom + 3.0))
+                                .left(px((b.x + 8.0) * zoom))
+                                .top(px((b.y + 3.0) * zoom))
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded(RADIUS_SM)
                                 .bg(rush.accent_surface)
-                                .type_size(TYPE_MICRO)
+                                .zoomed_size(TYPE_MICRO, zoom)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rush.accent_text)
                                 .child(if b.label.is_empty() {
@@ -2796,9 +2890,9 @@ impl RenderOnce for NativeDiagram {
                                 els.push(
                                     div()
                                         .absolute()
-                                        .left(px(b.x * zoom + 10.0))
-                                        .top(px(ey * zoom + 2.0))
-                                        .type_size(TYPE_MICRO)
+                                        .left(px((b.x + 10.0) * zoom))
+                                        .top(px((ey + 2.0) * zoom))
+                                        .zoomed_size(TYPE_MICRO, zoom)
                                         .text_color(rush.text_muted)
                                         .child(format!("[else: {elbl}]"))
                                         .into_any_element(),
@@ -2828,7 +2922,7 @@ impl RenderOnce for NativeDiagram {
                                 .border_1()
                                 .border_color(rush.accent.opacity(0.45))
                                 .truncate()
-                                .type_size(TYPE_MICRO)
+                                .zoomed_size(TYPE_MICRO, zoom)
                                 .text_color(rush.text)
                                 .child(text)
                                 .into_any_element(),
@@ -2844,16 +2938,16 @@ impl RenderOnce for NativeDiagram {
                             if text.is_empty() {
                                 return None;
                             }
-                            let lw = (estimate_text_width(&text, 11.5) + 12.0).max(40.0);
+                            let lw = (estimate_text_width(&text, 11.5) + 12.0).max(40.0) * zoom;
                             let lx = if self_call {
-                                from_x * zoom + 40.0 * zoom
+                                (from_x + 40.0) * zoom
                             } else {
                                 (from_x + to_x) * 0.5 * zoom - lw * 0.5
                             };
                             let ly = if self_call {
-                                y * zoom - 8.0
+                                (y - 8.0) * zoom
                             } else {
-                                y * zoom - 20.0
+                                (y - 20.0) * zoom
                             };
                             Some(
                                 div()
@@ -2863,7 +2957,7 @@ impl RenderOnce for NativeDiagram {
                                     .px_1()
                                     .rounded(RADIUS_SM)
                                     .bg(rush.canvas)
-                                    .type_size(TYPE_MICRO)
+                                    .zoomed_size(TYPE_MICRO, zoom)
                                     .text_color(rush.text)
                                     .child(text)
                                     .into_any_element(),
@@ -3004,7 +3098,7 @@ impl RenderOnce for NativeDiagram {
                             .top(px(c.y * zoom))
                             .w(px(c.w * zoom))
                             .h(px(c.h * zoom))
-                            .p_2p5()
+                            .p(px(10.0 * zoom))
                             .rounded(RADIUS_MD)
                             .bg(pal.fill)
                             .border_1()
@@ -3018,14 +3112,14 @@ impl RenderOnce for NativeDiagram {
                                     .gap_0p5()
                                     .child(
                                         div()
-                                            .type_size(TYPE_MICRO)
+                                            .zoomed_size(TYPE_MICRO, zoom)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(pal.fg)
                                             .child(c.step),
                                     )
                                     .child(
                                         div()
-                                            .type_size(TYPE_MICRO)
+                                            .zoomed_size(TYPE_MICRO, zoom)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rush.text)
                                             .child(c.title_lines.join("\n")),
@@ -3033,7 +3127,7 @@ impl RenderOnce for NativeDiagram {
                                     .when(!c.detail_lines.is_empty(), |col| {
                                         col.child(
                                             div()
-                                                .type_size(TYPE_MICRO)
+                                                .zoomed_size(TYPE_MICRO, zoom)
                                                 .text_color(rush.text_muted)
                                                 .child(c.detail_lines.join(" ")),
                                         )
@@ -3053,7 +3147,7 @@ impl RenderOnce for NativeDiagram {
                                 .absolute()
                                 .left(px(20.0 * zoom))
                                 .top(px(10.0 * zoom))
-                                .type_size(TYPE_SECONDARY)
+                                .zoomed_size(TYPE_SECONDARY, zoom)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rush.text)
                                 .child(t),
@@ -3142,12 +3236,7 @@ impl RenderOnce for NativeDiagram {
                             KitIcon::Minus,
                             "Zoom out",
                         )
-                        .on_click(move |_, _, cx| {
-                            zoom_out_state.update(cx, |z, cx| {
-                                *z = (*z / 1.15).clamp(0.55, 2.0);
-                                cx.notify();
-                            });
-                        }),
+                        .on_click(zoom_to(Some(zoom_step(zoom, 1.0 / ZOOM_STEP)))),
                     )
                     .child(
                         div()
@@ -3163,12 +3252,7 @@ impl RenderOnce for NativeDiagram {
                             KitIcon::Plus,
                             "Zoom in",
                         )
-                        .on_click(move |_, _, cx| {
-                            zoom_in_state.update(cx, |z, cx| {
-                                *z = (*z * 1.15).clamp(0.55, 2.0);
-                                cx.notify();
-                            });
-                        }),
+                        .on_click(zoom_to(Some(zoom_step(zoom, ZOOM_STEP)))),
                     )
                     .child(
                         div()
@@ -3182,12 +3266,7 @@ impl RenderOnce for NativeDiagram {
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child("Reset")
-                            .on_click(move |_, _, cx| {
-                                zoom_reset_state.update(cx, |z, cx| {
-                                    *z = 1.0;
-                                    cx.notify();
-                                });
-                            }),
+                            .on_click(zoom_to(None)),
                     )
                     .children(self.controls),
             );
@@ -3205,12 +3284,9 @@ impl RenderOnce for NativeDiagram {
                     .relative()
                     .w_full()
                     .child(
-                        div()
-                            .id(SharedString::from(format!("{}-scroll", self.id)))
-                            .w_full()
-                            .overflow_x_scroll()
-                            .restrict_scroll_to_axis()
-                            .child(stage_body),
+                        sideways
+                            .show(stage_body, wide, Some(rush.canvas), &rush)
+                            .w_full(),
                     )
                     .when_some(hovered_detail, |d, detail| {
                         d.child(
@@ -3253,7 +3329,7 @@ mod tests {
             D -->|retry| B
           end
         "#;
-        let layout = build_layout(&DiagramInput::Mermaid(src.to_owned())).unwrap();
+        let layout = build_layout(&DiagramInput::Mermaid(src.to_owned()), None).unwrap();
         let DiagramLayout::Flow {
             width,
             height,
@@ -3297,7 +3373,7 @@ mod tests {
             rows,
             blocks,
             ..
-        } = build_layout(&DiagramInput::Mermaid(seq.to_owned())).unwrap()
+        } = build_layout(&DiagramInput::Mermaid(seq.to_owned()), None).unwrap()
         else {
             panic!("expected Sequence layout");
         };
@@ -3307,19 +3383,19 @@ mod tests {
 
         let state = "stateDiagram-v2\n[*] --> Idle\nIdle --> Running : start\nRunning --> [*]";
         assert!(matches!(
-            build_layout(&DiagramInput::Mermaid(state.to_owned())).unwrap(),
+            build_layout(&DiagramInput::Mermaid(state.to_owned()), None).unwrap(),
             DiagramLayout::Flow { edges, .. } if edges.len() == 3
         ));
 
         let er = "erDiagram\nBOT ||--o{ MESSAGE : sends\nBOT {\n  text id PK\n  text slug\n}";
         assert!(matches!(
-            build_layout(&DiagramInput::Mermaid(er.to_owned())).unwrap(),
+            build_layout(&DiagramInput::Mermaid(er.to_owned()), None).unwrap(),
             DiagramLayout::Flow { nodes, .. } if nodes.len() == 2
         ));
 
         let tl = "timeline\ntitle Launch\nQ1 : Design : Audit prompts\nQ2 : Ship : Native GPUI";
         assert!(matches!(
-            build_layout(&DiagramInput::Mermaid(tl.to_owned())).unwrap(),
+            build_layout(&DiagramInput::Mermaid(tl.to_owned()), None).unwrap(),
             DiagramLayout::Timeline { .. }
         ));
 
@@ -3334,7 +3410,7 @@ mod tests {
             "edges": [{ "from": "gw", "to": "wk", "label": "dispatch" }]
         });
         let DiagramLayout::Flow { nodes, edges, .. } =
-            build_layout(&DiagramInput::Json(json_graph)).unwrap()
+            build_layout(&DiagramInput::Json(json_graph), None).unwrap()
         else {
             panic!("expected JSON Flow layout");
         };
@@ -3345,6 +3421,106 @@ mod tests {
 
     #[test]
     fn reports_clean_error_on_invalid_syntax() {
-        assert!(build_layout(&DiagramInput::Mermaid("not a diagram".to_owned())).is_err());
+        assert!(build_layout(&DiagramInput::Mermaid("not a diagram".to_owned()), None).is_err());
+    }
+
+    // Failure case: a step whose name is not plain ASCII, or is a phrase, is left out together
+    // with its arrows and nothing says so.
+    #[test]
+    fn a_step_shows_whatever_language_names_it() {
+        let labels = |source: &str| {
+            let DiagramLayout::Flow { nodes, edges, .. } =
+                build_layout(&DiagramInput::Mermaid(source.to_owned()), None).unwrap()
+            else {
+                panic!("expected a flow");
+            };
+            let labels: Vec<String> = nodes.iter().map(|n| n.lines.join(" ")).collect();
+            (labels, edges.len())
+        };
+        let steps = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+
+        let states = "stateDiagram-v2\nChờ --> Chạy\nChạy --> Xong: hết việc";
+        assert_eq!(labels(states), (steps(&["Chờ", "Chạy", "Xong"]), 2));
+        // The same accents as separate marks, the way macOS writes file names.
+        let marks = "flowchart LR\nCho\u{31b}\u{300} --> Xong";
+        assert_eq!(labels(marks).1, 1);
+        let phrases =
+            "flowchart LR\nChờ lượt --> Đang chạy:::accent\nĐang chạy -->|lỗi| \"Thử lại\"";
+        assert_eq!(
+            labels(phrases),
+            (steps(&["Chờ lượt", "Đang chạy", "Thử lại"]), 2)
+        );
+        let labelled = "flowchart LR\nđẩy[Đẩy lên dev] --> kiểm{Qua hết?}";
+        assert_eq!(labels(labelled), (steps(&["Đẩy lên dev", "Qua hết?"]), 1));
+        let tables = "erDiagram\nBOT ||--o{ \"Tin nhắn\" : gửi\n\"Tin nhắn\" {\n  text nội_dung\n}";
+        assert_eq!(labels(tables), (steps(&["BOT", "Tin nhắn"]), 1));
+
+        // A line that is not a step does not turn into one.
+        let notes = "flowchart LR\nA --> B\nclick A callback\naccTitle: Luồng chính";
+        assert_eq!(labels(notes), (steps(&["A", "B"]), 1));
+    }
+
+    // Failure cases: a wide diagram is cut off or shrinks until its text cannot be read, a small
+    // one is blown up, or the zoom buttons skip its real size.
+    #[test]
+    fn a_wide_diagram_shrinks_to_fit_while_it_reads_well() {
+        let steps = DiagramInput::Mermaid("flowchart LR\nA --> B --> C --> D".to_owned());
+        let width = |room| build_layout(&steps, room).unwrap().dimensions().0;
+        let roomy = width(None);
+        assert_eq!(width(Some(roomy)), roomy);
+        assert!(
+            width(Some(roomy - 40.0)) < roomy,
+            "its steps move closer first"
+        );
+
+        assert_eq!(zoom_to_fit(1000.0, 850.0), 0.85);
+        assert_eq!(zoom_to_fit(4000.0, 850.0), LEAST_FIT);
+        assert_eq!(zoom_to_fit(300.0, 850.0), 1.0);
+        assert_eq!(zoom_step(0.9, ZOOM_STEP), 1.0);
+        assert_eq!(zoom_step(1.1, 1.0 / ZOOM_STEP), 1.0);
+        assert!(zoom_step(1.0, ZOOM_STEP) > 1.1);
+        assert!(zoom_step(1.0, 1.0 / ZOOM_STEP) < 0.9);
+    }
+
+    #[cfg(feature = "visual-snapshot")]
+    struct Chat(f32);
+
+    #[cfg(feature = "visual-snapshot")]
+    impl gpui::Render for Chat {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let steps = "flowchart LR\nĐẩy lên dev --> Kiểm tra --> Dựng image --> Cập nhật";
+            let input = DiagramInput::Mermaid(steps.to_owned());
+            let diagram = NativeDiagram::new("d".into(), None, input, RushTheme::light(), None);
+            div().w(px(self.0)).child(diagram)
+        }
+    }
+
+    // Failure case: a diagram a little wider than the chat is cut off at its right.
+    #[cfg(feature = "visual-snapshot")]
+    #[gpui::test]
+    fn a_diagram_wider_than_the_chat_is_shown_whole(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+        });
+        let (chat, cx) = cx.add_window_view(|_, _| Chat(560.0));
+        let mut cut = |width: f32| {
+            chat.update(cx, |chat, cx| {
+                chat.0 = width;
+                cx.notify();
+            });
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, _| window.refresh());
+            }
+            cx.run_until_parked();
+            cx.debug_bounds("more-right").is_some()
+        };
+        assert!(!cut(560.0), "it shrinks to fit");
+        assert!(
+            cut(300.0),
+            "too narrow to read whole, so it says that it goes on"
+        );
+        assert!(!cut(900.0), "and it is whole again with room");
     }
 }
