@@ -1,4 +1,5 @@
 use crate::captions::{parse_captions, timestamp};
+use crate::retouch::Retouch;
 use crate::types::{
     id, Aspect, CaptionStyle, Clip, Cue, Edge, Edit, Overlay, Project, Title, Transcript,
     TranscriptSegment, FPS,
@@ -74,6 +75,7 @@ impl Project {
                 || ![c.exposure, c.saturation, c.contrast]
                     .iter()
                     .all(|v| v.is_finite() && (-100.0..=100.0).contains(v))
+                || !c.retouch.is_valid()
             {
                 return Err("invalid clip".into());
             }
@@ -275,6 +277,7 @@ impl Project {
                     exposure: 0.0,
                     saturation: 0.0,
                     contrast: 0.0,
+                    retouch: Retouch::default(),
                 });
             }
             Edit::Split { at } => {
@@ -524,6 +527,22 @@ impl Project {
                 c.exposure = exposure;
                 c.saturation = saturation;
                 c.contrast = contrast;
+            }
+            Edit::SetRetouch { index, retouch } => {
+                self.clips
+                    .get_mut(index)
+                    .ok_or("clip index out of bounds")?
+                    .retouch = retouch;
+            }
+            Edit::RetouchAll { from } => {
+                let retouch = self
+                    .clips
+                    .get(from)
+                    .ok_or("clip index out of bounds")?
+                    .retouch;
+                for clip in &mut self.clips {
+                    clip.retouch = retouch;
+                }
             }
         }
         Ok(())

@@ -27,6 +27,20 @@ Every file in a Space has its own group chat. Click the chat button in the page 
 - All your bots are in the chat. Click the faces at the top of it to take a bot out of this file, or to bring it back.
 - Bots that work on the same file save in turn, and each reads the newest version before it saves.
 
+## Retouch faces in a video
+
+In a video project, click a clip on the timeline and scroll its settings to **Retouch**. **Natural** is a light touch-up in one click, and the sliders under it change one thing each:
+
+- **Skin**: smooth skin, even tone, blemishes, brighten, dark circles and smile lines.
+- **Features**: bright eyes, bigger eyes, slim nose, white teeth, mouth size and smile.
+- **Face**: slim face, narrow jaw and chin length.
+
+Slim face, chin length, mouth size and smile also go below 0, for the opposite effect.
+
+While you drag a slider, the frame on screen shows the result. When you let go, RushDino renders the preview again. **Apply to all clips** copies the clip's retouch to every other clip, and **Reset** plays it as filmed. Exports have the same retouch as the preview.
+
+Every face in a clip gets the same settings. If RushDino finds no face in a clip, it says so and leaves the clip unchanged. Faces are found on your Mac and the video is never uploaded for it. Retouch needs the macOS app: other systems open the project but can't render a retouched clip.
+
 ## Document reviews
 
 - Teammates can request **document reviews** directly on drafts so you can inspect feedback and approve or request changes side by side with the content.

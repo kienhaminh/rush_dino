@@ -2,6 +2,7 @@
 //! Space tool. The player and encoder only ever see immutable snapshots.
 mod changes;
 mod jobs;
+mod retouch;
 mod ui;
 
 use std::{
@@ -37,6 +38,7 @@ pub(super) struct VideoState {
     theater: bool,
     zoom: u8,
     scroll: gpui::ScrollHandle,
+    retouch: retouch::Panel,
     input: Option<Entity<InputState>>,
     editing_cue: Option<String>,
     position: u64,
@@ -76,6 +78,10 @@ impl VideoState {
             .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Caption or title…")));
         Self {
             input,
+            retouch: match kind {
+                FileKind::Video => retouch::Panel::new(cx),
+                _ => Default::default(),
+            },
             ..Self::default()
         }
     }
@@ -110,7 +116,9 @@ impl VideoState {
 
     /// The page is closing: its pictures go from the graphics memory.
     pub(super) fn close(&mut self, cx: &mut gpui::App) {
+        self.retouch.settle();
         self.player.clear();
+        self.player.hold(None);
         self.player.free(cx);
     }
 
@@ -156,6 +164,8 @@ impl VideoState {
             self.media.retain_project(p);
         }
         self.player.clear();
+        self.player.hold(None);
+        self.retouch.settle();
         self.proxy = None;
         self.exported = None;
         self.error = None;
@@ -515,6 +525,11 @@ impl FilePage {
         let Some(p) = &self.video.project else { return };
         self.video.picked = true;
         self.video.position = position.min(p.frames().saturating_sub(1));
+        if self.video.proxy.is_none() {
+            // The picture held for a preview on its way is of the place left behind.
+            self.video.player.hold(None);
+        }
+        self.video.retouch.settle();
         self.video.player.seek(self.video.position);
         self.tick_video(cx);
         self.sync_selection(cx);
@@ -551,6 +566,7 @@ impl FilePage {
                     let ticking = v.ticking;
                     if !ticking {
                         this.sync_selection(cx);
+                        this.show_retouch(cx);
                     }
                     cx.notify();
                     ticking

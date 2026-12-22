@@ -3,8 +3,10 @@
 //! microseconds. Edits are applied to a clone and committed only after validation.
 mod captions;
 mod project;
+mod retouch;
 mod types;
 
+pub use retouch::{Retouch, RetouchTool};
 pub use types::{
     Aspect, CaptionStyle, Clip, Cue, Edge, Edit, Overlay, Project, Title, Transcript,
     TranscriptSegment,

@@ -217,3 +217,63 @@ fn moving_clip_moves_only_owned_captions() {
     assert_eq!((p.captions[0].start, p.captions[0].end), (210, 240));
     assert_eq!((p.captions[1].start, p.captions[1].end), (10, 30));
 }
+
+#[test]
+fn retouch_is_kept_with_its_clip() {
+    let mut p = project();
+    // Projects without it read and write as they did before it existed.
+    let plain = serde_json::to_value(&p).unwrap();
+    assert!(plain["clips"][0].get("retouch").is_none());
+
+    let look = Retouch::NATURAL.with(RetouchTool::Slim, -20.0);
+    p.apply(Edit::SetRetouch {
+        index: 0,
+        retouch: look,
+    })
+    .unwrap();
+    let json = serde_json::to_value(&p).unwrap();
+    assert_eq!(json["clips"][0]["retouch"]["slim"], -20.0);
+    assert!(json["clips"][0]["retouch"].get("jaw").is_none());
+    assert_eq!(Project::parse(&json.to_string()).unwrap(), p);
+
+    p.apply(Edit::Split { at: 100 }).unwrap();
+    assert!(p.clips.iter().all(|clip| clip.retouch == look));
+    p.apply(Edit::SetRetouch {
+        index: 1,
+        retouch: Retouch::default(),
+    })
+    .unwrap();
+    assert_eq!(p.clips[0].retouch, look);
+    p.apply(Edit::RetouchAll { from: 1 }).unwrap();
+    assert_eq!(
+        serde_json::to_value(&p).unwrap()["clips"][0].get("retouch"),
+        None
+    );
+}
+
+#[test]
+fn retouch_out_of_range_leaves_the_project_intact() {
+    let mut p = project();
+    let before = p.clone();
+    for tool in RetouchTool::all() {
+        let range = tool.range();
+        for amount in [range.start() - 1.0, range.end() + 1.0, f64::NAN] {
+            let retouch = Retouch::default().with(tool, amount);
+            assert!(p.apply(Edit::SetRetouch { index: 0, retouch }).is_err());
+        }
+    }
+    assert!(p.apply(Edit::RetouchAll { from: 1 }).is_err());
+    assert_eq!(p, before);
+}
+
+#[test]
+fn every_retouch_tool_has_its_own_name_and_amount() {
+    let tools: Vec<_> = RetouchTool::all().collect();
+    let names: std::collections::HashSet<_> = tools.iter().map(|tool| tool.name()).collect();
+    assert_eq!((tools.len(), names.len()), (15, 15));
+    for tool in &tools {
+        let one = Retouch::default().with(*tool, 7.0);
+        let set: Vec<_> = tools.iter().filter(|tool| one.get(**tool) != 0.0).collect();
+        assert_eq!(set, [tool]);
+    }
+}
