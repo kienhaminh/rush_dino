@@ -3,10 +3,11 @@
 (() => {
   const app = window.webkit.messageHandlers.rushPage;
   const say = (kind, text) => app.postMessage(kind + "\n" + String(text).slice(0, 600));
+  const beside = (url) => URL.canParse(url, location.href) &&
+    new URL(url, location.href).host === location.host;
   const name = (url) => {
     try {
-      const at = new URL(url, location.href);
-      return at.origin === location.origin ? decodeURIComponent(at.pathname.slice(1)) : at.href;
+      return beside(url) ? decodeURIComponent(new URL(url, location.href).pathname.slice(1)) : url;
     } catch {
       return String(url);
     }
@@ -15,8 +16,11 @@
   addEventListener("error", (event) => {
     const from = event.target;
     if (from instanceof Element) {
-      const url = from.src || from.href;
-      if (url) say("problem", `Could not load ${name(url)} (<${from.localName}>)`);
+      // What it asked for elsewhere is told below, as blocked.
+      const url = from.src || (from.href && from.href.baseVal) || from.href;
+      if (url && beside(url)) {
+        say("problem", `Could not load ${name(url)} (<${from.localName}>)`);
+      }
       return;
     }
     const file = event.filename ? name(event.filename) : "";

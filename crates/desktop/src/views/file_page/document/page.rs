@@ -179,7 +179,7 @@ impl FilePage {
     }
 
     /// Saves the version on screen as the page, which keeps the versions after it too.
-    fn restore_version(&mut self, cx: &mut Context<Self>) {
+    fn restore_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.document.dirty(cx) || self.document.is_saving() {
             return;
         }
@@ -189,7 +189,7 @@ impl FilePage {
         ) else {
             return;
         };
-        self.set_input_text(&input, earlier.text, cx);
+        input.update(cx, |input, cx| input.set_value(earlier.text, window, cx));
         self.save_document(cx);
         cx.notify();
     }
@@ -287,7 +287,9 @@ impl FilePage {
                 actions.push(
                     ghost_button("file-version-restore")
                         .label("Restore this version")
-                        .on_click(cx.listener(|this, _, _, cx| this.restore_version(cx)))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.restore_version(window, cx)),
+                        )
                         .into_any_element(),
                 );
             }
@@ -447,7 +449,8 @@ mod tests {
         source.read_with(cx, |source, _| assert_eq!(source.value(), "<p>first"));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "<p>second");
 
-        page.update(cx, |page, cx| page.restore_version(cx));
+        // As a click does it: while the window is being updated.
+        page.update_in(cx, |page, window, cx| page.restore_version(window, cx));
         wait_for(cx, &page, "the saved version", |page, _| {
             versions(page).len() == 3
         });

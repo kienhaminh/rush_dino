@@ -161,10 +161,10 @@ mod native {
             self.shot("running");
 
             // A click and typing reach the page; its own ⌘-less keys stay with it.
-            self.click(140., 330., cx).await;
+            self.click(140., 366., cx).await;
             self.until("a click reaches the page", "clicked 1", cx)
                 .await;
-            self.click(420., 330., cx).await;
+            self.click(420., 366., cx).await;
             for (chars, code) in [("d", 2), ("i", 34), ("n", 45), ("o", 31)] {
                 key(&self.window, chars, code, false);
             }
@@ -177,7 +177,7 @@ mod native {
             self.check("⌘W typed in the page closes the window", closed);
 
             // Scrolled down, a bot's save loads the page again in place.
-            self.click(640., 620., cx).await;
+            self.click(640., 644., cx).await;
             self.until("the page scrolled", "scrolled 400", cx).await;
             let text = self.space.read("plan.html").replace("Quý 4", "Quý 1");
             let api = self.space.api.clone();
@@ -205,9 +205,17 @@ mod native {
             pause(cx, 500).await;
             self.shot("source");
             self.click(button(2.), header, cx).await;
+            mouse(&self.window, NSEventType::MouseMoved, 300., 700., 0);
+            pause(cx, 300).await;
+            self.shot("earlier-again");
             self.click(WIDE - 90., 62., cx).await;
             pause(cx, 1200).await;
             self.shot("restored");
+            let restored = self.space.read("plan.html").contains("Quý 3");
+            self.check(
+                "Restore puts the earlier version back in the file",
+                restored,
+            );
             println!("INFO  problems now: {:?}", self.problems(cx));
             self.click(button(1.), header, cx).await;
             pause(cx, 900).await;
