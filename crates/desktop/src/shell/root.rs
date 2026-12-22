@@ -7,7 +7,7 @@ use gpui_component::{WindowExt as _, h_flex, v_flex};
 
 use crate::app_menu::{
     CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize,
-    NewConversation, OpenSettings, ToggleSidebar, Zoom,
+    NewConversation, OpenSettings, Quit, ToggleSidebar, Zoom,
 };
 use crate::dev_state::{self, SavedWindowBounds};
 
@@ -19,6 +19,7 @@ use crate::shell::{app_sidebar, notch, status};
 use crate::state::{AppState, NavSection, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
+use crate::views::file_page::Leave;
 use crate::views::{
     BoardView, BrainView, ChannelsView, ChatView, GroupsView, ServerConnectView, SettingsView,
     SpacesView,
@@ -73,6 +74,12 @@ impl RootShell {
                     });
                 });
             }
+        });
+
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |this, cx| this.may_leave(Leave::Window, window, cx))
+                .unwrap_or(true)
         });
 
         let width = window.viewport_size().width;
@@ -179,6 +186,41 @@ impl RootShell {
         self.app_state.update(cx, |s, cx| s.navigate(section, cx));
     }
 
+    /// The open file's page, for a capture to fill with a fixture.
+    #[cfg(feature = "visual-snapshot")]
+    pub fn file_page(&self, cx: &gpui::App) -> Option<Entity<crate::views::file_page::FilePage>> {
+        self.spaces_view.as_ref()?.read(cx).file()
+    }
+
+    /// ⌘W closes what is in front: the open file first, then the window.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on_file = {
+            let state = self.app_state.read(cx);
+            state.active_section == NavSection::Spaces && state.file_page.is_some()
+        };
+        if on_file && let Some(spaces) = &self.spaces_view {
+            spaces.update(cx, |spaces, cx| spaces.leave_file(Leave::Back, window, cx));
+        } else if self.may_leave(Leave::Window, window, cx) {
+            window.remove_window();
+        }
+    }
+
+    /// Whether the window may go now. With unsaved edits in the open file the answer is no: the
+    /// file's page comes to the front, asks about them, and goes on to `to` itself.
+    fn may_leave(&mut self, to: Leave, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(spaces) = self
+            .spaces_view
+            .clone()
+            .filter(|spaces| spaces.read(cx).unsaved_file(cx))
+        else {
+            return true;
+        };
+        self.app_state
+            .update(cx, |s, cx| s.show_section(NavSection::Spaces, cx));
+        spaces.update(cx, |spaces, cx| spaces.leave_file(to, window, cx));
+        false
+    }
+
     fn active_view(
         &mut self,
         section: NavSection,
@@ -233,11 +275,14 @@ impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let now = std::time::Instant::now();
-        let (active_section, active_space, server_status, show_connect, shown, sliding, gated) = {
+        let (active_section, open_in_space, server_status, show_connect, shown, sliding, gated) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
-                s.spaces.current_folder().map(|space| space.name.clone()),
+                match &s.file_page {
+                    Some(file) => Some(crate::models::spaces::file_name(&file.path).to_owned()),
+                    None => s.spaces.current_folder().map(|space| space.name.clone()),
+                },
                 s.server_status.clone(),
                 s.connection_chooser_visible(),
                 s.sidebar.shown(now),
@@ -251,7 +296,7 @@ impl Render for RootShell {
             window.request_animation_frame();
         }
         let is_unconfigured = matches!(server_status, ServerStatus::Unconfigured);
-        let window_title = crate::macos_app::window_title(active_section, active_space.as_deref());
+        let window_title = crate::macos_app::window_title(active_section, open_in_space.as_deref());
         if self.window_title != window_title {
             self.window_title = window_title.clone();
             window.set_window_title(&window_title);
@@ -319,7 +364,12 @@ impl Render for RootShell {
         v_flex()
             .size_full()
             .track_focus(&self.focus_handle)
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if this.may_leave(Leave::Quit, window, cx) {
+                    cx.quit();
+                }
+            }))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(cx.listener(|this, _: &CheckForUpdates, _, cx| {

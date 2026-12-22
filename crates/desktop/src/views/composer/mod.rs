@@ -1,4 +1,4 @@
-//! The chat box every bot chat, group and file window uses.
+//! The chat box every bot chat, group and file page uses.
 //!
 //! One shape in every state: a rounded box with the text on top (it grows to `MAX_LINES`, then
 //! scrolls) and a toolbar below, so nothing moves when a message wraps or a file is attached.
@@ -492,7 +492,7 @@ pub struct Composer {
     pub(crate) input: Entity<TextareaState>,
     pub(crate) has_text: bool,
     attachments: Vec<Attachment>,
-    /// A file window's selection, attached by itself ("Chorus, line 2").
+    /// A file page's selection, attached by itself ("Chorus, line 2").
     selection: Option<String>,
     /// The team works on the turn: an empty box offers Stop.
     working: bool,

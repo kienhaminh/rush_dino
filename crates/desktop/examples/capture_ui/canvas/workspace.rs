@@ -1,9 +1,6 @@
 //! Native Canvas workspace fixture and interaction checks.
-use super::super::{apply_base_fixture, click, settle};
-use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
-};
-use gpui_component::Root;
+use super::super::{apply_base_fixture, click, file_page, settle};
+use gpui::{AnyWindowHandle, Entity, Modifiers, VisualTestAppContext, point, px};
 use rushdino_desktop::{
     models::{
         canvas::cursors::CursorBoard,
@@ -15,10 +12,10 @@ use rushdino_desktop::{
     },
     state::AppState,
     theme::AppearancePreference,
-    views::file_window::{FileWindow, snapshot as file_window_snapshot},
+    views::file_page::{FilePage, snapshot as file_page_snapshot},
 };
 use serde_json::json;
-use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 pub(super) const SCENE: &str = "file_canvas_workspace";
 const SPACE: &str = "space-canvas";
@@ -57,19 +54,19 @@ pub(super) fn capture(
     let mut files = Vec::new();
     for (width, height, suffix, save) in [
         (860.0, 520.0, "_small", true),
-        (1039.0, 620.0, "_1039", false),
-        (1040.0, 620.0, "_1040", true),
-        (1099.0, 700.0, "_1099", false),
-        (1100.0, 700.0, "_1100", true),
+        (939.0, 620.0, "_939", false),
+        (940.0, 620.0, "_940", true),
+        (1091.0, 700.0, "_1091", false),
+        (1092.0, 700.0, "_1092", true),
         (1280.0, 800.0, "_1280", false),
         (1240.0, 820.0, "", true),
     ] {
-        let path = if width == 1040.0 {
+        let path = if width == 940.0 {
             "A very long campaign direction and editorial exploration.canvas"
         } else {
             PATH
         };
-        let space_name = if width == 1040.0 {
+        let space_name = if width == 940.0 {
             "A remarkably long creative workspace name"
         } else {
             "Launch"
@@ -130,33 +127,30 @@ pub(super) fn capture(
                 cx.notify();
             });
         });
-        let saved_view: Rc<RefCell<Option<Entity<FileWindow>>>> = Rc::new(RefCell::new(None));
-        let handle = saved_view.clone();
-        let window: AnyWindowHandle = cx
-            .open_offscreen_window(size(px(width), px(height)), |window, app| {
-                let view = file_window_snapshot::canvas_window(
-                    app_state.clone(),
-                    (SPACE, path),
-                    detail,
-                    canvas,
-                    CursorBoard::default(),
-                    window,
-                    app,
-                );
-                *handle.borrow_mut() = Some(view.clone());
-                app.new(|cx| Root::new(view, window, cx))
+        let (window, view) = file_page::open(
+            cx,
+            app_state,
+            (SPACE, path),
+            (width, height),
+            Some(detail),
+            file_page_snapshot::Contents::Canvas(Box::new(canvas), CursorBoard::default()),
+        );
+        // Without the sidebar the page is as wide as the window, which is what this scene steps
+        // through.
+        cx.update(|app| {
+            app_state.update(app, |state, cx| {
+                if state.sidebar.visible() {
+                    state.sidebar.toggle(None);
+                    cx.notify();
+                }
             })
-            .expect("open canvas window")
-            .into();
-        cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
-            .expect("initial canvas frame");
+        });
         settle(cx);
-        let view = saved_view.borrow().as_ref().expect("canvas view").clone();
         let state = |cx: &mut VisualTestAppContext| {
-            cx.update(|app| file_window_snapshot::canvas_state(&view, app))
+            cx.update(|app| file_page_snapshot::canvas_state(&view, app))
         };
         let panel = |cx: &mut VisualTestAppContext| {
-            cx.update(|app| file_window_snapshot::canvas_panel(&view, app))
+            cx.update(|app| file_page_snapshot::canvas_panel(&view, app))
         };
         assert!(
             matches!(
@@ -176,13 +170,13 @@ pub(super) fn capture(
         }
         assert_eq!(
             panel(cx),
-            if width >= 1040.0 {
+            if width >= 1092.0 {
                 Some("Properties")
             } else {
                 None
             }
         );
-        let at = point(px(if width >= 1100.0 { 674.0 } else { 454.0 }), px(310.0));
+        let at = point(px(if width >= 940.0 { 674.0 } else { 454.0 }), px(270.0));
         cx.simulate_mouse_move(window, at, None, Modifiers::default());
         cx.simulate_mouse_down(window, at, gpui::MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(window, at, gpui::MouseButton::Left, Modifiers::default());
@@ -198,21 +192,14 @@ pub(super) fn capture(
             "clicking a layer must not move it"
         );
         if suffix.is_empty() && mode == "light" {
-            let message = "Change only the selected layer’s fill to #ff5500. Keep everything else in the SVG unchanged.".to_owned();
-            let request =
-                cx.update(|app| file_window_snapshot::canvas_request(&view, message, app));
-            let selection = request
-                .selection
-                .as_deref()
-                .expect("selected layer context");
-            assert!(
-                selection.contains("Launch.canvas/Home/Hero.svg")
-                    && selection.contains(r#"id="sun", outline 12"#),
-                "request identifies the clicked SVG element: {selection}"
+            assert_eq!(
+                state(cx).selection_label().as_deref(),
+                Some("Sun"),
+                "the chat names the clicked layer"
             );
         }
-        if width < 1040.0 {
-            click(cx, window, width - 56.0, 22.0);
+        if width < 1092.0 {
+            click(cx, window, width - PROPERTIES, 22.0);
         }
         assert_eq!(
             panel(cx),
@@ -236,9 +223,6 @@ pub(super) fn capture(
         if suffix.is_empty() {
             // Exercise the toolbar and the viewport together: zoom anchors the selected sun,
             // while the small curve and text near its center remain visible at 800%.
-            let bounds = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
-            let zoom_in = f32::from(bounds.origin.x + bounds.size.width) - 20.0;
-            let zoom_out = zoom_in - 64.0;
             let scene = match state(cx).images.get(&key) {
                 Some(FrameImage::Ready(FrameDrawing::Vector(scene))) => scene.clone(),
                 _ => panic!("native vector scene is missing"),
@@ -246,7 +230,7 @@ pub(super) fn capture(
             for target in [2.0, 8.0] {
                 while state(cx).zoom() < target {
                     let before = state(cx).zoom();
-                    click(cx, window, zoom_in, 65.0);
+                    click_dock(cx, window, &view, ZOOM_IN);
                     assert!(
                         state(cx).zoom() > before,
                         "zoom-in must advance to {target}"
@@ -269,8 +253,8 @@ pub(super) fn capture(
                     // region come from the curved path, and in the second from the text.
                     // Scale coordinates to the screenshot's device-pixel dimensions.
                     for (label, (x0, y0, x1, y1)) in [
-                        ("curve", (600, 100, 850, 160)),
-                        ("text", (650, 275, 840, 335)),
+                        ("curve", (600, 80, 850, 140)),
+                        ("text", (650, 255, 840, 315)),
                     ] {
                         let (width, height) = screenshot.dimensions();
                         let mut dark = 0;
@@ -295,7 +279,7 @@ pub(super) fn capture(
             }
             while state(cx).zoom() > 0.4 {
                 let before = state(cx).zoom();
-                click(cx, window, zoom_out, 65.0);
+                click_dock(cx, window, &view, ZOOM_OUT);
                 assert!(state(cx).zoom() < before, "zoom-out must advance");
             }
             assert_eq!(state(cx).zoom(), 0.4);
@@ -311,7 +295,7 @@ pub(super) fn capture(
             let original = source(cx);
             let original_shape = rushdino_desktop::models::canvas::edit::inspect(&original, "12")
                 .expect("original sun");
-            drag(cx, window, (727.0, 362.0), (739.0, 370.0));
+            drag(cx, window, (727.0, 322.0), (739.0, 330.0));
             let resized = source(cx);
             let resized_shape = rushdino_desktop::models::canvas::edit::inspect(&resized, "12")
                 .expect("resized sun");
@@ -325,13 +309,13 @@ pub(super) fn capture(
                     && (resized_shape.y.unwrap() - original_shape.y.unwrap()).abs() < 0.01,
                 "resize keeps the opposite corner fixed"
             );
-            click(cx, window, 807.0, 65.0);
+            click(cx, window, width - UNDO, 22.0);
             assert_eq!(
                 source(cx),
                 original,
                 "undo restores the SVG before resizing"
             );
-            drag(cx, window, (674.0, 310.0), (686.0, 318.0));
+            drag(cx, window, (674.0, 270.0), (686.0, 278.0));
             let moved = source(cx);
             let moved_shape =
                 rushdino_desktop::models::canvas::edit::inspect(&moved, "12").expect("moved sun");
@@ -339,7 +323,7 @@ pub(super) fn capture(
                 moved_shape.x > original_shape.x && moved_shape.y > original_shape.y,
                 "drag moves the selected layer"
             );
-            click(cx, window, 807.0, 65.0);
+            click(cx, window, width - UNDO, 22.0);
             assert_eq!(
                 source(cx),
                 original,
@@ -355,7 +339,7 @@ pub(super) fn capture(
                 edited.contains("id=\"sun\" data-name=\"Sun\" cx=\"1033\""),
                 "changing X updates the selected ellipse in SVG: {edited}"
             );
-            click(cx, window, 296.0, 65.0);
+            click_dock(cx, window, &view, ADD_RECTANGLE);
             let inserted = source(cx);
             assert_ne!(inserted, edited, "inserting a rectangle changes the SVG");
             assert_eq!(
@@ -363,17 +347,17 @@ pub(super) fn capture(
                 edited.matches("<rect").count() + 1,
                 "one rectangle was inserted"
             );
-            click(cx, window, 807.0, 65.0);
+            click(cx, window, width - UNDO, 22.0);
             assert_eq!(
                 source(cx),
                 edited,
                 "undo restores the exact SVG before insertion"
             );
-            click(cx, window, 835.0, 65.0);
+            click(cx, window, width - REDO, 22.0);
             assert_eq!(source(cx), inserted, "redo restores the inserted rectangle");
         }
         let before_team = svg_source(&state(cx));
-        click(cx, window, width - 24.0, 22.0);
+        click(cx, window, width - TEAM, 22.0);
         assert_eq!(
             panel(cx),
             Some("Team"),
@@ -397,30 +381,27 @@ pub(super) fn capture(
                 .expect("save canvas team");
             files.push(team);
         }
-        click(cx, window, width - 56.0, 22.0);
+        click(cx, window, width - PROPERTIES, 22.0);
         assert_eq!(
             panel(cx),
             Some("Properties"),
             "Properties header button remains reachable"
         );
-        click(cx, window, width - 24.0, 22.0);
+        click(cx, window, width - TEAM, 22.0);
         assert_eq!(
             panel(cx),
             Some("Team"),
             "Team header button remains reachable"
         );
-        let board = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
-        let board_left: f32 = board.origin.x.into();
-        let board_width: f32 = board.size.width.into();
         let zoom_before = state(cx).zoom();
-        click(cx, window, board_left + board_width - 20.0, 65.0);
+        click_dock(cx, window, &view, ZOOM_IN);
         assert!(
             state(cx).zoom() > zoom_before,
             "zoom in is reachable at {width} × {height}"
         );
-        let before_layers = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
-        click(cx, window, board_left + 20.0, 65.0);
-        let after_layers = cx.update(|app| file_window_snapshot::canvas_board_bounds(&view, app));
+        let before_layers = cx.update(|app| file_page_snapshot::canvas_board_bounds(&view, app));
+        click_dock(cx, window, &view, LAYERS);
+        let after_layers = cx.update(|app| file_page_snapshot::canvas_board_bounds(&view, app));
         assert_ne!(
             before_layers.origin.x, after_layers.origin.x,
             "layers control changes visible board origin at {width} × {height}"
@@ -455,11 +436,32 @@ pub(super) fn capture(
             );
         }
         println!("responsive {mode} {width}x{height}: properties, team, zoom, layers passed");
-        cx.update_window(window, |_, window, _| window.remove_window())
-            .expect("close canvas window");
-        cx.run_until_parked();
+        file_page::close(cx, app_state, window);
+        cx.update(|app| app_state.update(app, |state, _| state.sidebar = Default::default()));
     }
     files
+}
+
+/// The page header's buttons, from the window's right edge.
+const TEAM: f32 = 62.0;
+const PROPERTIES: f32 = 94.0;
+const REDO: f32 = 126.0;
+const UNDO: f32 = 158.0;
+/// The dock's tools, from the middle of the board.
+const LAYERS: f32 = -152.0;
+const ADD_RECTANGLE: f32 = -81.0;
+const ZOOM_OUT: f32 = 50.0;
+const ZOOM_IN: f32 = 122.0;
+
+fn click_dock(
+    cx: &mut VisualTestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<FilePage>,
+    tool: f32,
+) {
+    let board = cx.update(|app| file_page_snapshot::canvas_board_bounds(view, app));
+    let at = board.bottom_center();
+    click(cx, window, f32::from(at.x) + tool, f32::from(at.y) - 36.0);
 }
 
 fn svg_source(canvas: &CanvasState) -> String {
@@ -472,12 +474,12 @@ fn svg_source(canvas: &CanvasState) -> String {
 
 fn assert_board_bounds(
     cx: &mut VisualTestAppContext,
-    view: &Entity<FileWindow>,
+    view: &Entity<FilePage>,
     width: f32,
     height: f32,
     panel_width: f32,
 ) {
-    let bounds = cx.update(|app| file_window_snapshot::canvas_board_bounds(view, app));
+    let bounds = cx.update(|app| file_page_snapshot::canvas_board_bounds(view, app));
     let x: f32 = bounds.origin.x.into();
     let y: f32 = bounds.origin.y.into();
     let w: f32 = bounds.size.width.into();
@@ -487,8 +489,8 @@ fn assert_board_bounds(
         "board and panel must not overlap at {width} × {height}: {bounds:?}"
     );
     assert!(
-        y >= 80.0 && (y + h - height).abs() < 1.0 && w >= 440.0,
-        "toolbar and board remain within window at {width} × {height}: {bounds:?}"
+        y >= 40.0 && (y + h - height).abs() < 1.0 && w >= 440.0,
+        "the board fills the page under its header at {width} × {height}: {bounds:?}"
     );
 }
 

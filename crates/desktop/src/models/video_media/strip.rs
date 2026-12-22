@@ -8,7 +8,7 @@ use std::{
 
 use gpui::RenderImage;
 
-use super::{MEDIA_FORMATS, tool};
+use super::{MEDIA_FORMATS, SOUND_FORMATS, tool};
 
 const WIDTH: u32 = 112;
 const HEIGHT: u32 = 64;
@@ -23,18 +23,53 @@ pub struct Strip {
 
 /// Analyze a local staged source. Call from a background worker: decoding may take time.
 pub fn analyze(path: &Path, duration_us: u64) -> Result<Strip, String> {
+    Ok(Strip {
+        pictures: pictures(path, duration_us, PICTURE_COUNT)?,
+        peaks: waveform(path, duration_us, BARS),
+    })
+}
+
+/// `count` small pictures along the length of a video.
+pub fn pictures(
+    path: &Path,
+    duration_us: u64,
+    count: u64,
+) -> Result<Vec<Arc<RenderImage>>, String> {
     if duration_us == 0 {
         return Err("Media duration is zero".into());
     }
-    let mut pictures = Vec::with_capacity(PICTURE_COUNT as usize);
-    for index in 0..PICTURE_COUNT {
+    let mut pictures = Vec::with_capacity(count as usize);
+    for index in 0..count {
         // Sample the middle of each interval, avoiding a possibly empty last frame.
-        let offset = (duration_us as u128 * (2 * index + 1) as u128) / (2 * PICTURE_COUNT) as u128;
+        let offset = (duration_us as u128 * (2 * index + 1) as u128) / (2 * count) as u128;
         let seconds = format!("{:.6}", offset as f64 / 1_000_000.0);
         let output = tool("ffmpeg")
-            .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-format_whitelist", MEDIA_FORMATS, "-ss", &seconds, "-i"])
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-format_whitelist",
+                MEDIA_FORMATS,
+                "-ss",
+                &seconds,
+                "-i",
+            ])
             .arg(path)
-            .args(["-map", "0:v:0", "-frames:v", "1", "-vf", "scale=112:64:force_original_aspect_ratio=decrease,pad=112:64:(ow-iw)/2:(oh-ih)/2:black,setsar=1", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"])
+            .args([
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=112:64:force_original_aspect_ratio=increase,crop=112:64,setsar=1",
+                "-pix_fmt",
+                "bgra",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
             .stderr(Stdio::null())
             .output()
             .map_err(|error| format!("Could not start ffmpeg: {error}"))?;
@@ -47,13 +82,12 @@ pub fn analyze(path: &Path, duration_us: u64) -> Result<Strip, String> {
     if pictures.is_empty() {
         return Err("Could not decode media thumbnails".into());
     }
-    Ok(Strip {
-        pictures,
-        peaks: waveform(path, duration_us),
-    })
+    Ok(pictures)
 }
 
-fn waveform(path: &Path, duration_us: u64) -> Vec<f32> {
+/// Loudness over the length of the sound in `bars` steps, 0 to 1 of the loudest; empty for
+/// silence or no sound.
+pub fn waveform(path: &Path, duration_us: u64, bars: usize) -> Vec<f32> {
     let duration = format!("{:.6}", duration_us as f64 / 1_000_000.0);
     let mut child = match tool("ffmpeg")
         .args([
@@ -63,7 +97,7 @@ fn waveform(path: &Path, duration_us: u64) -> Vec<f32> {
             "-protocol_whitelist",
             "file,pipe",
             "-format_whitelist",
-            MEDIA_FORMATS,
+            SOUND_FORMATS,
             "-i",
         ])
         .arg(path)
@@ -86,12 +120,12 @@ fn waveform(path: &Path, duration_us: u64) -> Vec<f32> {
     let total_samples = (duration_us as u128 * SAMPLE_RATE as u128 / 1_000_000).max(1);
     let mut reader = BufReader::new(stdout);
     let mut bytes = [0_u8; 4];
-    let mut peaks = vec![0_f32; BARS];
+    let mut peaks = vec![0_f32; bars];
     let mut sample = 0_u128;
     while reader.read_exact(&mut bytes).is_ok() {
         let value = f32::from_le_bytes(bytes).abs();
         if value.is_finite() {
-            let bin = (sample * BARS as u128 / total_samples).min((BARS - 1) as u128) as usize;
+            let bin = (sample * bars as u128 / total_samples).min((bars - 1) as u128) as usize;
             peaks[bin] = peaks[bin].max(value);
         }
         sample += 1;
@@ -99,6 +133,11 @@ fn waveform(path: &Path, duration_us: u64) -> Vec<f32> {
     if !child.wait().is_ok_and(|status| status.success()) {
         return Vec::new();
     }
+    to_loudest(peaks)
+}
+
+/// Bars as shares of the loudest one; none for silence.
+pub(crate) fn to_loudest(mut peaks: Vec<f32>) -> Vec<f32> {
     let max = peaks.iter().copied().fold(0.0_f32, f32::max);
     if max <= 0.000_001 {
         return Vec::new();

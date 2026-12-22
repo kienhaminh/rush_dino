@@ -372,8 +372,13 @@ pub struct AppState {
     pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
-    /// The file windows open now, by (Space id, path), so opening a file again focuses it.
-    pub file_windows: HashMap<(String, String), gpui::AnyWindowHandle>,
+    /// The file My Space shows as a page now, if one is open.
+    pub file_page: Option<crate::views::file_page::FilePlace>,
+    /// What was asked of My Space's page; the page takes it.
+    pub file_request: Option<crate::views::file_page::FileRequest>,
+    /// The file page's side panel as the operator last left it; `None` leaves it to the room
+    /// the page has. For this session only.
+    pub file_panel: Option<bool>,
     /// Telegram status per bot id, for the inspector's Communication row.
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
@@ -822,7 +827,9 @@ impl AppState {
             task_delete_error: None,
             sidebar: Default::default(),
             brain: Default::default(),
-            file_windows: HashMap::new(),
+            file_page: None,
+            file_request: None,
+            file_panel: None,
             telegram_status: HashMap::new(),
             hand_over: None,
             server_gate_waived: None,
@@ -1561,7 +1568,21 @@ impl AppState {
         );
     }
 
+    /// Goes to a section. My Space from a file's page there goes back to the folder.
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        if section == NavSection::Spaces
+            && self.active_section == section
+            && self.file_page.is_some()
+        {
+            self.file_request = Some(crate::views::file_page::FileRequest::ShowFolder);
+            cx.notify();
+            return;
+        }
+        self.show_section(section, cx);
+    }
+
+    /// Shows a section as it was left.
+    pub(crate) fn show_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
         if self.active_section != section {
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
@@ -2400,7 +2421,7 @@ impl AppState {
     }
 
     /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
-    /// Space's tree and presence while Spaces is, presence for open file windows, and
+    /// Space's tree and presence while Spaces is, presence for an open file page, and
     /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {
@@ -2422,8 +2443,8 @@ impl AppState {
                         }
                     }
                     if state.server_status.is_ready() {
-                        // Open file windows show who is in their file from any page.
-                        state.refresh_window_presence(cx);
+                        // An open file page shows who is in its file.
+                        state.refresh_file_presence(cx);
                         // Needs you counts what waits in every chat, from any page.
                         state.refresh_needs_you(cx);
                     }

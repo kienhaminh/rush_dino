@@ -1,8 +1,7 @@
-//! A real file-window fixture for reviewing and exercising the song studio.
-use std::{cell::RefCell, path::Path, rc::Rc};
+//! A real file-page fixture for reviewing and exercising the song studio.
+use std::path::Path;
 
-use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, px, size};
-use gpui_component::Root;
+use gpui::{Entity, VisualTestAppContext};
 use rushdino_desktop::{
     models::{
         song::Song,
@@ -10,11 +9,11 @@ use rushdino_desktop::{
     },
     state::AppState,
     theme::AppearancePreference,
-    views::file_window::{FileWindow, snapshot as file_window_snapshot},
+    views::file_page::snapshot as file_page_snapshot,
 };
 use serde_json::json;
 
-use super::{apply_base_fixture, click, settle};
+use super::{apply_base_fixture, click, file_page};
 
 pub const SCENE: &str = "file_song_studio";
 const SPACE: &str = "space-song";
@@ -82,29 +81,16 @@ pub fn capture(
                 cx.notify();
             });
         });
-        let saved_view: Rc<RefCell<Option<Entity<FileWindow>>>> = Rc::new(RefCell::new(None));
-        let handle = saved_view.clone();
-        let window: AnyWindowHandle = cx
-            .open_offscreen_window(size(px(width), px(height)), |window, app| {
-                let view = file_window_snapshot::song_window(
-                    app_state.clone(),
-                    (SPACE, PATH),
-                    detail,
-                    song,
-                    window,
-                    app,
-                );
-                *handle.borrow_mut() = Some(view.clone());
-                app.new(|cx| Root::new(view, window, cx))
-            })
-            .expect("open song window")
-            .into();
-        cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
-            .expect("initial song frame");
-        settle(cx);
-        let view = saved_view.borrow().as_ref().expect("song view").clone();
+        let (window, view) = file_page::open(
+            cx,
+            app_state,
+            (SPACE, PATH),
+            (width, height),
+            Some(detail),
+            file_page_snapshot::Contents::Song(Box::new(song)),
+        );
         let state = |cx: &mut VisualTestAppContext| {
-            cx.update(|app| file_window_snapshot::song_state(&view, app))
+            cx.update(|app| file_page_snapshot::song_state(&view, app))
         };
         let file = format!("{SCENE}_{mode}{suffix}.png");
         cx.capture_screenshot(window)
@@ -117,24 +103,21 @@ pub fn capture(
 
         // Fixed window coordinates deliberately exercise the same visible controls as a user.
         // If the layout changes, the state assertions identify stale hit targets.
+        // The page's left edge (the sidebar hides in the small window), the middle of its tabs
+        // and the top of the editor under them.
+        let (left, tabs, editor) = if suffix.is_empty() {
+            (296.0, 304.0, 337.0)
+        } else {
+            (0.0, 291.0, 324.0)
+        };
         let before_notes = state(cx).1.expect("song before composing").notes.len();
-        click(
-            cx,
-            window,
-            80.0,
-            if suffix.is_empty() { 440.0 } else { 340.0 },
-        );
+        click(cx, window, left + 700.0, editor + 100.0);
         assert_eq!(
             state(cx).1.expect("song after composing").notes.len(),
             before_notes + 1,
             "piano click inserts a note"
         );
-        click(
-            cx,
-            window,
-            111.0,
-            if suffix.is_empty() { 357.0 } else { 257.0 },
-        );
+        click(cx, window, left + 108.0, tabs);
         assert_eq!(state(cx).0, "Beats", "beats tab is reachable");
         let beats = format!("{SCENE}_beats_{mode}{suffix}.png");
         cx.capture_screenshot(window)
@@ -152,8 +135,8 @@ pub fn capture(
         click(
             cx,
             window,
-            91.0,
-            if suffix.is_empty() { 495.0 } else { 395.0 },
+            left + 86.0,
+            editor + if suffix.is_empty() { 45.0 } else { 85.0 },
         );
         let after_beat = state(cx)
             .1
@@ -166,12 +149,7 @@ pub fn capture(
             before_beat, after_beat,
             "beat cell toggles the drum pattern"
         );
-        click(
-            cx,
-            window,
-            224.0,
-            if suffix.is_empty() { 357.0 } else { 257.0 },
-        );
+        click(cx, window, left + 218.0, tabs);
         assert_eq!(
             state(cx).0,
             "Mixer",
@@ -193,8 +171,8 @@ pub fn capture(
         click(
             cx,
             window,
-            300.0,
-            if suffix.is_empty() { 409.0 } else { 309.0 },
+            left + 68.0,
+            editor + if suffix.is_empty() { 260.0 } else { 106.0 },
         );
         let after = state(cx)
             .1
@@ -207,9 +185,7 @@ pub fn capture(
             after < before,
             "clicking the fader must change the first track ({before} -> {after})"
         );
-        cx.update_window(window, |_, window, _| window.remove_window())
-            .expect("close song window");
-        cx.run_until_parked();
+        file_page::close(cx, app_state, window);
     }
     files
 }

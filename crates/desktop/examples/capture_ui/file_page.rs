@@ -1,0 +1,63 @@
+//! Opens the app on a file's page, as a click in My Space does, and fills it with a fixture.
+use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, px, size};
+use gpui_component::Root;
+use rushdino_desktop::{
+    shell::RootShell,
+    state::AppState,
+    views::file_page::{FilePage, snapshot},
+};
+use std::{cell::RefCell, rc::Rc};
+
+use super::settle;
+use rushdino_desktop::models::spaces::FileDetail;
+
+/// The app's window on the page of `path` in `space`, and that page.
+pub fn open(
+    cx: &mut VisualTestAppContext,
+    app_state: &Entity<AppState>,
+    (space, path): (&str, &str),
+    (width, height): (f32, f32),
+    detail: Option<FileDetail>,
+    contents: snapshot::Contents,
+) -> (AnyWindowHandle, Entity<FilePage>) {
+    cx.update(|app| {
+        app_state.update(app, |state, _| snapshot::request(state, space, path));
+    });
+    let shell: Rc<RefCell<Option<Entity<RootShell>>>> = Rc::new(RefCell::new(None));
+    let opened = shell.clone();
+    let window: AnyWindowHandle = cx
+        .open_offscreen_window(size(px(width), px(height)), |window, app| {
+            let shell = app.new(|cx| RootShell::new(app_state.clone(), window, cx));
+            *opened.borrow_mut() = Some(shell.clone());
+            app.new(|cx| Root::new(shell, window, cx))
+        })
+        .expect("open the app")
+        .into();
+    cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
+        .expect("initial frame");
+    settle(cx);
+    let shell = shell.borrow_mut().take().expect("shell");
+    let page = cx
+        .update(|app| shell.read(app).file_page(app))
+        .expect("the file's page is open");
+    cx.update_window(window, |_, window, app| {
+        snapshot::fill(&page, detail, contents, window, app)
+    })
+    .expect("fill the page");
+    settle(cx);
+    (window, page)
+}
+
+/// Closes the window and leaves no file open for the next scene.
+pub fn close(cx: &mut VisualTestAppContext, app_state: &Entity<AppState>, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .expect("close the app");
+    cx.update(|app| {
+        app_state.update(app, |state, _| {
+            state.file_page = None;
+            state.file_request = None;
+            state.file_panel = None;
+        });
+    });
+    cx.run_until_parked();
+}

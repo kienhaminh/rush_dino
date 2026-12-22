@@ -566,7 +566,7 @@ fn source_files_and_legacy_catalog_entries_open_as_plain_text() {
         FileKind::from_name("page.HTML"),
     ] {
         assert_eq!(kind, FileKind::Text);
-        assert!(kind.opens_in_window());
+        assert!(kind.opens_as_page());
         assert_eq!(json!(kind), "text");
     }
 }

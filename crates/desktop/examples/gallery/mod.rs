@@ -733,6 +733,28 @@ impl Gallery {
                     .child(t::floating_surface(div().px_4().py_3(), r).child("Floating surface")),
             )
             .child(
+                row("Stage and dock", r).child(
+                    div()
+                        .relative()
+                        .w(px(360.))
+                        .h(px(140.))
+                        .child(t::stage_glow(t::RADIUS_LG, r))
+                        .child(t::dock(
+                            [
+                                t::action_icon("dock-out", IconName::Minus, "Zoom out")
+                                    .into_any_element(),
+                                t::dock_number("100%".into(), 44., r),
+                                t::action_icon("dock-in", IconName::Plus, "Zoom in")
+                                    .into_any_element(),
+                                t::dock_gap(r).into_any_element(),
+                                t::action_icon("dock-fit", IconName::Maximize, "Fit")
+                                    .into_any_element(),
+                            ],
+                            r,
+                        )),
+                ),
+            )
+            .child(
                 row("Portrait light", r).child(div().p_4().child(t::portrait_aura(
                     div().size(px(72.)).rounded(t::RADIUS_PILL).bg(r.accent),
                     px(72.),

@@ -24,6 +24,7 @@ mod dialogs;
 mod focus;
 mod motion;
 mod sideways;
+mod stage;
 mod states;
 mod tables;
 pub use animation::*;
@@ -32,6 +33,7 @@ pub use dialogs::*;
 pub use focus::*;
 pub use motion::*;
 pub use sideways::Sideways;
+pub use stage::*;
 pub use states::*;
 pub use tables::*;
 

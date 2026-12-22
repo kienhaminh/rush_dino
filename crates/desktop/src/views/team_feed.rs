@@ -1,4 +1,4 @@
-//! The team feed a file window shows: the user's bubbles, Dino's replies, numbered team
+//! The team feed a file page shows: the user's bubbles, Dino's replies, numbered team
 //! posts, work items, open questions and the working line.
 
 use std::collections::{HashMap, HashSet};

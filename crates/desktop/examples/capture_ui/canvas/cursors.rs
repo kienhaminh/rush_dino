@@ -1,7 +1,6 @@
 //! Collaboration snapshot in the native Canvas window.
-use super::super::{LARGE, apply_base_fixture, settle};
-use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, px, size};
-use gpui_component::Root;
+use super::super::{LARGE, apply_base_fixture, file_page};
+use gpui::{Entity, VisualTestAppContext};
 use rushdino_desktop::{state::AppState, theme::AppearancePreference};
 use serde_json::json;
 use std::{path::Path, sync::Arc};
@@ -25,7 +24,7 @@ pub(super) fn capture(
         FrameKind, Layer, frame_key, parse_frame,
     };
     use rushdino_desktop::models::spaces::{FileDetail, FolderSpace};
-    use rushdino_desktop::views::file_window::snapshot as file_window_snapshot;
+    use rushdino_desktop::views::file_page::snapshot as file_page_snapshot;
 
     const SPACE: &str = "space-landing";
     const CANVAS: &str = "Landing.canvas";
@@ -229,31 +228,21 @@ pub(super) fn capture(
             cx.notify();
         });
     });
-    let window: AnyWindowHandle = cx
-        .open_offscreen_window(size(px(LARGE.0), px(LARGE.1)), |window, app| {
-            let view = file_window_snapshot::canvas_window(
-                app_state.clone(),
-                (SPACE, CANVAS),
-                detail,
-                canvas,
-                cursors,
-                window,
-                app,
-            );
-            app.new(|cx| Root::new(view, window, cx))
-        })
-        .expect("open offscreen canvas window")
-        .into();
-    settle(cx);
+    let (window, _) = file_page::open(
+        cx,
+        app_state,
+        (SPACE, CANVAS),
+        LARGE,
+        Some(detail),
+        file_page_snapshot::Contents::Canvas(Box::new(canvas), cursors),
+    );
     let image = cx
         .capture_screenshot(window)
         .expect("Metal offscreen capture_screenshot");
     image.save(path).expect("save screenshot png");
     println!("captured {}", path.display());
-    cx.update_window(window, |_, window, _| window.remove_window())
-        .expect("close offscreen window");
+    file_page::close(cx, app_state, window);
     cx.update(|app| app_state.update(app, |s, _| s.spaces.list.clear()));
-    cx.run_until_parked();
 }
 
 /// One shape of a fixture frame: a named box, or a text line (its box sits above its baseline).

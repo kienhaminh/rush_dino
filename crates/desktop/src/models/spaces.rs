@@ -1,6 +1,6 @@
 //! Folder Spaces (`/api/spaces/*`): a Space is a real folder on disk holding files of many
 //! kinds. Its screen lists the folder tree and who is present;
-//! each file opens its own window with a team chat.
+//! each file opens as a page with a team chat.
 
 use serde::{Deserialize, Serialize};
 
@@ -90,12 +90,10 @@ impl FileKind {
         }
     }
 
-    /// Kinds a file window edits in place (the rest open in their own app).
-    pub fn opens_in_window(self) -> bool {
-        matches!(
-            self,
-            Self::Canvas | Self::Song | Self::Video | Self::Doc | Self::Text
-        )
+    /// Kinds with a page in the app: an editor, or a viewer for media (the rest are only shown
+    /// in Finder).
+    pub fn opens_as_page(self) -> bool {
+        !matches!(self, Self::Folder | Self::Other)
     }
 
     /// The filter tab a kind falls under on the Space screen.
@@ -334,7 +332,7 @@ pub struct SpacePresence {
     pub state: String,
 }
 
-/// A file opened in its own window: its shared conversation and mission.
+/// A file opened on its own page: its shared conversation and mission.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceFile {
@@ -642,7 +640,7 @@ pub fn presence_line(p: &SpacePresence) -> String {
     }
 }
 
-/// The team the file window's header shows: bots with a post, a task or a live presence there.
+/// The team the file page's header shows: bots with a post, a task or a live presence there.
 pub fn file_team(detail: &FileDetail) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     let mut push = |id: &str| {

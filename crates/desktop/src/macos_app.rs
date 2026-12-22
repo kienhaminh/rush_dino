@@ -11,11 +11,11 @@ pub const APP_COPYRIGHT: &str = "Copyright © 2026 RushDino. All rights reserved
 #[cfg(target_os = "macos")]
 pub const APP_ICON_ICNS: &[u8] = include_bytes!("../assets/macos/AppIcon.icns");
 
-/// Computes the native macOS window title for the active section and open Space's name.
-pub fn window_title(section: NavSection, active_space: Option<&str>) -> String {
+/// Computes the native macOS window title for the active section and what is open in My Space.
+pub fn window_title(section: NavSection, open_in_space: Option<&str>) -> String {
     match section {
         NavSection::Chat => APP_NAME.to_owned(),
-        NavSection::Spaces => match active_space.filter(|name| !name.trim().is_empty()) {
+        NavSection::Spaces => match open_in_space.filter(|name| !name.trim().is_empty()) {
             Some(name) => format!("{APP_NAME} — {name}"),
             None => format!("{APP_NAME} — {}", section.label()),
         },

@@ -220,7 +220,7 @@ pub fn open_message_link(href: &str, cx: &mut App) {
             let Some(target) = cx.try_global::<LinkTarget>().map(|t| t.0.clone()) else {
                 return;
             };
-            let _ = target.update(cx, |state, cx| state.open_file_window(&space_id, &path, cx));
+            let _ = target.update(cx, |state, cx| state.open_file(&space_id, &path, cx));
         }
         MessageLink::External => {
             let _ = open::that(href);
@@ -299,7 +299,7 @@ fn open_context_source(state: &mut AppState, id: String, cx: &mut gpui::Context<
                             .and_then(|n| n.to_str())
                             .unwrap_or("Document.md")
                             .to_owned();
-                        super::file_window::document::revision::open_markdown(
+                        super::file_page::document::revision::open_markdown(
                             title,
                             content,
                             Some(path),

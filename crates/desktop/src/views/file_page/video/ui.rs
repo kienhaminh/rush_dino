@@ -1,0 +1,470 @@
+//! Video workspace in a Space file page. The clip under the playhead is the
+//! selection used by the inspector, the keyboard and the file's team chat.
+mod inspector;
+mod library;
+mod timeline;
+
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    relative,
+};
+use gpui_component::{
+    Disableable as _, Selectable as _, h_flex,
+    input::Input,
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement as _,
+    tab::{Tab, TabBar},
+    v_flex,
+};
+use gpui_kit_assets::IconName as KitIcon;
+use rushdino_video::{Aspect, Edge, Edit, Project};
+
+use super::super::{header::notice_line, piece_id};
+use super::{
+    FilePage, file_name,
+    jobs::{Output, footage, subtitle},
+    time,
+};
+use crate::fonts::MONO_FONT_FAMILY;
+use crate::theme::TypeScale as _;
+use crate::theme::{
+    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
+    primary_button, secondary_button, section_heading,
+};
+use crate::theme::{menu_button, page_content_padding, stage_glow, stage_light, toolbar_title};
+use gpui_component::Icon;
+
+impl FilePage {
+    pub(in crate::views::file_page) fn render_video(
+        &self,
+        rush: RushTheme,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let v = &self.video;
+        let Some(p) = v.project.as_ref() else {
+            if let Some(error) = &v.save_error {
+                return crate::theme::load_failed(
+                    "video-retry",
+                    "Couldn’t open video",
+                    error,
+                    cx.listener(|this, _, _, cx| this.load_video(cx)),
+                    &rush,
+                )
+                .into_any_element();
+            }
+            return v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(crate::theme::loading_line("Opening video…", &rush))
+                .into_any_element();
+        };
+        let empty = p.clips.is_empty();
+        let compact = width < 980.;
+        let padding = page_content_padding(window);
+        let short = window.viewport_size().height < px(650.);
+        // A new project in a Space without footage is one question: which video to start from.
+        let blank = empty && !v.library.as_ref().is_some_and(|files| !files.is_empty());
+        v_flex()
+            .size_full()
+            .type_size(TYPE_MICRO)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .when(!v.theater && !blank, |row| {
+                        row.child(self.video_library(p, rush, compact, cx))
+                    })
+                    .child(self.video_preview(p, rush, cx))
+                    .when(!empty && !compact && !v.theater, |row| {
+                        row.child(self.video_inspector(p, rush, false, cx))
+                    }),
+            )
+            .when(!empty, |page| {
+                page.child(self.video_timeline(p, rush, width, padding, short, cx))
+            })
+            .into_any_element()
+    }
+
+    /// Undo, redo, subtitles and Export, in the page's header.
+    pub(in crate::views::file_page) fn video_actions(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let v = &self.video;
+        let Some(p) = v.project.as_ref() else {
+            return Vec::new();
+        };
+        let mut actions = vec![
+            action_icon("video-undo", KitIcon::Undo2, "Undo  ⌘Z")
+                .disabled(v.undo.is_empty())
+                .on_click(cx.listener(|this, _, _, cx| this.video_history(false, cx)))
+                .into_any_element(),
+            action_icon("video-redo", KitIcon::Redo2, "Redo  ⇧⌘Z")
+                .disabled(v.redo.is_empty())
+                .on_click(cx.listener(|this, _, _, cx| this.video_history(true, cx)))
+                .into_any_element(),
+        ];
+        if !p.captions.is_empty() {
+            actions.push(
+                secondary_button("video-srt")
+                    .label("Export SRT")
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.export_video(Output::Subtitles, cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        actions.push(
+            primary_button("video-export")
+                .label("Export MP4")
+                .loading(v.exporting())
+                .disabled(p.clips.is_empty() || v.exporting() || v.importing)
+                .on_click(cx.listener(|this, _, _, cx| this.export_video(Output::Movie, cx)))
+                .into_any_element(),
+        );
+        actions
+    }
+
+    /// What the video is busy with, or what went wrong: nothing while all is well.
+    pub(in crate::views::file_page) fn video_notice(
+        &self,
+        rush: RushTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let v = &self.video;
+        v.project.as_ref()?;
+        let error = v
+            .save_error
+            .as_deref()
+            .or(v.error.as_deref())
+            .or(v.player.error());
+        let exporting = v.exporting();
+        let said = if let Some(error) = error {
+            error.to_owned()
+        } else if v.importing {
+            "Importing sources…".into()
+        } else if exporting {
+            "Exporting MP4…".into()
+        } else if let Some(path) = &v.exported {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            format!("Exported {name}")
+        } else {
+            return None;
+        };
+        let mut actions = Vec::new();
+        if exporting {
+            actions.push(
+                ghost_button("cancel-video")
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.video.job = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if v.dirty && !v.saving && error.is_some() {
+            actions.push(
+                ghost_button("video-draft")
+                    .label("Save draft copy")
+                    .on_click(cx.listener(|this, _, _, cx| this.export_video(Output::Draft, cx)))
+                    .into_any_element(),
+            );
+            actions.push(if v.conflict {
+                ghost_button("reload-video")
+                    .label("Discard and reload")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_reload(window, cx)))
+                    .into_any_element()
+            } else {
+                ghost_button("retry-video")
+                    .label("Retry save")
+                    .on_click(cx.listener(|this, _, _, cx| this.save_video(cx)))
+                    .into_any_element()
+            });
+        }
+        if let Some(path) = v.exported.clone().filter(|_| error.is_none()) {
+            actions.push(
+                ghost_button("open-video-export")
+                    .label("Open file")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(e) = open::that(&path) {
+                            this.video.error = Some(e.to_string());
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
+        Some(notice_line(said, error.is_some(), actions, &rush))
+    }
+
+    fn ask_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Discard your local video edits?",
+            Some("This loads the version saved in the Space."),
+            &["Keep editing", "Discard"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if let Ok(1) = answer.await {
+                let _ = this.update(cx, |this, cx| this.read_video(true, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn video_preview(&self, p: &Project, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let v = &self.video;
+        let empty = p.clips.is_empty();
+        let preparing = v.job.as_ref().is_some_and(|j| j.preview);
+        let image = v.player.image();
+        let at = v.position;
+        let disabled = empty || v.job.is_some();
+        let playing = v.player.is_playing();
+        let play = if playing {
+            "Pause  Space"
+        } else {
+            "Play  Space"
+        };
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                v_flex()
+                    .relative()
+                    .flex_1()
+                    .size_full()
+                    .min_h_0()
+                    .bg(rush.sunken)
+                    .justify_center()
+                    .items_center()
+                    .overflow_hidden()
+                    .children(v.light().map(|light| stage_light(light, px(0.))))
+                    .when(empty, |stage| stage.child(stage_glow(px(0.), &rush)))
+                    .child(match image {
+                        Some(image) => div()
+                            .relative()
+                            .size_full()
+                            .p_4()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(image)
+                            .into_any_element(),
+                        None if empty => self.video_start(p, rush, cx),
+                        None if preparing => {
+                            crate::theme::loading_line("Preparing the preview…", &rush)
+                                .into_any_element()
+                        }
+                        None if v.proxy.is_some() => {
+                            crate::theme::loading_line("Loading the frame…", &rush)
+                                .into_any_element()
+                        }
+                        None => secondary_button("video-build")
+                            .icon(KitIcon::Play)
+                            .label("Build preview")
+                            .disabled(disabled)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.render_movie(None, false, cx)),
+                            )
+                            .into_any_element(),
+                    }),
+            )
+            .when(!empty, |page| {
+                page.child(
+                    h_flex()
+                        .h(px(48.))
+                        .px_3()
+                        .flex_shrink_0()
+                        .gap_1()
+                        .border_t_1()
+                        .border_color(rush.hair)
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .gap_1()
+                                .font_family(MONO_FONT_FAMILY)
+                                .child(div().text_color(rush.accent_text).child(time(at)))
+                                .child(
+                                    div()
+                                        .text_color(rush.text_muted)
+                                        .child(format!("/ {}", time(p.frames()))),
+                                ),
+                        )
+                        .child(
+                            action_icon("video-back", KitIcon::ChevronLeft, "Previous frame  ←")
+                                .disabled(empty || at == 0)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.seek_video(at.saturating_sub(1), cx)
+                                })),
+                        )
+                        .child(
+                            secondary_button("video-play")
+                                .icon(if playing {
+                                    KitIcon::Pause
+                                } else {
+                                    KitIcon::Play
+                                })
+                                .w(px(40.))
+                                .p_0()
+                                .mx_1()
+                                .tooltip(play)
+                                .accessibility_label(play)
+                                .disabled(disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.focus, cx);
+                                    this.play_video(cx);
+                                })),
+                        )
+                        .child(
+                            action_icon("video-forward", KitIcon::ChevronRight, "Next frame  →")
+                                .disabled(at + 1 >= p.frames())
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.seek_video(at + 1, cx)),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .justify_end()
+                                .gap_1()
+                                .child(self.frame_menu(p, rush, cx))
+                                .child(
+                                    action_icon(
+                                        "video-theater",
+                                        KitIcon::Maximize,
+                                        if v.theater {
+                                            "Show side panels"
+                                        } else {
+                                            "Expand preview"
+                                        },
+                                    )
+                                    .disabled(empty)
+                                    .toggled(v.theater)
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.video.theater = !this.video.theater;
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The page of a project without a clip: import one, in the shape it is for.
+    fn video_start(&self, p: &Project, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let has_files = self
+            .video
+            .library
+            .as_ref()
+            .is_some_and(|files| !files.is_empty());
+        v_flex()
+            .items_center()
+            .gap_2()
+            .p_6()
+            .text_center()
+            .child(
+                Icon::new(KitIcon::Film)
+                    .size(crate::theme::ICON_TILE)
+                    .text_color(rush.icon),
+            )
+            .child(toolbar_title(div()).child("Start your video"))
+            .child(
+                div()
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text_muted)
+                    .child(if has_files {
+                        "Import a video or choose one from Media."
+                    } else {
+                        "Import a video, then cut, caption and export it here."
+                    }),
+            )
+            .child(
+                h_flex()
+                    .mt_2()
+                    .gap_2()
+                    .child(
+                        secondary_button("video-import-empty")
+                            .icon(KitIcon::Plus)
+                            .label("Import video")
+                            .loading(self.video.importing)
+                            .disabled(self.video.importing)
+                            .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
+                    )
+                    .child(self.frame_menu(p, rush, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// The shape of the finished video, and how a picture of another shape sits in it.
+    fn frame_menu(&self, p: &Project, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let (shape, fill) = (p.aspect.clone(), p.fill_frame);
+        let page = cx.entity().downgrade();
+        menu_button("video-frame", aspect_ratio(&shape), &rush)
+            .accessibility_label(format!("Shape of the video, {}", aspect_ratio(&shape)))
+            .dropdown_menu(move |menu: PopupMenu, _, _| {
+                let edit = |op: Edit| {
+                    let page = page.clone();
+                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                        let _ = page.update(cx, |this, cx| this.edit_video(op.clone(), cx));
+                    }
+                };
+                let menu = [
+                    (Aspect::Landscape, "YouTube  1920 × 1080"),
+                    (Aspect::Portrait, "TikTok, Reels  1080 × 1920"),
+                    (Aspect::Square, "Square  1080 × 1080"),
+                ]
+                .into_iter()
+                .fold(menu, |menu, (aspect, label)| {
+                    menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(aspect == shape)
+                            .on_click(edit(Edit::SetAspect { aspect })),
+                    )
+                });
+                [(false, "Fit whole picture"), (true, "Fill the frame")]
+                    .into_iter()
+                    .fold(menu.separator(), |menu, (to, label)| {
+                        menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(to == fill)
+                                .on_click(edit(Edit::SetFillFrame { fill: to })),
+                        )
+                    })
+            })
+            .into_any_element()
+    }
+
+    fn edit_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        op: Edit,
+        cx: &mut Context<Self>,
+    ) -> crate::theme::ThemeButton {
+        ghost_button(id)
+            .label(label)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.edit_video(op.clone(), cx);
+            }))
+    }
+}
+
+fn aspect_ratio(aspect: &Aspect) -> &'static str {
+    match aspect {
+        Aspect::Landscape => "16∶9",
+        Aspect::Portrait => "9∶16",
+        Aspect::Square => "1∶1",
+    }
+}
