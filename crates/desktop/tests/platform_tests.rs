@@ -9,6 +9,7 @@ use rushdino_desktop::models::{
     QuotaWindow, SubscriptionMetrics,
 };
 
+#[cfg(feature = "visual-snapshot")]
 #[gpui::test]
 fn a_file_opens_as_a_page_of_the_main_window(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;

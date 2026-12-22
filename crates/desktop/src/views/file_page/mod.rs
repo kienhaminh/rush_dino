@@ -16,7 +16,6 @@ mod viewer;
 pub use leave::{Leave, LeaveNow};
 pub use open::{FilePlace, FileRequest};
 
-use canvas::Panel;
 use std::future::Future;
 use std::time::Duration;
 
@@ -190,8 +189,8 @@ pub mod snapshot {
         let page = view.read(cx);
         page.canvas_panel_open()
             .then_some(match page.canvas_editor.panel {
-                super::Panel::Properties => "Properties",
-                super::Panel::Team => "Team",
+                super::canvas::Panel::Properties => "Properties",
+                super::canvas::Panel::Team => "Team",
             })
     }
 

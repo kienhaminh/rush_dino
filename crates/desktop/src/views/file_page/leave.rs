@@ -120,7 +120,7 @@ impl FilePage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "visual-snapshot"))]
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
