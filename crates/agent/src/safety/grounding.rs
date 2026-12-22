@@ -18,7 +18,7 @@ static UUID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b").unwrap()
 });
 /// Long numbers: phone, order and account numbers written without separators.
-static LONG_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\+?\b\d{7,}\b").unwrap());
+static LONG_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\+?\b\d{8,}\b").unwrap());
 
 /// The most items named in one hold message.
 const MAX_LISTED: usize = 8;

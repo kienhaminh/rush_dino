@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rand::RngCore as _;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::api::{ApiClient, ApiError};
@@ -27,41 +27,6 @@ const PIECE_TRIES: u32 = 5;
 const MAX_CHUNK: usize = 1024 * 1024;
 /// The bundle's name in its upload; the target keeps it in no folder bots can reach.
 const BUNDLE_NAME: &str = "state.rdstate";
-
-/// What to do with a linked Space: a folder outside the source's RushDino home.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LinkedMode {
-    /// Clone the repository again from its remote.
-    Clone,
-    /// Carry the folder's files in the bundle.
-    Copy,
-    /// Leave the folder out.
-    Leave,
-}
-
-/// A linked Space on the source (`GET /api/state/linked-spaces`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LinkedSpace {
-    pub id: String,
-    pub name: String,
-    pub path: String,
-    #[serde(default)]
-    pub exists: bool,
-    #[serde(default)]
-    pub remote: Option<String>,
-    #[serde(default)]
-    pub branch: Option<String>,
-    /// Changes a clone would not carry.
-    #[serde(default)]
-    pub dirty: bool,
-    #[serde(default)]
-    pub files: u64,
-    #[serde(default)]
-    pub bytes: u64,
-    pub suggested: LinkedMode,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,8 +133,6 @@ pub struct MoveOptions {
     /// The source stops its outside work and the target runs it ("Hand over"); otherwise the
     /// source keeps running and the target starts with Telegram and routines off.
     pub hand_over: bool,
-    /// What to do with each linked Space, by id.
-    pub linked: BTreeMap<String, LinkedMode>,
     /// The target adds what it lacks and keeps all it has, rather than taking the source's
     /// data in place of its own.
     pub merge: bool,
@@ -366,15 +329,6 @@ impl ApiClient {
         self.get("/api/state").await
     }
 
-    /// The linked Spaces a move would clone, copy or leave out.
-    pub async fn linked_spaces(&self) -> Result<Vec<LinkedSpace>, ApiError> {
-        #[derive(Deserialize)]
-        struct Listed {
-            spaces: Vec<LinkedSpace>,
-        }
-        Ok(self.get::<Listed>("/api/state/linked-spaces").await?.spaces)
-    }
-
     /// Runs the work a hand-over stopped on this server again.
     pub async fn resume_hand_over(&self) -> Result<(), ApiError> {
         self.post_json::<Value>("/api/state/hand-over", Some(&json!({ "action": "resume" })))
@@ -446,7 +400,8 @@ pub async fn move_state(
         "secrets": options.secrets,
         "traces": options.traces,
         "handOver": options.hand_over,
-        "linkedSpaces": options.linked,
+        // Keep empty map for wire compatibility with older servers expecting this field.
+        "linkedSpaces": {},
     });
     // Older servers reject unknown request fields.
     if source_health.state_fast_move && target_health.state_fast_move {

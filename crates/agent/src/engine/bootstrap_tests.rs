@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use super::*;
 
+const NO_SPACE: crate::mission_folders::SpaceBinding = crate::mission_folders::SpaceBinding::None;
+
 #[test]
 fn title_from_does_not_panic_on_multibyte_utf8() {
     let input = format!("a{}", "🎉".repeat(16));
@@ -162,12 +164,12 @@ async fn context_map_is_ephemeral_and_tracks_bots_open_assignments() {
             policy_key: "wake:bot-a-1",
             chat: "inbox:bot-a",
             mission: None,
+            space: &NO_SPACE,
             receipt: None,
             audience: Audience::Team,
         },
         source: Some("inbox"),
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,
@@ -276,6 +278,7 @@ async fn prepare_places_roster_and_self_rules_before_history_and_context_map_at_
         policy_key: event,
         chat: "inbox:dev",
         mission: None,
+        space: &NO_SPACE,
         receipt: None,
         audience: Audience::Team,
     };
@@ -287,7 +290,6 @@ async fn prepare_places_roster_and_self_rules_before_history_and_context_map_at_
         scope: scope("event-1"),
         source: None,
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,
@@ -328,7 +330,6 @@ async fn prepare_places_roster_and_self_rules_before_history_and_context_map_at_
         scope: scope("event-2"),
         source: None,
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,
@@ -394,12 +395,12 @@ async fn prepare_gates_internal_work_sections_by_audience_and_source() {
             policy_key: "internal-1",
             chat: "inbox:dev",
             mission: None,
+            space: &NO_SPACE,
             receipt: None,
             audience: Audience::Team,
         },
         source: None,
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,
@@ -444,12 +445,12 @@ async fn prepare_gates_internal_work_sections_by_audience_and_source() {
                 policy_key: event,
                 chat: "channel:1",
                 mission: None,
+                space: &NO_SPACE,
                 receipt: None,
                 audience,
             },
             source,
             selected: &[],
-            project: None,
         }
         .prepare(
             &pool,
@@ -504,12 +505,12 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
                 policy_key: label,
                 chat: "desktop",
                 mission: None,
+                space: &NO_SPACE,
                 receipt: None,
                 audience,
             },
             source,
             selected: &[],
-            project: None,
         }
         .prepare(
             &pool,
@@ -577,12 +578,12 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
             policy_key: "group",
             chat: "group:1",
             mission: None,
+            space: &NO_SPACE,
             receipt: None,
             audience: Audience::Team,
         },
         source: Some("group"),
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,
@@ -626,6 +627,7 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
         policy_key: "wake:ev-map-1",
         chat: "inbox:coder",
         mission: None,
+        space: &NO_SPACE,
         receipt: None,
         audience: Audience::Team,
     };
@@ -643,12 +645,12 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
             policy_key: scope.policy_key,
             chat: scope.chat,
             mission: scope.mission,
+            space: &NO_SPACE,
             receipt: scope.receipt,
             audience: Audience::Team,
         },
         source: Some("inbox"),
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,
@@ -687,12 +689,12 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
             policy_key: scope.policy_key,
             chat: scope.chat,
             mission: scope.mission,
+            space: &NO_SPACE,
             receipt: scope.receipt,
             audience: Audience::Team,
         },
         source: Some("inbox"),
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,
@@ -720,12 +722,12 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
             policy_key: "wake:ev-outside-1",
             chat: "telegram:123",
             mission: None,
+            space: &NO_SPACE,
             receipt: None,
             audience: Audience::Outside,
         },
         source: Some("telegram"),
         selected: &[],
-        project: None,
     }
     .prepare(
         &pool,

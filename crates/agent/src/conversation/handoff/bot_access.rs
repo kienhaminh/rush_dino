@@ -75,21 +75,17 @@ pub async fn leave_note(
     let scope_id = match request.scope.as_str() {
         "chat" => chat.clone(),
         "space" => {
-            let space: Option<String> = if let Some(mission) = ctx.mission_id.as_deref() {
-                sqlx::query_scalar(
-                    "SELECT MIN(space_id) FROM space_files WHERE mission_id=? HAVING count(DISTINCT space_id)=1",
-                )
-                .bind(mission)
-                .fetch_optional(pool)
-                .await?
-            } else {
-                sqlx::query_scalar(
-                    "SELECT MIN(space_id) FROM space_files WHERE conversation_id=? HAVING count(DISTINCT space_id)=1",
-                )
-                .bind(&chat)
-                .fetch_optional(pool)
-                .await?
-            };
+            let space: Option<String> = sqlx::query_scalar(
+                "SELECT COALESCE(\
+                    (SELECT MIN(space_id) FROM space_files WHERE mission_id=? AND ? IS NOT NULL HAVING count(DISTINCT space_id)=1), \
+                    (SELECT MIN(space_id) FROM space_files WHERE conversation_id=? AND ? IS NOT NULL HAVING count(DISTINCT space_id)=1))",
+            )
+            .bind(ctx.mission_id.as_deref())
+            .bind(ctx.mission_id.as_deref())
+            .bind(&chat)
+            .bind(&chat)
+            .fetch_one(pool)
+            .await?;
             space.ok_or_else(|| AppError::Validation("no active Space".into()))?
         }
         "mission" => ctx
@@ -163,8 +159,8 @@ pub async fn read_notes(
     if offset > i64::MAX as u64 {
         return Err(AppError::Validation("invalid handoff offset".into()));
     }
-    let rows = sqlx::query("SELECT r.id,r.handoff_id,r.author,r.content,r.source_ids FROM context_handoff_snapshot_revisions s JOIN context_handoff_revisions r ON r.id=s.revision_id JOIN context_handoffs h ON h.id=r.handoff_id WHERE s.event_id=? AND (? IS NULL OR r.id=?) AND (h.scope_kind <> 'space' OR h.scope_id=(SELECT MIN(f.space_id) FROM space_files f WHERE (f.mission_id=? AND ? IS NOT NULL) OR (f.conversation_id=? AND ? IS NULL) HAVING count(DISTINCT f.space_id)=1)) ORDER BY r.rowid DESC LIMIT 21 OFFSET ?")
-        .bind(&event).bind(&revision).bind(&revision).bind(&mission).bind(&mission).bind(&chat).bind(&mission).bind(if revision.is_some() { 0 } else { offset as i64 }).fetch_all(pool).await?;
+    let rows = sqlx::query("SELECT r.id,r.handoff_id,r.author,r.content,r.source_ids FROM context_handoff_snapshot_revisions s JOIN context_handoff_revisions r ON r.id=s.revision_id JOIN context_handoffs h ON h.id=r.handoff_id WHERE s.event_id=? AND (? IS NULL OR r.id=?) AND (h.scope_kind <> 'space' OR h.scope_id=COALESCE((SELECT MIN(f.space_id) FROM space_files f WHERE f.mission_id=? AND ? IS NOT NULL HAVING count(DISTINCT f.space_id)=1), (SELECT MIN(f.space_id) FROM space_files f WHERE f.conversation_id=? AND ? IS NOT NULL HAVING count(DISTINCT f.space_id)=1))) ORDER BY r.rowid DESC LIMIT 21 OFFSET ?")
+        .bind(&event).bind(&revision).bind(&revision).bind(&mission).bind(&mission).bind(&chat).bind(&chat).bind(if revision.is_some() { 0 } else { offset as i64 }).fetch_all(pool).await?;
     if revision.is_some() && rows.is_empty() {
         return Err(AppError::NotFound("handoff revision".into()));
     }

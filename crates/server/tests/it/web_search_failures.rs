@@ -4,10 +4,11 @@
 //! - A failed search reaches the model as `[tool_error:web_search] <kind>: ...`
 //!   with a `Next:` line: 429 is `rate_limited`, 401 `auth_failed`, 502
 //!   `unavailable`, and a missing key `not_configured`.
-//! - After `rate_limited` or `auth_failed`, or once its one call per turn is
-//!   used, a further `web_search` call is refused without reaching TinyFish for
-//!   the rest of the turn; the next turn may call it again. The schema is
-//!   offered for the rest of the turn after discovery, keeping the list stable.
+//! - After `auth_failed`, a further `web_search` call is refused without
+//!   reaching TinyFish for the rest of the turn; the next turn may call it
+//!   again. `rate_limited` stays retryable in the turn (up to 6 calls per
+//!   turn). The schema is offered for the rest of the turn after discovery,
+//!   keeping the list stable.
 //! - A batch that is rate-limited stops sending queries, and keeps the results
 //!   it already has.
 //! - The turn still completes, and each tool span carries its `errorKind`.
@@ -15,7 +16,7 @@
 //! Failure modes this guards:
 //! - the endpoint stays hard-coded to TinyFish, so the configured one is never called;
 //! - every failure reads the same, so the model cannot tell a rate limit from an outage;
-//! - the model keeps calling a rate-limited or unauthorised service within the turn;
+//! - the model keeps calling an unauthorised service within the turn;
 //! - the loaded tool list changes after discovery and breaks the provider cache;
 //! - a shut-out leaks into the next turn;
 //! - a rate-limited batch keeps sending queries, or drops the results it had;
@@ -212,10 +213,10 @@ async fn web_search_calls_the_configured_endpoint() {
         .await;
     let result = content(&results[1]).to_owned();
     assert_loaded_through_refusal(&h);
-    let refused = content(&results[2]);
+    let second = content(&results[2]);
     assert!(
-        refused.contains("web_search has been called 1 time(s) this turn (max 1)"),
-        "one call per turn, so the second is refused: {refused}"
+        second.contains("VN-Index closes at 1769"),
+        "multiple web_search calls are allowed per turn: {second}"
     );
     // Search results are written outside the workspace.
     let parsed: Value = serde_json::from_str(outside_body(&result)).unwrap_or_default();
@@ -224,7 +225,13 @@ async fn web_search_calls_the_configured_endpoint() {
         "{result}"
     );
     let hits = tinyfish.hits.lock().unwrap().clone();
-    assert_eq!(hits, vec![("vn-index today".to_owned(), KEY.to_owned())]);
+    assert_eq!(
+        hits,
+        vec![
+            ("vn-index today".to_owned(), KEY.to_owned()),
+            ("vn-index again".to_owned(), KEY.to_owned()),
+        ]
+    );
 
     write_artifact(
         "web_search_endpoint.json",
@@ -233,7 +240,7 @@ async fn web_search_calls_the_configured_endpoint() {
 }
 
 #[tokio::test]
-async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
+async fn a_rate_limited_search_does_not_shut_web_search_out_for_the_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let (h, tinyfish) = start(home.path(), Some(KEY)).await;
 
@@ -255,18 +262,18 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
         "{limited}"
     );
     assert!(
-        limited.contains("\nNext: The service is rate-limiting this tool"),
+        limited.contains("\nNext: The service rate-limited this call."),
         "{limited}"
     );
-    let refused = content(&results[2]);
+    let retried = content(&results[2]);
     assert!(
-        refused.contains("is unavailable for the rest of this turn: it failed with rate_limited"),
-        "{refused}"
+        retried.contains("VN-Index closes at 1769"),
+        "rate_limited should not shut out web_search for the rest of the turn: {retried}"
     );
     assert_eq!(
         queries(&tinyfish),
-        ["busy"],
-        "the refused call never reaches TinyFish"
+        ["busy", "again"],
+        "a transient 429 allows a later search call in the same turn"
     );
 
     // Spans are written asynchronously.
@@ -275,11 +282,7 @@ async fn a_rate_limited_search_shuts_web_search_out_for_the_turn() {
         .iter()
         .map(|span| &span["attributes"]["errorKind"])
         .collect();
-    assert_eq!(
-        kinds,
-        [&json!("rate_limited"), &json!("turn_blocked")],
-        "{spans:?}"
-    );
+    assert_eq!(kinds, [&json!("rate_limited"), &Value::Null], "{spans:?}");
 
     write_artifact(
         "web_search_rate_limited.json",

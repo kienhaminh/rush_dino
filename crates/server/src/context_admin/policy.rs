@@ -1,5 +1,5 @@
 //! Only the authenticated operator can activate policy or grant a source across chats.
-use crate::{knowledge, AppState};
+use crate::AppState;
 use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -46,6 +46,60 @@ async fn valid_scope(pool: &SqlitePool, kind: &str, id: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(query).bind(id).fetch_one(pool).await?)
 }
 
+async fn load_policy_revision(
+    pool: &SqlitePool,
+    space_id: &str,
+    path: &str,
+    revision: &str,
+) -> Result<(String, String)> {
+    crate::spaces::require_personal(space_id)?;
+    let path = crate::spaces::clean_path(path)?;
+    let content: Option<String> = sqlx::query_scalar(
+        "SELECT content FROM knowledge_revisions WHERE space_id=? AND path=? AND revision=?",
+    )
+    .bind(space_id)
+    .bind(&path)
+    .bind(revision)
+    .fetch_optional(pool)
+    .await?;
+    let content = content.ok_or_else(|| AppError::NotFound("Knowledge revision".into()))?;
+    if rushdino_common::digest::sha256_hex(&content) != revision {
+        return Err(AppError::Validation(
+            "Knowledge revision checksum mismatch".into(),
+        ));
+    }
+    let mut lines = content.split_inclusive('\n');
+    let first = lines
+        .next()
+        .ok_or_else(|| AppError::Validation("not an OKF page".into()))?;
+    if first.trim_end() != "---" {
+        return Err(AppError::Validation("not an OKF page".into()));
+    }
+    let mut offset = first.len();
+    let mut yaml_end = None;
+    for line in lines {
+        if line.trim_end() == "---" {
+            yaml_end = Some(offset);
+            break;
+        }
+        offset += line.len();
+    }
+    let yaml_end =
+        yaml_end.ok_or_else(|| AppError::Validation("invalid OKF frontmatter".into()))?;
+    let metadata: serde_yaml::Value = serde_yaml::from_str(&content[first.len()..yaml_end])
+        .map_err(|_| AppError::Validation("invalid OKF frontmatter".into()))?;
+    let is_policy = metadata
+        .get("type")
+        .and_then(|v| v.as_str())
+        .is_some_and(|t| t.eq_ignore_ascii_case("policy"));
+    if !is_policy || content.len() > 16 * 1024 {
+        return Err(AppError::Validation(
+            "Choose a Policy revision within the 16 KiB limit".into(),
+        ));
+    }
+    Ok((path, revision.to_owned()))
+}
+
 pub(crate) async fn activate(state: &AppState, mut req: Activation) -> Result<Value> {
     let pool = state.pool();
     if req.subject_kind == "bot" {
@@ -78,49 +132,33 @@ pub(crate) async fn activate(state: &AppState, mut req: Activation) -> Result<Va
             "Publishing a policy outside its Space requires publishToScope".into(),
         ));
     }
-    let page = knowledge::open(
-        &state.space_store(),
-        &pool,
-        &req.space_id,
-        &req.path,
-        Some(&req.revision),
-    )
-    .await?;
-    if !page
-        .page_type
-        .as_deref()
-        .is_some_and(|t| t.eq_ignore_ascii_case("policy"))
-        || page.content.len() > 16 * 1024
-    {
-        return Err(AppError::Validation(
-            "Choose a Policy revision within the 16 KiB limit".into(),
-        ));
-    }
+    let (path, revision) =
+        load_policy_revision(&pool, &req.space_id, &req.path, &req.revision).await?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if let Some(previous) = &req.replace_binding {
         let old: Option<(String, Option<String>)> = sqlx::query_as(
             "SELECT revision,revoked_at FROM context_policy_bindings WHERE id=? AND space_id=? AND path=?
              AND subject_kind=? AND subject_id=? AND scope_kind=? AND scope_id=? AND topic=? AND locked=?",
         )
-        .bind(previous).bind(&req.space_id).bind(&req.path)
+        .bind(previous).bind(&req.space_id).bind(&path)
         .bind(&req.subject_kind).bind(&req.subject_id).bind(&req.scope_kind).bind(&req.scope_id)
         .bind(req.topic.trim()).bind(req.locked).fetch_optional(&mut *tx).await?;
-        let (revision, revoked) = old
+        let (old_revision, revoked) = old
             .ok_or_else(|| AppError::Conflict("Rule scope changed; reload its bindings".into()))?;
         if revoked.is_some() {
             let current: Option<String> = sqlx::query_scalar(
                 "SELECT id FROM context_policy_bindings WHERE space_id=? AND path=? AND subject_kind=? AND subject_id=?
                  AND scope_kind=? AND scope_id=? AND topic=? AND locked=? AND revision=? AND revoked_at IS NULL",
             )
-            .bind(&req.space_id).bind(&req.path).bind(&req.subject_kind).bind(&req.subject_id)
+            .bind(&req.space_id).bind(&path).bind(&req.subject_kind).bind(&req.subject_id)
             .bind(&req.scope_kind).bind(&req.scope_id).bind(req.topic.trim()).bind(req.locked)
-            .bind(&req.revision).fetch_optional(&mut *tx).await?;
+            .bind(&revision).fetch_optional(&mut *tx).await?;
             let id = current
                 .ok_or_else(|| AppError::Conflict("Rule changed; reload its bindings".into()))?;
             tx.commit().await?;
-            return Ok(json!({"id":id,"revision":req.revision}));
+            return Ok(json!({"id":id,"revision":revision}));
         }
-        if revision != req.revision {
+        if old_revision != revision {
             sqlx::query(
                 "UPDATE context_policy_bindings SET revoked_at=CURRENT_TIMESTAMP WHERE id=?",
             )
@@ -134,9 +172,9 @@ pub(crate) async fn activate(state: &AppState, mut req: Activation) -> Result<Va
         VALUES (?,?,?,?,?,?,?,?,?,?,(SELECT operator_id FROM operator WHERE singleton=1))
         ON CONFLICT DO UPDATE SET revision=excluded.revision RETURNING id")
         .bind(&id).bind(req.subject_kind).bind(req.subject_id).bind(req.scope_kind).bind(req.scope_id)
-        .bind(req.topic.trim()).bind(req.locked).bind(req.space_id).bind(req.path).bind(req.revision).fetch_one(&mut *tx).await?;
+        .bind(req.topic.trim()).bind(req.locked).bind(req.space_id).bind(&path).bind(&revision).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok(json!({"id":row,"revision":page.revision}))
+    Ok(json!({"id":row,"revision":revision}))
 }
 
 pub(crate) async fn list(state: &AppState) -> Result<Value> {

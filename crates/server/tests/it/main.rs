@@ -43,8 +43,6 @@ mod group_chat;
 mod group_live;
 mod host_metrics;
 mod jev_memory;
-mod knowledge_promotions;
-mod knowledge_releases;
 mod loop_stall;
 mod manual_compaction;
 mod mcp_connectors;

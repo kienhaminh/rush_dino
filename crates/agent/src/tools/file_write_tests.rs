@@ -102,7 +102,7 @@ async fn allowing_absolute_paths_writes_outside_workspace_when_unfenced_and_bloc
     assert!(env_err.contains("Access denied"), "{env_err}");
 
     let fenced_ctx = crate::tool_contract::ToolContext {
-        workspace_fenced: true,
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-write", home.path()),
         workspace_override: Some(home.path().to_path_buf()),
         ..Default::default()
     };

@@ -83,9 +83,12 @@ impl ToolActivityLog {
         args: &Value,
     ) -> Option<ActivityTicket> {
         let mission_id = context.mission_id.as_deref().filter(|m| !m.is_empty())?;
-        if (!context.workspace_fenced && !crate::mission_folders::desktop_mission(Some(mission_id)))
-            || tool.is_empty()
-        {
+        let is_space = match context.space_binding {
+            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+            | crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => true,
+            crate::mission_folders::SpaceBinding::None => false,
+        };
+        if !is_space || tool.is_empty() {
             return None;
         }
         self.record_start(

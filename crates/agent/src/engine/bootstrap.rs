@@ -6,7 +6,6 @@ use rushdino_common::{
     Result,
 };
 use sqlx::SqlitePool;
-use std::path::Path;
 
 use crate::{
     agent_manager::AgentTemplate, pinned_instructions::PinnedInstructions,
@@ -129,8 +128,14 @@ async fn prepare_context_map(
         return Ok(Some(existing));
     }
     let audience = map_audience(&scope.audience);
-    let viewer =
-        rushdino_context::ViewerScope::load_for_turn(pool, bot, audience, scope.mission).await?;
+    let viewer = rushdino_context::ViewerScope::load_for_turn_with_conversation(
+        pool,
+        bot,
+        audience,
+        scope.mission,
+        Some(scope.chat),
+    )
+    .await?;
     let trigger_text = history
         .iter()
         .rev()
@@ -174,6 +179,7 @@ pub(crate) struct TurnScope<'a> {
     pub policy_key: &'a str,
     pub chat: &'a str,
     pub mission: Option<&'a str>,
+    pub space: &'a crate::mission_folders::SpaceBinding,
     pub receipt: Option<&'a str>,
     pub audience: Audience,
 }
@@ -184,7 +190,6 @@ pub(crate) struct TurnContext<'a> {
     pub scope: TurnScope<'a>,
     pub source: Option<&'a str>,
     pub selected: &'a [LoadedSkill],
-    pub project: Option<&'a Path>,
 }
 
 impl TurnContext<'_> {
@@ -216,7 +221,7 @@ impl TurnContext<'_> {
             !matches!(scope.audience, Audience::Outside) && !is_group_turn && !is_background;
         let mut prefix_ephemeral = Vec::new();
         if !matches!(scope.audience, Audience::Outside) {
-            for guide in self.tools.active_prompt_guides(scope.mission) {
+            for guide in self.tools.active_prompt_guides(scope.space) {
                 append("tool-guide", &guide);
             }
             // Keep personal advice and live work context out of shared or background turns.
@@ -262,11 +267,18 @@ impl TurnContext<'_> {
                     prefix_ephemeral.push(rules_msg);
                 }
             }
-            if let Some(folder) = self.project {
-                append(
-                    "space",
-                    &format!(chat_prompt!(space.folder), folder.display()),
-                );
+            match scope.space {
+                crate::mission_folders::SpaceBinding::LegacyPinnedFolder { root, .. }
+                    if !root.as_os_str().is_empty() =>
+                {
+                    append(
+                        "space",
+                        &format!(chat_prompt!(space.folder), root.display()),
+                    );
+                }
+                crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+                | crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. }
+                | crate::mission_folders::SpaceBinding::None => {}
             }
         }
         let pin_body = match scope.audience {
@@ -283,6 +295,17 @@ impl TurnContext<'_> {
         if let Some(hint) = self
             .source
             .and_then(crate::reply_surface::reply_surface_hint)
+            .map(|hint| match scope.space {
+                crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+                | crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. }
+                    if hint == crate::reply_surface::WIDE_CHAT_HINT =>
+                {
+                    crate::reply_surface::SPACE_CHAT_HINT
+                }
+                crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+                | crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. }
+                | crate::mission_folders::SpaceBinding::None => hint,
+            })
         {
             append("reply-surface", hint);
         }

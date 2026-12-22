@@ -120,6 +120,7 @@ pub(super) fn capture(
         path: path.map(str::to_owned),
         to: to.map(str::to_owned),
         running,
+        failed: false,
     };
     let (hero_path, pricing_path) = (frames[0].path.as_str(), frames[1].path.as_str());
     let edit_hero = step(14, CursorAction::Edit, "edit", Some(hero_path), None, true);

@@ -141,7 +141,12 @@ fn stamp(at: DateTime<Utc>) -> String {
 
 /// A call as a cursor step: what it does and the Space-relative path it works on.
 fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
-    let path = |key: &str| call.arg(key).and_then(|raw| relative(folder, raw));
+    let path = |key: &str| {
+        if folder.as_os_str().is_empty() {
+            return None;
+        }
+        call.arg(key).and_then(|raw| relative(folder, raw))
+    };
     let (action, path) = match call.tool.as_str() {
         "read" => (CursorAction::View, path("path")),
         "write" | "edit" => (CursorAction::Edit, path("path")),
@@ -171,8 +176,12 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
 
 /// A `space` tool call; its paths count only when it names this Space.
 fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<String>) {
-    // Omitted IDs default to My Space.
-    let here = call.arg("space_id").is_none_or(|id| id == space_id);
+    // Omitted or blank IDs default to My Space.
+    let here = call
+        .arg("space_id")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none_or(|id| id == space_id);
     let path = |raw: Option<&str>| {
         raw.filter(|_| here)
             .and_then(|raw| relative(Path::new(""), raw))

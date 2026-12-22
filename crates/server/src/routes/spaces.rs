@@ -123,6 +123,6 @@ pub async fn local(
     State(state): State<AppState>,
     Json(payload): Json<crate::spaces::hybrid::LocalRequest>,
 ) -> Result<Json<Value>> {
-    crate::spaces::hybrid::apply(&state.pool(), &id, payload).await?;
-    Ok(Json(json!({"ok": true})))
+    let buffered = crate::spaces::hybrid::apply(&state.pool(), &id, payload).await?;
+    Ok(Json(json!({"ok": true, "buffered": buffered})))
 }

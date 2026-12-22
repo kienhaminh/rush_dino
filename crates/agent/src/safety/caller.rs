@@ -100,7 +100,7 @@ impl Caller {
             trace: turn.as_ref().map(|turn| turn.trace_id.clone()),
             span: turn.map(|turn| turn.span_id.clone()),
             workspace,
-            workspace_fenced: context.workspace_fenced,
+            workspace_fenced: context.is_workspace_fenced(),
             turn: context.turn,
             mission_id: context.mission_id.clone(),
             hop_count: context.hop_count,
@@ -127,6 +127,21 @@ impl Caller {
     }
 
     pub fn context(&self) -> ToolExecutionContext {
+        let (workspace_override, space_binding) = if self.workspace_fenced {
+            let root = self.workspace.as_ref().map(std::path::PathBuf::from);
+            let binding = crate::mission_folders::SpaceBinding::legacy_pinned(
+                self.mission_id.clone().unwrap_or_default(),
+                root.clone().unwrap_or_default(),
+            );
+            (root, binding)
+        } else {
+            (
+                None,
+                crate::mission_folders::SpaceBinding::from_mission_prefix(
+                    self.mission_id.as_deref(),
+                ),
+            )
+        };
         ToolExecutionContext {
             actor_id: self.actor.clone(),
             actor_is_main: self.actor_is_main,
@@ -134,12 +149,8 @@ impl Caller {
             conversation_id: self.conversation.clone(),
             run_id: self.run.clone(),
             delegation_depth: self.depth,
-            workspace_override: self
-                .workspace
-                .as_ref()
-                .filter(|_| self.workspace_fenced)
-                .map(std::path::PathBuf::from),
-            workspace_fenced: self.workspace_fenced,
+            workspace_override,
+            space_binding,
             root_run_id: self.root_run.clone(),
             root_chat: self
                 .root_conversation

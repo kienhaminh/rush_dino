@@ -22,7 +22,6 @@ pub mod judge;
 mod learning;
 pub mod measure;
 mod private_pins;
-pub mod promotion;
 pub mod prompt_synthesizer;
 pub mod records;
 pub mod research;
@@ -160,13 +159,6 @@ impl Dreamer {
                 (DreamStatus::Failed, Some(error.to_string()))
             }
         };
-        if matches!(status, DreamStatus::Completed | DreamStatus::Skipped)
-            && settings.max_operations > 0
-        {
-            if let Err(error) = promotion::index_private_pending(&self.pool).await {
-                tracing::warn!(dream=id,%error,"internal knowledge indexing deferred");
-            }
-        }
         if status == DreamStatus::Completed {
             match sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM dream_judge_retries")
                 .fetch_one(self.pool.as_ref())

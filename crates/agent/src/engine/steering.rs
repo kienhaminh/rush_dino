@@ -164,17 +164,17 @@ async fn record_operator_messages(
 ) -> Result<()> {
     let mut admitted = Vec::new();
     for message in pending {
-        let text = if context.workspace_fenced
-            || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
-        {
-            sqlx::query_scalar::<_, String>(
-                "SELECT content FROM operator_message_sources WHERE message_id=?",
-            )
-            .bind(&message.id)
-            .fetch_optional(pool)
-            .await?
-        } else {
-            Some(message.content.clone())
+        let text = match &context.space_binding {
+            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+            | crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT content FROM operator_message_sources WHERE message_id=?",
+                )
+                .bind(&message.id)
+                .fetch_optional(pool)
+                .await?
+            }
+            crate::mission_folders::SpaceBinding::None => Some(message.content.clone()),
         };
         if let Some(text) = text {
             admitted.push(OperatorMessage {

@@ -111,7 +111,7 @@ fn names_join_like_a_sentence() {
 }
 
 #[test]
-fn the_server_status_and_linked_spaces_read_as_the_server_writes_them() {
+fn the_server_status_reads_as_the_server_writes_it() {
     let status: TransferStatus = serde_json::from_value(json!({
         "format": 1,
         "schemaVersion": 20261210,
@@ -155,36 +155,6 @@ fn the_server_status_and_linked_spaces_read_as_the_server_writes_them() {
     let manifest = result.manifest.expect("manifest");
     assert_eq!(manifest.counts["bots"], 3);
     assert!(manifest.hand_over);
-
-    let spaces: Vec<LinkedSpace> = serde_json::from_value(json!([{
-        "id": "sp_1",
-        "name": "app",
-        "path": "/Users/me/Code/app",
-        "exists": true,
-        "remote": "git@github.com:me/app.git",
-        "branch": "main",
-        "dirty": true,
-        "files": 40,
-        "bytes": 1200,
-        "suggested": "clone"
-    }]))
-    .expect("spaces");
-    assert_eq!(spaces[0].suggested, LinkedMode::Clone);
-    assert!(spaces[0].dirty);
-}
-
-#[test]
-fn modes_are_sent_as_the_server_reads_them() {
-    let linked: BTreeMap<String, LinkedMode> = [
-        ("a".to_owned(), LinkedMode::Clone),
-        ("b".to_owned(), LinkedMode::Copy),
-        ("c".to_owned(), LinkedMode::Leave),
-    ]
-    .into();
-    assert_eq!(
-        serde_json::to_value(linked).expect("json"),
-        json!({ "a": "clone", "b": "copy", "c": "leave" })
-    );
 }
 
 #[test]

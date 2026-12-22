@@ -1,8 +1,7 @@
-//! Read-only Markdown and Knowledge revisions, styled as Notion-like pages.
+//! Read-only delivered Markdown viewer, styled as a Notion-like page.
 use std::path::PathBuf;
 
 use super::{markdown, notion};
-use crate::models::spaces::{KnowledgePage, MessageLink, message_link};
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY, ghost_button};
 use crate::views::links;
@@ -13,36 +12,22 @@ use gpui::{
 };
 use gpui_component::{Root, TitleBar, h_flex, v_flex};
 
-enum Contents {
-    Knowledge(Box<KnowledgePage>),
-    Markdown {
-        content: String,
-        local_path: Option<PathBuf>,
-    },
-}
-
-struct RevisionView {
+struct ReadonlyView {
     title: String,
     subtitle: &'static str,
-    contents: Contents,
+    content: String,
+    local_path: Option<PathBuf>,
     properties_collapsed: bool,
 }
 
-impl Render for RevisionView {
+impl Render for ReadonlyView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let (content, fallback_title, local_path) = match &self.contents {
-            Contents::Knowledge(page) => (page.content.as_str(), Some(page.title.as_str()), None),
-            Contents::Markdown {
-                content,
-                local_path,
-            } => (content.as_str(), None, local_path.clone()),
-        };
-        let meta = markdown::frontmatter_meta(content);
-        let (_, body) = markdown::parts(content);
+        let meta = markdown::frontmatter_meta(&self.content);
+        let (_, body) = markdown::parts(&self.content);
         let entity = cx.entity().downgrade();
         let header = notion::render_page_header(
-            meta.title.as_deref().or(fallback_title),
+            meta.title.as_deref(),
             &meta.properties,
             self.properties_collapsed,
             Some("revision-props-toggle"),
@@ -54,47 +39,12 @@ impl Render for RevisionView {
             })),
             rush,
         );
-        // Space links in a saved revision must resolve against the historical release.
-        let content = match &self.contents {
-            Contents::Knowledge(page) => {
-                let id = page.space_id.clone();
-                let path = page.path.clone();
-                let revision = page.revision.clone();
-                let release = page.release.clone();
-                notion::render_notion_markdown_body(
-                    "knowledge-revision-body",
-                    body.to_owned(),
-                    rush,
-                    move |href, _, cx| {
-                        let Some(url) = markdown::link(&id, &path, href) else {
-                            return;
-                        };
-                        if let MessageLink::SpaceFile {
-                            space_id,
-                            path: target,
-                        } = message_link(&url)
-                        {
-                            links::historical_reference(
-                                space_id,
-                                path.clone(),
-                                revision.clone(),
-                                target,
-                                release.clone(),
-                                cx,
-                            );
-                        } else {
-                            links::open_message_link(&url, cx);
-                        }
-                    },
-                )
-            }
-            Contents::Markdown { .. } => notion::render_notion_markdown_body(
-                "delivered-markdown-body",
-                body.to_owned(),
-                rush,
-                |href, _, cx| links::open_message_link(href, cx),
-            ),
-        };
+        let content = notion::render_notion_markdown_body(
+            "delivered-markdown-body",
+            body.to_owned(),
+            rush,
+            |href, _, cx| links::open_message_link(href, cx),
+        );
         let body = v_flex()
             .w_full()
             .max_w(notion::NOTION_PAGE_MAX_WIDTH)
@@ -141,7 +91,7 @@ impl Render for RevisionView {
                                     .child(self.subtitle),
                             ),
                     )
-                    .when_some(local_path, |row, path| {
+                    .when_some(self.local_path.clone(), |row, path| {
                         row.child(
                             ghost_button("revision-reveal")
                                 .label("Show in Finder")
@@ -167,7 +117,12 @@ impl Render for RevisionView {
     }
 }
 
-fn open(title: String, subtitle: &'static str, contents: Contents, cx: &mut gpui::App) {
+pub fn open_markdown(
+    title: String,
+    content: String,
+    local_path: Option<PathBuf>,
+    cx: &mut gpui::App,
+) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -182,10 +137,11 @@ fn open(title: String, subtitle: &'static str, contents: Contents, cx: &mut gpui
         ..TitleBar::window_options()
     };
     let _ = cx.open_window(options, move |window, cx| {
-        let view = cx.new(|_| RevisionView {
+        let view = cx.new(|_| ReadonlyView {
             title,
-            subtitle,
-            contents,
+            subtitle: "Delivered document",
+            content,
+            local_path,
             properties_collapsed: false,
         });
         cx.new(|cx| {
@@ -196,45 +152,13 @@ fn open(title: String, subtitle: &'static str, contents: Contents, cx: &mut gpui
     });
 }
 
-pub fn open_knowledge(page: KnowledgePage, cx: &mut gpui::App) {
-    open(
-        format!(
-            "{} — {}",
-            page.title,
-            page.revision.chars().take(12).collect::<String>()
-        ),
-        "Saved revision",
-        Contents::Knowledge(Box::new(page)),
-        cx,
-    );
-}
-
-pub fn open_markdown(
-    title: String,
-    content: String,
-    local_path: Option<PathBuf>,
-    cx: &mut gpui::App,
-) {
-    open(
-        title,
-        "Delivered document",
-        Contents::Markdown {
-            content,
-            local_path,
-        },
-        cx,
-    );
-}
-
 #[cfg(feature = "visual-snapshot")]
 pub fn preview(content: &str, window: &mut Window, cx: &mut gpui::App) -> gpui::Entity<Root> {
-    let page = cx.new(|_| RevisionView {
+    let page = cx.new(|_| ReadonlyView {
         title: "Launch notes".into(),
         subtitle: "Revision 2",
-        contents: Contents::Markdown {
-            content: content.into(),
-            local_path: None,
-        },
+        content: content.into(),
+        local_path: None,
         properties_collapsed: false,
     });
     cx.new(|cx| {

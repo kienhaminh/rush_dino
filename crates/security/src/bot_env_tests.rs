@@ -26,6 +26,8 @@ fn keeps_what_tools_need_and_drops_credentials() {
         ("ANTHROPIC_API_KEY", "sk-2"),
         ("AWS_ACCESS_KEY_ID", "AKIA"),
         ("AWS_SECRET_ACCESS_KEY", "x"),
+        ("AWS_SESSION_TOKEN", "x"),
+        ("RUSHDINO_STORAGE__SECRET_ACCESS_KEY", "x"),
         ("GH_TOKEN", "ghp_x"),
         ("GITHUB_TOKEN", "ghp_x"),
         ("CARGO_REGISTRY_TOKEN", "x"),

@@ -59,10 +59,11 @@ impl TypedTool for GlobSearchTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let limit = args.limit.unwrap_or(100) as usize;
-        let root = file_search::search_root(
+        let root = file_search::search_root_fenced(
             &self.workspace,
             self.start_in_work,
             ctx.workspace_override.as_deref(),
+            ctx.is_workspace_fenced(),
             args.path.as_deref(),
         )?;
         let hits = file_search::glob_files(&root, &self.workspace, &args.pattern, limit);

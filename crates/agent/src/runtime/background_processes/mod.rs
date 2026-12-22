@@ -431,6 +431,11 @@ impl BackgroundProcesses {
             entries.push(entry.clone());
             supervisor::prune_ended(&mut entries);
         }
+        let fenced_mission = launch
+            .owner
+            .as_ref()
+            .filter(|owner| owner.workspace_fenced)
+            .and_then(|owner| owner.mission_id.clone());
         drop(_start_guard);
         self.write_records();
         tokio::spawn(supervisor::supervise(
@@ -441,6 +446,25 @@ impl BackgroundProcesses {
             Instant::now() + lifetime,
             readers,
         ));
+        if let Some(mission_id) = fenced_mission {
+            let watched = entry.clone();
+            tokio::spawn(async move {
+                let mut changes = watched.changed.subscribe();
+                loop {
+                    if !watched.running() {
+                        break;
+                    }
+                    if crate::mission_folders::ensure_live(Some(&mission_id)).is_err() {
+                        supervisor::stop_entry(&watched, reason::STOPPED).await;
+                        break;
+                    }
+                    tokio::select! {
+                        () = tokio::time::sleep(Duration::from_millis(250)) => {}
+                        _ = changes.changed() => {}
+                    }
+                }
+            });
+        }
         Ok(entry.view())
     }
 

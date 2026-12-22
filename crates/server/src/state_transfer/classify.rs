@@ -61,15 +61,7 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("context_handoffs", TableClass::Carry),
     ("context_policy_bindings", TableClass::Carry),
     ("context_policy_turns", TableClass::Carry),
-    ("context_promotions", TableClass::Carry),
-    ("knowledge_share_withdrawals", TableClass::Carry),
-    ("knowledge_index_progress", TableClass::Carry),
-    ("knowledge_active_releases", TableClass::Carry),
-    ("knowledge_turn_releases", TableClass::Carry),
-    ("knowledge_releases", TableClass::Carry),
-    ("knowledge_reviews", TableClass::Carry),
     ("knowledge_revisions", TableClass::Carry),
-    ("knowledge_shares", TableClass::Carry),
     ("kg_edges", TableClass::Carry),
     ("kg_map_snapshots", TableClass::RuntimeOnly),
     ("kg_map_telemetry", TableClass::Trace),
@@ -83,7 +75,6 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("derived_record_versions", TableClass::Carry),
     ("derived_records", TableClass::Carry),
     ("dream_calibration_checks", TableClass::Carry),
-    ("dream_internal_knowledge", TableClass::Carry),
     ("dream_exposures", TableClass::Carry),
     ("dream_proposals", TableClass::Carry),
     ("dream_proposal_events", TableClass::Carry),
@@ -158,13 +149,11 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("security_log", TableClass::ServerIdentity),
     ("security_watch_state", TableClass::ServerIdentity),
     ("service_usage", TableClass::Carry),
-    ("space_edits", TableClass::Carry),
     ("space_files", TableClass::Carry),
     ("space_local_catalogs", TableClass::Carry),
     ("space_local_entries", TableClass::Carry),
     ("space_local_grants", TableClass::ServerIdentity),
     ("space_local_jobs", TableClass::RuntimeOnly),
-    ("space_results", TableClass::Carry),
     ("spaces", TableClass::Carry),
     ("subscription_quota_cache", TableClass::RuntimeOnly),
     ("group_chats", TableClass::Carry),
@@ -201,12 +190,11 @@ pub(crate) const PATH_COLUMNS: &[(&str, &str)] = &[
     ("spaces", "path"),
     ("mission_folders", "folder"),
     ("mission_folders", "retired_folder"),
-    ("space_results", "path"),
 ];
 
 /// Runtime-home folders a bundle carries whole: the bots' workspaces, skills, documents and work
-/// folder, and the folders of Spaces RushDino manages.
-pub(crate) const CARRIED_DIRS: &[&str] = &["agents", "skills", "documents", "work", "space-files"];
+/// folder.
+pub(crate) const CARRIED_DIRS: &[&str] = &["agents", "skills", "documents", "work"];
 
 /// Runtime-home entries that stay with the server that has them. Together with
 /// [`CARRIED_DIRS`], `config.toml`, `credentials.toml` and the database, this names every entry

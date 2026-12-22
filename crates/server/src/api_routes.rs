@@ -561,15 +561,6 @@ api_routes! {
         GET routes::context_handoffs::list => "List handoffs visible in a Space",
         POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",
     }
-    "/api/spaces/:id/knowledge/reference" {
-        GET crate::knowledge_bundle::reader::reference => "Open a relative link from an exact Knowledge revision",
-    }
-    "/api/spaces/:id/knowledge/releases" {
-        GET crate::knowledge_bundle::list => "List pinned Knowledge releases",
-    }
-    "/api/knowledge/promotions/:id/apply" {
-        POST routes::knowledge_promotions::apply => "Apply a reviewed promotion",
-    }
     "/api/context-hub/policies" {
         GET routes::context_policies::list => "List approved policy bindings",
         POST routes::context_policies::activate [body crate::routes::context_policies::Activation] => "Activate a pinned Knowledge policy for a scope",
@@ -582,18 +573,6 @@ api_routes! {
     }
     "/api/context-hub/source-grants/:id" {
         DELETE routes::context_policies::revoke_grant => "Revoke a scoped source grant",
-    }
-    "/api/spaces/:id/knowledge" {
-        GET routes::knowledge::list => "Find Knowledge pages in a Space",
-    }
-    "/api/spaces/:id/knowledge/open" {
-        GET routes::knowledge::open => "Open a Knowledge page revision",
-    }
-    "/api/knowledge/promotions" {
-        GET routes::knowledge_promotions::list => "List proposed Memory promotions",
-    }
-    "/api/knowledge/promotions/:id/reject" {
-        POST routes::knowledge_promotions::reject [body crate::routes::knowledge_promotions::RejectRequest] => "Reject a Memory promotion",
     }
     "/api/spaces" {
         GET routes::spaces::list_spaces => "List Spaces",
@@ -625,9 +604,6 @@ api_routes! {
     }
     "/api/state/apply" {
         POST routes::state::apply [body crate::routes::common::EmptyBody] => "Restart to apply an import or undo the CLI staged",
-    }
-    "/api/state/linked-spaces" {
-        GET routes::state::linked_spaces => "Linked Spaces an export would clone, copy or leave out",
     }
     "/api/state/hand-over" {
         POST routes::state::hand_over [body crate::routes::state::HandOverRequest] => "Finish handing this server's work over: complete once the target took it, or resume it here",

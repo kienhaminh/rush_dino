@@ -55,21 +55,31 @@ impl FileKind {
     /// A file's kind by its extension, for a path the tree has not listed yet.
     pub fn from_name(path: &str) -> Self {
         let name = file_name(path);
-        let Some((_, ext)) = name.rsplit_once('.') else {
+        let lower = name.to_ascii_lowercase();
+        if matches!(lower.as_str(), "dockerfile" | "makefile" | "justfile") {
+            return Self::Text;
+        }
+        let Some((_, ext)) = lower.rsplit_once('.') else {
             return Self::Other;
         };
-        match ext.to_ascii_lowercase().as_str() {
+        match ext {
             "canvas" => Self::Canvas,
             "song" => Self::Song,
             "rdvideo" => Self::Video,
             "mov" | "mp4" | "m4v" | "webm" => Self::Footage,
             "md" | "markdown" | "mdx" => Self::Doc,
-            "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "swift" | "go" | "c" | "h" | "cpp"
-            | "java" | "kt" | "rb" | "sh" | "css" | "html" | "htm" | "json" | "toml" | "yaml"
-            | "yml" | "sql" | "txt" | "csv" | "log" | "bib" => Self::Text,
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => Self::Image,
-            "wav" | "mp3" | "m4a" | "flac" | "aiff" => Self::Audio,
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "swift" | "kt"
+            | "java" | "c" | "h" | "cc" | "cpp" | "hpp" | "rb" | "sql" | "css" | "scss"
+            | "html" | "htm" | "xml" | "json" | "yaml" | "yml" | "toml" | "ini" | "sh" | "bash"
+            | "zsh" | "lua" | "php" | "cs" | "dart" | "vue" | "svelte" | "tex" | "bib" | "diff"
+            | "patch" | "txt" | "csv" | "tsv" | "log" | "rst" | "org" => Self::Text,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "tiff" => {
+                Self::Image
+            }
             "pdf" => Self::Pdf,
+            "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "aiff" | "aif" | "mid" | "midi" => {
+                Self::Audio
+            }
             _ => Self::Other,
         }
     }
@@ -285,32 +295,6 @@ pub struct SpaceTree {
     pub truncated: bool,
 }
 
-/// An OKF page indexed from a Space. The revision identifies the indexed bytes.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KnowledgePage {
-    #[serde(skip)]
-    pub release: Option<String>,
-    pub space_id: String,
-    pub path: String,
-    pub title: String,
-    #[serde(rename = "type", default)]
-    pub page_type: Option<String>,
-    #[serde(default)]
-    pub status: Option<String>,
-    #[serde(default)]
-    pub snippet: String,
-    pub revision: String,
-    #[serde(default)]
-    pub content: String,
-    #[serde(default)]
-    pub reviewed_at: Option<String>,
-    #[serde(default)]
-    pub stale: bool,
-    #[serde(default)]
-    pub superseded_by: Option<String>,
-}
-
 /// A bot working in the Space now: in a chat, or in one of its files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -407,8 +391,6 @@ pub struct FileBody {
     pub truncated: bool,
     #[serde(default)]
     pub content: Option<String>,
-    #[serde(default)]
-    pub knowledge_revision: Option<String>,
     /// The version a save names as `expectedModifiedAt`, so it never overwrites a newer one.
     #[serde(default)]
     pub modified_at: Option<String>,
@@ -456,15 +438,75 @@ pub fn join_path(parent: &str, name: &str) -> String {
     }
 }
 
-/// A folder name the user typed is usable: not empty, no path separators, not `.`/`..`.
+/// A folder name the user typed is usable: a safe, visible, cross-platform single path segment.
+/// Rejects empty strings, leading/trailing whitespace, trailing dots, control chars,
+/// path separators, `:`, hidden dotfiles, Windows reserved device names, and private/secret names.
 pub fn valid_entry_name(name: &str) -> bool {
-    let name = name.trim();
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.split('.').next().unwrap_or(&lower).trim_end();
     !name.is_empty()
         && name.len() <= 255
-        && !matches!(name, "." | "..")
-        && !name.contains(['/', '\\', '\0'])
-        && !name.eq_ignore_ascii_case(".git")
-        && !name.eq_ignore_ascii_case(".rushdino")
+        && name == name.trim()
+        && !name.ends_with('.')
+        && !name.chars().any(char::is_control)
+        && !name.contains(['/', '\\', ':', '\0'])
+        && !name.starts_with('.')
+        && !matches!(
+            stem,
+            "con"
+                | "prn"
+                | "aux"
+                | "nul"
+                | "com1"
+                | "com2"
+                | "com3"
+                | "com4"
+                | "com5"
+                | "com6"
+                | "com7"
+                | "com8"
+                | "com9"
+                | "lpt1"
+                | "lpt2"
+                | "lpt3"
+                | "lpt4"
+                | "lpt5"
+                | "lpt6"
+                | "lpt7"
+                | "lpt8"
+                | "lpt9"
+        )
+        && !matches!(
+            lower.as_str(),
+            "node_modules"
+                | "vendor"
+                | "target"
+                | "__pycache__"
+                | "cache"
+                | "caches"
+                | "credentials"
+                | "credentials.json"
+                | "secrets"
+                | "secret"
+                | "password"
+                | "passwords"
+                | "secrets.json"
+                | "id_rsa"
+                | "id_ed25519"
+        )
+        && ![
+            "credentials.",
+            "secrets.",
+            "secret.",
+            "password.",
+            "passwords.",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        && !lower.ends_with(".pem")
+        && !lower.ends_with(".key")
+        && !lower.ends_with(".p12")
+        && !lower.ends_with(".pfx")
 }
 
 /// A direct child folder and up to two of its immediate children's names.
@@ -685,6 +727,21 @@ pub enum TreeError {
     Other(String),
 }
 
+/// Sync health of a desktop-owned local Space against the active server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SyncStatus {
+    #[default]
+    Idle,
+    Syncing,
+    Synced,
+    NeedsRelink {
+        reason: String,
+    },
+    Error {
+        message: String,
+    },
+}
+
 /// What the Spaces section holds while the app runs: the Spaces, the open one, and each read
 /// Space's tree and presence.
 #[derive(Debug, Clone, Default)]
@@ -694,9 +751,13 @@ pub struct SpacesData {
     pub loaded: bool,
     pub list_error: Option<String>,
     pub trees: std::collections::HashMap<String, Load<SpaceTree, TreeError>>,
+    /// Monotonic counter bumped whenever a Space's tree read succeeds.
+    pub tree_seqs: std::collections::HashMap<String, u64>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
+    /// Background sync health for the active local Space.
+    pub sync_status: SyncStatus,
 }
 
 /// Search results borrow the registered Spaces and their cached tree entries.
@@ -711,6 +772,11 @@ pub struct SpaceSearchResults<'a> {
 }
 
 impl SpacesData {
+    /// Returns the number of successful tree loads recorded for `space_id`.
+    pub fn tree_seq(&self, space_id: &str) -> u64 {
+        self.tree_seqs.get(space_id).copied().unwrap_or(0)
+    }
+
     /// Search only the currently cached trees, without initiating any reads.
     pub fn search(&self, query: &str, limit: usize) -> SpaceSearchResults<'_> {
         let mut result = SpaceSearchResults {

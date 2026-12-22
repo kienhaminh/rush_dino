@@ -4,7 +4,7 @@
 //! stops.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, Task, Window,
@@ -40,6 +40,50 @@ const TAG_GAP: f32 = 4.0;
 const TAG_CHAR_WIDTH: f32 = 6.5;
 /// Room kept between two cursors pushed apart.
 const APART: f32 = 4.0;
+/// Slower cursor polling interval when the canvas is idle or backing off from errors.
+const IDLE_CURSOR_POLL: Duration = Duration::from_secs(3);
+/// Consecutive cursor errors before clearing stale cursors and suppressing further error noise.
+const CURSOR_ERROR_THRESHOLD: u8 = 3;
+
+/// Backoff and error-suppression state for canvas cursor polling.
+#[derive(Default)]
+pub(in super::super) struct CursorPollState {
+    consecutive_errors: u8,
+    error_shown: bool,
+    idle: bool,
+}
+
+impl CursorPollState {
+    fn next_delay(&self, working: bool) -> Duration {
+        if self.consecutive_errors >= CURSOR_ERROR_THRESHOLD || (!working && self.idle) {
+            IDLE_CURSOR_POLL
+        } else {
+            CURSOR_POLL
+        }
+    }
+
+    fn record_success(&mut self, idle: bool) {
+        self.consecutive_errors = 0;
+        self.error_shown = false;
+        self.idle = idle;
+    }
+
+    /// Records a poll error and returns `(clear_cursors, log_error)`.
+    fn record_error(&mut self) -> (bool, bool) {
+        self.consecutive_errors = self.consecutive_errors.saturating_add(1);
+        if self.consecutive_errors >= CURSOR_ERROR_THRESHOLD {
+            let log_once = !self.error_shown;
+            self.error_shown = true;
+            (true, log_once)
+        } else {
+            (false, false)
+        }
+    }
+
+    pub(in super::super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
 
 /// The box a cursor covers on the board: its arrow and the avatar and tag beside it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,12 +146,25 @@ struct DrawnCursor {
 }
 
 impl FilePage {
-    /// Asks where the bots are every [`CURSOR_POLL`] while the canvas is open.
+    /// Asks where the bots are every [`CURSOR_POLL`] while active, backing off to
+    /// [`IDLE_CURSOR_POLL`] when idle or after [`CURSOR_ERROR_THRESHOLD`] errors.
     pub(in super::super) fn poll_cursors(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(CURSOR_POLL).await;
-                if this.update(cx, |this, cx| this.load_cursors(cx)).is_err() {
+                let delay = this
+                    .update(cx, |this, _| this.cursor_poll.next_delay(this.working()))
+                    .unwrap_or(IDLE_CURSOR_POLL);
+                cx.background_executor().timer(delay).await;
+                let Ok(orphaned) = this.update(cx, |this, cx| {
+                    let orphaned = this.orphaned(cx);
+                    if !orphaned {
+                        this.load_cursors(cx);
+                    }
+                    orphaned
+                }) else {
+                    break;
+                };
+                if orphaned {
                     break;
                 }
             }
@@ -115,23 +172,51 @@ impl FilePage {
     }
 
     fn load_cursors(&mut self, cx: &mut Context<Self>) {
-        if self.cursors.loading || self.detail.is_none() {
+        if self.cursors.loading || self.detail.is_none() || self.orphaned(cx) {
             return;
         }
         let Some(api) = self.api(cx) else { return };
         self.cursors.loading = true;
         let (id, path) = (self.space_id.clone(), self.path.clone());
+        let expected_path = path.clone();
+        let path_epoch = self.path_epoch;
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_cursors(&id, &path).await },
-            |this, result, cx| {
+            move |this, result, cx| {
+                if this.path_epoch != path_epoch || this.path != expected_path {
+                    return;
+                }
                 this.cursors.loading = false;
-                // A bot just finished changing a frame: read it now so its cursor lands on the change.
-                if let Ok(list) = result
-                    && this.cursors.apply(list, Instant::now())
-                {
-                    this.load_canvas(cx);
+                if this.detached_reason.is_some() {
+                    return;
+                }
+                match result {
+                    // A bot just finished changing a frame: read it now so its cursor lands on the change.
+                    Ok(list) => {
+                        let any_active = list.iter().any(|c| c.active);
+                        let reread = this.cursors.apply(list, Instant::now());
+                        let idle = !this.working() && !any_active && this.cursors.shown.is_empty();
+                        this.cursor_poll.record_success(idle);
+                        if reread {
+                            this.load_canvas(cx);
+                        }
+                    }
+                    Err(err) => {
+                        let (clear, log_once) = this.cursor_poll.record_error();
+                        if clear {
+                            this.cursors.cursors.clear();
+                            this.cursors.shown.clear();
+                        }
+                        if log_once {
+                            log::warn!(
+                                "Canvas cursor polling hit {CURSOR_ERROR_THRESHOLD} consecutive errors for {}: {}",
+                                expected_path,
+                                err.message
+                            );
+                        }
+                    }
                 }
             },
         );
@@ -405,5 +490,26 @@ mod tests {
         let second = parked_spot(60.0, 1);
         assert_eq!((first.x, first.y), (60.0, 22.0));
         assert!(second.x > first.x + 100.0 && first.outline.is_none());
+    }
+
+    #[test]
+    fn cursor_poll_backs_off_when_idle_or_after_three_errors() {
+        let mut poll = CursorPollState::default();
+        assert_eq!(poll.next_delay(false), CURSOR_POLL);
+
+        poll.record_success(true);
+        assert_eq!(poll.next_delay(false), IDLE_CURSOR_POLL);
+        assert_eq!(poll.next_delay(true), CURSOR_POLL);
+
+        assert_eq!(poll.record_error(), (false, false));
+        assert_eq!(poll.record_error(), (false, false));
+        assert_eq!(poll.next_delay(true), CURSOR_POLL);
+
+        assert_eq!(poll.record_error(), (true, true));
+        assert_eq!(poll.next_delay(true), IDLE_CURSOR_POLL);
+        assert_eq!(poll.record_error(), (true, false));
+
+        poll.record_success(false);
+        assert_eq!(poll.next_delay(false), CURSOR_POLL);
     }
 }

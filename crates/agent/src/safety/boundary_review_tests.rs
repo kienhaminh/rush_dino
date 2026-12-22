@@ -4,6 +4,11 @@ use super::*;
 fn the_verdict_is_the_first_word_and_a_denial_keeps_its_reason() {
     assert_eq!(parse("ALLOW"), Review::Allow);
     assert_eq!(parse(" ALLOW\n"), Review::Allow);
+    assert_eq!(parse("ALLOW."), Review::Allow);
+    assert_eq!(parse("ALLOW!"), Review::Allow);
+    assert_eq!(parse("`ALLOW`"), Review::Allow);
+    assert_eq!(parse("**ALLOW**"), Review::Allow);
+    assert_eq!(parse("`ALLOW`."), Review::Allow);
     assert_eq!(
         parse("DENY: writing ~/.zshrc is not part of fixing the test"),
         Review::Deny("writing ~/.zshrc is not part of fixing the test".to_owned())

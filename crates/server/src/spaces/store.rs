@@ -106,10 +106,6 @@ fn local_path(raw: &str) -> Result<String> {
     files::clean_path(raw)
 }
 
-fn desktop_only() -> AppError {
-    AppError::Validation("My Space files are available only on the desktop".into())
-}
-
 fn map_file(row: &sqlx::sqlite::SqliteRow) -> Result<SpaceFile> {
     let path: String = row.try_get("path")?;
     Ok(SpaceFile {
@@ -129,7 +125,9 @@ const FILE_COLUMNS: &str =
 
 async fn find_file(pool: &SqlitePool, space_id: &str, path: &str) -> Result<Option<SpaceFile>> {
     let row = sqlx::query(&format!(
-        "SELECT {FILE_COLUMNS} FROM space_files WHERE space_id = ?1 AND path = ?2"
+        "SELECT {FILE_COLUMNS} FROM space_files \
+         WHERE space_id = ?1 AND path = ?2 \
+           AND archived_at IS NULL AND path NOT LIKE '.rushdino-archived/%'"
     ))
     .bind(space_id)
     .bind(path)
@@ -141,6 +139,33 @@ async fn find_file(pool: &SqlitePool, space_id: &str, path: &str) -> Result<Opti
 #[derive(Clone)]
 pub(crate) struct SpaceStore {
     pool: Arc<SqlitePool>,
+}
+
+pub(crate) async fn ensure_personal_row(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO spaces (id, name, path) VALUES (?1, 'My Space', '') \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(PERSONAL_SPACE_ID)
+    .execute(pool)
+    .await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM spaces WHERE id = ?1)")
+        .bind(PERSONAL_SPACE_ID)
+        .fetch_one(pool)
+        .await?;
+    if !exists {
+        // Another row already occupies `path = ''` (UNIQUE constraint).
+        let sentinel = format!("rushdino-personal:{PERSONAL_SPACE_ID}");
+        sqlx::query(
+            "INSERT INTO spaces (id, name, path) VALUES (?1, 'My Space', ?2) \
+             ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(PERSONAL_SPACE_ID)
+        .bind(sentinel)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
 }
 
 impl SpaceStore {
@@ -172,8 +197,7 @@ impl SpaceStore {
         {
             Some(row) => row,
             None => {
-                sqlx::query("INSERT INTO spaces (id,name,path) VALUES (?, 'My Space', '') ON CONFLICT(id) DO NOTHING")
-                    .bind(PERSONAL_SPACE_ID).execute(self.pool()).await?;
+                ensure_personal_row(self.pool()).await?;
                 sqlx::query(select)
                     .bind(PERSONAL_SPACE_ID)
                     .fetch_one(self.pool())
@@ -193,35 +217,8 @@ impl SpaceStore {
     pub(crate) async fn tree(&self, id: &str) -> Result<Value> {
         let space = self.get(id).await?;
         let mut entries = Vec::new();
-        super::hybrid::append_tree(self.pool(), id, &mut entries).await?;
-        Ok(json!({"space":space,"entries":entries,"truncated":false}))
-    }
-
-    // Knowledge and bundle callers must fail closed until they support desktop files.
-    pub(crate) async fn read(&self, _id: &str, _path: &str) -> Result<Value> {
-        Err(desktop_only())
-    }
-
-    pub(crate) async fn write_cas(
-        &self,
-        _id: &str,
-        _path: &str,
-        _content: String,
-        _expected_revision: Option<&str>,
-        _editor: &str,
-    ) -> Result<((), String)> {
-        Err(desktop_only())
-    }
-
-    pub(crate) async fn open_raw(&self, _id: &str, _path: &str) -> Result<(std::fs::File, u64)> {
-        Err(desktop_only())
-    }
-
-    pub(crate) async fn id_for_folder(&self, _folder: &Path) -> Result<String> {
-        Err(AppError::forbidden(
-            "outside_turn_space",
-            "server folders cannot access My Space",
-        ))
+        let truncated = super::hybrid::append_tree(self.pool(), id, &mut entries).await?;
+        Ok(json!({"space":space,"entries":entries,"truncated":truncated}))
     }
 
     /// The file's team chat, made the first time it is opened, with its board and team posts.
@@ -244,6 +241,7 @@ impl SpaceStore {
     ) -> Result<FileDetail> {
         self.get(id).await?;
         let path = local_path(raw_path)?;
+        let path = kinds::canvas_root(&path).unwrap_or(path);
         let file = find_file(self.pool.as_ref(), id, &path)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("`{path}` has not been opened yet")))?;
@@ -299,7 +297,7 @@ impl SpaceStore {
             .await?;
         // Two windows opening the same file at once: the second insert is ignored and both read
         // the one row.
-        sqlx::query(
+        let inserted = sqlx::query(
             "INSERT OR IGNORE INTO space_files \
              (id, space_id, path, conversation_id, mission_id, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
@@ -312,6 +310,12 @@ impl SpaceStore {
         .bind(now_iso())
         .execute(self.pool.as_ref())
         .await?;
+        if inserted.rows_affected() == 0 {
+            let _ = sqlx::query("DELETE FROM conversations WHERE id = ?1")
+                .bind(&conversation.id)
+                .execute(self.pool.as_ref())
+                .await;
+        }
         find_file(self.pool.as_ref(), &space.id, &path)
             .await?
             .ok_or_else(|| AppError::Agent(format!("file `{path}` could not be opened")))
@@ -330,7 +334,7 @@ impl SpaceStore {
             }
         }
         let message = require_turn_message(&payload.message)?;
-        let file = self.open_row(id, &payload.path).await?;
+        let mut file = self.open_row(id, &payload.path).await?;
         let space = self.get(id).await?;
         ensure_local_mission(self.pool(), &file.mission_id).await?;
         let prompt = file_prompt(&space, &file, message);
@@ -349,7 +353,6 @@ impl SpaceStore {
                 FileTurn::Steer(steering)
             }
             None => FileTurn::Start {
-                space_id: file.space_id.clone(),
                 request_id: payload.request_id,
             },
         };
@@ -377,6 +380,7 @@ impl SpaceStore {
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
+            file.updated_at = now;
         }
         Ok(json!({ "file": file, "run": outcome.run }))
     }
@@ -390,23 +394,108 @@ impl SpaceStore {
     ) -> Result<Vec<Presence>> {
         self.get(id).await?;
         let rows = sqlx::query(&format!(
-            "SELECT {FILE_COLUMNS} FROM space_files WHERE space_id = ?1"
+            "SELECT {FILE_COLUMNS} FROM space_files \
+             WHERE space_id = ?1 AND archived_at IS NULL AND path NOT LIKE '.rushdino-archived/%'"
         ))
         .bind(id)
         .fetch_all(self.pool.as_ref())
         .await?;
         let files: Vec<SpaceFile> = rows.iter().map(map_file).collect::<Result<_>>()?;
-        let runs = super::active_runs(runtime, None).await;
-        let mut presence = Vec::new();
-        for file in &files {
-            presence.extend(self.working_in(&runs, file).await?);
+        if files.is_empty() {
+            return Ok(Vec::new());
         }
-        for entry in &mut presence {
-            entry.bot_name = sqlx::query_scalar("SELECT display_name FROM bots WHERE id = ?1")
-                .bind(&entry.bot_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?
-                .filter(|name: &String| !name.is_empty());
+        let runs = super::active_runs(runtime, None).await;
+        let has_active_file_run = files.iter().any(|f| runs.contains_key(&f.conversation_id));
+        let main = if has_active_file_run {
+            Some(rushdino_common::bot_identity::main_id(&self.pool).await?)
+        } else {
+            None
+        };
+
+        // Batch-load active agent_messages for all active Space file missions (eliminates N+1).
+        let mut posts_by_mission: std::collections::HashMap<String, Vec<(String, String)>> =
+            std::collections::HashMap::new();
+        let mut mission_ids: Vec<&str> = files.iter().map(|f| f.mission_id.as_str()).collect();
+        mission_ids.sort_unstable();
+        mission_ids.dedup();
+        for batch in mission_ids.chunks(500) {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "SELECT mission_id, to_agent, state FROM agent_messages \
+                 WHERE state IN ('pending', 'processing') AND mission_id IN (",
+            );
+            let mut sep = qb.separated(", ");
+            for mission_id in batch {
+                sep.push_bind(*mission_id);
+            }
+            sep.push_unseparated(") ORDER BY CASE state WHEN 'processing' THEN 0 ELSE 1 END");
+            let post_rows = qb.build().fetch_all(self.pool.as_ref()).await?;
+            for row in post_rows {
+                let mission_id: String = row.try_get("mission_id")?;
+                let to_agent: String = row.try_get("to_agent")?;
+                let state: String = row.try_get("state")?;
+                posts_by_mission
+                    .entry(mission_id)
+                    .or_default()
+                    .push((to_agent, state));
+            }
+        }
+
+        let mut presence = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for file in &files {
+            if let (Some((run_id, state)), Some(main_id)) =
+                (runs.get(&file.conversation_id), main.as_ref())
+            {
+                if seen.insert((main_id.clone(), file.path.clone())) {
+                    presence.push(Presence {
+                        bot_id: main_id.clone(),
+                        bot_name: None,
+                        path: file.path.clone(),
+                        conversation_id: file.conversation_id.clone(),
+                        state: state.clone(),
+                        run_id: Some(run_id.clone()),
+                    });
+                }
+            }
+            if let Some(posts) = posts_by_mission.get(&file.mission_id) {
+                for (bot, state) in posts {
+                    if seen.insert((bot.clone(), file.path.clone())) {
+                        presence.push(Presence {
+                            bot_id: bot.clone(),
+                            bot_name: None,
+                            path: file.path.clone(),
+                            conversation_id: file.conversation_id.clone(),
+                            state: state.clone(),
+                            run_id: None,
+                        });
+                    }
+                }
+            }
+        }
+        let mut bot_ids: Vec<&str> = presence.iter().map(|p| p.bot_id.as_str()).collect();
+        bot_ids.sort_unstable();
+        bot_ids.dedup();
+        if !bot_ids.is_empty() {
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "SELECT id, display_name FROM bots WHERE id IN (",
+            );
+            let mut separated = query.separated(", ");
+            for bot_id in &bot_ids {
+                separated.push_bind(*bot_id);
+            }
+            separated.push_unseparated(")");
+            let rows = query.build().fetch_all(self.pool.as_ref()).await?;
+            let names: std::collections::HashMap<String, String> = rows
+                .into_iter()
+                .filter_map(|row| {
+                    let id: String = row.try_get("id").ok()?;
+                    let name: String = row.try_get("display_name").ok()?;
+                    (!name.is_empty()).then_some((id, name))
+                })
+                .collect();
+            for entry in &mut presence {
+                entry.bot_name = names.get(&entry.bot_id).cloned();
+            }
         }
         Ok(presence)
     }
@@ -419,32 +508,38 @@ impl SpaceStore {
         file: &SpaceFile,
     ) -> Result<Vec<Presence>> {
         let mut presence = Vec::new();
-        if let Some((run_id, _)) = runs.get(&file.conversation_id) {
+        let mut seen = std::collections::HashSet::new();
+        if let Some((run_id, state)) = runs.get(&file.conversation_id) {
+            let main = rushdino_common::bot_identity::main_id(&self.pool).await?;
+            seen.insert(main.clone());
             presence.push(Presence {
-                bot_id: rushdino_common::bot_identity::main_id(&self.pool).await?,
+                bot_id: main,
                 bot_name: None,
                 path: file.path.clone(),
                 conversation_id: file.conversation_id.clone(),
-                state: "running".into(),
+                state: state.clone(),
                 run_id: Some(run_id.clone()),
             });
         }
         let posts: Vec<(String, String)> = sqlx::query_as(
-            "SELECT DISTINCT to_agent, state FROM agent_messages \
-             WHERE mission_id = ?1 AND state IN ('pending', 'processing')",
+            "SELECT to_agent, state FROM agent_messages \
+             WHERE mission_id = ?1 AND state IN ('pending', 'processing') \
+             ORDER BY CASE state WHEN 'processing' THEN 0 ELSE 1 END",
         )
         .bind(&file.mission_id)
         .fetch_all(self.pool.as_ref())
         .await?;
         for (bot, state) in posts {
-            presence.push(Presence {
-                bot_id: bot,
-                bot_name: None,
-                path: file.path.clone(),
-                conversation_id: file.conversation_id.clone(),
-                state,
-                run_id: None,
-            });
+            if seen.insert(bot.clone()) {
+                presence.push(Presence {
+                    bot_id: bot,
+                    bot_name: None,
+                    path: file.path.clone(),
+                    conversation_id: file.conversation_id.clone(),
+                    state,
+                    run_id: None,
+                });
+            }
         }
         Ok(presence)
     }

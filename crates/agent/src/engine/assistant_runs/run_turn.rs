@@ -98,7 +98,7 @@ impl AgentEngine {
                 opening_ids,
                 user_msg_id,
                 session_ctx,
-                project_folder,
+                space_binding,
                 turn,
                 desktop_turn,
                 operator_chat_id,
@@ -111,7 +111,6 @@ impl AgentEngine {
                 return Err(err);
             }
         };
-        let pinned_to_project = project_folder.is_some();
 
         let (internal_tx, internal_rx) = mpsc::channel(128);
         let runtime = self.runtime.clone();
@@ -160,17 +159,17 @@ impl AgentEngine {
         } else {
             None
         };
-        let source = if pinned_to_project
-            || crate::mission_folders::desktop_mission(mission_id.as_deref())
-        {
-            sqlx::query_scalar::<_, String>(
-                "SELECT content FROM operator_run_sources WHERE run_id=?",
-            )
-            .bind(&run_id)
-            .fetch_optional(self.pool.as_ref())
-            .await?
-        } else {
-            Some(user_input.to_owned())
+        let source = match &space_binding {
+            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+            | crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT content FROM operator_run_sources WHERE run_id=?",
+                )
+                .bind(&run_id)
+                .fetch_optional(self.pool.as_ref())
+                .await?
+            }
+            crate::mission_folders::SpaceBinding::None => Some(user_input.to_owned()),
         };
         let operator_messages = if origin == AdmissionOrigin::DirectOperator
             && turn == crate::caller::Turn::Main
@@ -228,8 +227,10 @@ impl AgentEngine {
             run_id: Some(run_id.clone()),
             delegation_depth: 0,
             turn,
-            workspace_fenced: project_folder.is_some(),
-            workspace_override: project_folder,
+            workspace_override: space_binding
+                .pinned_root()
+                .map(std::path::Path::to_path_buf),
+            space_binding,
             root_run_id: None,
             root_chat: if provisional {
                 Some(crate::runtime_context::RootChat {
@@ -262,7 +263,7 @@ impl AgentEngine {
 
         let effective_config = AgentConfig {
             max_iterations: crate::mission_folders::iteration_limit(
-                pinned_to_project,
+                tool_context.space_binding.is_space(),
                 self.config.max_iterations,
             ),
             model_override: Some(model.to_owned()),

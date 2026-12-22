@@ -25,7 +25,12 @@ pub(crate) struct TurnTools {
 }
 
 impl TurnTools {
-    pub fn new(initial: Vec<ToolDefinition>, registry: &ToolRegistry, discover: bool) -> Self {
+    pub fn new(
+        initial: Vec<ToolDefinition>,
+        registry: &ToolRegistry,
+        discover: bool,
+        include_space: bool,
+    ) -> Self {
         let name = crate::tool_catalog::TOOL_SEARCH.name;
         if !discover || registry.is_disabled(name) || registry.get(name).is_some() {
             return Self {
@@ -33,9 +38,9 @@ impl TurnTools {
                 search: None,
             };
         }
-        let (mut core, catalog): (Vec<_>, Vec<_>) = initial
-            .into_iter()
-            .partition(|def| CORE.contains(&def.name.as_str()));
+        let (mut core, catalog): (Vec<_>, Vec<_>) = initial.into_iter().partition(|def| {
+            CORE.contains(&def.name.as_str()) || (include_space && def.name == "space")
+        });
         if catalog.is_empty() {
             return Self {
                 initial: core,

@@ -16,8 +16,21 @@ pub async fn trusted_chat(pool: &SqlitePool, ctx: &ToolExecutionContext) -> Resu
     if let Some(id) = &ctx.operator_chat_id {
         return Ok(Some(id.clone()));
     }
-    if ctx.turn == Turn::Main || (ctx.workspace_fenced && ctx.action_request.is_some()) {
+    if ctx.turn == Turn::Main || (ctx.is_workspace_fenced() && ctx.action_request.is_some()) {
         return Ok(ctx.conversation_id.clone());
+    }
+    if ctx.is_main() {
+        if let Some(chat) = ctx.conversation_id.as_deref() {
+            let is_space_file_chat: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM space_files WHERE conversation_id = ?)",
+            )
+            .bind(chat)
+            .fetch_one(pool)
+            .await?;
+            if is_space_file_chat {
+                return Ok(Some(chat.to_owned()));
+            }
+        }
     }
     let (Some(run), Some(root)) = (&ctx.root_run_id, &ctx.root_chat) else {
         return Ok(None);
@@ -141,20 +154,36 @@ pub async fn write(pool: &SqlitePool, author: &str, input: &WriteNote) -> Result
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     if input.handoff_id.is_some() {
+        let head_author: Option<String> = sqlx::query_scalar(
+            "SELECT r.author FROM context_handoffs h \
+             JOIN context_handoff_revisions r ON r.id=h.head_revision \
+             WHERE h.id=? AND h.recipient=? AND h.scope_kind=? AND h.scope_id=?",
+        )
+        .bind(&id)
+        .bind(&input.recipient)
+        .bind(&input.scope_kind)
+        .bind(&input.scope_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match head_author.as_deref() {
+            None => {
+                return Err(AppError::Conflict(
+                    "handoff is outside scope or does not exist".into(),
+                ));
+            }
+            Some(current_author) if current_author != author => {
+                return Err(AppError::Conflict(
+                    "handoff belongs to a different author".into(),
+                ));
+            }
+            Some(_) => {}
+        }
         let result = sqlx::query("UPDATE context_handoffs SET head_revision=? WHERE id=? AND head_revision=? AND recipient=? AND scope_kind=? AND scope_id=?")
             .bind(&revision).bind(&id).bind(&input.parent_revision).bind(&input.recipient).bind(&input.scope_kind).bind(&input.scope_id).execute(&mut *tx).await?;
         if result.rows_affected() != 1 {
-            let current = sqlx::query("SELECT r.id,r.content,r.source_ids FROM context_handoffs h JOIN context_handoff_revisions r ON r.id=h.head_revision WHERE h.id=? AND h.recipient=? AND h.scope_kind=? AND h.scope_id=?")
-                .bind(&id).bind(&input.recipient).bind(&input.scope_kind).bind(&input.scope_id).fetch_optional(&mut *tx).await?;
-            return Err(AppError::Conflict(match current {
-                Some(row) => format!(
-                    "handoff changed; current revision {}: {} (sources: {})",
-                    row.get::<String, _>("id"),
-                    row.get::<String, _>("content"),
-                    row.get::<String, _>("source_ids")
-                ),
-                None => "handoff is outside scope or does not exist".into(),
-            }));
+            return Err(AppError::Conflict(
+                "handoff changed; refresh and retry".into(),
+            ));
         }
     } else {
         if input.parent_revision.is_some() {
@@ -211,8 +240,8 @@ pub async fn snapshot_with_receipt(
     let inserted = sqlx::query("INSERT OR IGNORE INTO context_handoff_snapshots(event_id,recipient,scope_chat,scope_mission) VALUES(?,?,?,?)")
         .bind(event).bind(recipient).bind(chat).bind(mission).execute(&mut *tx).await?;
     if inserted.rows_affected() == 1 {
-        sqlx::query("INSERT INTO context_handoff_snapshot_revisions(event_id,revision_id) SELECT ?,head_revision FROM context_handoffs WHERE recipient=? AND ((scope_kind='chat' AND scope_id=?) OR (scope_kind='mission' AND scope_id=?) OR (scope_kind='space' AND scope_id = (SELECT MIN(space_id) FROM space_files WHERE (mission_id=? AND ? IS NOT NULL) OR (conversation_id=? AND ? IS NULL) HAVING count(DISTINCT space_id)=1)))")
-            .bind(event).bind(recipient).bind(chat).bind(mission).bind(mission).bind(mission).bind(chat).bind(mission).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO context_handoff_snapshot_revisions(event_id,revision_id) SELECT ?,head_revision FROM context_handoffs WHERE recipient=? AND ((scope_kind='chat' AND scope_id=?) OR (scope_kind='mission' AND scope_id=?) OR (scope_kind='space' AND scope_id = COALESCE((SELECT MIN(space_id) FROM space_files WHERE mission_id=? AND ? IS NOT NULL HAVING count(DISTINCT space_id)=1), (SELECT MIN(space_id) FROM space_files WHERE conversation_id=? AND ? IS NOT NULL HAVING count(DISTINCT space_id)=1))))")
+            .bind(event).bind(recipient).bind(chat).bind(mission).bind(mission).bind(mission).bind(chat).bind(chat).execute(&mut *tx).await?;
     } else {
         let row = sqlx::query("SELECT recipient,scope_chat,scope_mission FROM context_handoff_snapshots WHERE event_id=?").bind(event).fetch_one(&mut *tx).await?;
         if row.get::<String, _>(0) != recipient
@@ -224,8 +253,8 @@ pub async fn snapshot_with_receipt(
             ));
         }
     }
-    let rows = sqlx::query("SELECT r.id,r.handoff_id,r.author,r.content,r.source_ids FROM context_handoff_snapshot_revisions s JOIN context_handoff_revisions r ON r.id=s.revision_id JOIN context_handoffs h ON h.id=r.handoff_id WHERE s.event_id=? AND (h.scope_kind <> 'space' OR h.scope_id = (SELECT MIN(f.space_id) FROM space_files f WHERE (f.mission_id=? AND ? IS NOT NULL) OR (f.conversation_id=? AND ? IS NULL) HAVING count(DISTINCT f.space_id)=1)) ORDER BY r.rowid DESC")
-        .bind(event).bind(mission).bind(mission).bind(chat).bind(mission).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query("SELECT r.id,r.handoff_id,r.author,r.content,r.source_ids FROM context_handoff_snapshot_revisions s JOIN context_handoff_revisions r ON r.id=s.revision_id JOIN context_handoffs h ON h.id=r.handoff_id WHERE s.event_id=? AND (h.scope_kind <> 'space' OR h.scope_id = COALESCE((SELECT MIN(f.space_id) FROM space_files f WHERE f.mission_id=? AND ? IS NOT NULL HAVING count(DISTINCT f.space_id)=1), (SELECT MIN(f.space_id) FROM space_files f WHERE f.conversation_id=? AND ? IS NOT NULL HAVING count(DISTINCT f.space_id)=1))) ORDER BY r.rowid DESC")
+        .bind(event).bind(mission).bind(mission).bind(chat).bind(chat).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     if rows.is_empty() {
         return Ok(String::new());
@@ -443,5 +472,108 @@ mod tests {
             .execute_with_context(&ctx, serde_json::json!({"revision":first}))
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn handoff_write_enforces_author_and_hides_content_on_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open_and_migrate(&dir.path().join("handoff-auth.db"))
+            .await
+            .unwrap();
+        let mut note = WriteNote {
+            operation_id: "op-a".into(),
+            handoff_id: None,
+            parent_revision: None,
+            recipient: "editor".into(),
+            scope_kind: "chat".into(),
+            scope_id: "seoul".into(),
+            content: "TOP_SECRET_CONTENT".into(),
+            source_ids: vec!["secret-src-1".into()],
+        };
+        let rev = write(&pool, "author-a", &note).await.unwrap();
+        let hid: String =
+            sqlx::query_scalar("SELECT handoff_id FROM context_handoff_revisions WHERE id=?")
+                .bind(&rev)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        // Different author cannot overwrite even with the right parent revision.
+        note.operation_id = "op-b".into();
+        note.handoff_id = Some(hid.clone());
+        note.parent_revision = Some(rev.clone());
+        note.content = "hijack".into();
+        let err = write(&pool, "author-b", &note).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("different author"), "{msg}");
+        assert!(!msg.contains("TOP_SECRET_CONTENT") && !msg.contains("secret-src-1"));
+
+        // Same author with stale parent gets a generic conflict without leaking content/sources.
+        note.operation_id = "op-c".into();
+        note.parent_revision = Some("stale-rev".into());
+        let err = write(&pool, "author-a", &note).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("TOP_SECRET_CONTENT") && !msg.contains("secret-src-1"),
+            "{msg}"
+        );
+    }
+
+    #[tokio::test]
+    async fn trusted_chat_allows_main_team_wake_on_space_file_chat_and_snapshot_falls_back_to_chat()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open_and_migrate(&dir.path().join("handoff-space.db"))
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO spaces (id, name, path) VALUES ('sp1', 'App', '/tmp/app')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) \
+             VALUES ('sf1', 'sp1', 'doc.md', 'conv-sf1', 'space-file-sf1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let wake_ctx = ToolExecutionContext {
+            actor_id: "main".into(),
+            actor_is_main: true,
+            turn: Turn::Agent,
+            conversation_id: Some("conv-sf1".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            trusted_chat(&pool, &wake_ctx).await.unwrap().as_deref(),
+            Some("conv-sf1")
+        );
+
+        write(
+            &pool,
+            "scout",
+            &WriteNote {
+                operation_id: "op-sp".into(),
+                handoff_id: None,
+                parent_revision: None,
+                recipient: "main".into(),
+                scope_kind: "space".into(),
+                scope_id: "sp1".into(),
+                content: "Space handoff note".into(),
+                source_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let snap = snapshot(
+            &pool,
+            "evt-fallback",
+            "main",
+            Some("conv-sf1"),
+            Some("other-mission"),
+        )
+        .await
+        .unwrap();
+        assert!(snap.contains("Space handoff note"), "{snap}");
     }
 }

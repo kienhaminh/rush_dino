@@ -16,7 +16,6 @@ use super::{
     bundle::{self, BundleKey, EntryWriter, SealingWriter},
     classify::{self, TableClass},
     hand_over::{self, HandOver},
-    linked::{self, LinkedMode, LinkedRecord},
     transfer_dir, Manifest,
 };
 
@@ -33,8 +32,6 @@ pub struct ExportOptions {
     /// The pause this export hands over: the bundle carries the work it stopped switched on,
     /// and the OpenAI and Anthropic sign-ins. Without one the copy starts with that work off.
     pub hand_over: Option<HandOver>,
-    /// What to do with each linked Space, by id; one not named gets its suggestion.
-    pub linked: BTreeMap<String, LinkedMode>,
 }
 
 impl Default for ExportOptions {
@@ -45,7 +42,6 @@ impl Default for ExportOptions {
             secrets: true,
             traces: true,
             hand_over: None,
-            linked: BTreeMap::new(),
         }
     }
 }
@@ -82,9 +78,9 @@ pub(super) struct Meta {
     pub kept_files: Vec<String>,
     pub source_homes: Vec<String>,
     pub skipped_links: u64,
-    /// The linked Spaces, and whether each is cloned, copied or left out.
-    #[serde(default)]
-    pub linked: Vec<LinkedRecord>,
+    /// Legacy linked Space records carried by older bundles; ignored on import.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked: Vec<serde_json::Value>,
 }
 
 /// Writes a bundle of the state in `home`, whose database `live` is open, to `out`, and
@@ -109,17 +105,16 @@ pub async fn export_bundle(
 
     let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
     let mut config = portable_config(parse_table(&config)?);
-    if let Some(paused) = &options.hand_over {
-        // The pause turned the schedule off here; the target takes it as it was.
-        let dreaming = config
-            .entry("dreaming")
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        if let Some(dreaming) = dreaming.as_table_mut() {
-            dreaming.insert(
-                "scheduled".into(),
-                toml::Value::Boolean(paused.dreaming_scheduled),
-            );
-        }
+    let scheduled = options
+        .hand_over
+        .as_ref()
+        .is_some_and(|paused| paused.dreaming_scheduled);
+    // On hand-over copies, restore the paused schedule; on non-hand-over copies, keep Dreaming off.
+    let dreaming = config
+        .entry("dreaming")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let Some(dreaming) = dreaming.as_table_mut() {
+        dreaming.insert("scheduled".into(), toml::Value::Boolean(scheduled));
     }
     let config = toml::to_string(&config)
         .map_err(|error| AppError::Validation(format!("cannot write the settings: {error}")))?;
@@ -135,18 +130,14 @@ pub async fn export_bundle(
         None
     };
 
-    let (linked, linked_items) = linked::plan(home, live, &options.linked).await?;
     let home = home.to_path_buf();
     let out = out.to_path_buf();
     let manifest = tokio::task::spawn_blocking(move || -> Result<Manifest> {
         let (mut files, skipped_links) = carried_files(&home)?;
-        // Only runtime-home paths follow the keep-existing policy. Linked Spaces have
-        // their own placement rules and always use the operator's selected mode.
         let kept_files = match options.merge_hints {
             Some(hints) if options.compress => hints.omit_existing(&mut files)?,
             _ => Vec::new(),
         };
-        files.extend(linked_items);
         let mut source_homes = vec![home.to_string_lossy().into_owned()];
         if let Ok(real) = home.canonicalize() {
             let real = real.to_string_lossy().into_owned();
@@ -158,7 +149,7 @@ pub async fn export_bundle(
             kept_files,
             source_homes,
             skipped_links,
-            linked,
+            linked: Vec::new(),
         })
         .map_err(|error| AppError::Agent(error.to_string()))?;
         let database_bytes = std::fs::metadata(&snapshot)?.len();
@@ -286,18 +277,6 @@ pub(super) struct Item {
     pub size: u64,
 }
 
-impl Item {
-    /// The file at `source`, carried at `path`.
-    pub(super) fn file(path: String, source: PathBuf, meta: &std::fs::Metadata) -> Self {
-        Self {
-            path,
-            source: Some(source),
-            mode: file_mode(meta),
-            size: meta.len(),
-        }
-    }
-}
-
 /// Every folder and file under the carried folders of `home`, and how many symbolic links were
 /// left out (a link could point anywhere on this machine).
 pub(super) fn carried_files(home: &Path) -> io::Result<(Vec<Item>, u64)> {
@@ -410,7 +389,6 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("routines", "agent_loops"),
     ("contextSources", "context_hub_sources"),
     ("knowledgeRevisions", "knowledge_revisions"),
-    ("knowledgeReleases", "knowledge_releases"),
     ("handoffRevisions", "context_handoff_revisions"),
 ];
 
@@ -474,6 +452,11 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
         }
         if present.iter().any(|table| table == "agent_loops") {
             sqlx::query("UPDATE agent_loops SET enabled = 0")
+                .execute(&mut *tx)
+                .await?;
+        }
+        if present.iter().any(|table| table == "event_triggers") {
+            sqlx::query("UPDATE event_triggers SET enabled = 0")
                 .execute(&mut *tx)
                 .await?;
         }

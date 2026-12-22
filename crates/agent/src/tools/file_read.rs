@@ -64,7 +64,7 @@ pub(crate) fn read_root(ctx: &ToolContext, home: &Path, relative: &str) -> PathB
         .workspace_override
         .clone()
         .unwrap_or_else(|| home.join(rushdino_common::init::WORK_DIR));
-    if start.join(relative).exists() {
+    if ctx.is_workspace_fenced() || start.join(relative).exists() {
         start
     } else {
         home.to_path_buf()
@@ -77,15 +77,15 @@ pub fn visual_input_path(ctx: &ToolContext, home: &Path, input: &str) -> Result<
     let path = Path::new(input);
     let root = read_root(ctx, home, input);
     let target = root.join(path);
-    let resolved = if ctx.workspace_fenced || path.is_relative() {
-        let allowed = if ctx.workspace_fenced {
-            ctx.workspace_override
-                .as_ref()
+    let resolved = if ctx.is_workspace_fenced() || path.is_relative() {
+        let allowed = if ctx.is_workspace_fenced() {
+            ctx.pinned_folder()
                 .ok_or_else(|| AppError::Validation("Missing workspace".into()))?
+                .to_path_buf()
         } else {
-            &root
+            root.clone()
         };
-        validate_path(&target, std::slice::from_ref(allowed))
+        validate_path(&target, std::slice::from_ref(&allowed))
             .map_err(|e| AppError::Validation(format!("Invalid visual input: {e}")))?
     } else {
         target.canonicalize()?
@@ -117,6 +117,50 @@ impl TypedTool for FileReadTool {
         let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
         let (offset, limit) = (offset as usize, limit as usize);
         let path = Path::new(&args.path);
+
+        if ctx.is_workspace_fenced() {
+            let workspace = ctx
+                .pinned_folder()
+                .ok_or_else(|| AppError::Validation("Missing pinned Space workspace".into()))?
+                .to_path_buf();
+            let target = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                workspace.join(path)
+            };
+            let canonical = validate_path(&target, std::slice::from_ref(&workspace)).map_err(
+                |e| {
+                    if path.is_relative()
+                        && path.components().all(|part| {
+                            matches!(
+                                part,
+                                std::path::Component::Normal(_) | std::path::Component::CurDir
+                            )
+                        })
+                        && matches!(
+                            target.symlink_metadata(),
+                            Err(err) if err.kind() == std::io::ErrorKind::NotFound
+                        )
+                    {
+                        return AppError::Validation(format!(
+                            "File not found: {}. Check the path and list the parent directory before retrying.",
+                            args.path
+                        ));
+                    }
+                    AppError::Validation(format!("Path is outside the pinned Space: {e}"))
+                },
+            )?;
+            if file_edit_ops::is_read_denied(&target, &self.home_dir)
+                || file_edit_ops::is_read_denied(&canonical, &self.home_dir)
+            {
+                return Err(AppError::Validation(
+                    "Access denied: this file contains private credentials or protected runtime state. \
+                     Credentials are entered in Settings → API Keys."
+                        .to_owned(),
+                ));
+            }
+            return self.read(ctx, &canonical, offset, limit).await;
+        }
 
         // INTENTIONAL: Absolute paths bypass all root validation by design.
         // The agent is trusted — the operator controls which agents run and what
@@ -161,3 +205,67 @@ impl TypedTool for FileReadTool {
 #[cfg(test)]
 #[path = "file_read_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod fenced_tests {
+    use super::*;
+    use crate::tool_contract::TypedTool;
+
+    #[tokio::test]
+    async fn fenced_read_forbids_escaping_workspace_and_home_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let space = dir.path().join("space");
+        let outside = dir.path().join("outside.txt");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&space).unwrap();
+        std::fs::write(home.join("home_secret.txt"), "home").unwrap();
+        std::fs::write(&outside, "outside").unwrap();
+        std::fs::write(space.join("inside.txt"), "inside").unwrap();
+
+        let tool = FileReadTool::new(home, Arc::default());
+        let ctx = ToolContext {
+            workspace_override: Some(space.canonicalize().unwrap()),
+            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+                "m1",
+                space.canonicalize().unwrap(),
+            ),
+            ..Default::default()
+        };
+        let ok = tool
+            .call(
+                &ctx,
+                FileReadArgs {
+                    path: "inside.txt".into(),
+                    offset: None,
+                    limit: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(ok.contains("inside"));
+
+        for escaping in [
+            "home_secret.txt".to_owned(),
+            "../outside.txt".to_owned(),
+            outside.to_string_lossy().into_owned(),
+        ] {
+            let err = tool
+                .call(
+                    &ctx,
+                    FileReadArgs {
+                        path: escaping.clone(),
+                        offset: None,
+                        limit: None,
+                    },
+                )
+                .await
+                .expect_err(&escaping);
+            assert!(
+                err.to_string().contains("outside the pinned Space")
+                    || err.to_string().contains("File not found"),
+                "{escaping}: {err}"
+            );
+        }
+    }
+}

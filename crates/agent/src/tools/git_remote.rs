@@ -116,7 +116,7 @@ impl TypedTool for GitRemoteTool {
         })?;
         let fence = writable_fence(ctx, &workspace).await?;
         if !fence.allows_write(&target) {
-            if ctx.workspace_fenced {
+            if ctx.is_workspace_fenced() {
                 return Err(AppError::Validation(
                     "The repository is outside the pinned Space".into(),
                 ));
@@ -161,7 +161,7 @@ impl TypedTool for GitRemoteTool {
             }
             action => {
                 let top = repo_top(&target).await?;
-                check_repo_scope(ctx, &fence, &top)?;
+                check_repo_scope(ctx, &fence, &top).await?;
                 refuse_unsafe_config(&top).await?;
                 check_remote(ctx, &top, &remote).await?;
                 cwd = top.clone();
@@ -232,9 +232,9 @@ impl TypedTool for GitRemoteTool {
         if args.action == GitRemoteAction::Pull {
             crate::checkpoint::before_tool_change(ctx, &cwd).await;
         }
-        if ctx.workspace_fenced {
+        if ctx.is_workspace_fenced() {
             crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
-            check_repo_scope(ctx, &fence, &cwd)?;
+            check_repo_scope(ctx, &fence, &cwd).await?;
         }
         let output = run_brokered("git", &git, &cwd).await?;
         let branch = args.branch.clone().unwrap_or_default();
@@ -323,7 +323,7 @@ async fn writable_fence(
     ctx: &ToolContext,
     workspace: &Path,
 ) -> Result<rushdino_security::fence::Fence> {
-    if ctx.workspace_fenced {
+    if ctx.is_workspace_fenced() {
         crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
         if ctx.workspace_override.is_none() || workspace.canonicalize()? != workspace {
             return Err(AppError::Validation(
@@ -356,15 +356,32 @@ async fn writable_fence(
     ))
 }
 
-fn check_repo_scope(
+async fn check_repo_scope(
     ctx: &ToolContext,
     fence: &rushdino_security::fence::Fence,
     top: &Path,
 ) -> Result<()> {
-    if ctx.workspace_fenced && !fence.allows_write(top) {
+    if !ctx.is_workspace_fenced() {
+        return Ok(());
+    }
+    if !fence.allows_write(top) {
         return Err(AppError::Validation(
             "The repository root is outside the pinned Space".into(),
         ));
+    }
+    for flag in ["--git-dir", "--git-common-dir"] {
+        let raw = git_query(top, &["rev-parse", "--path-format=absolute", flag]).await?;
+        let canonical = Path::new(&raw).canonicalize().map_err(|_| {
+            AppError::Validation(
+                "The repository metadata directory is unavailable or outside the pinned Space"
+                    .into(),
+            )
+        })?;
+        if !fence.allows_write(&canonical) {
+            return Err(AppError::Validation(
+                "The repository metadata directory is outside the pinned Space".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -495,7 +512,13 @@ fn unsafe_local_key(key: &str, value: &str) -> bool {
             && last.iter().any(|name| key.ends_with(&format!(".{name}")))
     };
     // Git LFS sets its own filters in the repositories that use it.
-    if key.starts_with("filter.lfs.") && value.trim_start().starts_with("git-lfs ") {
+    if (key.starts_with("filter.lfs.")
+        && matches!(
+            value.trim(),
+            "git-lfs clean -- %f" | "git-lfs smudge -- %f" | "git-lfs filter-process"
+        ))
+        || (key == "filter.lfs.required" && matches!(value.trim(), "true" | "false"))
+    {
         return false;
     }
     matches!(
@@ -510,6 +533,9 @@ fn unsafe_local_key(key: &str, value: &str) -> bool {
             | "gpg.program"
             | "uploadpack.packobjectshook"
             | "include.path"
+            | "http.proxy"
+            | "http.extraheader"
+            | "http.cookiefile"
     ) || key.starts_with("credential.") && key.ends_with("helper")
         || key.starts_with("includeif.")
         || key.starts_with("url.")
@@ -518,7 +544,14 @@ fn unsafe_local_key(key: &str, value: &str) -> bool {
         || key.starts_with("mergetool.")
         || key.starts_with("difftool.")
         || key.starts_with("pager.")
-        || section_end("remote", &["receivepack", "uploadpack", "vcs"])
+        || key.starts_with("http.ssl")
+        || section_end("http", &["proxy", "extraheader", "cookiefile"])
+        || (key.starts_with("http.")
+            && key
+                .rsplit('.')
+                .next()
+                .is_some_and(|last| last.starts_with("ssl")))
+        || section_end("remote", &["receivepack", "uploadpack", "vcs", "proxy"])
         || section_end("diff", &["textconv", "command"])
         || section_end("merge", &["driver"])
         || section_end("gpg", &["program"])
@@ -716,7 +749,7 @@ impl TypedTool for GithubTool {
         }
         // `gh` starts git in the repository it runs in.
         if let Ok(top) = repo_top(&folder).await {
-            check_repo_scope(ctx, &fence, &top)?;
+            check_repo_scope(ctx, &fence, &top).await?;
             refuse_unsafe_config(&top).await?;
         }
         let output = run_brokered("gh", &args.args, &folder).await?;

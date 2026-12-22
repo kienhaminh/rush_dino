@@ -8,13 +8,9 @@ use crate::{
     runtime_state::RuntimeState,
 };
 
-/// A fresh turn (`prompt`, recalling the Space `space_id`'s memory) or, with
-/// `steering`, a message for a running one.
+/// A fresh turn (`prompt`) or, with `steering`, a message for a running one.
 pub(crate) enum FileTurn {
-    Start {
-        space_id: String,
-        request_id: Option<String>,
-    },
+    Start { request_id: Option<String> },
     Steer(SteeringInput),
 }
 
@@ -41,7 +37,7 @@ pub(crate) async fn submit_or_steer_turn(
     operator_source: String,
     turn: FileTurn,
 ) -> Result<FileTurnOutcome> {
-    let (space_id, request_id) = match turn {
+    let request_id = match turn {
         FileTurn::Steer(steering) => {
             let target = runtime.agent_runtime().get_run(&steering.run_id).await?;
             if target.conversation_id.as_deref() != Some(conversation_id) {
@@ -65,15 +61,8 @@ pub(crate) async fn submit_or_steer_turn(
                 steered: true,
             });
         }
-        FileTurn::Start {
-            space_id,
-            request_id,
-        } => (space_id, request_id),
+        FileTurn::Start { request_id } => request_id,
     };
-    let pool = runtime.pool();
-    let pool = pool.as_ref();
-    // Before the turn starts, so its first recall already includes the Space's memory.
-    rushdino_agent::memory_scope::set_project(pool, mission_id, Some(&space_id)).await?;
     let run = start_http_run_in_with_source(
         runtime,
         operator_id,

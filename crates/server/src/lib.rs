@@ -83,8 +83,6 @@ mod security_watch;
 #[cfg(target_os = "macos")]
 mod sidecar_process;
 mod spaces;
-pub(crate) use spaces::knowledge;
-pub(crate) use spaces::knowledge::bundle as knowledge_bundle;
 mod startup;
 mod state;
 pub mod state_transfer;

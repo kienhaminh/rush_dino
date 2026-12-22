@@ -75,11 +75,12 @@ pub(crate) async fn authorize(
         )
         .await;
     }
-    let decision: Authorization = serde_json::from_str(response.content.trim()).map_err(|_| {
-        AppError::Provider(format!(
-            "{label} authorization model returned an invalid decision"
-        ))
-    })?;
+    let decision: Authorization = serde_json::from_str(extract_json_object(&response.content))
+        .map_err(|_| {
+            AppError::Provider(format!(
+                "{label} authorization model returned an invalid decision"
+            ))
+        })?;
     if !response.tool_calls.is_empty() {
         return Err(AppError::Provider(format!(
             "{label} authorization model returned tool calls"
@@ -91,4 +92,40 @@ pub(crate) async fn authorize(
         )));
     }
     Ok(())
+}
+
+/// Strips an optional markdown code fence around a JSON decision object.
+fn extract_json_object(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let Some(after_open) = trimmed.strip_prefix("```") else {
+        return trimmed;
+    };
+    let Some(after_lang) = after_open.strip_prefix("json").or(Some(after_open)) else {
+        return trimmed;
+    };
+    let body = after_lang.trim_start();
+    body.strip_suffix("```").map(str::trim).unwrap_or(trimmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_plain_and_fenced_json_decisions() {
+        for raw in [
+            r#"{"authorized": true}"#,
+            "```json\n{\"authorized\": true}\n```",
+            "```\n{\"authorized\": true}\n```",
+            "  ```json\r\n{\"authorized\": true}\r\n```  ",
+        ] {
+            let parsed: Authorization = serde_json::from_str(extract_json_object(raw)).expect(raw);
+            assert!(parsed.authorized, "{raw}");
+        }
+        let denied: Authorization =
+            serde_json::from_str(extract_json_object("```json\n{\"authorized\": false}\n```"))
+                .unwrap();
+        assert!(!denied.authorized);
+        assert!(serde_json::from_str::<Authorization>(extract_json_object("not json")).is_err());
+    }
 }

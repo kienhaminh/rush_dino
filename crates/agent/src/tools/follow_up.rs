@@ -63,7 +63,7 @@ fn private_operator_turn(ctx: &ToolContext) -> bool {
             .operator_chat_id
             .as_deref()
             .is_some_and(|chat| crate::operator_chat::is_dm(&ctx.actor_id, chat))
-        && !ctx.workspace_fenced
+        && !ctx.is_workspace_fenced()
         && crate::channel_turn::channel_of_context(ctx).is_none()
         && ((ctx.is_main() && ctx.turn == Turn::Main)
             || (!ctx.is_main() && ctx.turn == Turn::Agent && ctx.desktop_turn))

@@ -11,7 +11,7 @@ async fn a_caller_round_trips_from_the_turn_to_a_tool_context() {
         run_id: Some("r1".into()),
         delegation_depth: 1,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: crate::mission_folders::SpaceBinding::None,
         root_run_id: Some("root".into()),
         root_chat: Some(RootChat {
             session_id: Some("s0".into()),

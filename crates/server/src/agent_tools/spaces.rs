@@ -39,6 +39,40 @@ pub enum SpaceAction {
     CreateFile,
 }
 
+/// Default bounded long-poll wait for `local_job_status` when `wait_ms` is omitted.
+const DEFAULT_STATUS_WAIT_MS: u64 = 3_000;
+
+impl SpaceAction {
+    pub fn is_read_only(&self) -> bool {
+        match self {
+            Self::ListSpaces
+            | Self::DefaultSpace
+            | Self::ListFiles
+            | Self::ReadFile
+            | Self::EnqueueLocalRead
+            | Self::EnqueueLocalCheck
+            | Self::LocalJobStatus => true,
+            Self::WriteFile
+            | Self::CreateFile
+            | Self::CreateFolder
+            | Self::EnqueueLocalRender
+            | Self::CancelLocalJob => false,
+        }
+    }
+
+    pub fn blocks_provisional_routine(&self) -> bool {
+        !self.is_read_only()
+    }
+
+    pub fn is_status_poll(&self) -> bool {
+        matches!(self, Self::LocalJobStatus)
+    }
+}
+
+fn parse_action(args: &Value) -> Option<SpaceAction> {
+    serde_json::from_value(args.get("action")?.clone()).ok()
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct SpaceArgs {
     /// Operation to run
@@ -55,8 +89,8 @@ pub struct SpaceArgs {
     /// steps {kick, snare, hat}, each with 16 booleans per bar. Read the song before editing,
     /// preserve other fields, and use the read revision. On conflict, reread and merge the edit.
     pub content: Option<String>,
-    /// `modifiedAt` from your last read_file of this path; required to replace an existing file
-    /// (write_file)
+    /// `modified_at` from your last completed `local_job_status` response for this path; required
+    /// to replace an existing file (write_file)
     pub expected_modified_at: Option<String>,
     /// Destination folder relative to My Space root (create_folder or create_file); omit for root.
     pub parent: Option<String>,
@@ -66,6 +100,8 @@ pub struct SpaceArgs {
     pub kind: Option<NewFileKind>,
     /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
+    /// Optional bounded long-poll wait in milliseconds for `local_job_status` (default 3000, capped at 10000; pass 0 for immediate return).
+    pub wait_ms: Option<u64>,
 }
 
 pub struct SpaceTool {
@@ -90,9 +126,35 @@ impl TypedTool for SpaceTool {
         ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Registered)
     }
 
-    /// The operator's Spaces stay out of turns started by an outside channel's message.
+    /// The operator's Spaces stay out of turns started by an outside channel's message
+    /// or fenced to a server folder.
     fn offered(&self, ctx: &ToolContext) -> bool {
+        let space_allowed = match ctx.space_binding {
+            rushdino_agent::SpaceBinding::DesktopSpace { .. }
+            | rushdino_agent::SpaceBinding::None => true,
+            rushdino_agent::SpaceBinding::LegacyPinnedFolder { .. } => false,
+        };
         rushdino_agent::channel_turn::channel_of_context(ctx).is_none()
+            && ctx.telegram_card_dm_id.is_none()
+            && ctx.channel_receipt_id.is_none()
+            && !ctx.channel_group
+            && space_allowed
+    }
+
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.is_read_only())
+    }
+
+    fn allows_in_read_only_subagent(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.is_read_only())
+    }
+
+    fn blocks_provisional_routine(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.blocks_provisional_routine())
+    }
+
+    fn is_status_poll(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.is_status_poll())
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -124,12 +186,29 @@ fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
         job["link"] = json!(space_file_link(space_id, path));
     }
     if job["state"].as_str() == Some("completed") {
-        if let Some(result) = job["result"]
-            .as_str()
-            .filter(|p| !p.is_empty() && Some(*p) != job_path.as_deref())
-        {
-            job["resultLink"] = json!(space_file_link(space_id, result));
+        let kind = job["kind"].as_str();
+        if let Some(result) = job["result"].as_str().filter(|p| !p.is_empty()) {
+            let is_render_output = kind == Some("render")
+                && !matches!(result, "available" | "failed" | "changed" | "unavailable");
+            let is_create_output =
+                kind == Some("create") && result != "failed" && Some(result) != job_path.as_deref();
+            if is_render_output || is_create_output {
+                job["resultLink"] = json!(space_file_link(space_id, result));
+            }
         }
+    }
+}
+
+fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
+    if job["kind"].as_str() != Some("read") {
+        return;
+    }
+    if let Some(body) = job["result"].as_str().and_then(|s| s.strip_prefix("text:")) {
+        ctx.source_reads.record_outside("space");
+        job["result"] = json!(format!(
+            "text:{}",
+            rushdino_security::spotlight::wrap("space", body)
+        ));
     }
 }
 
@@ -154,7 +233,14 @@ impl SpaceTool {
             | SpaceAction::EnqueueLocalRender
             | SpaceAction::LocalJobStatus
             | SpaceAction::CancelLocalJob => {
-                self.store.check_turn_may_change(ctx, &id).await?;
+                if matches!(
+                    args.action,
+                    SpaceAction::EnqueueLocalRender | SpaceAction::CancelLocalJob
+                ) {
+                    self.store.check_turn_may_change(ctx, &id).await?;
+                } else {
+                    self.store.check_turn_may_read(ctx, &id).await?;
+                }
                 let operation = if matches!(args.action, SpaceAction::ReadFile) {
                     args.operation_id
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
@@ -191,6 +277,7 @@ impl SpaceTool {
                         )
                         .await?;
                         job["operationId"] = json!(operation);
+                        spotlight_read_result(ctx, &mut job);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
@@ -203,28 +290,46 @@ impl SpaceTool {
                             &operation,
                         )
                         .await?;
+                        job["operationId"] = json!(operation);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
                     SpaceAction::LocalJobStatus => {
-                        let mut job = crate::spaces::local_jobs::status_for(
-                            self.store.pool(),
-                            &id,
-                            &operation,
-                            &bot,
-                            chat,
-                        )
-                        .await?;
+                        let wait_ms = args.wait_ms.unwrap_or(DEFAULT_STATUS_WAIT_MS);
+                        let mut job = if wait_ms > 0 {
+                            crate::spaces::local_jobs::wait_for_job_completion(
+                                self.store.pool(),
+                                &id,
+                                &operation,
+                                &bot,
+                                chat,
+                                ctx.mission_id.as_deref(),
+                                wait_ms,
+                            )
+                            .await?
+                        } else {
+                            crate::spaces::local_jobs::status_for_mission(
+                                self.store.pool(),
+                                &id,
+                                &operation,
+                                &bot,
+                                chat,
+                                ctx.mission_id.as_deref(),
+                            )
+                            .await?
+                        };
+                        spotlight_read_result(ctx, &mut job);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
                     SpaceAction::CancelLocalJob => {
-                        let mut job = crate::spaces::local_jobs::cancel_for(
+                        let mut job = crate::spaces::local_jobs::cancel_for_mission(
                             self.store.pool(),
                             &id,
                             &operation,
                             &bot,
                             chat,
+                            ctx.mission_id.as_deref(),
                         )
                         .await?;
                         attach_space_link(&id, &mut job, true);
@@ -233,9 +338,16 @@ impl SpaceTool {
                     _ => unreachable!(),
                 }
             }
-            SpaceAction::ListFiles => self.store.tree(&id).await,
+            SpaceAction::ListFiles => {
+                self.store.check_turn_may_read(ctx, &id).await?;
+                self.store.tree(&id).await
+            }
             SpaceAction::WriteFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
+                let chat = ctx.conversation_id.as_deref().unwrap_or_default();
+                if chat.trim().is_empty() {
+                    return Err(AppError::Validation("Local content requires a chat".into()));
+                }
                 let path = require_non_empty(args.path, "path")?;
                 if path.to_ascii_lowercase().ends_with(".rdvideo") {
                     return Err(AppError::Validation(
@@ -258,7 +370,7 @@ impl SpaceTool {
                         revision: args.expected_modified_at,
                     },
                     &bot,
-                    ctx.conversation_id.as_deref().unwrap_or_default(),
+                    chat,
                 )
                 .await?;
                 job["operationId"] = json!(operation);
@@ -267,6 +379,10 @@ impl SpaceTool {
             }
             SpaceAction::CreateFolder | SpaceAction::CreateFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
+                let chat = ctx.conversation_id.as_deref().unwrap_or_default();
+                if chat.trim().is_empty() {
+                    return Err(AppError::Validation("Local content requires a chat".into()));
+                }
                 let name = require_non_empty(args.name, "name")?;
                 let kind = if matches!(args.action, SpaceAction::CreateFolder) {
                     None
@@ -310,7 +426,7 @@ impl SpaceTool {
                     &operation,
                     crate::spaces::local_jobs::Creation::Template(template),
                     &bot,
-                    ctx.conversation_id.as_deref().unwrap_or_default(),
+                    chat,
                 )
                 .await?;
                 job["operationId"] = json!(operation);

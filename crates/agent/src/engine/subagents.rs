@@ -7,7 +7,7 @@
 //! Hard boundaries:
 //! - Depth cap of 1 (`parent.delegation_depth > 0` is refused).
 //! - Always runs as `Turn::Background` with `actor_is_main: false` and cleared operator/authority fields.
-//! - Preserves parent outside-source taint (`source_reads`) and Space fence (`workspace_override` + `workspace_fenced`).
+//! - Preserves parent outside-source taint (`source_reads`) and Space binding (`workspace_override` + `space_binding`).
 //! - Runs strictly through `run_and_complete_turn` under `Safety::subagent_gate` and spend budget checks.
 
 use std::{
@@ -75,6 +75,7 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "read",
     "glob",
     "grep",
+    "space",
     "web_search",
     "web_fetch",
     "context_map",
@@ -350,7 +351,7 @@ impl SubagentRunner {
     }
 
     /// Builds a strictly isolated child [`ToolExecutionContext`] preserving containment
-    /// (`source_reads` taint, `workspace_override`, `workspace_fenced`) and stripping all
+    /// (`source_reads` taint, `workspace_override`, `space_binding`) and stripping all
     /// operator/authority bindings.
     #[allow(clippy::too_many_arguments)]
     pub fn build_child_context(
@@ -393,7 +394,7 @@ impl SubagentRunner {
             run_id: Some(run_id.to_owned()),
             delegation_depth: parent_ctx.delegation_depth.saturating_add(1),
             workspace_override: parent_ctx.workspace_override.clone(),
-            workspace_fenced: parent_ctx.workspace_fenced,
+            space_binding: parent_ctx.space_binding.clone(),
             root_run_id: parent_ctx
                 .root_run_id
                 .clone()
@@ -512,12 +513,12 @@ impl SubagentRunner {
                 policy_key: subagent_conv_id,
                 chat: subagent_conv_id,
                 mission: parent_ctx.mission_id.as_deref(),
+                space: &parent_ctx.space_binding,
                 receipt: None,
                 audience,
             },
             source: Some("subagent"),
             selected: &[],
-            project: parent_ctx.workspace_override.as_deref(),
         };
         let pins =
             PinnedInstructions::new(self.pool.clone(), self.config.pinned_instructions_max_chars);

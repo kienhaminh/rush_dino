@@ -24,6 +24,10 @@ pub const GROUP_CHAT_HINT: &str = concat!(
     chat_prompt!(core.delivery_failure)
 );
 
+/// Hint for Space file chats and pinned Space folder turns: keeps reply and failure
+/// guidance without referencing the legacy `~/.rushdino/space/` server folder.
+pub const SPACE_CHAT_HINT: &str = GROUP_CHAT_HINT;
+
 /// The hint for a conversation, fixed by its `source` so the cached prompt
 /// prefix stays the same turn to turn.
 pub fn reply_surface_hint(source: &str) -> Option<&'static str> {

@@ -1224,20 +1224,6 @@ fn resolve_image_target(source: &str) -> ResolvedImageTarget {
 }
 
 fn is_openable_message_link(href: &str) -> bool {
-    if let Some(rest) = href.strip_prefix("rushdino://knowledge/") {
-        let Some((identity, query)) = rest.split_once("?path=") else {
-            return false;
-        };
-        let Some((space_id, revision)) = identity.split_once('/') else {
-            return false;
-        };
-        return !space_id.is_empty()
-            && revision.len() == 64
-            && revision
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            && crate::models::spaces::percent_decode(query).is_some();
-    }
     if let Some(id) = href.strip_prefix("rushdino://source/") {
         return id.len() == 64
             && id

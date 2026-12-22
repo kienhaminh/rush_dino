@@ -368,7 +368,7 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
 
     let space_turn = ToolExecutionContext {
         workspace_override: Some(space.clone()),
-        workspace_fenced: true,
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-mcp", space.clone()),
         ..test_exec_ctx()
     };
     let background_turn = ToolExecutionContext {

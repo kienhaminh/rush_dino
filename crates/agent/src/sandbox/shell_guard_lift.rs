@@ -28,7 +28,7 @@ pub(crate) async fn review_lift(
     ctx: &ToolContext,
     command: &str,
 ) -> std::result::Result<(), String> {
-    if ctx.workspace_fenced {
+    if ctx.is_workspace_fenced() {
         return Err("a Space turn must keep its write fence".into());
     }
     if boundary_review::from_outsider(ctx).await {

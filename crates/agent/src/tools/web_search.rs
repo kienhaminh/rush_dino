@@ -88,7 +88,7 @@ impl TypedTool for WebSearchTool {
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Web)
             .with_concurrency_safe(true)
-            .with_max_calls_per_turn(1)
+            .with_max_calls_per_turn(6)
             .with_timeout(CALL_TIMEOUT)
     }
 

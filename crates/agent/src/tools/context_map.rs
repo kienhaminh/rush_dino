@@ -72,8 +72,13 @@ impl ContextMapTool {
 }
 
 fn audience_for_context(ctx: &ToolContext) -> AudienceKind {
-    if channel_turn::channel_of_context(ctx).is_some() || ctx.telegram_card_dm_id.is_some() {
+    if channel_turn::channel_of_context(ctx).is_some()
+        || ctx.telegram_card_dm_id.is_some()
+        || !ctx.source_reads.outside().is_empty()
+    {
         AudienceKind::Outside
+    } else if ctx.turn == crate::caller::Turn::Background || ctx.delegation_depth > 0 {
+        AudienceKind::Team
     } else if ctx.desktop_turn {
         AudienceKind::DesktopMain
     } else if ctx.internal_peer_assignment || ctx.group_task_receipt.is_some() {
@@ -98,14 +103,21 @@ pub(crate) async fn record_passive_read(pool: &SqlitePool, ctx: &ToolContext, no
     };
     let actor = ctx.actor_or_main();
     let audience = audience_for_context(ctx);
-    let viewer =
-        match ViewerScope::load_for_turn(pool, actor, audience, ctx.mission_id.as_deref()).await {
-            Ok(v) => v,
-            Err(error) => {
-                tracing::debug!(%error, node_id, "passive context_map telemetry skipped (scope)");
-                return;
-            }
-        };
+    let viewer = match ViewerScope::load_for_turn_with_conversation(
+        pool,
+        actor,
+        audience,
+        ctx.mission_id.as_deref(),
+        ctx.conversation_id.as_deref(),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(error) => {
+            tracing::debug!(%error, node_id, "passive context_map telemetry skipped (scope)");
+            return;
+        }
+    };
     if let Err(error) =
         rushdino_context::record_map_access_telemetry(pool, event_key, actor, node_id, &viewer)
             .await
@@ -130,11 +142,12 @@ impl TypedTool for ContextMapTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {
         let audience = audience_for_context(ctx);
-        let viewer = ViewerScope::load_for_turn(
+        let viewer = ViewerScope::load_for_turn_with_conversation(
             &self.pool,
             ctx.actor_or_main(),
             audience,
             ctx.mission_id.as_deref(),
+            ctx.conversation_id.as_deref(),
         )
         .await?;
         let event_key = event_key_for_context(ctx);
@@ -177,3 +190,28 @@ impl TypedTool for ContextMapTool {
 #[cfg(test)]
 #[path = "context_map_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod audience_tests {
+    use super::*;
+    use crate::caller::Turn;
+
+    #[test]
+    fn outside_taint_background_and_delegation_restrict_context_map_audience() {
+        let mut ctx = ToolContext {
+            desktop_turn: true,
+            ..Default::default()
+        };
+        assert_eq!(audience_for_context(&ctx), AudienceKind::DesktopMain);
+
+        ctx.delegation_depth = 1;
+        assert_eq!(audience_for_context(&ctx), AudienceKind::Team);
+
+        ctx.delegation_depth = 0;
+        ctx.turn = Turn::Background;
+        assert_eq!(audience_for_context(&ctx), AudienceKind::Team);
+
+        ctx.source_reads.record_outside("web_fetch");
+        assert_eq!(audience_for_context(&ctx), AudienceKind::Outside);
+    }
+}

@@ -64,7 +64,24 @@ pub async fn project_for(pool: &SqlitePool, mission: Option<&str>) -> Result<Opt
             .bind(mission)
             .fetch_optional(pool)
             .await?;
-    Ok(space.flatten().filter(|id| !id.is_empty()))
+    if let Some(space) = space {
+        return Ok(space.filter(|id| !id.is_empty()));
+    }
+    let space: Option<String> =
+        sqlx::query_scalar("SELECT space_id FROM space_files WHERE mission_id = ?1 LIMIT 1")
+            .bind(mission)
+            .fetch_optional(pool)
+            .await?;
+    Ok(space.filter(|id| !id.is_empty()))
+}
+
+/// The Space `conversation_id` belongs to, covering `space_files`,
+/// `routine:<msg_id>`, `inbox-<bot>@<root>`, and `subagent:*` conversations.
+pub async fn space_for_conversation(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> Result<Option<String>> {
+    rushdino_context::ViewerScope::space_for_conversation(pool, conversation_id).await
 }
 
 /// Records that `mission` works in the Space `space_id`. Only the server calls it, right after it

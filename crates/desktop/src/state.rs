@@ -373,6 +373,8 @@ pub struct AppState {
     pub brain: crate::models::brain::BrainData,
     /// The file My Space shows as a page now, if one is open.
     pub file_page: Option<crate::views::file_page::FilePlace>,
+    /// Live handle to the open `FilePage` view, used for local watcher reloads, renames, and deletes.
+    pub(crate) open_file_page: Option<gpui::WeakEntity<crate::views::file_page::FilePage>>,
     /// What was asked of My Space's page; the page takes it.
     pub file_request: Option<crate::views::file_page::FileRequest>,
     /// The team chat beside an open file, as the operator last left it. It starts closed, so a
@@ -406,6 +408,7 @@ pub struct AppState {
     inspector_refresh_started: bool,
     board_refresh_started: bool,
     client_gateway: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) space_events_task: Option<gpui::Task<()>>,
 }
 
 /// How often the inspector's Work and Telegram data refresh while the server is ready.
@@ -827,6 +830,7 @@ impl AppState {
             sidebar: Default::default(),
             brain: Default::default(),
             file_page: None,
+            open_file_page: None,
             file_request: None,
             file_panel: false,
             telegram_status: HashMap::new(),
@@ -849,6 +853,7 @@ impl AppState {
             inspector_refresh_started: false,
             board_refresh_started: false,
             client_gateway: None,
+            space_events_task: None,
         }
     }
 
@@ -982,7 +987,10 @@ impl AppState {
             }
         } else {
             self.active_server = None;
-            self.api = None;
+            self.space_events_task = None;
+            if let Some(old_api) = self.api.take() {
+                old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+            }
             self.health = None;
             self.server_status = ServerStatus::Unconfigured;
             self.last_error = None;
@@ -1145,7 +1153,10 @@ impl AppState {
                 api.clone(),
             ));
         }
-        self.api = Some(api);
+        if let Some(old_api) = self.api.replace(api) {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
+        self.start_space_events(cx);
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
         self.last_error = None;
@@ -1455,6 +1466,10 @@ impl AppState {
 
     fn reset_server_session_state(&mut self, cx: &mut Context<Self>) {
         self.stop_feed();
+        self.space_events_task = None;
+        if let Some(old_api) = self.api.take() {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
@@ -1462,7 +1477,18 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
-        self.api = None;
+        if let Some(old_api) = self.api.take() {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
+        if let Some(page) = self.open_file_page.take() {
+            cx.defer(move |cx| {
+                crate::views::file_page::detach_or_close_open_page(
+                    page,
+                    "The connected server changed. Save a copy or close this page.",
+                    cx,
+                );
+            });
+        }
         self.health = None;
         self.conversations.clear();
         self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
@@ -2827,6 +2853,10 @@ impl AppState {
             }
         }
         self.stop_feed();
+        self.space_events_task = None;
+        if let Some(old_api) = self.api.take() {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }

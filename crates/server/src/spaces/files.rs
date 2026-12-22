@@ -35,8 +35,7 @@ pub fn safe_relative_path(raw: &str) -> Result<PathBuf> {
     }
     if clean
         .components()
-        .next()
-        .is_some_and(|first| first.as_os_str().eq_ignore_ascii_case(RUNTIME_DIR))
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(RUNTIME_DIR))
     {
         return Err(AppError::Validation(format!(
             "`{raw}` is inside RushDino's own folder"
@@ -55,18 +54,41 @@ pub fn clean_path(raw: &str) -> Result<String> {
         .join("/"))
 }
 
-pub(crate) fn free_name(dir: &Path, name: &str) -> String {
-    if std::fs::symlink_metadata(dir.join(name)).is_err() {
-        return name.to_owned();
+pub(crate) fn free_name(dir: &Path, name: &str) -> std::io::Result<String> {
+    match std::fs::symlink_metadata(dir.join(name)) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(name.to_owned()),
+        Ok(_) => {}
+        Err(err) => return Err(err),
     }
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
         _ => (name, String::new()),
     };
-    (2..)
-        .map(|n| format!("{stem} {n}{ext}"))
-        .find(|candidate| std::fs::symlink_metadata(dir.join(candidate)).is_err())
-        .expect("a free name exists")
+    for n in 2u64.. {
+        let suffix = format!(" {n}{ext}");
+        if suffix.len() >= 255 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "file name is too long to disambiguate",
+            ));
+        }
+        let max_stem = 255 - suffix.len();
+        let trimmed_stem = if stem.len() > max_stem {
+            &stem[..stem.floor_char_boundary(max_stem)]
+        } else {
+            stem
+        };
+        let candidate = format!("{trimmed_stem}{suffix}");
+        match std::fs::symlink_metadata(dir.join(&candidate)) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Ok(_) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not find a free file name",
+    ))
 }
 
 #[cfg(test)]

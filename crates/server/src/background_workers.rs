@@ -244,6 +244,13 @@ impl AppState {
                                         &transfers,
                                     )
                                     .await;
+                                    if let Err(err) = crate::housekeeping::prune_stale_local_jobs(
+                                        runtime.pool().as_ref(),
+                                    )
+                                    .await
+                                    {
+                                        tracing::warn!(%err, "failed to prune stale local jobs");
+                                    }
                                 }
                             },
                         )

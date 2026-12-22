@@ -138,9 +138,10 @@ async fn peer_follow_up_requires_direct_desktop_origin_and_cannot_change_global_
         .await
         .is_err());
     ctx.desktop_turn = true;
-    ctx.workspace_fenced = true;
+    ctx.space_binding =
+        crate::mission_folders::SpaceBinding::legacy_pinned("m-follow", "/tmp/space");
     assert!(!tool.offered(&ctx));
-    ctx.workspace_fenced = false;
+    ctx.space_binding = crate::mission_folders::SpaceBinding::None;
     sqlx::query("UPDATE agent_messages SET loop_id='routine' WHERE id='request'")
         .execute(&pool)
         .await

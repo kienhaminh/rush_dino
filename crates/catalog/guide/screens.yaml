@@ -22,7 +22,7 @@
     - guides/memory.md
     - guides/skills.md
     - guides/dreaming.md
-  tools: [memory, knowledge]
+  tools: [memory]
 - id: board
   name: Board
   where: Sidebar › Board (⌘3).

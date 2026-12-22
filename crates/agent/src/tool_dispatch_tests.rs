@@ -126,7 +126,7 @@ fn desktop_context() -> ToolExecutionContext {
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: crate::mission_folders::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,
@@ -341,6 +341,7 @@ async fn space_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
     let mut ctx = desktop_context();
     ctx.actor_id = "pixel".to_owned();
     ctx.mission_id = Some("space-file-1".to_owned());
+    ctx.space_binding = crate::mission_folders::SpaceBinding::desktop("space-file-1");
     dispatch_tool_calls(
         vec![ToolCall {
             id: "call-1".to_owned(),

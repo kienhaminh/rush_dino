@@ -5,10 +5,9 @@ description: "Organize project files, keep per-file bot chats, and review docume
 
 A **Space** is a workspace folder for collaborating with your bot team on real files.
 
-## My Space and linked folders
+## My Space
 
-- **My Space:** Your default workspace managed by RushDino. Add files with **New → Copy files here…** or ask bots to create new documents directly.
-- **Linked folders:** Attach an existing folder on your machine so bots can read and edit files in place while keeping paths scoped inside the Space.
+**My Space** is your single workspace folder owned by the RushDino desktop app. Add files locally on your desktop or ask bots to create and update documents directly while keeping paths scoped inside the Space.
 
 ## Open a file
 

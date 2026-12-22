@@ -1,7 +1,7 @@
 pub mod memory;
 pub(crate) use memory::channel as channel_memory;
 pub use memory::import as memory_import;
-pub use memory::mission_folders;
+pub use memory::mission_folders::{self, SpaceBinding};
 pub use memory::observations;
 pub use memory::pinned_instructions;
 pub use memory::recall;

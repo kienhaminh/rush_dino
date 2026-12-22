@@ -22,8 +22,6 @@ pub mod github_account;
 pub mod groups;
 pub mod heartbeat;
 pub mod input_requests;
-pub mod knowledge;
-pub mod knowledge_promotions;
 pub mod logs;
 pub mod media;
 pub mod metrics;

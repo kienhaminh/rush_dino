@@ -1596,6 +1596,10 @@ route /api/dreams/collisions/{}/resolve
 field InputFieldOption.description
 field InputFieldOption.recommended
 
+[level 7]
+# Canvas cursor steps mark failed tool calls so the board does not show them as done.
+field CursorStep.failed
+
 [renamed]
 # None yet.
 

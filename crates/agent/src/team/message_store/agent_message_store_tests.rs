@@ -52,7 +52,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: crate::mission_folders::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,

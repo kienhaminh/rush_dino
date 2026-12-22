@@ -2,6 +2,7 @@
 //! done with it; the editor or the viewer for its kind; and the file's team chat at the side,
 //! where the user sends a prompt and the bots talk it out.
 
+mod buffer;
 mod canvas;
 pub mod document;
 mod header;
@@ -202,6 +203,66 @@ pub mod snapshot {
     }
 }
 
+/// If `path` names a `*.canvas` bundle or a child inside one (`Deck.canvas/Home/hero.svg`),
+/// returns the bundle root path.
+pub(crate) fn canvas_root(path: &str) -> Option<&str> {
+    let mut end = 0;
+    for segment in path.split('/') {
+        let next = end + segment.len();
+        let lower = segment.to_ascii_lowercase();
+        if lower.ends_with(".canvas") && lower != ".canvas" {
+            return Some(&path[..next]);
+        }
+        end = next + 1;
+    }
+    None
+}
+
+pub(crate) fn reload_open_page(page: gpui::WeakEntity<FilePage>, cx: &mut App) {
+    let _ = page.update(cx, |this, cx| {
+        if this.detached_reason.is_none() {
+            this.load_contents(cx);
+        }
+    });
+}
+
+pub(crate) fn rename_open_page(
+    page: gpui::WeakEntity<FilePage>,
+    new_path: String,
+    cx: &mut App,
+) -> bool {
+    let Ok(handle) = page.read_with(cx, |this, _| this.window_handle) else {
+        return false;
+    };
+    handle
+        .update(cx, |_, window, cx| {
+            page.update(cx, |this, cx| {
+                if this.detached_reason.is_some() {
+                    return false;
+                }
+                this.apply_renamed_path(new_path, window, cx);
+                true
+            })
+            .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn detach_or_close_open_page(
+    page: gpui::WeakEntity<FilePage>,
+    reason: &str,
+    cx: &mut App,
+) {
+    let reason = reason.to_owned();
+    let _ = page.update(cx, |this, cx| {
+        if this.unsaved(cx) {
+            this.detach(reason, cx);
+        } else {
+            cx.emit(LeaveNow(Leave::Gone));
+        }
+    });
+}
+
 /// Runs `fut` on the app's Tokio runtime and hands its result to `view`.
 pub(crate) fn spawn_api<V: 'static, F, T>(
     app_state: &Entity<AppState>,
@@ -244,8 +305,13 @@ pub struct FilePage {
     board: canvas::BoardState,
     canvas_editor: canvas::CanvasEditorState,
     inspector: canvas::Inspector,
+    /// Incremented whenever the page retargets to a new path; every async callback checks this.
+    path_epoch: u64,
+    /// Set when an open file with unsaved edits becomes orphaned or changes kind on rename.
+    detached_reason: Option<String>,
     /// The bots' cursors on a canvas.
     cursors: CursorBoard,
+    cursor_poll: canvas::CursorPollState,
     song: song::SongState,
     video: video::VideoState,
     document: document::DocumentState,
@@ -332,7 +398,10 @@ impl FilePage {
             board: canvas::BoardState::default(),
             canvas_editor: canvas::CanvasEditorState::default(),
             inspector: canvas::Inspector::new(kind, window, cx),
+            path_epoch: 0,
+            detached_reason: None,
             cursors: CursorBoard::default(),
+            cursor_poll: canvas::CursorPollState::default(),
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
             document,
@@ -348,7 +417,21 @@ impl FilePage {
             _subscriptions: vec![composer_sub],
         };
         this._subscriptions.extend(document_sub);
-        cx.on_release(|this, cx| {
+        let weak = cx.entity().downgrade();
+        this.app_state.update(cx, |state, _| {
+            state.open_file_page = Some(weak);
+        });
+        let self_id = cx.entity_id();
+        cx.on_release(move |this, cx| {
+            this.app_state.update(cx, |state, _| {
+                if state
+                    .open_file_page
+                    .as_ref()
+                    .is_some_and(|w| w.entity_id() == self_id)
+                {
+                    state.open_file_page = None;
+                }
+            });
             this.viewer.close(cx);
             this.video.close(cx);
         })
@@ -404,6 +487,97 @@ impl FilePage {
             FileKind::Doc | FileKind::Text => self.load_document(cx),
             _ => self.load_viewer(cx),
         }
+    }
+
+    fn apply_renamed_path(
+        &mut self,
+        new_path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let new_kind = self.app_state.read(cx).file_kind(&self.space_id, &new_path);
+        let old_is_mdx = self.path.to_ascii_lowercase().ends_with(".mdx");
+        self.path_epoch = self.path_epoch.wrapping_add(1);
+        self.sending = false;
+        self.path = new_path.clone();
+        let new_is_mdx = self.path.to_ascii_lowercase().ends_with(".mdx");
+        if new_kind != self.kind {
+            if self.unsaved(cx) {
+                self.detach(
+                    format!(
+                        "This file was renamed to {} with a different type. Save a copy or go back.",
+                        file_name(&self.path)
+                    ),
+                    cx,
+                );
+                return;
+            }
+            cx.emit(LeaveNow(Leave::Gone));
+            if new_kind.opens_as_page() {
+                let space_id = self.space_id.clone();
+                let app_state = self.app_state.clone();
+                cx.defer(move |cx| {
+                    app_state.update(cx, |state, cx| {
+                        state.open_file(&space_id, &new_path, cx);
+                    });
+                });
+            }
+            return;
+        }
+        let scope = self
+            .app_state
+            .read(cx)
+            .file_draft_scope(&self.space_id, &self.path);
+        let space_id = self.space_id.clone();
+        self.app_state.update(cx, |state, cx| {
+            if let Some(place) = state.file_page.as_mut() {
+                place.path = self.path.clone();
+            }
+            state.load_space_tree(&space_id, cx);
+        });
+        self.composer.update(cx, |composer, cx| {
+            composer.set_draft_scope(scope, window, cx);
+        });
+        if self.kind == FileKind::Canvas {
+            if self.canvas_editor.dirty() || self.is_editing_canvas_field(cx) {
+                self.detach(
+                    format!(
+                        "This canvas was renamed to {}. Save a draft copy or go back.",
+                        file_name(&self.path)
+                    ),
+                    cx,
+                );
+                return;
+            }
+            self.reset_canvas_for_retarget(window, cx);
+        } else {
+            match self.kind {
+                FileKind::Doc | FileKind::Text => {
+                    let clean = !self.document.dirty(cx);
+                    let mdx_changed = old_is_mdx != new_is_mdx;
+                    self.document.reset_for_retarget(
+                        mdx_changed || clean,
+                        clean,
+                        mdx_changed && !new_is_mdx,
+                    );
+                }
+                FileKind::Song => self.song.reset_for_retarget(),
+                FileKind::Video => self.video.reset_for_retarget(),
+                _ => {}
+            }
+        }
+        self.detached_reason = None;
+        self.detail = None;
+        self.error = None;
+        self.open(cx);
+        self.load_contents(cx);
+        cx.notify();
+    }
+
+    fn detach(&mut self, reason: String, cx: &mut Context<Self>) {
+        self.detached_reason = Some(reason);
+        self.sync_composer(cx);
+        cx.notify();
     }
 
     /// The page left the screen while the app shows another section: sound and pictures stop,
@@ -537,7 +711,7 @@ impl FilePage {
             self.send(message.into_text(), request_id, cx);
             return;
         }
-        if self.song.dirty() || self.video.dirty || self.canvas_editor.dirty() {
+        if self.song.dirty() || self.video.dirty() || self.canvas_editor.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;
@@ -575,7 +749,7 @@ impl FilePage {
     }
 
     fn send(&mut self, message: String, request_id: String, cx: &mut Context<Self>) {
-        if self.song.dirty() || self.video.dirty || self.canvas_editor.dirty() {
+        if self.song.dirty() || self.video.dirty() || self.canvas_editor.dirty() {
             self.error = Some("Save your edits before sending them to the team.".into());
             self.finish_composer(request_id, false, cx);
             return;

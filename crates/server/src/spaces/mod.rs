@@ -4,7 +4,6 @@ pub(crate) mod cursors;
 mod files;
 pub(crate) mod hybrid;
 pub(crate) mod kinds;
-pub(crate) mod knowledge;
 pub(crate) mod local_jobs;
 pub(crate) mod safe_fs;
 mod store;
@@ -41,7 +40,7 @@ async fn active_runs(
 ) -> HashMap<String, (String, String)> {
     let mut map = HashMap::new();
     for state in ACTIVE_RUN_STATES {
-        let Ok(runs) = runtime
+        let runs = match runtime
             .list_runs(RunListFilter {
                 state: Some(state),
                 conversation_id: conversation.map(str::to_owned),
@@ -49,13 +48,21 @@ async fn active_runs(
                 ..Default::default()
             })
             .await
-        else {
-            continue;
+        {
+            Ok(runs) => runs,
+            Err(err) => {
+                tracing::warn!(
+                    state = state.as_str(),
+                    error = %err,
+                    "failed to list active runs for Space"
+                );
+                continue;
+            }
         };
         for run in runs {
             if let Some(conversation_id) = run.conversation_id {
                 map.entry(conversation_id)
-                    .or_insert_with(|| (run.id, format!("{:?}", run.state).to_ascii_lowercase()));
+                    .or_insert_with(|| (run.id, run.state.as_str().to_owned()));
             }
         }
     }

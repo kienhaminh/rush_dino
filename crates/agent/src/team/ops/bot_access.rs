@@ -31,7 +31,7 @@ fn direct_desktop(ctx: &ToolExecutionContext) -> bool {
         && ctx.hop_count == 0
         && ctx.root_chat.is_none()
         && ctx.root_run_id.is_none()
-        && !ctx.workspace_fenced
+        && !ctx.is_workspace_fenced()
         && ctx.channel_receipt_id.is_none()
         && !ctx.channel_group
         && ctx.telegram_card_dm_id.is_none()

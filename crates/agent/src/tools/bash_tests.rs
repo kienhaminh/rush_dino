@@ -71,7 +71,7 @@ async fn shell_exec_forwards_request_to_broker() {
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: crate::mission_folders::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,
@@ -426,7 +426,10 @@ mod lifting_the_guard {
             ..chat_turn()
         };
         let space = ToolExecutionContext {
-            workspace_fenced: true,
+            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+                "m-fenced",
+                "/tmp/fenced",
+            ),
             ..chat_turn()
         };
         let long = format!("swift build {}", "-Xswiftc -v ".repeat(400));
@@ -710,7 +713,8 @@ mod sandbox_widen {
         let tool = tool(&shell);
         let mut ctx = turn("run-pinned").await;
         let widen = json!({"paths":["/srv/app/out"],"reason":"save results"});
-        ctx.workspace_fenced = true;
+        ctx.space_binding =
+            crate::mission_folders::SpaceBinding::legacy_pinned("run-pinned", "/srv/app");
         let result = tool
             .execute_with_context(&ctx, json!({"command":"make", "widen":widen}))
             .await
@@ -910,17 +914,20 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
         let mut previous = None;
         for turn in 1..=2 {
             let event = format!("{actor}-{}-{turn}", mission.unwrap_or("chat"));
+            let space = mission
+                .map(crate::mission_folders::SpaceBinding::desktop)
+                .unwrap_or_default();
             let system = TurnContext {
                 bot: &bot,
                 tools: &tools,
                 source: Some(source),
                 selected: &[],
-                project: None,
                 scope: TurnScope {
                     event: &event,
                     policy_key: &event,
                     chat: actor,
                     mission,
+                    space: &space,
                     receipt: None,
                     audience: if actor == "main" {
                         Audience::DesktopMain
@@ -938,11 +945,21 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
             .unwrap();
             let defs = tools.offered_definitions(&crate::tool_contract::ToolContext {
                 mission_id: mission.map(str::to_owned),
+                space_binding: space.clone(),
                 actor_is_main: actor == "main",
                 ..Default::default()
             });
             assert_eq!(defs.len(), usize::from(mission.is_none()));
-            assert_eq!(system.content.matches("~/.rushdino/space/").count(), 1);
+            assert_eq!(
+                system.content.matches("~/.rushdino/space/").count(),
+                usize::from(mission.is_none())
+            );
+            assert!(
+                system
+                    .content
+                    .contains(rushdino_common::chat_prompt!(core.reply)),
+                "core.reply must remain present for {actor}/{source}/{mission:?}"
+            );
             let guide = include_str!("../../../catalog/prompts/tools/git.md");
             assert_eq!(
                 system.content.matches(guide).count(),

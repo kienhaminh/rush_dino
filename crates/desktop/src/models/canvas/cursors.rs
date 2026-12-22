@@ -75,11 +75,13 @@ pub struct CursorStep {
     pub to: Option<String>,
     #[serde(default)]
     pub running: bool,
+    #[serde(default)]
+    pub failed: bool,
 }
 
 impl CursorStep {
     fn changes_files(&self) -> bool {
-        matches!(self.action, CursorAction::Edit | CursorAction::Create)
+        !self.failed && matches!(self.action, CursorAction::Edit | CursorAction::Create)
     }
 }
 
@@ -462,6 +464,8 @@ pub struct CursorBoard {
     changes: HashMap<String, (FrameChange, Instant)>,
     /// The newest finished edit the canvas was reread for.
     reread_seq: u64,
+    /// The highest call sequence seen per bot in the current server lifetime.
+    bot_seqs: HashMap<String, u64>,
     /// A cursor read is on its way.
     pub loading: bool,
 }
@@ -491,18 +495,69 @@ impl CursorBoard {
                 _ => (step.seq, now),
             });
         }
-        let mut merged = list;
-        for old in std::mem::take(&mut self.cursors) {
-            if merged.iter().any(|c| c.bot_id == old.bot_id) {
-                continue;
+        let max_seen_seq = list
+            .iter()
+            .flat_map(|c| [c.doing.as_ref(), c.at.as_ref()])
+            .flatten()
+            .map(|s| s.seq)
+            .max()
+            .unwrap_or(0);
+        let any_bot_regressed = list.iter().any(|c| {
+            let max_bot = [c.doing.as_ref(), c.at.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|s| s.seq)
+                .max()
+                .unwrap_or(0);
+            max_bot > 0
+                && self
+                    .bot_seqs
+                    .get(&c.bot_id)
+                    .is_some_and(|prev| max_bot < *prev)
+        });
+        let any_existing_kept = list.iter().any(|c| self.bot_seqs.contains_key(&c.bot_id));
+        let restarted = any_bot_regressed
+            || (max_seen_seq > 0 && max_seen_seq < self.reread_seq && !any_existing_kept);
+        if restarted {
+            self.reread_seq = 0;
+            self.bot_seqs.clear();
+            self.cursors.clear();
+            self.shown
+                .retain(|bot, _| list.iter().any(|c| &c.bot_id == bot));
+        }
+        for c in &list {
+            let max_bot = [c.doing.as_ref(), c.at.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|s| s.seq)
+                .max()
+                .unwrap_or(0);
+            if max_bot > 0 {
+                let entry = self.bot_seqs.entry(c.bot_id.clone()).or_insert(0);
+                *entry = (*entry).max(max_bot);
             }
-            if let Some(shown) = self.shown.get_mut(&old.bot_id) {
-                shown.inactive_since.get_or_insert(now);
-                if !shown.gone(now) {
-                    merged.push(FileCursor {
-                        active: false,
-                        ..old
-                    });
+        }
+        let newest = list
+            .iter()
+            .filter_map(|c| c.at.as_ref())
+            .filter(|s| s.changes_files() && !s.running)
+            .map(|s| s.seq)
+            .max()
+            .unwrap_or(0);
+        let mut merged = list;
+        if !restarted {
+            for old in std::mem::take(&mut self.cursors) {
+                if merged.iter().any(|c| c.bot_id == old.bot_id) {
+                    continue;
+                }
+                if let Some(shown) = self.shown.get_mut(&old.bot_id) {
+                    shown.inactive_since.get_or_insert(now);
+                    if !shown.gone(now) {
+                        merged.push(FileCursor {
+                            active: false,
+                            ..old
+                        });
+                    }
                 }
             }
         }
@@ -510,14 +565,6 @@ impl CursorBoard {
         self.shown
             .retain(|bot, _| merged.iter().any(|c| &c.bot_id == bot));
         self.cursors = merged;
-        let newest = self
-            .cursors
-            .iter()
-            .filter_map(|c| c.at.as_ref())
-            .filter(|s| s.changes_files() && !s.running)
-            .map(|s| s.seq)
-            .max()
-            .unwrap_or(0);
         let reread = newest > self.reread_seq;
         self.reread_seq = self.reread_seq.max(newest);
         reread

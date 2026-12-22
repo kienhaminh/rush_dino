@@ -45,10 +45,6 @@ message_agent	Ask the security teammate to review the patch and send back eviden
 message_agent	Send the designer a direct assignment with its scope and expected deliverable.
 message_agent	Ask the security teammate to review the patch and return evidence for any issues found.
 message_agent	Assign the design bot directly with the scope and expected deliverable.
-knowledge	Search the current Space's OKF reference pages for the incident response procedure.
-knowledge	Open the exact revision of a shared team catalogue page and cite it.
-knowledge	Find the incident response procedure in the current Space’s OKF reference pages.
-knowledge	Open the precise revision of a page in the team’s shared reference catalogue and cite it.
 context_handoff	Leave a silent note for the next bot in this mission describing the unresolved findings, without waking it.
 context_handoff	Revise my existing frozen handoff note for the teammate with the latest evidence.
 context_handoff	Leave a silent handoff note for the next bot in this mission describing outstanding findings.

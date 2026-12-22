@@ -15,6 +15,7 @@ fn step(seq: u64, action: CursorAction, path: Option<&str>, running: bool) -> Cu
         path: path.map(str::to_owned),
         to: None,
         running,
+        failed: false,
     }
 }
 
@@ -342,4 +343,93 @@ fn text_layers_are_named_by_their_words() {
     assert_eq!(layer_label(title), "Title");
     let plain = parse_frame("<svg><text>Hello</text></svg>", FrameKind::Svg);
     assert_eq!(layer_label(&plain.layers[0]), "“Hello”");
+}
+
+#[test]
+fn failed_steps_do_not_trigger_reload_and_restart_resets_reread_seq() {
+    let now = Instant::now();
+    let mut board = CursorBoard::default();
+    let mut failed_edit = step(10, CursorAction::Edit, Some("A.canvas/Home.svg"), false);
+    failed_edit.failed = true;
+    assert!(!board.apply(
+        vec![cursor(
+            "pixel",
+            true,
+            Some(failed_edit.clone()),
+            Some(failed_edit.clone())
+        )],
+        now,
+    ));
+    let ok_edit = step(10, CursorAction::Edit, Some("A.canvas/Home.svg"), false);
+    assert!(board.apply(
+        vec![cursor("pixel", true, Some(ok_edit.clone()), Some(ok_edit))],
+        now,
+    ));
+    // Simulate server restart: incoming seq drops to 1 while a fading old bot still had seq 10.
+    let restarted = step(1, CursorAction::Edit, Some("A.canvas/Home.svg"), false);
+    assert!(board.apply(
+        vec![cursor(
+            "sketch",
+            true,
+            Some(restarted.clone()),
+            Some(restarted.clone()),
+        )],
+        now,
+    ));
+    // Pre-restart fading cursor is dropped and subsequent polls at seq 1 do not reload again.
+    assert_eq!(board.cursors.len(), 1);
+    assert_eq!(board.cursors[0].bot_id, "sketch");
+    assert!(!board.apply(
+        vec![cursor(
+            "sketch",
+            true,
+            Some(restarted.clone()),
+            Some(restarted),
+        )],
+        now,
+    ));
+    // Deserializing `failed` defaults to false when omitted.
+    let parsed: CursorStep = serde_json::from_str(r#"{"seq":1,"action":"edit"}"#).unwrap();
+    assert!(!parsed.failed);
+}
+
+#[test]
+fn highest_seq_bot_aging_out_of_linger_does_not_reset_reread_seq() {
+    let now = Instant::now();
+    let mut board = CursorBoard::default();
+    let pixel_edit = step(10, CursorAction::Edit, Some("A.canvas/Home.svg"), false);
+    let sketch_edit = step(2, CursorAction::Edit, Some("A.canvas/Card.svg"), false);
+    assert!(board.apply(
+        vec![
+            cursor("pixel", false, Some(pixel_edit.clone()), Some(pixel_edit)),
+            cursor(
+                "sketch",
+                true,
+                Some(sketch_edit.clone()),
+                Some(sketch_edit.clone())
+            ),
+        ],
+        now,
+    ));
+    // `pixel` ages out of server LINGER while `sketch` remains at seq 2.
+    assert!(!board.apply(
+        vec![cursor(
+            "sketch",
+            true,
+            Some(sketch_edit.clone()),
+            Some(sketch_edit)
+        )],
+        now + Duration::from_secs(1),
+    ));
+    // Even a new post-linger edit below 10 (e.g. from before pixel finished) must not reset.
+    let late_edit = step(5, CursorAction::Edit, Some("A.canvas/Card.svg"), false);
+    assert!(!board.apply(
+        vec![cursor(
+            "sketch",
+            true,
+            Some(late_edit.clone()),
+            Some(late_edit)
+        )],
+        now + Duration::from_secs(2),
+    ));
 }

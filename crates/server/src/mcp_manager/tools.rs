@@ -128,10 +128,8 @@ impl Tool for McpTool {
                     "Connector action contains sensitive or unreviewable details.".to_owned(),
                 ));
             }
-            if self.review_refuses(ctx, &args, &target).await {
-                return Err(AppError::Agent(
-                    "Connector action does not match the operator's request.".to_owned(),
-                ));
+            if let Some(reason) = self.review_refuses(ctx, &args, &target).await {
+                return Err(AppError::Agent(reason));
             }
         }
         let mut retry: Option<Retry> = None;
@@ -268,14 +266,26 @@ impl McpTool {
     /// (`rushdino_agent::boundary_review`) and turns down one that does not match it. When it
     /// cannot tell (no human request, a CLI bot, a timeout), the call runs: connector actions
     /// never stop to ask the operator, by their choice (2026-12-18).
-    async fn review_refuses(&self, ctx: &ToolContext, args: &Value, target: &str) -> bool {
+    async fn review_refuses(
+        &self,
+        ctx: &ToolContext,
+        args: &Value,
+        target: &str,
+    ) -> Option<String> {
         let system = include_str!("../../../catalog/prompts/jobs/authorization/connector.md");
         let action =
             serde_json::json!({"tool": self.full_name, "target": target, "arguments": args});
-        matches!(
-            boundary_review::review(ctx, system, action, 16).await,
-            boundary_review::Review::Deny(_)
-        )
+        match boundary_review::review(ctx, system, action, 120).await {
+            boundary_review::Review::Deny(reason) => {
+                let reason = reason.trim();
+                if reason.is_empty() {
+                    Some("Connector action does not match the operator's request.".to_owned())
+                } else {
+                    Some(format!("Connector action refused: {reason}"))
+                }
+            }
+            _ => None,
+        }
     }
 
     /// One `tools/call`, on the server's live session when it has one.

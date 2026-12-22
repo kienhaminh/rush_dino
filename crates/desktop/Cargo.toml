@@ -52,6 +52,7 @@ anyhow = "1"
 thiserror = "1"
 chrono = { version = "0.4", features = ["serde"] }
 log = "0.4"
+notify = "8.2.2"
 open = "5"
 dirs = "5"
 # PDF pages as pictures, in pure Rust: the viewer needs no system library.

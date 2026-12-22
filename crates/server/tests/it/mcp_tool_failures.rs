@@ -155,11 +155,13 @@ async fn mcp_failures_reach_the_model_with_their_kind() {
         "{first}"
     );
     assert!(first.contains("\nNext: "), "{first}");
-    assert!(
-        content(&limited[1]).contains("it failed with rate_limited"),
-        "{limited:?}"
+    let second = content(&limited[1]);
+    assert_eq!(
+        outside_body(second),
+        "probe record 7",
+        "transient rate_limited should not shut out the tool for the turn: {limited:?}"
     );
-    assert_eq!(*mcp.calls.lock().unwrap(), ["busy"]);
+    assert_eq!(*mcp.calls.lock().unwrap(), ["busy", "again"]);
 
     let broken = h.tool("desktop", TOOL, json!({"query": "broken"})).await;
     assert!(

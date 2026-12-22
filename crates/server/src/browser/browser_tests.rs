@@ -621,7 +621,7 @@ async fn screenshots_go_to_the_workspace_screenshots_folder() {
     std::fs::create_dir_all(&space).unwrap();
     let ctx = ToolContext {
         workspace_override: Some(space.clone()),
-        workspace_fenced: true,
+        space_binding: rushdino_agent::SpaceBinding::legacy_pinned("m-browser", space.clone()),
         ..operator_chat("main")
     };
     rig.service
