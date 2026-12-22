@@ -64,13 +64,6 @@ pub enum ScheduleKind {
 impl ScheduleKind {
     pub const ALL: [Self; 2] = [Self::Recurring, Self::Once];
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Recurring => "recurring",
-            Self::Once => "once",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Recurring => "Recurring",

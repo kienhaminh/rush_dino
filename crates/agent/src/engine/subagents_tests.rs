@@ -60,6 +60,43 @@ impl Tool for StubTool {
     }
 }
 
+// Independent of the production allowlist so policy changes cannot silently weaken this test.
+const NON_READ_ONLY_TOOLS: &[&str] = &[
+    "write",
+    "edit",
+    "bash",
+    "background_process",
+    "routines",
+    "manage_bots",
+    "message_agent",
+    "team_tasks",
+    "group_chat",
+    "follow_up",
+    "send_user",
+    "request_user_input",
+    "render_ui",
+    "render_preview",
+    "runtime",
+    "channel_send",
+    "channel_react",
+    "channel_profile",
+    "channel_schedule",
+    "channel_delivery",
+    "channel_roles",
+    "subagent",
+];
+
+fn stub_registry() -> Arc<ToolRegistry> {
+    let registry = Arc::new(ToolRegistry::new());
+    for name in ["read", "glob", "grep"]
+        .into_iter()
+        .chain(NON_READ_ONLY_TOOLS.iter().copied())
+    {
+        registry.register(StubTool(name));
+    }
+    registry
+}
+
 async fn test_runner(
     max_subagents: usize,
 ) -> (
@@ -114,36 +151,7 @@ async fn test_runner(
         None,
     ));
 
-    let registry = Arc::new(ToolRegistry::new());
-    for name in [
-        "read",
-        "glob",
-        "grep",
-        "write",
-        "edit",
-        "bash",
-        "background_process",
-        "routines",
-        "manage_bots",
-        "message_agent",
-        "team_tasks",
-        "group_chat",
-        "follow_up",
-        "send_user",
-        "request_user_input",
-        "render_ui",
-        "render_preview",
-        "runtime",
-        "channel_send",
-        "channel_react",
-        "channel_profile",
-        "channel_schedule",
-        "channel_delivery",
-        "channel_roles",
-        "subagent",
-    ] {
-        registry.register(StubTool(name));
-    }
+    let registry = stub_registry();
     let session_ctx = Arc::new(SessionToolContext::with_external(
         registry.enabled_tools(),
         registry.clone(),
@@ -162,38 +170,9 @@ async fn test_runner(
 
 #[test]
 fn read_only_and_default_filters_strip_disallowed_tools() {
-    let registry = Arc::new(ToolRegistry::new());
-    for name in [
-        "read",
-        "glob",
-        "grep",
-        "web_search",
-        "web_fetch",
-        "write",
-        "edit",
-        "bash",
-        "background_process",
-        "routines",
-        "manage_bots",
-        "message_agent",
-        "team_tasks",
-        "group_chat",
-        "follow_up",
-        "send_user",
-        "request_user_input",
-        "render_ui",
-        "render_preview",
-        "runtime",
-        "channel_send",
-        "channel_react",
-        "channel_profile",
-        "channel_schedule",
-        "channel_delivery",
-        "channel_roles",
-        "subagent",
-    ] {
-        registry.register(StubTool(name));
-    }
+    let registry = stub_registry();
+    registry.register(StubTool("web_search"));
+    registry.register(StubTool("web_fetch"));
     let base = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
 
     let ro = SubagentRunner::build_child_session_ctx(&base, true);
@@ -205,30 +184,7 @@ fn read_only_and_default_filters_strip_disallowed_tools() {
     for allowed in ["read", "glob", "grep", "web_search", "web_fetch"] {
         assert!(ro_names.contains(&allowed.to_owned()), "missing {allowed}");
     }
-    for blocked in [
-        "write",
-        "edit",
-        "bash",
-        "background_process",
-        "routines",
-        "manage_bots",
-        "message_agent",
-        "team_tasks",
-        "group_chat",
-        "follow_up",
-        "send_user",
-        "request_user_input",
-        "render_ui",
-        "render_preview",
-        "runtime",
-        "channel_send",
-        "channel_react",
-        "channel_profile",
-        "channel_schedule",
-        "channel_delivery",
-        "channel_roles",
-        "subagent",
-    ] {
+    for &blocked in NON_READ_ONLY_TOOLS {
         assert!(
             !ro_names.contains(&blocked.to_owned()),
             "read_only unexpectedly exposed {blocked}"

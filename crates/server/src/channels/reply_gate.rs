@@ -1151,59 +1151,30 @@ mod tests {
             true
         );
 
-        *mode.lock().unwrap() = "skip_agreements";
-        assert_eq!(
-            evaluate(
-                &jev,
-                &pool,
-                &agent_manager,
-                &channel,
-                &seats,
-                &seats[1],
-                &inbound,
-                "customer",
-                "m-cur",
-                None,
-            )
-            .await,
-            GateDecision::Skip
-        );
-
-        *mode.lock().unwrap() = "skip_knowledge";
-        assert_eq!(
-            evaluate(
-                &jev,
-                &pool,
-                &agent_manager,
-                &channel,
-                &seats,
-                &seats[1],
-                &inbound,
-                "customer",
-                "m-cur",
-                None,
-            )
-            .await,
-            GateDecision::Skip
-        );
-
-        *mode.lock().unwrap() = "error";
-        assert_eq!(
-            evaluate(
-                &jev,
-                &pool,
-                &agent_manager,
-                &channel,
-                &seats,
-                &seats[1],
-                &inbound,
-                "customer",
-                "m-cur",
-                None,
-            )
-            .await,
-            GateDecision::Reply
-        );
+        for (scenario, expected) in [
+            ("skip_agreements", GateDecision::Skip),
+            ("skip_knowledge", GateDecision::Skip),
+            ("error", GateDecision::Reply),
+        ] {
+            *mode.lock().unwrap() = scenario;
+            assert_eq!(
+                evaluate(
+                    &jev,
+                    &pool,
+                    &agent_manager,
+                    &channel,
+                    &seats,
+                    &seats[1],
+                    &inbound,
+                    "customer",
+                    "m-cur",
+                    None,
+                )
+                .await,
+                expected,
+                "gate decision for {scenario}"
+            );
+        }
 
         server.abort();
     }
