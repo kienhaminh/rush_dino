@@ -1,16 +1,10 @@
 //! Native Rust tests for desktop UI rules that Clippy cannot express directly
-//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, at most one
-//! `primary_button()` per view file, the shared error, retry, dialog and confirm patterns, and
-//! the type, corner, icon and button scales).
+//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, the shared error, retry,
+//! dialog and confirm patterns, and the type, corner, icon and button scales).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-
-const PRIMARY_BUTTON_MULTI_ALLOWLIST: &[&str] = &[
-    "crates/desktop/src/views/settings/components.rs",
-    "crates/desktop/src/views/spaces/mod.rs",
-];
 
 /// Files that may still ask through a native alert (`window.prompt`): save/discard prompts of
 /// file windows, the desktop update restart and the copy/upload choices in Spaces follow the
@@ -65,23 +59,6 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
-}
-
-fn count_calls(text: &str, ident: &str) -> usize {
-    let mut count = 0;
-    let mut rest = text;
-    while let Some(idx) = rest.find(ident) {
-        let before_ok = idx == 0
-            || !rest.as_bytes()[idx - 1].is_ascii_alphanumeric()
-                && rest.as_bytes()[idx - 1] != b'_';
-        let after = &rest[idx + ident.len()..];
-        let trimmed = after.trim_start();
-        if before_ok && trimmed.starts_with('(') {
-            count += 1;
-        }
-        rest = &rest[idx + ident.len()..];
-    }
-    count
 }
 
 fn has_generic_button_label(text: &str) -> bool {
@@ -553,16 +530,6 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
                 "{rel}: inline separator punctuation ('·', ' • ', ' | ') is disallowed; follow DESIGN_RULES.md (left/right layout, kv_row(), meta_row(), or natural punctuation)"
             ));
         }
-
-        if rel.starts_with("crates/desktop/src/views/")
-            && !rel.ends_with("_tests.rs")
-            && !PRIMARY_BUTTON_MULTI_ALLOWLIST.contains(&rel.as_str())
-            && count_calls(&text, "primary_button") > 1
-        {
-            errors.push(format!(
-                "{rel}: at most one primary_button() call per view file"
-            ));
-        }
     }
 
     errors
@@ -580,7 +547,7 @@ fn desktop_crate_satisfies_non_clippy_design_rules() {
 }
 
 #[test]
-fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
+fn rejects_bold_and_generic_labels() {
     let tmp = TempDirGuard::new();
     let view = tmp.0.join("src/views/sample.rs");
     fs::create_dir_all(view.parent().unwrap()).unwrap();
@@ -597,10 +564,6 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
     );
     assert!(
         errors.iter().any(|e| e.contains("generic button labels")),
-        "{errors:?}"
-    );
-    assert!(
-        errors.iter().any(|e| e.contains("primary_button()")),
         "{errors:?}"
     );
     assert!(

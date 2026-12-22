@@ -7,7 +7,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 1. Reuse the surface's design system and tokens before writing custom styles or controls; copy an existing caller so patterns stay uniform.
 2. Add missing components to the shared system first (with a doc comment, test, and gallery/example where the surface has one).
 3. Fix visual issues in the shared component, never one screen; record recurring operator corrections here or as a lint.
-4. Keep one consistent control size and flat button fills across the surface; avoid ad-hoc sizes, outlines, or decorative shadows.
+4. Keep one consistent control size and flat button fills across the surface; avoid ad-hoc sizes or outlines.
 
 ## Layout and containers
 
@@ -18,10 +18,10 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 
 ## Visuals and motion
 
-- **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, sparklines, and polish extras.
-- **Color**: Neutral surfaces; accent for state, focus, and one primary button per view; status color beside its word. Keep gradients, glows, glass, and tinted panels out of the work area; one-sided stripes only for selection/status; shadows only on floating layers.
+- **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, and sparklines.
+- **Color**: Neutral surfaces; accent for state, focus, and one primary button per view; status color beside its word. One-sided stripes only for selection/status; shadows only on floating layers.
 - **Icons**: App icon set for chrome, service logos for services (emoji for user content only); familiar glyphs (pencil, plus, chevron), text for ambiguous actions, icon tile only for a missing logo/picture.
-- **Motion**: Animate only for feedback, state change, or spatial origin; keep keyboard actions, frequent surfaces, and data refreshes still; spinners only for noticeably slow work; respect reduced motion.
+- **Motion**: Animate only for feedback, state change, or spatial origin; spinners only for noticeably slow work; respect reduced motion.
 
 ## Copy and inline separators
 
