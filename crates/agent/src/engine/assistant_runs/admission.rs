@@ -45,14 +45,44 @@ impl AgentEngine {
             mut overrides,
         } = start;
         if let Some(caller) = caller {
-            if caller.workspace_fenced {
-                let mission = caller.mission_id.clone().ok_or_else(|| {
-                    AppError::Validation(
-                        "a fenced turn without a mission cannot start another turn".into(),
-                    )
-                })?;
-                overrides.mission_id = Some(mission);
+            match &caller.context().space_binding {
+                crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => {
+                    let mission = caller
+                        .mission_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(|| {
+                            AppError::Validation(
+                                "a fenced turn without a mission cannot start another turn".into(),
+                            )
+                        })?;
+                    overrides.mission_id = Some(mission);
+                }
+                crate::mission_folders::SpaceBinding::DesktopSpace { mission_id, .. } => {
+                    overrides.mission_id = Some(mission_id.clone());
+                }
+                crate::mission_folders::SpaceBinding::None => {}
             }
+        }
+        let space_mission: Option<String> = sqlx::query_scalar(
+            "SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1",
+        )
+        .bind(conversation_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        if let Some(bound_mission) = space_mission.filter(|s| !s.trim().is_empty()) {
+            if overrides
+                .mission_id
+                .as_deref()
+                .is_some_and(|m| m != bound_mission)
+            {
+                return Err(AppError::Validation(
+                    "conversation belongs to a different Space mission".into(),
+                ));
+            }
+            overrides.mission_id = Some(bound_mission);
         }
         let conversation = self
             .conversation
@@ -217,6 +247,20 @@ impl AgentEngine {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DESKTOP_CONVERSATION_ID);
+        let mut resolved_mission_id = message.mission_id.clone().filter(|s| !s.trim().is_empty());
+        if resolved_mission_id.is_none() {
+            if let Some(bound) = sqlx::query_scalar::<_, String>(
+                "SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1",
+            )
+            .bind(destination_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            {
+                if !bound.trim().is_empty() {
+                    resolved_mission_id = Some(bound);
+                }
+            }
+        }
         let group_input = if crate::groups::wakes::is_group_sender(&message.from_agent) {
             Some(
                 crate::groups::wakes::turn_input(&self.pool, &message.id)
@@ -256,7 +300,7 @@ impl AgentEngine {
                 message.from_agent.clone()
             },
             turn: Turn::Agent,
-            mission_id: message.mission_id.clone(),
+            mission_id: resolved_mission_id.clone(),
             hop_count: messages.iter().map(|m| m.hop_count).max().unwrap_or(0),
             ..Default::default()
         };
@@ -407,7 +451,7 @@ impl AgentEngine {
             }
         }
         let mut overrides = AssistantRunOverrides {
-            mission_id: message.mission_id.clone(),
+            mission_id: resolved_mission_id.clone(),
             thinking_level: main_bot.effort,
             selected_skills: routine_ctx
                 .as_ref()
@@ -532,7 +576,33 @@ impl AgentEngine {
     )> {
         self.safety.check_spend_budget().await?;
         let (completion_tx, result_rx) = oneshot::channel();
-        let mission_id = overrides.mission_id.clone();
+        let mut mission_id = overrides.mission_id.clone();
+        let space_conv_id = if let Some(msg_id) = conversation_id.strip_prefix("routine:") {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT root_chat_conversation_id FROM agent_messages WHERE id = ?1",
+            )
+            .bind(msg_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+        } else {
+            None
+        };
+        let space_mission: Option<String> = sqlx::query_scalar(
+            "SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1",
+        )
+        .bind(space_conv_id.as_deref().unwrap_or(conversation_id))
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        if let Some(bound_mission) = space_mission.filter(|s| !s.trim().is_empty()) {
+            if mission_id.as_deref().is_some_and(|m| m != bound_mission) {
+                return Err(AppError::Validation(
+                    "conversation belongs to a different Space mission".into(),
+                ));
+            }
+            mission_id = Some(bound_mission);
+        }
         let group_conversation =
             crate::groups::wakes::group_of_conversation(conversation_id).is_some();
         let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) || group_conversation {

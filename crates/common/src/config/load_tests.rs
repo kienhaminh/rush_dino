@@ -116,6 +116,40 @@ fn a_saved_config_has_no_profile_default_model() {
 }
 
 #[test]
+fn storage_config_defaults_to_local_and_round_trips_s3() {
+    let default_cfg = load("");
+    assert_eq!(
+        default_cfg.storage.backend,
+        super::super::StorageBackend::Local
+    );
+    assert_eq!(default_cfg.storage.region, "auto");
+    assert_eq!(default_cfg.storage.prefix, "media");
+    assert_eq!(default_cfg.storage.bucket, None);
+    assert_eq!(default_cfg.storage.endpoint, None);
+    assert_eq!(default_cfg.storage.path_style, None);
+
+    let s3_cfg = load(
+        "[storage]\nbackend = \"s3\"\nbucket = \"rushdino-media\"\nendpoint = \"https://r2.example.com\"\nregion = \"us-east-1\"\nprefix = \"uploads-prod\"\npath_style = true\n",
+    );
+    assert_eq!(s3_cfg.storage.backend, super::super::StorageBackend::S3);
+    assert_eq!(s3_cfg.storage.bucket.as_deref(), Some("rushdino-media"));
+    assert_eq!(
+        s3_cfg.storage.endpoint.as_deref(),
+        Some("https://r2.example.com")
+    );
+    assert_eq!(s3_cfg.storage.region, "us-east-1");
+    assert_eq!(s3_cfg.storage.prefix, "uploads-prod");
+    assert_eq!(s3_cfg.storage.path_style, Some(true));
+
+    let serialized = toml::to_string(&s3_cfg).expect("serialize storage config");
+    let home = tempfile::tempdir().expect("home");
+    let path = home.path().join("config.toml");
+    fs::write(&path, serialized).expect("write serialized config");
+    let reloaded = AppConfig::load_from_path(&path).expect("reload config");
+    assert_eq!(reloaded.storage, s3_cfg.storage);
+}
+
+#[test]
 fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("config.toml");

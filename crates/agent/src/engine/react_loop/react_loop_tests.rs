@@ -221,7 +221,11 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     ] {
         let unsafe_context = ToolExecutionContext {
             turn,
-            workspace_fenced: fenced,
+            space_binding: if fenced {
+                crate::mission_folders::SpaceBinding::legacy_pinned("m-fenced", "/tmp/fenced")
+            } else {
+                crate::mission_folders::SpaceBinding::None
+            },
             desktop_turn: true,
             desktop_cli_closed: Default::default(),
             operator_messages: Default::default(),
@@ -236,13 +240,14 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     }
     let space_context = ToolExecutionContext {
         mission_id: Some("space-file-note".into()),
+        space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-note"),
         operator_messages: Default::default(),
         ..context.clone()
     };
     inject_steering(&space_context, &mut Vec::new(), &[], false)
         .await
         .unwrap();
-    assert!(space_context.operator_messages.read().unwrap().is_empty());
+    assert_eq!(space_context.operator_messages.read().unwrap().len(), 2);
 }
 
 #[test]
@@ -279,6 +284,7 @@ fn desktop_file_content_is_dropped_from_archived_and_final_messages() {
 fn artifact_chat_disables_provider_shell_with_or_without_bridge() {
     let ctx = ToolExecutionContext {
         mission_id: Some("space-file-notes".into()),
+        space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-notes"),
         workspace_override: Some("/tmp/example".into()),
         ..Default::default()
     };

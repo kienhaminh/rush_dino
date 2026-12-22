@@ -134,9 +134,7 @@ fn record_operator_messages(
     conversation_id: &str,
     pending: &[Message],
 ) -> Result<()> {
-    if context.workspace_fenced
-        || crate::mission_folders::desktop_mission(context.mission_id.as_deref())
-    {
+    if context.is_workspace_fenced() {
         // Words that are not taken as the operator's must not leave an earlier CLI grant active.
         if context.desktop_turn && !pending.is_empty() {
             let _ = context.desktop_cli_closed.set(());

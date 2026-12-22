@@ -195,7 +195,7 @@ fn tool_status_label(tool: &str) -> String {
         "bash" | "background_process" => "Running a command".to_owned(),
         "render_ui" | "render_preview" | "generate_image" => "Building visual".to_owned(),
         "message_agent" | "group_chat" | "context_handoff" => "Coordinating with team".to_owned(),
-        "memory" | "knowledge" => "Checking memory".to_owned(),
+        "memory" => "Checking memory".to_owned(),
         "team_tasks" => "Updating tasks".to_owned(),
         other => format!("Using {}", humanize_tool(other)),
     }

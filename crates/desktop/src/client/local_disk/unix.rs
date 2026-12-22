@@ -11,7 +11,9 @@ use crate::models::canvas::{CanvasDetail, CanvasFrame, CanvasPage, FrameKind};
 use crate::models::spaces::{FileBody, FileContent, FileKind, TreeEntry};
 use sha2::{Digest, Sha256};
 
-use super::{IO, MAX_BYTES, contains_secret, err, kind, parts, revision, visible};
+use super::{
+    IO, MAX_BYTES, MAX_SCAN_ENTRIES, contains_secret, err, io_err, kind, parts, revision, visible,
+};
 
 fn name(s: &str) -> Result<CString, String> {
     CString::new(s).map_err(err)
@@ -58,7 +60,7 @@ fn open_at(dir: &File, part: &str, flags: i32) -> Result<File, String> {
         )
     };
     if fd < 0 {
-        return Err(err(std::io::Error::last_os_error()));
+        return Err(io_err(std::io::Error::last_os_error()));
     }
     Ok(unsafe { File::from_raw_fd(fd) })
 }
@@ -132,14 +134,8 @@ fn entries(dir: &File) -> Result<Vec<String>, String> {
             break;
         }
         let raw = unsafe { CStr::from_ptr((*item).d_name.as_ptr()) };
-        let s = match raw.to_str() {
-            Ok(s) => s,
-            Err(e) => {
-                unsafe {
-                    libc::closedir(stream);
-                }
-                return Err(err(e));
-            }
+        let Ok(s) = raw.to_str() else {
+            continue;
         };
         if visible(s) {
             out.push(s.to_owned());
@@ -149,15 +145,12 @@ fn entries(dir: &File) -> Result<Vec<String>, String> {
         libc::closedir(stream);
     }
     out.sort();
+    let mut seen = std::collections::HashSet::with_capacity(out.len());
+    out.retain(|s| seen.insert(s.to_lowercase()));
     Ok(out)
 }
 
-/// Sets `f`'s modification time one nanosecond after `before`'s, leaving its access time.
-fn past(f: &File, before: &fs::Metadata) -> Result<(), String> {
-    let (sec, nsec) = match before.mtime_nsec() {
-        n if n >= 999_999_999 => (before.mtime() + 1, 0),
-        n => (before.mtime(), n + 1),
-    };
+fn set_mtime(f: &File, sec: i64, nsec: i64) -> Result<(), String> {
     let times = [
         libc::timespec {
             tv_sec: 0,
@@ -174,6 +167,22 @@ fn past(f: &File, before: &fs::Metadata) -> Result<(), String> {
     Ok(())
 }
 
+/// Sets `f`'s modification time after `before`'s so `revision()` advances even on coarse filesystems.
+fn past(f: &File, before: &fs::Metadata, expected: &str) -> Result<(), String> {
+    let base_sec = before.mtime();
+    let base_nsec = before.mtime_nsec().clamp(0, 999_999_999);
+    for delta_ns in [1_i64, 1_000_000_i64, 1_000_000_000_i64] {
+        let total = base_nsec + delta_ns;
+        let sec = base_sec + total / 1_000_000_000;
+        let nsec = total % 1_000_000_000;
+        set_mtime(f, sec, nsec)?;
+        if revision(&f.metadata().map_err(err)?) != expected {
+            return Ok(());
+        }
+    }
+    Err("Could not advance file modification time".into())
+}
+
 fn entry(path: &str, f: &File) -> Result<TreeEntry, String> {
     let m = f.metadata().map_err(err)?;
     let k = kind(path, &m);
@@ -182,11 +191,7 @@ fn entry(path: &str, f: &File) -> Result<TreeEntry, String> {
         kind: k,
         size: m.is_file().then_some(m.len()),
         modified_at: Some(revision(&m)),
-        child_count: if k == FileKind::Folder {
-            Some(entries(f)?.len() as u64)
-        } else {
-            None
-        },
+        child_count: None,
         last_editor: None,
         ..TreeEntry::default()
     })
@@ -217,11 +222,19 @@ fn walk(
     out: &mut Vec<serde_json::Value>,
     depth: usize,
 ) -> Result<(), String> {
-    if depth > 128 {
-        return Err("Local folder nesting is too deep".into());
+    if depth > 128 || out.len() >= MAX_SCAN_ENTRIES {
+        return Ok(());
     }
-    for n in entries(dir)? {
-        let c = name(&n)?;
+    let Ok(names) = entries(dir) else {
+        return Ok(());
+    };
+    for n in names {
+        if out.len() >= MAX_SCAN_ENTRIES {
+            break;
+        }
+        let Ok(c) = name(&n) else {
+            continue;
+        };
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         if unsafe {
             libc::fstatat(
@@ -232,14 +245,18 @@ fn walk(
             )
         } != 0
         {
-            return Err(err(std::io::Error::last_os_error()));
+            continue;
         }
         let stat = unsafe { stat.assume_init() };
         if !matches!(stat.st_mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFDIR) {
             continue;
         }
-        let f = open_at(dir, &n, libc::O_RDONLY)?;
-        let m = f.metadata().map_err(err)?;
+        let Ok(f) = open_at(dir, &n, libc::O_RDONLY) else {
+            continue;
+        };
+        let Ok(m) = f.metadata() else {
+            continue;
+        };
         if !(m.is_file() || m.is_dir()) || (m.is_file() && m.nlink() > 1) {
             continue;
         }
@@ -248,9 +265,11 @@ fn walk(
         } else {
             format!("{prefix}/{n}")
         };
-        let e = entry(&path, &f)?;
-        out.push(serde_json::json!({"id": id(&m), "path": path, "kind": e.kind, "size": e.size, "modifiedAt": e.modified_at, "childCount": e.child_count}));
-        if e.kind == FileKind::Folder {
+        let Ok(e) = entry(&path, &f) else {
+            continue;
+        };
+        out.push(serde_json::json!({"id": id(&m), "path": path, "kind": e.kind, "size": e.size, "modifiedAt": e.modified_at}));
+        if e.kind == FileKind::Folder && out.len() < MAX_SCAN_ENTRIES {
             walk(&f, &path, out, depth + 1)?;
         }
     }
@@ -299,7 +318,6 @@ pub(in crate::client) fn read(root: &Path, path: &str) -> Result<FileContent, St
             binary: content.is_none(),
             truncated,
             content,
-            knowledge_revision: None,
             modified_at: Some(revision(&m)),
         },
     })
@@ -530,7 +548,7 @@ pub(in crate::client) fn write(
         // A save in the same clock tick as the change it replaces would keep that revision,
         // so a later save from the old revision would pass the check; move it one tick on.
         if revision(&f.metadata().map_err(err)?) == expected {
-            past(&f, &before)?;
+            past(&f, &before, expected)?;
         }
         let current = open_at(&d, leaf, libc::O_RDONLY)?.metadata().map_err(err)?;
         if current.ino() != before.ino()
@@ -538,6 +556,71 @@ pub(in crate::client) fn write(
             || revision(&current) != expected
         {
             return Err("File changed; reload before saving".into());
+        }
+        let a = name(&temp)?;
+        let b = name(leaf)?;
+        if unsafe { libc::renameat(d.as_raw_fd(), a.as_ptr(), d.as_raw_fd(), b.as_ptr()) } != 0 {
+            return Err(err(std::io::Error::last_os_error()));
+        }
+        entry(path, &f)
+    })();
+    if result.is_err()
+        && let Ok(c) = name(&temp)
+    {
+        unsafe {
+            libc::unlinkat(d.as_raw_fd(), c.as_ptr(), 0);
+        }
+    }
+    result
+}
+
+/// Atomically overwrite a file without checking its previous modification time.
+pub(in crate::client) fn write_force(
+    root: &Path,
+    path: &str,
+    content: &str,
+) -> Result<TreeEntry, String> {
+    if content.len() as u64 > MAX_BYTES {
+        return Err("File is too large".into());
+    }
+    let _lock = IO.lock().map_err(err)?;
+    let (d, leaf) = parent(root, path)?;
+    let before = match open_at(&d, leaf, libc::O_RDONLY) {
+        Ok(old) => {
+            let m = old.metadata().map_err(err)?;
+            if !m.is_file() || m.nlink() > 1 {
+                return Err("Unsupported file or hard link".into());
+            }
+            m
+        }
+        Err(_) => {
+            let c = name(leaf)?;
+            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+            let rc = unsafe {
+                libc::fstatat(
+                    d.as_raw_fd(),
+                    c.as_ptr(),
+                    stat.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            };
+            if rc == 0 {
+                return Err("Unsupported file or hard link".into());
+            }
+            return Err(io_err(std::io::Error::last_os_error()));
+        }
+    };
+    let expected = revision(&before);
+    let temp = format!(".rushdino-{}.tmp", uuid::Uuid::new_v4());
+    let mut f = open_at(&d, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
+    let result = (|| {
+        if unsafe { libc::fchmod(f.as_raw_fd(), (before.mode() & 0o777) as libc::mode_t) } != 0 {
+            return Err(err(std::io::Error::last_os_error()));
+        }
+        f.write_all(content.as_bytes()).map_err(err)?;
+        f.sync_all().map_err(err)?;
+        if revision(&f.metadata().map_err(err)?) == expected {
+            past(&f, &before, &expected)?;
         }
         let a = name(&temp)?;
         let b = name(leaf)?;

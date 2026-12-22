@@ -60,11 +60,13 @@ pub struct CursorStep {
     pub to: Option<String>,
     #[serde(default)]
     pub running: bool,
+    #[serde(default)]
+    pub failed: bool,
 }
 
 impl CursorStep {
     fn changes_files(&self) -> bool {
-        matches!(self.action, CursorAction::Edit | CursorAction::Create)
+        !self.failed && matches!(self.action, CursorAction::Edit | CursorAction::Create)
     }
 }
 
@@ -85,6 +87,14 @@ pub struct FileCursor {
     /// The place in the file it named for its part of the work.
     #[serde(default)]
     pub area: Option<String>,
+}
+
+impl FileCursor {
+    /// The newest call the server lists for this bot; 0 when it lists none.
+    fn latest_seq(&self) -> u64 {
+        let seq = |step: &Option<CursorStep>| step.as_ref().map_or(0, |step| step.seq);
+        seq(&self.doing).max(seq(&self.at))
+    }
 }
 
 // ---- What changed in the file -----------------------------------------------------------------
@@ -305,6 +315,8 @@ pub struct CursorBoard {
     changes: Vec<(String, Vec<Change>, Instant)>,
     /// The newest finished edit the file was reread for.
     reread_seq: u64,
+    /// The newest call seen of each bot since the server started.
+    bot_seqs: HashMap<String, u64>,
     /// A cursor read is on its way.
     pub loading: bool,
 }
@@ -333,6 +345,15 @@ impl CursorBoard {
                 Some((seq, seen)) if seq == step.seq => (seq, seen),
                 _ => (step.seq, now),
             });
+        }
+        if self.server_restarted(&list) {
+            self.reread_seq = 0;
+            self.bot_seqs.clear();
+            self.cursors.clear();
+        }
+        for cursor in list.iter().filter(|cursor| cursor.latest_seq() > 0) {
+            let seen = self.bot_seqs.entry(cursor.bot_id.clone()).or_default();
+            *seen = (*seen).max(cursor.latest_seq());
         }
         let mut merged = list;
         for old in std::mem::take(&mut self.cursors) {
@@ -365,6 +386,22 @@ impl CursorBoard {
         let reread = newest > self.reread_seq;
         self.reread_seq = self.reread_seq.max(newest);
         reread
+    }
+
+    /// The server counts calls from 1 again after it starts: a bot's newest call is older than
+    /// one already seen, or only bots not seen before are listed, below the last reread.
+    fn server_restarted(&self, list: &[FileCursor]) -> bool {
+        let newest = list.iter().map(FileCursor::latest_seq).max().unwrap_or(0);
+        let went_back = list.iter().any(|cursor| {
+            let seq = cursor.latest_seq();
+            seq > 0
+                && self
+                    .bot_seqs
+                    .get(&cursor.bot_id)
+                    .is_some_and(|seen| seq < *seen)
+        });
+        let all_new = !list.iter().any(|c| self.bot_seqs.contains_key(&c.bot_id));
+        went_back || (all_new && newest > 0 && newest < self.reread_seq)
     }
 
     /// The page saw `path` change, in one or more places.

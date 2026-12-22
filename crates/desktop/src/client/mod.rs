@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod evals;
 pub mod feed;
 pub mod keychain;
+pub mod local_coordinator;
 mod local_disk;
 pub mod local_gateway;
 mod local_jobs;

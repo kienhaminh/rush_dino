@@ -100,3 +100,85 @@ fn pinned_writes_never_reach_git_internals() {
     assert!(check_write(&folder, &folder.join("sub/.git/config")).is_err());
     check_write(&folder, &folder.join("notes/.gitignore")).unwrap();
 }
+
+#[tokio::test]
+async fn space_binding_resolve_handles_none_desktop_legacy_and_retired() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("legacy");
+    std::fs::create_dir_all(&folder).unwrap();
+    let canonical = folder.canonicalize().unwrap();
+
+    // Unbound mission resolves to None.
+    assert_eq!(
+        SpaceBinding::resolve(&pool, None, None).await.unwrap(),
+        SpaceBinding::None
+    );
+    assert_eq!(
+        SpaceBinding::resolve(&pool, Some("m-plain"), None)
+            .await
+            .unwrap(),
+        SpaceBinding::None
+    );
+
+    // Desktop space without space_files row still resolves to DesktopSpace.
+    assert_eq!(
+        SpaceBinding::resolve(&pool, Some("space-file-1"), None)
+            .await
+            .unwrap(),
+        SpaceBinding::desktop("space-file-1")
+    );
+
+    // Desktop space with space_files row captures space_id and file_chat_id.
+    sqlx::query("INSERT INTO spaces (id, name, path) VALUES ('sp-1', 'Design', '/tmp/design')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) \
+         VALUES ('sf-1', 'sp-1', 'doc.md', 'conv-sf-1', 'space-file-1')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let resolved = SpaceBinding::resolve(&pool, Some("space-file-1"), Some("conv-sf-1"))
+        .await
+        .unwrap();
+    assert_eq!(
+        resolved,
+        SpaceBinding::DesktopSpace {
+            space_id: Some("sp-1".into()),
+            mission_id: "space-file-1".into(),
+            file_chat_id: Some("sf-1".into()),
+        }
+    );
+    assert!(resolved.is_space());
+    assert!(resolved.is_desktop_space());
+    assert!(!resolved.is_pinned_folder());
+    assert_eq!(resolved.space_id(), Some("sp-1"));
+    assert_eq!(resolved.mission_id(), Some("space-file-1"));
+    assert_eq!(resolved.pinned_root(), None);
+
+    // Legacy pin on a space-file-* mission fails closed.
+    pin(&pool, "space-file-1", &folder).await.unwrap();
+    assert!(
+        SpaceBinding::resolve(&pool, Some("space-file-1"), Some("conv-sf-1"))
+            .await
+            .is_err()
+    );
+
+    // Normal legacy pinned folder resolves cleanly until retired.
+    pin(&pool, "m-legacy", &folder).await.unwrap();
+    let legacy = SpaceBinding::resolve(&pool, Some("m-legacy"), None)
+        .await
+        .unwrap();
+    assert_eq!(legacy, SpaceBinding::legacy_pinned("m-legacy", &canonical));
+    assert!(legacy.is_space());
+    assert!(!legacy.is_desktop_space());
+    assert!(legacy.is_pinned_folder());
+    assert_eq!(legacy.pinned_root(), Some(canonical.as_path()));
+    retire(&pool, "m-legacy").await.unwrap();
+    assert!(SpaceBinding::resolve(&pool, Some("m-legacy"), None)
+        .await
+        .is_err());
+}

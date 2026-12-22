@@ -262,6 +262,31 @@ impl FilePage {
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if let Some(reason) = &self.detached_reason {
+            let mut actions = Vec::new();
+            let can_export = match self.kind {
+                FileKind::Doc | FileKind::Text => self.document.is_loaded(),
+                FileKind::Song => self.song.has_song(),
+                FileKind::Video => self.video.has_project(),
+                FileKind::Canvas => self.has_exportable_canvas_frame(),
+                _ => false,
+            };
+            if can_export {
+                actions.push(
+                    crate::theme::ghost_button("file-detached-export")
+                        .label("Save draft copy")
+                        .on_click(cx.listener(|this, _, _, cx| match this.kind {
+                            FileKind::Doc | FileKind::Text => this.export_document_copy(cx),
+                            FileKind::Song => this.export_song(true, cx),
+                            FileKind::Video => this.export_video_draft(cx),
+                            FileKind::Canvas => this.export_first_canvas_draft(cx),
+                            _ => {}
+                        }))
+                        .into_any_element(),
+                );
+            }
+            return Some(notice_line(reason.clone(), true, actions, &rush));
+        }
         match self.kind {
             FileKind::Canvas => self.canvas_notice(rush, cx),
             FileKind::Song => self.song_notice(rush, cx),

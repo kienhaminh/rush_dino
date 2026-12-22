@@ -11,7 +11,7 @@ fn context(id: &str) -> ToolExecutionContext {
         delegation_depth: 0,
         turn: crate::caller::Turn::Agent,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: crate::mission_folders::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,

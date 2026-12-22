@@ -11,7 +11,6 @@ follow_up	Watch the board assignment until it has an owner and notify me here.
 channel_roles	From the operator chat, change a person’s role across the platform.
 generate_image	Draw a small watercolor fox and save the resulting PNG.
 message_agent	Ask the testing bot to run the checks and send back the results.
-knowledge	Find the onboarding procedure in the shared team's OKF catalogue.
 context_handoff	Leave a silent note for the next bot about the unresolved issue.
 context_source	Read the exact attached file revision from this conversation and cite it.
 update_plan	Mark the review step as underway in the project plan.

@@ -261,8 +261,15 @@ impl InboxDispatcher {
             direct_peer_desktop(&pool, agent_name, &message, operator_chat_id.as_deref()).await?;
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (folder_res, prior_res, other_channel) = tokio::join!(
-            crate::mission_folders::folder_for(&pool, message.mission_id.as_deref()),
+        let (space_binding_res, prior_res, other_channel) = tokio::join!(
+            crate::mission_folders::SpaceBinding::resolve(
+                &pool,
+                message.mission_id.as_deref(),
+                message
+                    .root_chat_conversation_id
+                    .as_deref()
+                    .or(Some(&conv_id)),
+            ),
             async {
                 self.turn
                     .conversation
@@ -279,13 +286,15 @@ impl InboxDispatcher {
             crate::operator_chat::recent_context(&pool, agent_name, operator_chat_id.as_deref()),
         );
         // A turn on a Space file's mission works in, and writes only to, the Space folder.
-        let (agent_workspace, workspace_fenced) = match folder_res? {
-            Some(folder) => (folder, true),
-            None => (agent_workspace, false),
+        let space_binding = space_binding_res?;
+        let agent_workspace = match &space_binding {
+            crate::mission_folders::SpaceBinding::LegacyPinnedFolder { root, .. } => root.clone(),
+            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+            | crate::mission_folders::SpaceBinding::None => agent_workspace,
         };
         let child_config = AgentConfig {
             max_iterations: crate::mission_folders::iteration_limit(
-                workspace_fenced,
+                space_binding.is_space(),
                 child_config.max_iterations,
             ),
             ..child_config
@@ -346,46 +355,6 @@ impl InboxDispatcher {
             .or(message.root_chat_conversation_id.as_deref())
             .unwrap_or(&conv_id);
         let delivery_key = format!("inbox:{}", message.id);
-        let system_msg = TurnContext {
-            bot: &template,
-            tools: &scoped_ctx,
-            scope: TurnScope {
-                event: &delivery_key,
-                policy_key: &delivery_key,
-                chat: handoff_chat,
-                mission: message.mission_id.as_deref(),
-                receipt: (message.loop_id.is_none() && channel_chat.is_some())
-                    .then_some(message.id.as_str()),
-                audience: if outside {
-                    Audience::Outside
-                } else if from_trigger {
-                    Audience::Team
-                } else {
-                    Audience::Personal
-                },
-            },
-            source: if paired_dm {
-                Some(rushdino_common::models::TELEGRAM_DM_SOURCE)
-            } else if desktop_turn {
-                Some("desktop_peer")
-            } else if group_input.is_some() {
-                Some("group")
-            } else {
-                None
-            },
-            selected: &routine_skills,
-            project: workspace_fenced.then_some(agent_workspace.as_path()),
-        }
-        .prepare(
-            &pool,
-            crate::pinned_instructions::PinnedInstructions::new(
-                pool.clone(),
-                self.turn.config.pinned_instructions_max_chars,
-            ),
-            &mut prior_history,
-        )
-        .await?;
-
         let provisional = routine_ctx.as_ref().is_some_and(|ctx| ctx.quiet);
         let same_thread = routine_ctx.as_ref().is_some_and(|ctx| ctx.same_thread);
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
@@ -409,6 +378,59 @@ impl InboxDispatcher {
             && group_input.is_none()
             && !from_trigger
             && crate::group_work::attach_discussion(&pool, &message, &mut user_content).await?;
+        let internal_peer_assignment = !group_task
+            && group_input.is_none()
+            && !outside
+            && !from_trigger
+            && message.loop_id.is_none()
+            && message.outside_sources.is_empty()
+            && message.reply_to_message_id.is_none()
+            && matches!(message.kind.as_str(), "request" | "handoff")
+            && self
+                .turn
+                .agent_manager
+                .get_by_id(&message.from_agent)
+                .is_some();
+        let system_msg = TurnContext {
+            bot: &template,
+            tools: &scoped_ctx,
+            scope: TurnScope {
+                event: &delivery_key,
+                policy_key: &delivery_key,
+                chat: handoff_chat,
+                mission: message.mission_id.as_deref(),
+                space: &space_binding,
+                receipt: (message.loop_id.is_none() && channel_chat.is_some())
+                    .then_some(message.id.as_str()),
+                // Keep pre-turn Context Map audience aligned with `context_map::audience_for_context`.
+                audience: if outside || from_trigger || !message.outside_sources.is_empty() {
+                    Audience::Outside
+                } else if group_task || internal_peer_assignment {
+                    Audience::Team
+                } else {
+                    Audience::Personal
+                },
+            },
+            source: if paired_dm {
+                Some(rushdino_common::models::TELEGRAM_DM_SOURCE)
+            } else if desktop_turn {
+                Some("desktop_peer")
+            } else if group_input.is_some() {
+                Some("group")
+            } else {
+                None
+            },
+            selected: &routine_skills,
+        }
+        .prepare(
+            &pool,
+            crate::pinned_instructions::PinnedInstructions::new(
+                pool.clone(),
+                self.turn.config.pinned_instructions_max_chars,
+            ),
+            &mut prior_history,
+        )
+        .await?;
         if !outside
             && !is_operator_direct
             && group_input.is_none()
@@ -619,21 +641,16 @@ impl InboxDispatcher {
             actor_id: agent_name.to_owned(),
             action_request: operator_chat_id
                 .as_ref()
-                .map(|_| Arc::from(message.content.as_str())),
+                .map(|_| Arc::from(message.content.as_str()))
+                .or_else(|| {
+                    (internal_peer_assignment
+                        && !from_channel
+                        && !from_trigger
+                        && message.outside_sources.is_empty())
+                    .then(|| Arc::from(message.content.as_str()))
+                }),
             generated_channel_images: None,
-            internal_peer_assignment: !group_task
-                && group_input.is_none()
-                && !outside
-                && !from_trigger
-                && message.loop_id.is_none()
-                && message.outside_sources.is_empty()
-                && message.reply_to_message_id.is_none()
-                && matches!(message.kind.as_str(), "request" | "handoff")
-                && self
-                    .turn
-                    .agent_manager
-                    .get_by_id(&message.from_agent)
-                    .is_some(),
+            internal_peer_assignment,
             group_task_receipt: group_task.then(|| message.id.clone()),
             channel_receipt_id: (message.loop_id.is_none()
                 && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
@@ -652,7 +669,7 @@ impl InboxDispatcher {
             delegation_depth: 0,
             turn: crate::caller::Turn::Agent,
             workspace_override: Some(agent_workspace),
-            workspace_fenced,
+            space_binding,
             root_run_id: message.root_run_id.clone(),
             root_chat,
             operator_chat_id,

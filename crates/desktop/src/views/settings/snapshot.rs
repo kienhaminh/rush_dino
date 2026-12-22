@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use serde_json::Value;
 
-use crate::client::state_transfer::{LinkedSpace, MoveFailure, MoveReport, Progress};
+use crate::client::state_transfer::{MoveFailure, MoveReport, Progress};
 use crate::models::{CliProviderStatus, ProviderProfileSummary, UpdateStatusSnapshot};
 use crate::state::TransferServer;
 
@@ -84,7 +84,6 @@ pub enum ExportChatsShown {
 #[derive(Debug, Clone)]
 pub struct MoveDataFixture {
     pub servers: Vec<TransferServer>,
-    pub linked: Vec<LinkedSpace>,
     pub hand_over: bool,
     pub merge: bool,
     pub shown: MoveDataShown,

@@ -1822,7 +1822,7 @@ fn main() {
             });
             let handle: AnyWindowHandle = if scene == "file_document_revision" {
                 cx.open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
-                    rushdino_desktop::views::file_page::document::revision::preview(
+                    rushdino_desktop::views::file_page::document::readonly::preview(
                         body, window, app,
                     )
                 })
@@ -3797,29 +3797,9 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
 
 fn move_fixture(state: &mut AppState, hand_over: bool, merge: bool, shown: MoveDataShown) {
     let servers = move_servers(state);
-    let linked = serde_json::from_value(json!([
-        {
-            "id": "sp1", "name": "rush_dino", "path": "/Users/operator/Code/rush_dino",
-            "exists": true, "remote": "git@github.com:operator/rush_dino.git",
-            "branch": "dev", "dirty": true, "files": 2412, "bytes": 48_234_496u64,
-            "suggested": "clone"
-        },
-        {
-            "id": "sp2", "name": "Album notes", "path": "/Users/operator/Documents/Album notes",
-            "exists": true, "remote": null, "branch": null, "dirty": false,
-            "files": 38, "bytes": 3_407_872u64, "suggested": "copy"
-        },
-        {
-            "id": "sp3", "name": "Old site", "path": "/Users/operator/Sites/old",
-            "exists": false, "remote": null, "branch": null, "dirty": false,
-            "files": 0, "bytes": 0, "suggested": "leave"
-        }
-    ]))
-    .expect("linked Spaces fixture");
     settings_snapshot::set(Some(SettingsFixture {
         move_data: Some(MoveDataFixture {
             servers,
-            linked,
             hand_over,
             merge,
             shown,

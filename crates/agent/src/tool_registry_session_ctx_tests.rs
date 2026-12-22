@@ -76,12 +76,12 @@ fn each_tool_brings_its_own_prompt_guide_in_name_order() {
     ];
     let ctx = SessionToolContext::new(tools);
     assert_eq!(
-        ctx.active_prompt_guides(None),
+        ctx.active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
         ["Bash guide.", "Write guide."]
     );
     assert_eq!(
         ctx.restricted_to(&["read", "write"])
-            .active_prompt_guides(None),
+            .active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
         ["Write guide."]
     );
 }
@@ -253,15 +253,21 @@ fn workspace_omits_legacy_tool_guides() {
     ];
     let session = SessionToolContext::new(tools);
     assert_eq!(
-        session.workspace().active_prompt_guides(None),
+        session
+            .workspace()
+            .active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
         ["Bash guide."]
     );
     assert!(session
         .workspace()
-        .active_prompt_guides(Some("space-file-demo"))
+        .active_prompt_guides(&crate::mission_folders::SpaceBinding::desktop(
+            "space-file-demo"
+        ))
         .is_empty());
     assert_eq!(
-        session.restricted_to(&["write"]).active_prompt_guides(None),
+        session
+            .restricted_to(&["write"])
+            .active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
         ["Write guide."]
     );
 }
@@ -287,6 +293,7 @@ fn artifact_chat_omits_command_tools_for_main_and_peers() {
         let ctx = ToolContext {
             actor_is_main,
             mission_id: Some("space-file-x".into()),
+            space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-x"),
             ..Default::default()
         };
         let names = session

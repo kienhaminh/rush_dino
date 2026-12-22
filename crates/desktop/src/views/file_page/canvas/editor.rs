@@ -1,6 +1,7 @@
 //! The local canvas draft and its revision-checked Space writes.
 use std::collections::{HashMap, VecDeque};
 
+use super::super::buffer::{FileBuffer, SaveOutcome};
 use super::{FilePage, Panel, spawn_api};
 use crate::models::canvas::edit::{self, Property, ShapeKind};
 use crate::models::canvas::{
@@ -31,10 +32,7 @@ pub(in super::super) struct CanvasEditorState {
 
 #[derive(Default)]
 struct Draft {
-    generation: u64,
-    sending: bool,
-    conflict: bool,
-    error: Option<String>,
+    buffer: FileBuffer,
 }
 
 #[derive(Clone)]
@@ -85,15 +83,32 @@ impl CanvasEditorState {
         !self.pending.is_empty()
     }
     pub(in super::super) fn is_saving(&self) -> bool {
-        self.pending.values().any(|p| p.sending)
+        self.pending.values().any(|p| p.buffer.saving)
     }
     pub(in super::super) fn conflict(&self) -> bool {
-        self.pending.values().any(|p| p.conflict)
+        self.pending.values().any(|p| p.buffer.has_conflict())
     }
     pub(super) fn invalidate_history(&mut self, path: &str) {
         if self.history.path == path {
             self.history = History::default();
         }
+    }
+    pub(super) fn reset_for_retarget(&mut self) {
+        let panel = self.panel;
+        let open = self.open;
+        let narrow = self.narrow;
+        let epoch = self.epoch.wrapping_add(1);
+        #[cfg(feature = "visual-snapshot")]
+        let fixture = self.fixture;
+        *self = Self {
+            panel,
+            open,
+            narrow,
+            epoch,
+            #[cfg(feature = "visual-snapshot")]
+            fixture,
+            ..Self::default()
+        };
     }
 }
 
@@ -142,7 +157,7 @@ impl FilePage {
     }
 
     pub(super) fn create_canvas_frame(&mut self, cx: &mut Context<Self>) {
-        if self.canvas_editor.creating {
+        if self.detached_reason.is_some() || self.canvas_editor.creating {
             return;
         }
         let Some(api) = self.api(cx) else { return };
@@ -170,6 +185,7 @@ impl FilePage {
         let path = format!("{parent}/{name}");
         self.canvas_editor.creating = true;
         let space = self.space_id.clone();
+        let path_epoch = self.path_epoch;
         spawn_api(
             &self.app_state,
             cx,
@@ -178,6 +194,9 @@ impl FilePage {
                     .await
             },
             move |this, result, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 this.canvas_editor.creating = false;
                 match result {
                     Ok(_) => {
@@ -354,7 +373,7 @@ impl FilePage {
         self.canvas_editor.epoch += 1;
         self.canvas_editor.error = None;
         let draft = self.canvas_editor.pending.entry(path.into()).or_default();
-        draft.generation += 1;
+        draft.buffer.mark_dirty();
         #[cfg(feature = "visual-snapshot")]
         if self.canvas_editor.fixture {
             self.canvas_editor.pending.remove(path);
@@ -406,6 +425,9 @@ impl FilePage {
     }
 
     fn flush_canvas_frame(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.detached_reason.is_some() {
+            return;
+        }
         let Some(api) = self.api(cx) else { return };
         let Some(frame) = self.canvas_frame(path) else {
             return;
@@ -420,17 +442,16 @@ impl FilePage {
         let Some(draft) = self.canvas_editor.pending.get_mut(path) else {
             return;
         };
-        if draft.sending || draft.conflict {
+        draft.buffer.modified_at = Some(version.clone());
+        let Some((generation, _)) = draft.buffer.begin_save(false) else {
             return;
-        }
-        draft.sending = true;
-        draft.error = None;
-        let generation = draft.generation;
+        };
         let content = content.clone();
         let bytes = content.len() as u64;
         let space = self.space_id.clone();
         let target = path.to_string();
         let path = target.clone();
+        let path_epoch = self.path_epoch;
         spawn_api(
             &self.app_state,
             cx,
@@ -439,38 +460,52 @@ impl FilePage {
                     .await
             },
             move |this, result, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 let Some(draft) = this.canvas_editor.pending.get_mut(&path) else {
                     return;
                 };
-                draft.sending = false;
                 match result {
                     Ok(reply) => {
-                        let Some(version) = reply.get("modifiedAt").and_then(|v| v.as_str()) else {
-                            draft.error = Some("Could not confirm the saved revision.".into());
-                            draft.conflict = true;
-                            this.stay();
-                            return;
-                        };
-                        let newest = generation == draft.generation;
-                        this.rekey_frame(&path, version, bytes);
-                        this.canvas_editor.epoch += 1;
-                        if newest {
-                            this.canvas_editor.pending.remove(&path);
-                        } else {
-                            this.flush_canvas_frame(&path, cx);
+                        let next_version = reply
+                            .get("modifiedAt")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        let saved_version = next_version.clone();
+                        match draft.buffer.finish_save_ok(generation, next_version, false) {
+                            SaveOutcome::MissingRevision => {
+                                draft.buffer.save_error =
+                                    Some("Could not confirm the saved revision.".into());
+                                this.stay();
+                            }
+                            SaveOutcome::Clean => {
+                                if let Some(version) = saved_version {
+                                    this.rekey_frame(&path, &version, bytes);
+                                }
+                                this.canvas_editor.epoch += 1;
+                                this.canvas_editor.pending.remove(&path);
+                                this.leave_if_saved(cx);
+                            }
+                            SaveOutcome::RetrySave | SaveOutcome::ReloadPending => {
+                                if let Some(version) = saved_version {
+                                    this.rekey_frame(&path, &version, bytes);
+                                }
+                                this.canvas_editor.epoch += 1;
+                                this.flush_canvas_frame(&path, cx);
+                                this.leave_if_saved(cx);
+                            }
                         }
-                        this.leave_if_saved(cx);
                     }
                     Err(err) => {
-                        draft.conflict = err.status_code == Some(409);
-                        draft.error = Some(if draft.conflict {
-                            format!(
+                        if err.status_code == Some(409) {
+                            draft.buffer.finish_save_conflict(format!(
                                 "{} changed on the server. Your draft is still open.",
                                 file_name(&path)
-                            )
+                            ));
                         } else {
-                            err.message
-                        });
+                            draft.buffer.finish_save_err(err.message);
+                        }
                         this.stay();
                     }
                 }
@@ -513,18 +548,17 @@ impl FilePage {
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let failed = self
-            .canvas_editor
-            .pending
-            .iter()
-            .find(|(_, draft)| draft.error.is_some());
+        let failed =
+            self.canvas_editor.pending.iter().find(|(_, draft)| {
+                draft.buffer.save_error.is_some() || draft.buffer.error.is_some()
+            });
         let message = failed
-            .and_then(|(_, d)| d.error.as_ref())
+            .and_then(|(_, d)| d.buffer.save_error.as_ref().or(d.buffer.error.as_ref()))
             .or(self.canvas_editor.error.as_ref())?;
         let mut actions = Vec::new();
         if let Some((path, draft)) = failed {
             let (copy, reload, retry) = (path.clone(), path.clone(), path.clone());
-            if draft.conflict {
+            if draft.buffer.has_conflict() {
                 actions.extend([
                     ghost_button("canvas-copy-draft")
                         .label("Save draft copy")
@@ -556,28 +590,35 @@ impl FilePage {
     }
 
     fn reload_canvas_draft(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.detached_reason.is_some() {
+            return;
+        }
         let Some(api) = self.api(cx) else { return };
         let Some(draft) = self.canvas_editor.pending.get_mut(path) else {
             return;
         };
-        if draft.sending {
+        if draft.buffer.saving || draft.buffer.reading {
             return;
         }
-        draft.sending = true;
-        let generation = draft.generation;
+        draft.buffer.reading = true;
+        let generation = draft.buffer.generation;
         let path = path.to_owned();
         let target = path.clone();
         let space = self.space_id.clone();
+        let path_epoch = self.path_epoch;
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_read_file(&space, &target).await },
             move |this, result, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 let Some(draft) = this.canvas_editor.pending.get_mut(&path) else {
                     return;
                 };
-                draft.sending = false;
-                if generation != draft.generation {
+                draft.buffer.reading = false;
+                if generation != draft.buffer.generation {
                     return;
                 }
                 match result {
@@ -622,13 +663,36 @@ impl FilePage {
                         this.sync_selection(cx);
                     }
                     _ => {
-                        draft.error = Some(
+                        draft.buffer.save_error = Some(
                             "Could not load the shared frame. Your draft is still open.".into(),
                         )
                     }
                 }
             },
         );
+    }
+
+    pub(in super::super) fn has_exportable_canvas_frame(&self) -> bool {
+        self.canvas_editor
+            .pending
+            .keys()
+            .next()
+            .or(self.canvas.selected_frame.as_ref())
+            .is_some_and(|path| self.canvas_source(path).is_ok())
+    }
+
+    pub(in super::super) fn export_first_canvas_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .canvas_editor
+            .pending
+            .keys()
+            .next()
+            .cloned()
+            .or_else(|| self.canvas.selected_frame.clone())
+        else {
+            return;
+        };
+        self.export_canvas_draft(&path, cx);
     }
 
     fn export_canvas_draft(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -638,6 +702,7 @@ impl FilePage {
         let dir = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
         let name = format!("{} (draft).svg", file_name(path).trim_end_matches(".svg"));
         let target = path.to_owned();
+        let path_epoch = self.path_epoch;
         let choice = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = choice.await else {
@@ -652,10 +717,13 @@ impl FilePage {
                 .await;
             if let Err(err) = result {
                 let _ = this.update(cx, |view, cx| {
+                    if view.path_epoch != path_epoch {
+                        return;
+                    }
                     view.canvas_editor.error =
                         Some(format!("Could not save the draft copy: {err}"));
                     if let Some(draft) = view.canvas_editor.pending.get_mut(&target) {
-                        draft.error = view.canvas_editor.error.take();
+                        draft.buffer.save_error = view.canvas_editor.error.take();
                     }
                     cx.notify();
                 });

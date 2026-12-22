@@ -225,7 +225,10 @@ async fn tool_routes_delegated_space_context_and_refuses_background() {
         actor_id: "delegate".into(),
         delegation_depth: 1,
         workspace_override: Some(space.clone()),
-        workspace_fenced: true,
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+            "image-tool-test",
+            space.clone(),
+        ),
         mission_id: Some("image-tool-test".into()),
         ..Default::default()
     };

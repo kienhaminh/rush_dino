@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock, RwLock},
 };
 
@@ -72,10 +72,9 @@ pub struct ToolExecutionContext {
     /// Per-agent workspace directory override. When set, file tools resolve
     /// relative paths against this directory instead of the engine's default.
     pub workspace_override: Option<PathBuf>,
-    /// `workspace_override` is a Space folder the turn's mission is pinned to: shell and
-    /// file tools write only there, temp and package caches
-    /// (`crate::mission_folders`).
-    pub workspace_fenced: bool,
+    /// First-class binding between this turn and a Space or legacy pinned folder
+    /// (`crate::mission_folders::SpaceBinding`).
+    pub space_binding: crate::mission_folders::SpaceBinding,
     /// The top-level run an actor context acts for; limits on that run apply to its
     /// teammate turns too.
     pub root_run_id: Option<String>,
@@ -153,7 +152,7 @@ impl std::fmt::Debug for ToolExecutionContext {
             .field("run_id", &self.run_id)
             .field("delegation_depth", &self.delegation_depth)
             .field("workspace_override", &self.workspace_override)
-            .field("workspace_fenced", &self.workspace_fenced)
+            .field("space_binding", &self.space_binding)
             .field("root_run_id", &self.root_run_id)
             .field("root_chat", &self.root_chat)
             .field("parent_context", &self.parent_context)
@@ -171,6 +170,22 @@ impl std::fmt::Debug for ToolExecutionContext {
 }
 
 impl ToolExecutionContext {
+    pub fn is_workspace_fenced(&self) -> bool {
+        self.space_binding.is_pinned_folder()
+    }
+
+    pub fn is_desktop_space(&self) -> bool {
+        self.space_binding.is_desktop_space()
+    }
+
+    pub fn is_space_bound(&self) -> bool {
+        self.space_binding.is_space()
+    }
+
+    pub fn pinned_folder(&self) -> Option<&Path> {
+        self.space_binding.pinned_root()
+    }
+
     pub fn is_main(&self) -> bool {
         self.actor_is_main
     }

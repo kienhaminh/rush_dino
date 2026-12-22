@@ -92,11 +92,16 @@ pub async fn from_outsider(ctx: &ToolContext) -> bool {
 /// The verdict on the answer's first word; after DENY, the rest is the reason.
 pub fn parse(answer: &str) -> Review {
     let answer = answer.trim();
+    let normalized = answer
+        .trim_matches(|c: char| matches!(c, '`' | '*' | '.' | '!'))
+        .trim();
+    if normalized == "ALLOW" {
+        return Review::Allow;
+    }
     let (word, rest) = answer
         .split_once(|c: char| c.is_whitespace() || c == ':' || c == '.' || c == '-')
         .unwrap_or((answer, ""));
     match word {
-        "ALLOW" if answer == "ALLOW" => Review::Allow,
         "DENY" => {
             let reason: String = rest
                 .trim_start_matches([':', '.', '-', ' ', '\n'])

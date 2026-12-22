@@ -46,7 +46,6 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [glob](tools/glob.yaml) | [GlobSearchTool](../agent/src/tools/glob_search.rs) |
 | [grep](tools/grep.yaml) | [GrepSearchTool](../agent/src/tools/grep_search.rs) |
 | [group_chat](tools/group_chat.yaml) | [GroupChatTool](../agent/src/tools/group_chat.rs) |
-| [knowledge](tools/knowledge.yaml) | [KnowledgeTool](../server/src/agent_tools/knowledge.rs) |
 | [manage_bots](tools/manage_bots.yaml) | [ManageBotsTool](../agent/src/tools/manage_bots.rs) |
 | [memory](tools/memory.yaml) | [MemoryTool](../agent/src/tools/memory.rs) |
 | [message_agent](tools/message_agent.yaml) | [MessageAgentTool](../agent/src/tools/message_agent.rs) |

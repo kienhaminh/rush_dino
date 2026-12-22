@@ -90,9 +90,13 @@ impl Consolidator<'_> {
             .iter()
             .map(|observation| observation.id.clone())
             .collect();
+        let memory_scope = self
+            .effective_memory_scope(&kind, target.as_deref(), &evidence)
+            .await?;
         let mut collisions = Vec::new();
         for record in known.iter_mut().filter(|record| {
             record.kind == kind
+                && record.memory_scope == memory_scope
                 && (kind != "guidance"
                     || record
                         .target
@@ -182,17 +186,6 @@ impl Consolidator<'_> {
                     return self.return_retired(retired, issue, ids, plan).await;
                 }
             }
-        }
-        let mut memory_scope = if target.as_deref() == Some("team") {
-            rushdino_agent::memory_scope::GENERAL.to_owned()
-        } else {
-            infer_memory_scope(self.pool, &kind, target.as_deref(), &evidence).await?
-        };
-        if kind == "memory"
-            && memory_scope == rushdino_agent::memory_scope::GENERAL
-            && self.scope_bot != self.routes.main_id()
-        {
-            memory_scope = rushdino_agent::memory_scope::bot_scope(self.scope_bot);
         }
         let written_from = if kind == "guidance" {
             held_in(&evidence)
@@ -287,6 +280,26 @@ impl Consolidator<'_> {
         plan.records.push(record);
         plan.operations += 1;
         Ok(())
+    }
+
+    pub(super) async fn effective_memory_scope(
+        &self,
+        kind: &str,
+        target: Option<&str>,
+        evidence: &[&Observation],
+    ) -> Result<String> {
+        let mut memory_scope = if target == Some("team") {
+            rushdino_agent::memory_scope::GENERAL.to_owned()
+        } else {
+            infer_memory_scope(self.pool, kind, target, evidence).await?
+        };
+        if kind == "memory"
+            && memory_scope == rushdino_agent::memory_scope::GENERAL
+            && self.scope_bot != self.routes.main_id()
+        {
+            memory_scope = rushdino_agent::memory_scope::bot_scope(self.scope_bot);
+        }
+        Ok(memory_scope)
     }
 
     /// Team rules need attributable, shareable support; the proposed target is not evidence.
@@ -602,35 +615,8 @@ pub(crate) async fn infer_memory_scope(
             all_have_space = false;
             break;
         };
-        // Only imported Build/Research chats (Results without a bot) are Space chats; a bot
-        // saving a Result from an ordinary chat leaves that chat's memory where it was.
-        let mut found: Option<String> = sqlx::query_scalar(
-            "SELECT space_id FROM space_files WHERE conversation_id = ?1 \
-             UNION ALL \
-             SELECT space_id FROM space_results WHERE conversation_id = ?1 AND bot_id IS NULL \
-             LIMIT 1",
-        )
-        .bind(conversation_id)
-        .fetch_optional(pool)
-        .await?;
-        if found.as_deref().is_none_or(|s| s.trim().is_empty()) {
-            let mission: Option<String> = sqlx::query_scalar(
-                "SELECT m.space_id \
-                 FROM agent_messages a \
-                 JOIN mission_folders m ON m.mission_id = a.mission_id \
-                 WHERE a.root_chat_conversation_id = ?1 \
-                    OR ('inbox-' || a.to_agent || '@' || a.root_chat_conversation_id) = ?1 \
-                    OR ('inbox-' || a.to_agent) = ?1 \
-                 ORDER BY a.created_at DESC LIMIT 1",
-            )
-            .bind(conversation_id)
-            .fetch_optional(pool)
-            .await?
-            .flatten();
-            if mission.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-                found = mission;
-            }
-        }
+        let found =
+            rushdino_agent::memory_scope::space_for_conversation(pool, conversation_id).await?;
         let Some(space_id) = found.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
             all_have_space = false;
             break;
@@ -673,4 +659,107 @@ pub(crate) async fn infer_memory_scope(
     }
 
     Ok(rushdino_agent::memory_scope::GENERAL.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rushdino_agent::observations::{Evidence, ObservationKind, Provenance};
+
+    #[tokio::test]
+    async fn peer_space_file_observation_stays_in_project_scope_and_is_blocked_from_team_guidance()
+    {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        sqlx::query("INSERT INTO spaces (id, name, path) VALUES ('sp-doc', 'Docs', '/tmp/docs')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) \
+             VALUES ('sf1', 'sp-doc', 'spec.md', 'conv-sf1', 'space-file-sf1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO conversations (id, kind, source, owner_id, title, parent_id, created_at, updated_at) \
+             VALUES ('subagent:r1', 'agent', 'subagent:fresh', 'local', 'Sub', 'inbox-scout@conv-sf1', 'now', 'now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let make_obs = |conv: &str, agent: Option<&str>| Observation {
+            id: "o1".to_owned(),
+            sequence: 1,
+            source_id: "s1".to_owned(),
+            provenance: Provenance::User,
+            kind: ObservationKind::Feedback,
+            signal: None,
+            content: "space note".to_owned(),
+            evidence: Evidence {
+                conversation_id: Some(conv.to_owned()),
+                agent_id: agent.map(str::to_owned),
+                ..Evidence::default()
+            },
+            created_at: "2026-12-03T00:00:00Z".to_owned(),
+        };
+
+        let peer_obs = make_obs("inbox-scout@conv-sf1", Some("scout"));
+        assert_eq!(
+            infer_memory_scope(&pool, "memory", None, &[&peer_obs])
+                .await
+                .unwrap(),
+            "project:sp-doc"
+        );
+        assert!(matches!(
+            team_source(&pool, &peer_obs).await.unwrap(),
+            TeamSource::Space
+        ));
+
+        let main_obs = make_obs("conv-sf1", None);
+        assert_eq!(
+            infer_memory_scope(&pool, "memory", None, &[&main_obs, &peer_obs])
+                .await
+                .unwrap(),
+            "project:sp-doc"
+        );
+
+        let subagent_obs = make_obs("subagent:r1", Some("scout"));
+        assert_eq!(
+            infer_memory_scope(&pool, "memory", None, &[&subagent_obs])
+                .await
+                .unwrap(),
+            "project:sp-doc"
+        );
+        assert!(matches!(
+            team_source(&pool, &subagent_obs).await.unwrap(),
+            TeamSource::Space
+        ));
+
+        // Archiving the space_files row must keep Space provenance fenced.
+        sqlx::query("UPDATE space_files SET archived_at = '2026-12-22T00:00:00Z' WHERE id = 'sf1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            infer_memory_scope(&pool, "memory", None, &[&peer_obs])
+                .await
+                .unwrap(),
+            "project:sp-doc"
+        );
+        assert!(matches!(
+            team_source(&pool, &peer_obs).await.unwrap(),
+            TeamSource::Space
+        ));
+        assert_eq!(
+            infer_memory_scope(&pool, "memory", None, &[&subagent_obs])
+                .await
+                .unwrap(),
+            "project:sp-doc"
+        );
+        assert!(matches!(
+            team_source(&pool, &subagent_obs).await.unwrap(),
+            TeamSource::Space
+        ));
+    }
 }

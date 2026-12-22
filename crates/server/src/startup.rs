@@ -70,6 +70,11 @@ impl ServerServices {
                     &config.local_clis,
                 )),
         ) as rushdino_agent::SharedSystemBroker;
+        let home_for_storage = config_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| config.data_dir.clone());
+        let blob_store = crate::blob_store::build_blob_store(&config.storage, &home_for_storage)?;
         #[allow(unused_mut)]
         let mut runtime_state = RuntimeState::new(
             config.clone(),
@@ -81,7 +86,8 @@ impl ServerServices {
                 credentials: credentials_path,
             },
             safety,
-        );
+        )
+        .with_blob_store(blob_store);
         #[cfg(feature = "test-support")]
         {
             runtime_state.test_codex_scratch_in = test_codex_scratch_in;

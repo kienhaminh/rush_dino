@@ -175,6 +175,28 @@ async fn pinned_space_only_checkpoints_repositories_inside_its_root() {
 }
 
 #[tokio::test]
+async fn pinned_space_skips_checkpoint_when_gitdir_escapes_root() {
+    let pool = pool().await;
+    let (_dir, outside) = repo();
+    let space_dir = tempfile::tempdir().unwrap();
+    let space = space_dir.path().canonicalize().unwrap();
+    std::fs::write(
+        space.join(".git"),
+        format!("gitdir: {}\n", outside.join(".git").display()),
+    )
+    .unwrap();
+    let taken = take_scoped(&pool, "run-escape", "scout", &space, Some(&space))
+        .await
+        .unwrap();
+    assert!(taken.is_none());
+    assert!(sh(
+        &outside,
+        &["for-each-ref", "--format=%(refname)", REF_PREFIX]
+    )
+    .is_empty());
+}
+
+#[tokio::test]
 async fn only_the_newest_checkpoints_of_a_repository_are_kept() {
     let pool = pool().await;
     let (_dir, at) = repo();

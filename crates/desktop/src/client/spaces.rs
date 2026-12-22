@@ -8,8 +8,7 @@ use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
 use crate::models::cursors::FileCursor;
 use crate::models::spaces::{
-    FileContent, FileDetail, FileMessageRequest, FolderSpace, KnowledgePage, NewFileKind,
-    SpacePresence, SpaceTree,
+    FileContent, FileDetail, FileMessageRequest, FolderSpace, NewFileKind, SpacePresence, SpaceTree,
 };
 
 #[derive(Deserialize)]
@@ -50,43 +49,6 @@ impl ApiClient {
         self.local_tree(id).await
     }
 
-    pub async fn open_knowledge(
-        &self,
-        id: &str,
-        path: &str,
-        revision: &str,
-    ) -> Result<KnowledgePage, ApiError> {
-        self.get(&format!(
-            "/api/spaces/{}/knowledge/open?path={}&revision={}",
-            seg(id),
-            seg(path),
-            seg(revision)
-        ))
-        .await
-    }
-
-    pub async fn knowledge_reference(
-        &self,
-        space: &str,
-        path: &str,
-        revision: &str,
-        target: &str,
-        release: Option<&str>,
-    ) -> Result<Value, ApiError> {
-        let mut route = format!(
-            "/api/spaces/{}/knowledge/reference?path={}&revision={}&target={}",
-            seg(space),
-            seg(path),
-            seg(revision),
-            seg(target)
-        );
-        if let Some(id) = release {
-            route.push_str("&release=");
-            route.push_str(&seg(id));
-        }
-        self.get_json(&route).await
-    }
-
     pub async fn space_presence(&self, id: &str) -> Result<Vec<SpacePresence>, ApiError> {
         Ok(self
             .get::<ListOf<SpacePresence>>(&format!("/api/spaces/{}/presence", seg(id)))
@@ -122,6 +84,16 @@ impl ApiClient {
     ) -> Result<Value, ApiError> {
         self.save_local(id, path, content, expected_modified_at)
             .await
+    }
+
+    /// Overwrites a file's text without checking its previous modification time.
+    pub async fn space_write_file_force(
+        &self,
+        id: &str,
+        path: &str,
+        content: String,
+    ) -> Result<Value, ApiError> {
+        self.save_local_force(id, path, content).await
     }
 
     pub async fn space_new_folder(
@@ -160,14 +132,21 @@ impl ApiClient {
     }
 
     pub async fn space_open_file(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {
-        self.local_space_path(id, path)?;
+        let (api, space, file_path) = (self.clone(), id.to_owned(), path.to_owned());
+        tokio::task::spawn_blocking(move || api.local_space_path(&space, &file_path))
+            .await
+            .map_err(|e| ApiError::new(e.to_string(), None, None))??;
         self.sync_local(id).await?;
+        let route = format!("/api/spaces/{}/files/open", seg(id));
         let request = json!({ "path": path });
-        self.post_json(
-            &format!("/api/spaces/{}/files/open", seg(id)),
-            Some(&request),
-        )
-        .await
+        match self.post_json(&route, Some(&request)).await {
+            Err(e) if e.status_code == Some(404) => {
+                self.refresh_local(id);
+                self.sync_local(id).await?;
+                self.post_json(&route, Some(&request)).await
+            }
+            other => other,
+        }
     }
 
     pub async fn space_file_detail(&self, id: &str, path: &str) -> Result<FileDetail, ApiError> {

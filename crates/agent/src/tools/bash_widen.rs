@@ -109,27 +109,33 @@ impl ShellExecTool {
             .clone()
             .or_else(|| ctx.run_id.clone())
             .unwrap_or_default();
-        let refuse = |reason: String| Refused {
+        let refuse_security = |reason: String| Refused {
             stop: count_denial(&run) >= DENIALS_BEFORE_STOP,
             reason,
         };
-        if ctx.workspace_fenced && !args.paths.is_empty() {
-            return Err(refuse(
+        let refuse_validation = |reason: String| Refused {
+            stop: false,
+            reason,
+        };
+        if ctx.is_workspace_fenced() && !args.paths.is_empty() {
+            return Err(refuse_security(
                 "A pinned Space cannot grant additional write paths".into(),
             ));
         }
         let Some(pool) = ctx.run_pool.clone() else {
-            return Err(refuse("the sandbox cannot be widened from here".to_owned()));
+            return Err(refuse_validation(
+                "the sandbox cannot be widened from here".to_owned(),
+            ));
         };
         let bot = ctx.actor_or_main().to_owned();
         let reason = args.reason.trim().to_owned();
         if reason.is_empty() {
-            return Err(refuse(
+            return Err(refuse_validation(
                 "say in `widen.reason` why the operator's task needs it".to_owned(),
             ));
         }
         if args.paths.len() + args.hosts.len() > MAX_NAMED {
-            return Err(refuse(format!(
+            return Err(refuse_validation(format!(
                 "name at most {MAX_NAMED} folders and hosts at once"
             )));
         }
@@ -140,17 +146,21 @@ impl ShellExecTool {
         for raw in &args.paths {
             let path = match expand_home(raw.trim(), user_home.as_deref()) {
                 Some(path) if path.is_absolute() => path,
-                _ => return Err(refuse(format!("`{raw}` is not an absolute path"))),
+                _ => {
+                    return Err(refuse_validation(format!(
+                        "`{raw}` is not an absolute path"
+                    )))
+                }
             };
             let Some(path) = fence::real(&path) else {
-                return Err(refuse(format!(
+                return Err(refuse_validation(format!(
                     "`{raw}` is not a path the sandbox can name"
                 )));
             };
             if let Some(why) = crate::sandbox::refuse_path(&path, &self.home, user_home.as_deref())
             {
                 log_refusal(&pool, &bot, &args, &why, "rule").await;
-                return Err(refuse(format!("{}: {why}", path.display())));
+                return Err(refuse_security(format!("{}: {why}", path.display())));
             }
             paths.push(path);
         }
@@ -160,12 +170,12 @@ impl ShellExecTool {
                 Ok(host) => hosts.push(host),
                 Err(why) => {
                     log_refusal(&pool, &bot, &args, &why, "rule").await;
-                    return Err(refuse(why));
+                    return Err(refuse_security(why));
                 }
             }
         }
         if paths.is_empty() && hosts.is_empty() {
-            return Err(refuse(
+            return Err(refuse_validation(
                 "name the folders (`paths`) or hosts (`hosts`) the command needs".to_owned(),
             ));
         }
@@ -194,7 +204,7 @@ impl ShellExecTool {
         if boundary_review::from_outsider(ctx).await {
             let why = "in an outside chat only the operator's own message can widen the sandbox";
             log_refusal(&pool, &bot, &args, why, "rule").await;
-            return Err(refuse(why.to_owned()));
+            return Err(refuse_security(why.to_owned()));
         }
 
         let outside: Vec<String> = ctx.source_reads.outside().into_iter().collect();
@@ -212,7 +222,7 @@ impl ShellExecTool {
                 why
             };
             log_refusal(&pool, &bot, &args, &why, "review").await;
-            return Err(refuse(why));
+            return Err(refuse_security(why));
         }
         let by = GrantedBy::Reviewer;
         reset_denials(&run);

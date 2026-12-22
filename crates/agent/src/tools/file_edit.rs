@@ -172,8 +172,8 @@ impl TypedTool for FileEditTool {
         let expanded = expand_user_path(&args.path);
         let raw_path = std::path::Path::new(&expanded);
 
-        let target = if self.allow_absolute_paths && !ctx.workspace_fenced && raw_path.is_absolute()
-        {
+        let fenced = ctx.is_workspace_fenced();
+        let target = if self.allow_absolute_paths && !fenced && raw_path.is_absolute() {
             let resolved = raw_path
                 .canonicalize()
                 .map_err(|e| AppError::Validation(format!("invalid path: {e}")))?;
@@ -195,7 +195,7 @@ impl TypedTool for FileEditTool {
             crate::checkpoint::before_tool_change(ctx, folder).await;
         }
         // Check again at write time, after any approval or checkpoint wait.
-        if ctx.workspace_fenced {
+        if fenced {
             crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
             crate::mission_folders::check_write(&effective_workspace, &target)?;
         }

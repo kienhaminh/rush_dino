@@ -43,7 +43,7 @@ impl FilePage {
     pub fn unsaved(&self, cx: &App) -> bool {
         self.document.dirty(cx)
             || self.song.dirty()
-            || self.video.dirty
+            || self.video.dirty()
             || self.canvas_editor.dirty()
     }
 
@@ -51,7 +51,7 @@ impl FilePage {
     fn conflicted(&self) -> bool {
         match self.kind {
             FileKind::Song => self.song.has_conflict(),
-            FileKind::Video => self.video.conflict,
+            FileKind::Video => self.video.has_conflict(),
             FileKind::Canvas => self.canvas_editor.conflict(),
             _ => false,
         }
@@ -158,7 +158,7 @@ mod tests {
             cx.run_until_parked();
         };
 
-        page.update(cx, |page, _| page.video.dirty = true);
+        page.update(cx, |page, _| page.video.buffer.dirty = true);
         leave(cx, Leave::Back);
         // A second press while the question is open asks nothing more.
         leave(cx, Leave::Window);
@@ -172,7 +172,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(*left.borrow(), [Leave::Folder("Drafts".into())]);
 
-        page.update(cx, |page, _| page.video.dirty = false);
+        page.update(cx, |page, _| page.video.buffer.dirty = false);
         leave(cx, Leave::Back);
         assert!(!cx.has_pending_prompt(), "nothing to ask about");
         assert_eq!(left.borrow().last(), Some(&Leave::Back));
@@ -196,8 +196,8 @@ mod tests {
             )
         });
         page.update_in(cx, |page, window, cx| {
-            page.video.dirty = true;
-            page.video.conflict = true;
+            page.video.buffer.dirty = true;
+            page.video.buffer.conflict = true;
             page.leave(Leave::Back, window, cx);
         });
         cx.run_until_parked();

@@ -9,6 +9,134 @@ use std::sync::{LazyLock, Mutex};
 use rushdino_common::{AppError, Result};
 use sqlx::SqlitePool;
 
+/// First-class binding between a turn and a Space or legacy pinned folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SpaceBinding {
+    #[default]
+    None,
+    DesktopSpace {
+        space_id: Option<String>,
+        mission_id: String,
+        file_chat_id: Option<String>,
+    },
+    LegacyPinnedFolder {
+        mission_id: String,
+        root: PathBuf,
+    },
+}
+
+impl SpaceBinding {
+    pub fn is_space(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn is_desktop_space(&self) -> bool {
+        matches!(self, Self::DesktopSpace { .. })
+    }
+
+    pub fn is_pinned_folder(&self) -> bool {
+        matches!(self, Self::LegacyPinnedFolder { .. })
+    }
+
+    pub fn pinned_root(&self) -> Option<&Path> {
+        match self {
+            Self::LegacyPinnedFolder { root, .. } if !root.as_os_str().is_empty() => {
+                Some(root.as_path())
+            }
+            Self::LegacyPinnedFolder { .. } | Self::DesktopSpace { .. } | Self::None => None,
+        }
+    }
+
+    pub fn mission_id(&self) -> Option<&str> {
+        match self {
+            Self::DesktopSpace { mission_id, .. } | Self::LegacyPinnedFolder { mission_id, .. } => {
+                Some(mission_id.as_str()).filter(|id| !id.is_empty())
+            }
+            Self::None => None,
+        }
+    }
+
+    pub fn space_id(&self) -> Option<&str> {
+        match self {
+            Self::DesktopSpace { space_id, .. } => space_id.as_deref(),
+            Self::LegacyPinnedFolder { .. } | Self::None => None,
+        }
+    }
+
+    /// Single source of truth for whether a turn under this binding may route `tool_name`
+    /// to a connected client device runtime.
+    pub fn allows_client_tool(&self, tool_name: &str) -> bool {
+        match self {
+            Self::None => true,
+            Self::DesktopSpace { .. } => tool_name == "read",
+            Self::LegacyPinnedFolder { .. } => false,
+        }
+    }
+
+    pub fn desktop(mission_id: impl Into<String>) -> Self {
+        Self::DesktopSpace {
+            space_id: None,
+            mission_id: mission_id.into(),
+            file_chat_id: None,
+        }
+    }
+
+    pub fn legacy_pinned(mission_id: impl Into<String>, root: impl Into<PathBuf>) -> Self {
+        Self::LegacyPinnedFolder {
+            mission_id: mission_id.into(),
+            root: root.into(),
+        }
+    }
+
+    pub(crate) fn from_mission_prefix(mission_id: Option<&str>) -> Self {
+        match mission_id.filter(|id| !id.is_empty()) {
+            Some(id) if desktop_mission(Some(id)) => Self::desktop(id),
+            _ => Self::None,
+        }
+    }
+
+    /// Resolves the turn's Space binding from SQLite. Calls [`folder_for`] first so retired
+    /// pins and legacy pins on `space-file-*` missions still fail closed.
+    pub async fn resolve(
+        pool: &SqlitePool,
+        mission_id: Option<&str>,
+        conversation_id: Option<&str>,
+    ) -> Result<Self> {
+        if let Some(root) = folder_for(pool, mission_id).await? {
+            return Ok(Self::LegacyPinnedFolder {
+                mission_id: mission_id.unwrap_or_default().to_owned(),
+                root,
+            });
+        }
+        if desktop_mission(mission_id) {
+            let mission = mission_id.expect("desktop_mission checked Some");
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT space_id, id FROM space_files \
+                 WHERE mission_id = ?1 \
+                 ORDER BY CASE WHEN ?2 IS NOT NULL AND conversation_id = ?2 THEN 0 ELSE 1 END \
+                 LIMIT 1",
+            )
+            .bind(mission)
+            .bind(conversation_id.filter(|id| !id.is_empty()))
+            .fetch_optional(pool)
+            .await?;
+            let (space_id, file_chat_id) = match row {
+                Some((space_id, id)) => (
+                    Some(space_id).filter(|s| !s.is_empty()),
+                    Some(id).filter(|s| !s.is_empty()),
+                ),
+                None => (None, None),
+            };
+            return Ok(Self::DesktopSpace {
+                space_id,
+                mission_id: mission.to_owned(),
+                file_chat_id,
+            });
+        }
+        Ok(Self::None)
+    }
+}
+
 /// Tool rounds a turn on a pinned mission may take: work on a folder's files
 /// reads, edits and checks far more than a chat reply. A higher `agent.max_iterations` still wins.
 pub const PINNED_MAX_ITERATIONS: usize = 150;

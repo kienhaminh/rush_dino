@@ -39,11 +39,9 @@ pub struct ExportRequest {
     /// if it did not).
     #[serde(default)]
     pub hand_over: bool,
-    /// What to do with each linked Space (a folder outside the runtime home), by Space id:
-    /// `clone`, `copy` or `leave`. A Space not named is cloned when it has a remote, else
-    /// copied.
+    /// Accepted and ignored for wire compatibility with older desktops and clients.
     #[serde(default)]
-    pub linked_spaces: std::collections::BTreeMap<String, state_transfer::LinkedMode>,
+    pub linked_spaces: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -112,6 +110,7 @@ pub async fn start_export(
     Json(request): Json<ExportRequest>,
 ) -> Result<Json<state_transfer::Job>> {
     let key = key(&request.key)?;
+    let _ = request.linked_spaces;
     let home = state_transfer::transfer_home(state.config_path(), &state.config().data_dir)?;
     let hand_over = if request.hand_over {
         Some(state_transfer::pause_hand_over(&state, &home).await?)
@@ -128,22 +127,34 @@ pub async fn start_export(
             secrets: request.secrets,
             traces: request.traces,
             hand_over,
-            linked: request.linked_spaces,
         },
         state_transfer::server_name(),
     );
-    if started.is_err() && request.hand_over {
-        // Another transfer is running: nothing was exported, so nothing stays paused.
-        let _ = state_transfer::resume_hand_over(&state, &home).await;
+    let (job, done_rx) = match started {
+        Ok(pair) => pair,
+        Err(error) => {
+            if request.hand_over {
+                // Another transfer is running: nothing was exported, so nothing stays paused.
+                let _ = state_transfer::resume_hand_over(&state, &home).await;
+            }
+            return Err(error);
+        }
+    };
+    if request.hand_over {
+        let state = state.clone();
+        let home = home.clone();
+        tokio::spawn(async move {
+            if !matches!(done_rx.await, Ok(true))
+                && state_transfer::current_hand_over(&home)
+                    .is_some_and(|h| h.state == state_transfer::HandOverState::Paused)
+            {
+                if let Err(err) = state_transfer::resume_hand_over(&state, &home).await {
+                    tracing::warn!(%err, "failed to resume hand-over after export error");
+                }
+            }
+        });
     }
-    Ok(Json(started?))
-}
-
-/// The linked Spaces an export would clone, copy or leave out, with their size and remote.
-pub async fn linked_spaces(State(state): State<AppState>) -> Result<Json<Value>> {
-    let home = state_transfer::transfer_home(state.config_path(), &state.config().data_dir)?;
-    let spaces = state_transfer::linked_spaces(&home, state.pool().as_ref()).await?;
-    Ok(Json(json!({ "spaces": spaces })))
+    Ok(Json(job))
 }
 
 /// Finishes a hand-over: `complete` once the target took the state, `resume` to run the work
@@ -248,6 +259,7 @@ pub async fn start_import(
         bundle,
         finished.dir,
         key,
+        finished.drain,
     )?))
 }
 

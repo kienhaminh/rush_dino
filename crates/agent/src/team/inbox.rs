@@ -18,11 +18,11 @@ use crate::{
 /// New messages two agents may trade alone within `LOOP_WINDOW_MINUTES`
 /// before further ones are held. Their replies don't count; Main, the
 /// operator or another agent joining in starts a new streak.
-const LOOP_LIMIT: i64 = 4;
+pub(crate) const LOOP_LIMIT: i64 = 8;
 const LOOP_WINDOW_MINUTES: i64 = 10;
 
 /// Maximum inter-agent hops within one mission before forcing escalation to Main.
-pub const MAX_MISSION_HOPS: u8 = 12;
+pub const MAX_MISSION_HOPS: u8 = 20;
 
 /// Serializes the loop and mission checks with the insert they guard. A bot can call
 /// `message_agent` several times in one response and those calls run in parallel; without this

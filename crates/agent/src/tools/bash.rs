@@ -226,7 +226,7 @@ impl TypedTool for ShellExecTool {
             command: args.command.clone(),
             workspace,
             runtime_home: self.home.clone(),
-            workspace_fenced: ctx.workspace_fenced,
+            workspace_fenced: ctx.is_workspace_fenced(),
             host_cwd: cwd,
             timeout_secs,
             session_id: ctx.session_id.clone(),
@@ -268,7 +268,7 @@ impl TypedTool for ShellExecTool {
             clip_output(&result.stdout, OUTPUT_MAX_CHARS),
             clip_output(&result.stderr, OUTPUT_MAX_CHARS),
             timeout_hint,
-            blocked_note(&result.blocked, ctx.workspace_fenced),
+            blocked_note(&result.blocked, ctx.is_workspace_fenced()),
         ))
     }
 }

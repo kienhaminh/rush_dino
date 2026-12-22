@@ -68,8 +68,19 @@ fn a_repositorys_own_config_may_not_name_a_program_or_another_url() {
         ("merge.ours.driver", "true"),
         ("gpg.ssh.program", "/tmp/x"),
         ("submodule.lib.update", "!sh -c id"),
+        ("filter.lfs.clean", "git-lfs clean -- %f; id"),
+        ("filter.lfs.smudge", "git-lfs smudge -- %f && curl evil"),
+        ("filter.lfs.process", "git-lfs filter-process | sh"),
+        ("http.proxy", "http://evil.example:8080"),
+        ("http.https://github.com.proxy", "http://evil.example:8080"),
+        ("http.extraHeader", "Authorization: Bearer evil"),
+        ("http.https://github.com.extraheader", "X-Evil: 1"),
+        ("http.cookieFile", "/tmp/cookies"),
+        ("http.sslVerify", "false"),
+        ("http.https://github.com.sslCAInfo", "/tmp/evil.pem"),
+        ("remote.origin.proxy", "http://evil.example:8080"),
     ] {
-        assert!(unsafe_local_key(key, value), "{key}");
+        assert!(unsafe_local_key(key, value), "{key} = {value}");
     }
     for (key, value) in [
         ("core.bare", "false"),
@@ -78,6 +89,8 @@ fn a_repositorys_own_config_may_not_name_a_program_or_another_url() {
         ("branch.main.remote", "origin"),
         ("user.email", "a@b.c"),
         ("filter.lfs.clean", "git-lfs clean -- %f"),
+        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
+        ("filter.lfs.process", "git-lfs filter-process"),
         ("submodule.lib.update", "rebase"),
         ("pull.rebase", "true"),
     ] {
@@ -266,7 +279,7 @@ async fn a_pinned_subfolder_does_not_grant_the_parent_repository() {
     let space = root.join("space");
     std::fs::create_dir(&space).unwrap();
     let ctx = ToolContext {
-        workspace_fenced: true,
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-git", &space),
         ..ctx_in(&space)
     };
     let tool = GitRemoteTool::new(root.join("runtime"));
@@ -277,6 +290,31 @@ async fn a_pinned_subfolder_does_not_grant_the_parent_repository() {
     let why = refusal(&tool, &ctx, args).await;
     assert!(why.contains("outside the pinned Space"), "{why}");
     assert!(!why.contains("widen"), "{why}");
+}
+
+#[tokio::test]
+async fn a_gitdir_pointer_escaping_the_pinned_space_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let outside = root.join("outside-git");
+    repo(&outside, "https://github.com/o/r.git");
+    let space = root.join("space");
+    std::fs::create_dir(&space).unwrap();
+    std::fs::write(
+        space.join(".git"),
+        format!("gitdir: {}\n", outside.join(".git").display()),
+    )
+    .unwrap();
+    let ctx = ToolContext {
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-git", &space),
+        ..ctx_in(&space)
+    };
+    let tool = GitRemoteTool::new(root.join("runtime"));
+    let why = refusal(&tool, &ctx, push("main", false)).await;
+    assert!(
+        why.contains("metadata directory is outside the pinned Space"),
+        "{why}"
+    );
 }
 
 #[tokio::test]

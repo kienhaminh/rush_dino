@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, IntoElement, ParentElement as _, Pixels, Styled as _,
@@ -49,6 +49,44 @@ const APART: f32 = 4.0;
 const TAG_ROOM: f32 = 200.0;
 /// Where bots that work nowhere on the page wait: in from its left edge, up from its bottom.
 const PARKED: (f32, f32) = (72.0, 48.0);
+
+/// How often a file no bot works on asks, and one whose server does not answer.
+const IDLE_CURSOR_POLL: Duration = Duration::from_secs(3);
+/// Failed reads in a row before the cursors, by then out of date, go.
+const CURSOR_ERROR_THRESHOLD: u8 = 3;
+
+/// When to ask next where the bots are, and what to do about failed reads.
+#[derive(Default)]
+pub(super) struct CursorPollState {
+    consecutive_errors: u8,
+    error_shown: bool,
+    idle: bool,
+}
+
+impl CursorPollState {
+    fn next_delay(&self, working: bool) -> Duration {
+        if self.consecutive_errors >= CURSOR_ERROR_THRESHOLD || (!working && self.idle) {
+            IDLE_CURSOR_POLL
+        } else {
+            CURSOR_POLL
+        }
+    }
+
+    fn record_success(&mut self, idle: bool) {
+        self.consecutive_errors = 0;
+        self.error_shown = false;
+        self.idle = idle;
+    }
+
+    /// Records a failed read and returns `(clear_cursors, log_error)`.
+    fn record_error(&mut self) -> (bool, bool) {
+        self.consecutive_errors = self.consecutive_errors.saturating_add(1);
+        if self.consecutive_errors < CURSOR_ERROR_THRESHOLD {
+            return (false, false);
+        }
+        (true, !std::mem::replace(&mut self.error_shown, true))
+    }
+}
 
 /// The box a cursor covers on the page: its arrow and the avatar and tag beside it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -173,12 +211,22 @@ struct DrawnCursor {
 }
 
 impl FilePage {
-    /// Asks where the bots are every [`CURSOR_POLL`] while the file is open.
+    /// Asks where the bots are while the file is open: every [`CURSOR_POLL`] when one is at
+    /// work, less often otherwise.
     pub(super) fn poll_cursors(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(CURSOR_POLL).await;
-                if this.update(cx, |this, cx| this.load_cursors(cx)).is_err() {
+                let delay = this
+                    .update(cx, |this, cx| {
+                        this.cursor_poll.next_delay(this.team.read(cx).working())
+                    })
+                    .unwrap_or(IDLE_CURSOR_POLL);
+                cx.background_executor().timer(delay).await;
+                let open = this.update(cx, |this, cx| {
+                    this.load_cursors(cx);
+                    !this.orphaned(cx)
+                });
+                if !matches!(open, Ok(true)) {
                     break;
                 }
             }
@@ -186,23 +234,52 @@ impl FilePage {
     }
 
     fn load_cursors(&mut self, cx: &mut Context<Self>) {
-        if self.cursors.loading || self.detail.is_none() {
+        if self.cursors.loading
+            || self.detail.is_none()
+            || self.detached_reason.is_some()
+            || self.orphaned(cx)
+        {
             return;
         }
         let Some(api) = self.api(cx) else { return };
         self.cursors.loading = true;
+        let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_cursors(&id, &path).await },
-            |this, result, cx| {
+            move |this, result, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 this.cursors.loading = false;
-                // A bot just finished a change: read it now so its cursor lands on it.
-                if let Ok(list) = result
-                    && this.cursors.apply(list, Instant::now())
-                {
-                    this.load_contents(cx);
+                if this.detached_reason.is_some() {
+                    return;
+                }
+                match result {
+                    Ok(list) => {
+                        let reread = this.cursors.apply(list, Instant::now());
+                        this.cursor_poll
+                            .record_success(this.cursors.shown.is_empty());
+                        // A bot just finished a change: read it now so its cursor lands on it.
+                        if reread {
+                            this.load_contents(cx);
+                        }
+                    }
+                    Err(err) => {
+                        let (clear, log) = this.cursor_poll.record_error();
+                        if clear {
+                            this.cursors.cursors.clear();
+                            this.cursors.shown.clear();
+                        }
+                        if log {
+                            log::warn!(
+                                "{CURSOR_ERROR_THRESHOLD} cursor reads in a row failed: {}",
+                                err.message
+                            );
+                        }
+                    }
                 }
             },
         );
@@ -533,6 +610,27 @@ fn cursor_elements(cursor: DrawnCursor, rush: RushTheme, cx: &gpui::App) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cursor_poll_backs_off_when_idle_or_after_three_errors() {
+        let mut poll = CursorPollState::default();
+        assert_eq!(poll.next_delay(false), CURSOR_POLL);
+
+        poll.record_success(true);
+        assert_eq!(poll.next_delay(false), IDLE_CURSOR_POLL);
+        assert_eq!(poll.next_delay(true), CURSOR_POLL);
+
+        assert_eq!(poll.record_error(), (false, false));
+        assert_eq!(poll.record_error(), (false, false));
+        assert_eq!(poll.next_delay(true), CURSOR_POLL);
+
+        assert_eq!(poll.record_error(), (true, true));
+        assert_eq!(poll.next_delay(true), IDLE_CURSOR_POLL);
+        assert_eq!(poll.record_error(), (true, false));
+
+        poll.record_success(false);
+        assert_eq!(poll.next_delay(false), CURSOR_POLL);
+    }
 
     #[test]
     fn a_cursor_moves_down_until_its_tag_clears_the_ones_placed_before() {

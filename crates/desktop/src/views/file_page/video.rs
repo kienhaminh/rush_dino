@@ -17,22 +17,17 @@ use gpui::{AppContext as _, Context, Entity, Keystroke, Window};
 use gpui_component::input::InputState;
 use rushdino_video::{Edit, Project};
 
+use super::buffer::{FileBuffer, ReadOutcome, SaveOutcome};
 use super::{FilePage, playback, spawn_api};
 use crate::models::spaces::{FileKind, TreeEntry, file_name};
 
 #[derive(Default)]
 pub(super) struct VideoState {
     project: Option<Project>,
-    modified_at: Option<String>,
-    reading: bool,
-    saving: bool,
-    pub(super) dirty: bool,
-    pub(super) conflict: bool,
-    revision: u64,
+    pub(super) buffer: FileBuffer,
     undo: Vec<Project>,
     redo: Vec<Project>,
     error: Option<String>,
-    save_error: Option<String>,
     library: Option<Vec<TreeEntry>>,
     media: jobs::MediaCache,
     refreshing: bool,
@@ -106,7 +101,7 @@ impl VideoState {
     }
 
     pub(super) fn is_saving(&self) -> bool {
-        self.saving
+        self.buffer.saving
     }
 
     pub(super) fn pause(&mut self) {
@@ -122,6 +117,27 @@ impl VideoState {
     /// The light of the frame on screen.
     pub(super) fn light(&self) -> Option<Arc<gpui::RenderImage>> {
         self.player.light()
+    }
+
+    pub(super) fn has_project(&self) -> bool {
+        self.project.is_some()
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        self.buffer.has_unsaved_edits()
+    }
+
+    pub(super) fn has_conflict(&self) -> bool {
+        self.buffer.has_conflict()
+    }
+
+    pub(super) fn reset_for_retarget(&mut self) {
+        self.buffer.reset_for_retarget(false);
+        self.importing = false;
+        self.refreshing = false;
+        if let Some(job) = self.job.take() {
+            job.cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     fn exporting(&self) -> bool {
@@ -144,7 +160,7 @@ impl VideoState {
         self.exported = None;
         self.error = None;
         self.editing_cue = None;
-        self.revision += 1;
+        self.buffer.generation = self.buffer.generation.wrapping_add(1);
         self.position = self.position.min(
             self.project
                 .as_ref()
@@ -157,7 +173,7 @@ impl FilePage {
     #[cfg(feature = "visual-snapshot")]
     pub(super) fn preview_video(&mut self, failed: bool) {
         if failed {
-            self.video.save_error = Some("The source file is unavailable.".into());
+            self.video.buffer.save_error = Some("The source file is unavailable.".into());
         } else {
             self.video.project = Some(Project::new("Launch film"));
         }
@@ -212,90 +228,121 @@ impl FilePage {
         self.read_video(false, cx);
     }
 
+    pub(super) fn export_video_draft(&mut self, cx: &mut Context<Self>) {
+        self.export_video(jobs::Output::Draft, cx);
+    }
+
     fn read_video(&mut self, reload: bool, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        let state = &mut self.video;
-        if state.reading || state.saving || (!reload && state.dirty) {
+        if self.detached_reason.is_some() {
+            self.video.buffer.take_pending_reload();
             return;
         }
-        state.reading = true;
-        let revision = state.revision;
+        let Some(api) = self.api(cx) else { return };
+        let Some((read_seq, revision)) = self.video.buffer.begin_read(reload) else {
+            return;
+        };
+        let force_reload = self.video.buffer.reload_pending;
+        let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_read_file(&id, &path).await },
             move |this, result, cx| {
+                if this.path_epoch != path_epoch || !this.video.buffer.is_current_read(read_seq) {
+                    return;
+                }
                 let state = &mut this.video;
-                state.reading = false;
-                if state.revision != revision {
+                if this.detached_reason.is_some() {
+                    state.buffer.reading = false;
+                    state.buffer.take_pending_reload();
+                    return;
+                }
+                let effective_reload = force_reload || state.buffer.reload_pending;
+                if !effective_reload && state.buffer.generation != revision {
+                    state.buffer.reading = false;
                     return;
                 }
                 let file = match result {
                     Ok(content) => content.file,
                     Err(err) => {
-                        state.save_error = Some(err.message);
+                        state.buffer.finish_read_err(err.message, true);
                         return;
                     }
                 };
-                if !reload && file.modified_at.is_some() && state.modified_at == file.modified_at {
-                    state.save_error = None;
+                if !effective_reload
+                    && file.modified_at.is_some()
+                    && state.buffer.modified_at == file.modified_at
+                {
+                    state.buffer.reading = false;
+                    state.buffer.take_pending_reload();
+                    state.buffer.save_error = None;
                     return;
                 }
                 if file.binary || file.truncated || file.modified_at.is_none() {
-                    state.save_error =
-                        Some("This project is incomplete or too large to edit.".into());
+                    state.buffer.finish_read_err(
+                        "This project is incomplete or too large to edit.".into(),
+                        true,
+                    );
                     return;
                 }
                 match Project::parse(file.content.as_deref().unwrap_or("")) {
                     Ok(project) => {
-                        if let Some(old) = &state.project {
-                            this.cursors.note_changes(
-                                &this.path,
-                                changes::changes(old, &project),
-                                std::time::Instant::now(),
-                            );
-                        }
-                        let preview = (1..=1800).contains(&project.frames());
-                        state.project = Some(project);
-                        state.modified_at = file.modified_at;
-                        state.invalidate();
-                        state.undo.clear();
-                        state.redo.clear();
-                        state.save_error = None;
-                        state.dirty = false;
-                        state.conflict = false;
-                        this.sync_selection(cx);
-                        if preview {
-                            this.render_movie(None, false, cx);
+                        if state
+                            .buffer
+                            .finish_read_ok(revision, file.modified_at, effective_reload)
+                            == ReadOutcome::Applied
+                        {
+                            if let Some(old) = &state.project {
+                                this.cursors.note_changes(
+                                    &this.path,
+                                    changes::changes(old, &project),
+                                    std::time::Instant::now(),
+                                );
+                            }
+                            let preview = (1..=1800).contains(&project.frames());
+                            state.project = Some(project);
+                            state.invalidate();
+                            state.undo.clear();
+                            state.redo.clear();
+                            this.sync_selection(cx);
+                            if preview {
+                                this.render_movie(None, false, cx);
+                            }
                         }
                     }
-                    Err(e) => state.save_error = Some(format!("Could not load video project. {e}")),
+                    Err(e) => state
+                        .buffer
+                        .finish_read_err(format!("Could not load video project. {e}"), true),
                 }
             },
         );
     }
 
     pub(super) fn save_video(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        let state = &mut self.video;
-        if !state.dirty || state.saving || state.conflict {
+        if self.detached_reason.is_some() {
             return;
         }
-        let (Some(p), Some(expected)) = (&state.project, state.modified_at.clone()) else {
+        let Some(api) = self.api(cx) else { return };
+        let Some(p) = &self.video.project else {
             return;
         };
+        if self.video.buffer.modified_at.is_none() {
+            return;
+        }
         let content = match serde_json::to_string(p) {
             Ok(text) => text,
             Err(e) => {
-                state.save_error = Some(e.to_string());
+                self.video.buffer.save_error = Some(e.to_string());
                 self.stay();
                 return;
             }
         };
-        let revision = state.revision;
+        let Some((revision, Some(expected))) = self.video.buffer.begin_save(false) else {
+            return;
+        };
+        let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        state.saving = true;
         spawn_api(
             &self.app_state,
             cx,
@@ -304,34 +351,60 @@ impl FilePage {
                     .await
             },
             move |this, result, cx| {
-                let state = &mut this.video;
-                state.saving = false;
+                if this.path_epoch != path_epoch {
+                    return;
+                }
+                if this.detached_reason.is_some() {
+                    this.video.buffer.saving = false;
+                    this.stay();
+                    return;
+                }
+                if this.video.buffer.reload_pending {
+                    this.video.buffer.saving = false;
+                    this.stay();
+                    this.read_video(true, cx);
+                    return;
+                }
                 match result {
                     Ok(answer) => {
-                        state.modified_at = answer
+                        let next_modified_at = answer
                             .get("modifiedAt")
                             .and_then(|s| s.as_str())
                             .map(str::to_owned);
-                        if state.modified_at.is_none() {
-                            state.conflict = true;
-                            state.save_error = Some("Could not confirm the new revision. Save a draft copy before reloading.".into());
-                            this.stay();
-                        } else if revision != state.revision {
-                            this.save_video(cx);
-                        } else {
-                            state.dirty = false;
-                            state.save_error = None;
-                            this.leave_if_saved(cx);
+                        match this
+                            .video
+                            .buffer
+                            .finish_save_ok(revision, next_modified_at, false)
+                        {
+                            SaveOutcome::MissingRevision => {
+                                this.video.buffer.save_error = Some(
+                                    "Could not confirm the new revision. Save a draft copy before reloading."
+                                        .into(),
+                                );
+                                this.stay();
+                            }
+                            SaveOutcome::RetrySave => {
+                                this.save_video(cx);
+                            }
+                            SaveOutcome::ReloadPending => {
+                                this.stay();
+                                this.read_video(true, cx);
+                            }
+                            SaveOutcome::Clean => {
+                                this.leave_if_saved(cx);
+                            }
                         }
                     }
                     Err(e) => {
-                        state.conflict = e.status_code == Some(409);
-                        state.save_error = Some(if state.conflict {
-                            "Project changed in the Space. Save a draft before reloading.".into()
-                        } else {
-                            e.message
-                        });
                         this.stay();
+                        if e.status_code == Some(409) {
+                            this.video.buffer.finish_save_conflict(
+                                "Project changed in the Space. Save a draft before reloading."
+                                    .into(),
+                            );
+                        } else {
+                            this.video.buffer.finish_save_err(e.message);
+                        }
                     }
                 }
             },
@@ -398,14 +471,14 @@ impl FilePage {
                 .as_ref()
                 .is_some_and(|p| (1..=1800).contains(&p.frames()))
         {
-            let revision = self.video.revision;
+            let revision = self.video.buffer.generation;
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(350))
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     let v = &this.video;
-                    if v.revision == revision
+                    if v.buffer.generation == revision
                         && v.job.is_none()
                         && v.proxy.is_none()
                         && v.exported.is_none()
@@ -416,7 +489,7 @@ impl FilePage {
             })
             .detach();
         }
-        self.video.dirty = true;
+        self.video.buffer.dirty = true;
         self.sync_selection(cx);
         self.save_video(cx);
         cx.notify();

@@ -543,9 +543,18 @@ fn source_files_and_legacy_catalog_entries_open_as_plain_text() {
         previous,
         FileKind::from_name("example.rs"),
         FileKind::from_name("page.HTML"),
+        FileKind::from_name("Dockerfile"),
+        FileKind::from_name("Makefile"),
+        FileKind::from_name("Justfile"),
+        FileKind::from_name("script.mjs"),
+        FileKind::from_name("app.svelte"),
+        FileKind::from_name("notes.rst"),
     ] {
         assert_eq!(kind, FileKind::Text);
         assert!(kind.opens_as_page());
         assert_eq!(json!(kind), "text");
     }
+    assert_eq!(FileKind::from_name("photo.heic"), FileKind::Image);
+    assert_eq!(FileKind::from_name("track.ogg"), FileKind::Audio);
+    assert_eq!(FileKind::from_name("song.midi"), FileKind::Audio);
 }

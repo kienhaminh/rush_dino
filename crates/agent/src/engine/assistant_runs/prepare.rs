@@ -94,7 +94,7 @@ impl AgentEngine {
         excluded_ids.push(request_id.clone());
         let outside = source.as_deref() == Some("channel")
             || origin == AdmissionOrigin::TelegramCardSelection;
-        let (mut prior_history, other_channel, project_folder) = tokio::try_join!(
+        let (mut prior_history, other_channel, space_binding) = tokio::try_join!(
             crate::engine::turn_pipeline::prepare_prior_history(
                 &self.conversation,
                 conversation_id,
@@ -102,7 +102,11 @@ impl AgentEngine {
                 &excluded_ids,
             ),
             crate::operator_chat::recent_context(&self.pool, &main.id, operator_chat_id),
-            crate::mission_folders::folder_for(&self.pool, mission_id),
+            crate::mission_folders::SpaceBinding::resolve(
+                &self.pool,
+                mission_id,
+                Some(conversation_id),
+            ),
         )?;
         prior_history.extend(other_channel);
         let session_ctx = std::sync::Arc::new(match background {
@@ -120,6 +124,7 @@ impl AgentEngine {
                 policy_key: run_id,
                 chat: conversation_id,
                 mission: mission_id,
+                space: &space_binding,
                 receipt: matches!(origin, AdmissionOrigin::ChannelMessage(_))
                     .then_some(request_id.as_str()),
                 audience: if outside {
@@ -142,7 +147,6 @@ impl AgentEngine {
                 source.as_deref()
             },
             selected: selected_skills,
-            project: project_folder.as_deref(),
         }
         .prepare(&self.pool, self.pinned_instructions(), &mut prior_history)
         .await?;
@@ -201,7 +205,7 @@ impl AgentEngine {
             opening_ids,
             user_msg_id,
             session_ctx,
-            project_folder,
+            space_binding,
             turn,
             desktop_turn,
             operator_chat_id: operator_chat_id.map(str::to_owned),

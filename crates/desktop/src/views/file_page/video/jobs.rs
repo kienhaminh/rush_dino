@@ -245,11 +245,15 @@ impl FilePage {
         }
         self.video.refreshing = true;
         let id = self.space_id.clone();
+        let path_epoch = self.path_epoch;
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_tree(&id).await },
             move |this, result, _| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 this.video.refreshing = false;
                 match result {
                     Ok(tree) => {
@@ -282,28 +286,35 @@ impl FilePage {
             multiple: true,
             prompt: Some("Import media".into()),
         });
+        let path_epoch = self.path_epoch;
         cx.spawn(async move |this, cx| {
             let result = prompt.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Ok(Some(paths))) => {
-                    let paths: Vec<_> = paths
-                        .into_iter()
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .collect();
-                    if paths.iter().any(|p| !supported(p)) {
-                        this.video.error = Some(
-                            "Choose MP4, MOV, M4V, WebM, JPG, PNG, WebP, SRT or VTT files.".into(),
-                        );
-                        cx.notify();
-                        return;
+            let _ = this.update(cx, |this, cx| {
+                if this.path_epoch != path_epoch || this.detached_reason.is_some() {
+                    return;
+                }
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        let paths: Vec<_> = paths
+                            .into_iter()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .collect();
+                        if paths.iter().any(|p| !supported(p)) {
+                            this.video.error = Some(
+                                "Choose MP4, MOV, M4V, WebM, JPG, PNG, WebP, SRT or VTT files."
+                                    .into(),
+                            );
+                            cx.notify();
+                            return;
+                        }
+                        this.add_video_sources(paths, true, cx);
                     }
-                    this.add_video_sources(paths, true, cx);
+                    Ok(Err(e)) => {
+                        this.video.error = Some(e.to_string());
+                        cx.notify();
+                    }
+                    _ => {}
                 }
-                Ok(Err(e)) => {
-                    this.video.error = Some(e.to_string());
-                    cx.notify();
-                }
-                _ => {}
             });
         })
         .detach();
@@ -321,8 +332,9 @@ impl FilePage {
         }
         let id = self.space_id.clone();
         let parent = parent_path(&self.path).to_owned();
-        let revision = self.video.revision;
+        let revision = self.video.buffer.generation;
         let media = self.video.media.clone();
+        let path_epoch = self.path_epoch;
         self.video.importing = true;
         self.video.error = None;
         cx.notify();
@@ -341,7 +353,13 @@ impl FilePage {
                 append_edits(&api, &id, paths, media).await
             },
             move |this, result, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 this.video.importing = false;
+                if this.detached_reason.is_some() {
+                    return;
+                }
                 if import {
                     this.refresh_video_library(cx);
                     this.app_state
@@ -357,7 +375,7 @@ impl FilePage {
                 if edits.is_empty() {
                     return;
                 }
-                if this.video.revision != revision {
+                if this.video.buffer.generation != revision {
                     this.video.error =
                         Some("The project changed during import. Select the source again.".into());
                     return;
@@ -410,7 +428,8 @@ impl FilePage {
         let token = cancel.clone();
         let frames = project.frames();
         let aspect = project.aspect.clone();
-        let revision = self.video.revision;
+        let revision = self.video.buffer.generation;
+        let path_epoch = self.path_epoch;
         self.video.player.pause();
         self.video.preview_requested |= preview;
         self.video.job = Some(Job { cancel, preview });
@@ -429,6 +448,9 @@ impl FilePage {
                 self.video.media.clone(),
             ),
             move |this, result, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 let v = &mut this.video;
                 if !v
                     .job
@@ -440,7 +462,7 @@ impl FilePage {
                 v.job = None;
                 match result {
                     Err(e) => v.error = Some(e),
-                    Ok((dir, path, media)) if preview && v.revision == revision => {
+                    Ok((dir, path, media)) if preview && v.buffer.generation == revision => {
                         v.media = media;
                         v.proxy = Some(dir);
                         v.player.load(path, frames, &aspect);
@@ -453,7 +475,7 @@ impl FilePage {
                         this.tick_video(cx);
                     }
                     Ok((_, path, media)) if !preview => {
-                        if v.revision == revision {
+                        if v.buffer.generation == revision {
                             v.media = media;
                         }
                         v.exported = Some(path);
@@ -494,10 +516,14 @@ impl FilePage {
             .or_else(dirs::document_dir)
             .unwrap_or_else(std::env::temp_dir);
         let prompt = cx.prompt_for_new_path(&dir, Some(&name));
-        let revision = self.video.revision;
+        let path_epoch = self.path_epoch;
+        let revision = self.video.buffer.generation;
         cx.spawn(async move |this, cx| {
             let answer = prompt.await;
             let _ = this.update(cx, |this, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 cx.notify();
                 let mut path = match answer {
                     Ok(Ok(Some(path))) => path,
@@ -507,7 +533,7 @@ impl FilePage {
                     }
                     _ => return,
                 };
-                if revision != this.video.revision {
+                if revision != this.video.buffer.generation {
                     this.video.error = Some("The project changed. Choose Export again.".into());
                     return;
                 }
@@ -547,12 +573,17 @@ impl FilePage {
                             .await
                             .map_err(|e| e.to_string())?
                     },
-                    |this, result, _| match result {
-                        Ok(path) => {
-                            this.video.error = None;
-                            this.video.exported = Some(path);
+                    move |this, result, _| {
+                        if this.path_epoch != path_epoch {
+                            return;
                         }
-                        Err(e) => this.video.error = Some(e),
+                        match result {
+                            Ok(path) => {
+                                this.video.error = None;
+                                this.video.exported = Some(path);
+                            }
+                            Err(e) => this.video.error = Some(e),
+                        }
                     },
                 );
             });

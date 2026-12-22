@@ -23,15 +23,15 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::spaces::{
-    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, TreeError, presence_line,
-    valid_entry_name,
+    FileFilter, FolderSpace, Load, NewFileKind, SpacePresence, SyncStatus, TreeError,
+    presence_line, valid_entry_name,
 };
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, field_control, menu_button, primary_button,
+    TYPE_SECONDARY, field_control, menu_button, primary_button, secondary_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -158,6 +158,12 @@ impl SpacesView {
         self.start_new_entry(false, window, cx);
     }
 
+    fn cancel_new_entry(&mut self, cx: &mut Context<Self>) {
+        if self.new_entry.take().is_some() {
+            cx.notify();
+        }
+    }
+
     fn start_new_entry(&mut self, is_file: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(space) = self.selected(cx) else {
             return;
@@ -181,7 +187,7 @@ impl SpacesView {
             window,
             |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::PressEnter { .. } => this.commit_new_entry(cx),
-                InputEvent::Blur => this.commit_new_entry(cx),
+                InputEvent::Blur => this.cancel_new_entry(cx),
                 _ => {}
             },
         );
@@ -207,6 +213,7 @@ impl SpacesView {
         let parent = crate::models::spaces::parent_path(&path).to_owned();
         self.target_folder = parent.clone();
         self.filter = FileFilter::All;
+        self.reset_listing();
         let name = crate::models::spaces::file_name(&path).to_owned();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
         input.update(cx, |i, cx| i.focus(window, cx));
@@ -214,7 +221,8 @@ impl SpacesView {
             &input,
             window,
             |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_new_entry(cx),
+                InputEvent::PressEnter { .. } => this.commit_new_entry(cx),
+                InputEvent::Blur => this.cancel_new_entry(cx),
                 _ => {}
             },
         );
@@ -234,11 +242,10 @@ impl SpacesView {
         let Some(draft) = self.new_entry.take() else {
             return;
         };
-        let name = draft.input.read(cx).value().to_string();
-        if name.is_empty() {
+        let Some(name) = trimmed_entry_name(draft.input.read(cx).value().as_ref()) else {
             cx.notify();
             return;
-        }
+        };
         if valid_entry_name(&name) {
             self.app_state.update(cx, |state, cx| {
                 if let Some(path) = draft.rename_from {
@@ -278,10 +285,15 @@ impl SpacesView {
     }
 
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &event.keystroke;
+        if ks.key == "escape" && self.new_entry.is_some() {
+            self.cancel_new_entry(cx);
+            cx.stop_propagation();
+            return;
+        }
         if !self.library_search.read(cx).value().trim().is_empty() {
             return;
         }
-        let ks = &event.keystroke;
         if ks.modifiers.platform
             && ks.key == "up"
             && self.new_entry.is_none()
@@ -406,15 +418,68 @@ impl SpacesView {
             .into_any_element()
     }
 
+    /// Recovery banner for space list or background sync errors.
+    fn sync_recovery_banner(
+        &self,
+        sync_issue: Option<(&str, bool)>,
+        padding: gpui::Pixels,
+        rush: &RushTheme,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
+        let (message, needs_relink) = sync_issue?;
+        let row = h_flex()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .child(div().flex_1().min_w_0().child(crate::theme::error_line(
+                &crate::theme::plain_reason(message),
+                rush,
+            )))
+            .when(needs_relink, |row| {
+                row.child(
+                    secondary_button("spaces-list-relink")
+                        .label("Reconnect My Space")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.app_state
+                                .update(cx, |state, cx| state.relink_personal_space(cx));
+                        })),
+                )
+            })
+            .child(
+                crate::theme::retry_button("spaces-list-retry").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.app_state
+                            .update(cx, |state, cx| state.refresh_spaces(cx));
+                    },
+                )),
+            );
+        Some(div().flex_shrink_0().px(padding).pt_2().child(row))
+    }
+
     fn unavailable(&self, reason: &str, rush: &RushTheme, cx: &Context<Self>) -> gpui::Div {
-        crate::theme::load_failed(
-            "spaces-retry",
+        let actions = h_flex()
+            .gap_2()
+            .child(
+                secondary_button("spaces-relink")
+                    .label("Reconnect My Space")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.app_state
+                            .update(cx, |state, cx| state.relink_personal_space(cx));
+                    })),
+            )
+            .child(
+                crate::theme::retry_button("spaces-retry").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.app_state
+                            .update(cx, |state, cx| state.refresh_spaces(cx));
+                    },
+                )),
+            )
+            .into_any_element();
+        crate::theme::notice(
             "My Space is unavailable",
-            reason,
-            cx.listener(|this, _, _, cx| {
-                this.app_state
-                    .update(cx, |state, cx| state.refresh_spaces(cx));
-            }),
+            crate::theme::plain_reason(reason),
+            Some(actions),
             rush,
         )
     }
@@ -547,6 +612,11 @@ impl SpacesView {
             )
             .into_any_element()
     }
+}
+
+fn trimmed_entry_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn display_local_path(path: &str) -> String {
@@ -691,6 +761,11 @@ impl Render for SpacesView {
         let padding = crate::theme::page_content_padding(window);
         let state = self.app_state.read(cx);
         let space = self.selected(cx);
+        let stale_list_error = space.as_ref().and_then(|_| state.spaces.list_error.clone());
+        let sync_status = state.spaces.sync_status.clone();
+        let search_available = space
+            .as_ref()
+            .is_some_and(|s| self.target_available(&s.id, cx));
         let work = f32::from(window.viewport_size().width)
             - f32::from(crate::shell::app_sidebar_width(state));
         let body = match space.as_ref() {
@@ -750,7 +825,7 @@ impl Render for SpacesView {
                 rush,
                 cx,
             ))
-            .when(space.is_some(), |row| {
+            .when(search_available, |row| {
                 row.child(
                     div().w(px(220.0)).flex_shrink_0().child(
                         field_control(Input::new(&self.library_search))
@@ -783,9 +858,15 @@ impl Render for SpacesView {
                         })),
                 )
             });
+        let sync_issue = match &sync_status {
+            SyncStatus::NeedsRelink { reason } => Some((reason.as_str(), true)),
+            SyncStatus::Error { message } => Some((message.as_str(), false)),
+            _ => stale_list_error.as_deref().map(|err| (err, true)),
+        };
         let content = v_flex()
             .size_full()
             .child(header)
+            .children(self.sync_recovery_banner(sync_issue, padding, &rush, cx))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element();
         div()
@@ -800,5 +881,20 @@ impl Render for SpacesView {
                 window,
             ))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trimmed_entry_name_strips_outer_whitespace_and_drops_blanks() {
+        assert_eq!(trimmed_entry_name(""), None);
+        assert_eq!(trimmed_entry_name("   \t\n  "), None);
+        assert_eq!(
+            trimmed_entry_name("  Quarterly plan.md  "),
+            Some("Quarterly plan.md".into())
+        );
     }
 }

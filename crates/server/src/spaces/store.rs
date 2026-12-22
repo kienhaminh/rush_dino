@@ -99,10 +99,6 @@ fn local_path(raw: &str) -> Result<String> {
     files::clean_path(raw)
 }
 
-fn desktop_only() -> AppError {
-    AppError::Validation("My Space files are available only on the desktop".into())
-}
-
 fn map_file(row: &sqlx::sqlite::SqliteRow) -> Result<SpaceFile> {
     let path: String = row.try_get("path")?;
     Ok(SpaceFile {
@@ -123,7 +119,9 @@ const FILE_COLUMNS: &str =
 
 async fn find_file(pool: &SqlitePool, space_id: &str, path: &str) -> Result<Option<SpaceFile>> {
     let row = sqlx::query(&format!(
-        "SELECT {FILE_COLUMNS} FROM space_files WHERE space_id = ?1 AND path = ?2"
+        "SELECT {FILE_COLUMNS} FROM space_files \
+         WHERE space_id = ?1 AND path = ?2 \
+           AND archived_at IS NULL AND path NOT LIKE '.rushdino-archived/%'"
     ))
     .bind(space_id)
     .bind(path)
@@ -135,6 +133,33 @@ async fn find_file(pool: &SqlitePool, space_id: &str, path: &str) -> Result<Opti
 #[derive(Clone)]
 pub(crate) struct SpaceStore {
     pool: Arc<SqlitePool>,
+}
+
+pub(crate) async fn ensure_personal_row(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO spaces (id, name, path) VALUES (?1, 'My Space', '') \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(PERSONAL_SPACE_ID)
+    .execute(pool)
+    .await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM spaces WHERE id = ?1)")
+        .bind(PERSONAL_SPACE_ID)
+        .fetch_one(pool)
+        .await?;
+    if !exists {
+        // Another row already occupies `path = ''` (UNIQUE constraint).
+        let sentinel = format!("rushdino-personal:{PERSONAL_SPACE_ID}");
+        sqlx::query(
+            "INSERT INTO spaces (id, name, path) VALUES (?1, 'My Space', ?2) \
+             ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(PERSONAL_SPACE_ID)
+        .bind(sentinel)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
 }
 
 impl SpaceStore {
@@ -166,8 +191,7 @@ impl SpaceStore {
         {
             Some(row) => row,
             None => {
-                sqlx::query("INSERT INTO spaces (id,name,path) VALUES (?, 'My Space', '') ON CONFLICT(id) DO NOTHING")
-                    .bind(PERSONAL_SPACE_ID).execute(self.pool()).await?;
+                ensure_personal_row(self.pool()).await?;
                 sqlx::query(select)
                     .bind(PERSONAL_SPACE_ID)
                     .fetch_one(self.pool())
@@ -187,35 +211,8 @@ impl SpaceStore {
     pub(crate) async fn tree(&self, id: &str) -> Result<Value> {
         let space = self.get(id).await?;
         let mut entries = Vec::new();
-        super::hybrid::append_tree(self.pool(), id, &mut entries).await?;
-        Ok(json!({"space":space,"entries":entries,"truncated":false}))
-    }
-
-    // Knowledge and bundle callers must fail closed until they support desktop files.
-    pub(crate) async fn read(&self, _id: &str, _path: &str) -> Result<Value> {
-        Err(desktop_only())
-    }
-
-    pub(crate) async fn write_cas(
-        &self,
-        _id: &str,
-        _path: &str,
-        _content: String,
-        _expected_revision: Option<&str>,
-        _editor: &str,
-    ) -> Result<((), String)> {
-        Err(desktop_only())
-    }
-
-    pub(crate) async fn open_raw(&self, _id: &str, _path: &str) -> Result<(std::fs::File, u64)> {
-        Err(desktop_only())
-    }
-
-    pub(crate) async fn id_for_folder(&self, _folder: &Path) -> Result<String> {
-        Err(AppError::forbidden(
-            "outside_turn_space",
-            "server folders cannot access My Space",
-        ))
+        let truncated = super::hybrid::append_tree(self.pool(), id, &mut entries).await?;
+        Ok(json!({"space":space,"entries":entries,"truncated":truncated}))
     }
 
     /// Opens a file, making its team chat the first time.
@@ -239,6 +236,7 @@ impl SpaceStore {
     pub(crate) async fn detail(&self, id: &str, raw_path: &str) -> Result<FileDetail> {
         self.get(id).await?;
         let path = local_path(raw_path)?;
+        let path = kinds::canvas_root(&path).unwrap_or(path);
         let file = find_file(self.pool.as_ref(), id, &path)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("`{path}` has not been opened yet")))?;
@@ -277,7 +275,7 @@ impl SpaceStore {
             .await?;
         // Two windows opening the same file at once: the second insert is ignored and both read
         // the one row.
-        sqlx::query(
+        let inserted = sqlx::query(
             "INSERT OR IGNORE INTO space_files \
              (id, space_id, path, conversation_id, mission_id, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
@@ -290,6 +288,12 @@ impl SpaceStore {
         .bind(now_iso())
         .execute(self.pool.as_ref())
         .await?;
+        if inserted.rows_affected() == 0 {
+            let _ = sqlx::query("DELETE FROM conversations WHERE id = ?1")
+                .bind(&conversation.id)
+                .execute(self.pool.as_ref())
+                .await;
+        }
         find_file(self.pool.as_ref(), &space.id, &path)
             .await?
             .ok_or_else(|| AppError::Agent(format!("file `{path}` could not be opened")))
@@ -336,6 +340,7 @@ impl SpaceStore {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        file.updated_at = now;
         Ok(json!({ "file": file, "message": sent }))
     }
 
@@ -354,43 +359,77 @@ impl SpaceStore {
     pub(crate) async fn presence(&self, id: &str) -> Result<Vec<Presence>> {
         self.get(id).await?;
         let rows = sqlx::query(&format!(
-            "SELECT {FILE_COLUMNS} FROM space_files WHERE space_id = ?1"
+            "SELECT {FILE_COLUMNS} FROM space_files \
+             WHERE space_id = ?1 AND archived_at IS NULL AND path NOT LIKE '.rushdino-archived/%'"
         ))
         .bind(id)
         .fetch_all(self.pool.as_ref())
         .await?;
         let files: Vec<SpaceFile> = rows.iter().map(map_file).collect::<Result<_>>()?;
-        let mut presence = Vec::new();
-        for file in &files {
-            presence.extend(self.working_in(file).await?);
+        let mut presence = self.working_in(&files).await?;
+        let mut bots: Vec<&str> = presence.iter().map(|entry| entry.bot_id.as_str()).collect();
+        bots.sort_unstable();
+        bots.dedup();
+        if bots.is_empty() {
+            return Ok(presence);
         }
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT id, display_name FROM bots WHERE display_name != '' AND id IN (",
+        );
+        let mut ids = query.separated(", ");
+        for bot in bots {
+            ids.push_bind(bot);
+        }
+        ids.push_unseparated(")");
+        let names: HashMap<String, String> = query
+            .build_query_as::<(String, String)>()
+            .fetch_all(self.pool.as_ref())
+            .await?
+            .into_iter()
+            .collect();
         for entry in &mut presence {
-            entry.bot_name = sqlx::query_scalar("SELECT display_name FROM bots WHERE id = ?1")
-                .bind(&entry.bot_id)
-                .fetch_optional(self.pool.as_ref())
-                .await?
-                .filter(|name: &String| !name.is_empty());
+            entry.bot_name = names.get(&entry.bot_id).cloned();
         }
         Ok(presence)
     }
 
-    /// Who works on one opened file now: every bot with a turn on its mission.
-    async fn working_in(&self, file: &SpaceFile) -> Result<Vec<Presence>> {
-        let posts: Vec<(String, String)> = sqlx::query_as(
-            "SELECT DISTINCT to_agent, state FROM agent_messages \
-             WHERE mission_id = ?1 AND state IN ('pending', 'processing')",
-        )
-        .bind(&file.mission_id)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        Ok(posts
-            .into_iter()
-            .map(|(bot, state)| Presence {
-                bot_id: bot,
-                bot_name: None,
-                path: file.path.clone(),
-                conversation_id: file.conversation_id.clone(),
-                state,
+    /// Who works on each of these opened files now: every bot with a turn on its mission, once
+    /// per file, as `processing` when any of its turns there runs.
+    async fn working_in(&self, files: &[SpaceFile]) -> Result<Vec<Presence>> {
+        let mut turns: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for batch in files.chunks(500) {
+            let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "SELECT mission_id, to_agent, state FROM agent_messages \
+                 WHERE state IN ('pending', 'processing') AND mission_id IN (",
+            );
+            let mut missions = query.separated(", ");
+            for file in batch {
+                missions.push_bind(file.mission_id.as_str());
+            }
+            missions.push_unseparated(") ORDER BY state DESC, to_agent");
+            let rows: Vec<(String, String, String)> =
+                query.build_query_as().fetch_all(self.pool.as_ref()).await?;
+            for (mission, bot, state) in rows {
+                let working = turns.entry(mission).or_default();
+                if !working.iter().any(|(other, _)| *other == bot) {
+                    working.push((bot, state));
+                }
+            }
+        }
+        Ok(files
+            .iter()
+            .flat_map(|file| {
+                turns
+                    .get(&file.mission_id)
+                    .into_iter()
+                    .flatten()
+                    .map(|(bot, state)| Presence {
+                        bot_id: bot.clone(),
+                        bot_name: None,
+                        path: file.path.clone(),
+                        conversation_id: file.conversation_id.clone(),
+                        state: state.clone(),
+                    })
             })
             .collect())
     }
@@ -410,7 +449,7 @@ impl SpaceStore {
             return Ok(Vec::new());
         };
         let mut working: Vec<String> = self
-            .working_in(&file)
+            .working_in(std::slice::from_ref(&file))
             .await?
             .into_iter()
             .map(|p| p.bot_id)

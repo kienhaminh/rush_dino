@@ -16,9 +16,15 @@ pub(crate) struct RepeatGuard {
     #[serde(default)]
     recent: Vec<(String, serde_json::Value)>,
     #[serde(default)]
+    recent_polls: Vec<bool>,
+    #[serde(default)]
     refused_last: bool,
     tripped: bool,
 }
+
+/// Allow legitimate polling of status-check tools while desktop jobs/renders
+/// execute, without letting runaway loops spin indefinitely.
+const STATUS_POLL_REPEAT_LIMIT: usize = 60;
 
 impl RepeatGuard {
     pub(crate) fn new(limit: usize) -> Self {
@@ -27,16 +33,22 @@ impl RepeatGuard {
             last: None,
             streak: 0,
             recent: Vec::new(),
+            recent_polls: Vec::new(),
             refused_last: false,
             tripped: false,
         }
     }
 
     /// The refusal for `call`, if it completes a run of identical or alternating calls.
-    pub(crate) fn refusal(&mut self, call: &ToolCall) -> Option<String> {
+    pub(crate) fn refusal(&mut self, call: &ToolCall, is_status_poll: bool) -> Option<String> {
         if self.limit == 0 {
             return None;
         }
+        let effective_limit = if is_status_poll {
+            self.limit.max(STATUS_POLL_REPEAT_LIMIT)
+        } else {
+            self.limit
+        };
         let signature = (call.name.clone(), call.arguments.clone());
         if self.last.as_ref() == Some(&signature) {
             self.streak += 1;
@@ -46,12 +58,19 @@ impl RepeatGuard {
         }
         let window = self.limit.saturating_mul(2);
         if window > 0 && self.recent.len() >= window {
-            self.recent.drain(..=self.recent.len() - window);
+            let drain = self.recent.len() - window + 1;
+            self.recent.drain(..drain);
+            if self.recent_polls.len() >= drain {
+                self.recent_polls.drain(..drain);
+            } else {
+                self.recent_polls.clear();
+            }
         }
         self.recent.push(signature);
+        self.recent_polls.push(is_status_poll);
 
-        if self.streak >= self.limit {
-            if self.refused_last || self.streak > self.limit {
+        if self.streak >= effective_limit {
+            if self.refused_last || self.streak > effective_limit {
                 self.tripped = true;
             }
             self.refused_last = true;
@@ -65,7 +84,10 @@ impl RepeatGuard {
         if self.limit >= 2 && self.recent.len() == window {
             let first = &self.recent[0];
             let second = &self.recent[1];
-            let alternating = first != second
+            let involves_poll = self.recent_polls.first().copied().unwrap_or(false)
+                || self.recent_polls.get(1).copied().unwrap_or(false);
+            let alternating = !involves_poll
+                && first != second
                 && self.recent.iter().enumerate().all(|(idx, item)| {
                     if idx % 2 == 0 {
                         item == first
@@ -123,8 +145,9 @@ impl TurnGuard {
         &mut self,
         call: &ToolCall,
         max_per_turn: Option<usize>,
+        is_status_poll: bool,
     ) -> Option<Refusal> {
-        if let Some(message) = self.repeats.refusal(call) {
+        if let Some(message) = self.repeats.refusal(call, is_status_poll) {
             return Some(Refusal {
                 kind: "loop_stall",
                 message,
@@ -203,3 +226,33 @@ impl TurnGuard {
 #[cfg(test)]
 #[path = "react_loop_guard_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod status_poll_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn status_poll_does_not_stall_prematurely_but_stays_bounded() {
+        let mut guard = TurnGuard::new(3);
+        let poll = ToolCall {
+            id: "poll".to_owned(),
+            name: "custom_poller".to_owned(),
+            arguments: json!({"operation_id": "op-1"}),
+        };
+        for attempt in 1..STATUS_POLL_REPEAT_LIMIT {
+            assert!(
+                guard.refusal(&poll, None, true).is_none(),
+                "legitimate poll #{attempt} should not be refused"
+            );
+            assert!(!guard.stalled());
+        }
+        let soft = guard
+            .refusal(&poll, None, true)
+            .expect("poll at bounded ceiling should soft-refuse");
+        assert_eq!(soft.kind, "loop_stall");
+        assert!(!guard.stalled());
+        assert!(guard.refusal(&poll, None, true).is_some());
+        assert!(guard.stalled());
+    }
+}

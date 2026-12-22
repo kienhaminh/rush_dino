@@ -146,7 +146,7 @@ impl TypedTool for GenerateImageTool {
             });
         }
         let caller = Caller::from_context(ctx);
-        if ctx.workspace_fenced && caller.is_none() {
+        if ctx.is_workspace_fenced() && caller.is_none() {
             return Err(rushdino_common::AppError::Validation(
                 "Space caller is missing".into(),
             ));

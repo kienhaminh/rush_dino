@@ -244,7 +244,7 @@ mod tests {
                 },
             )))),
             workspace_override: Some(root.to_owned()),
-            workspace_fenced: true,
+            space_binding: rushdino_agent::SpaceBinding::legacy_pinned("m-vision", root),
             tool_image: Some(Arc::default()),
             ..Default::default()
         }

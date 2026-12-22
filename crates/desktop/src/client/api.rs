@@ -133,6 +133,7 @@ pub struct ApiClient {
     credential: Credential,
     client: Client,
     sse_client: Client,
+    coordinator: std::sync::Arc<super::local_coordinator::LocalSpaceCoordinator>,
 }
 
 impl ApiClient {
@@ -169,7 +170,20 @@ impl ApiClient {
             credential,
             client,
             sse_client,
+            coordinator: std::sync::Arc::new(super::local_coordinator::LocalSpaceCoordinator::new()),
         }
+    }
+
+    pub fn local_coordinator(
+        &self,
+    ) -> &std::sync::Arc<super::local_coordinator::LocalSpaceCoordinator> {
+        &self.coordinator
+    }
+
+    pub fn space_events(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<super::local_coordinator::SpaceEvent> {
+        self.coordinator.subscribe()
     }
 
     /// Whether requests carry this desktop's own device key (not the operator secret).

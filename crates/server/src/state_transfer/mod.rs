@@ -10,14 +10,12 @@ mod bundle;
 mod classify;
 mod context;
 mod export;
-mod git;
 mod hand_over;
 mod import;
 mod inventory;
 pub(crate) use inventory::inventory;
 pub use inventory::MergeHints;
 mod jobs;
-mod linked;
 mod merge;
 mod merge_home;
 
@@ -38,7 +36,6 @@ pub use import::{
 };
 pub(crate) use jobs::TransferJobs;
 pub use jobs::{Job, JobStatus};
-pub use linked::{linked_spaces, LinkedMode, LinkedSpace};
 
 /// The runtime-home folder for exports, staged imports and the state an import replaced. It is
 /// private like `updates/`: bots' file tools and shells cannot reach it.

@@ -490,7 +490,10 @@ impl TypedTool for EvalDelegateTool {
             actor_id: peer.id.clone(),
             actor_is_main: peer.is_main,
             workspace_override: Some(self.workspace_dir.clone()),
-            workspace_fenced: true,
+            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+                "",
+                self.workspace_dir.clone(),
+            ),
             turn_provider: Some(self.provider.clone()),
             turn_model: peer_model,
             cancellation_token: self.cancellation_token.clone(),
@@ -671,7 +674,10 @@ impl super::AgentEngine {
             actor_id: req.bot.id.clone(),
             actor_is_main: req.bot.is_main,
             workspace_override: Some(req.workspace_dir.clone()),
-            workspace_fenced: true,
+            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+                "",
+                req.workspace_dir.clone(),
+            ),
             turn_provider: Some(self.provider.clone()),
             turn_model: model_override,
             cancellation_token: req.cancellation_token,

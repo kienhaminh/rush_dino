@@ -50,6 +50,57 @@ impl RemoteMode {
     }
 }
 
+/// Media object storage backend.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum StorageBackend {
+    #[default]
+    Local,
+    S3,
+}
+
+fn default_storage_region() -> String {
+    "auto".to_owned()
+}
+
+fn default_storage_prefix() -> String {
+    "media".to_owned()
+}
+
+/// Media object storage (`[storage]` in `config.toml` or `RUSHDINO_STORAGE__*` env vars).
+/// Supports Railway Buckets, Cloudflare R2, AWS S3, GCS (S3 interop), and MinIO.
+/// Credentials are read from environment variables and never persisted to `config.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct StorageConfig {
+    pub backend: StorageBackend,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bucket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(default = "default_storage_region")]
+    pub region: String,
+    #[serde(default = "default_storage_prefix")]
+    pub prefix: String,
+    /// Force path-style S3 URLs (`endpoint/bucket/key`). `None` defaults to `true` when a
+    /// custom `endpoint` is set (Railway Bucket, R2, MinIO, GCS) and `false` for AWS S3.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_style: Option<bool>,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            backend: StorageBackend::Local,
+            bucket: None,
+            endpoint: None,
+            region: default_storage_region(),
+            prefix: default_storage_prefix(),
+            path_style: None,
+        }
+    }
+}
+
 /// The remote port. Containers set it through the environment
 /// (`RUSHDINO_REMOTE__MODE`, `RUSHDINO_REMOTE__PORT`, `RUSHDINO_REMOTE__PUBLIC_URL`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -710,6 +761,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub remote: RemoteConfig,
     #[serde(default)]
+    pub storage: StorageConfig,
+    #[serde(default)]
     pub agent: AgentSection,
     /// External MCP servers connected via HTTP/SSE.
     /// Tools discovered from these servers are available to all agents automatically.
@@ -761,6 +814,7 @@ impl Default for AppConfig {
             opencode_metadata_url: default_opencode_metadata_url(),
             security: SecurityConfig::default(),
             remote: RemoteConfig::default(),
+            storage: StorageConfig::default(),
             agent: AgentSection::default(),
             mcp_servers: Vec::new(),
             local_clis: LocalClisConfig::default(),

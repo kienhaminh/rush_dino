@@ -259,7 +259,7 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
         session_id: Some("desktop".to_owned()),
         run_id: Some("parent-run".to_owned()),
         workspace_override: Some(PathBuf::from("/tmp/space-a")),
-        workspace_fenced: true,
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-a", "/tmp/space-a"),
         source_reads: reads,
         channel_receipt_id: Some("rcpt-1".to_owned()),
         telegram_card_dm_id: Some("tg-1".to_owned()),
@@ -309,7 +309,7 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
         child.workspace_override,
         Some(PathBuf::from("/tmp/space-a"))
     );
-    assert!(child.workspace_fenced);
+    assert!(child.is_workspace_fenced());
     assert_eq!(child.source_reads.outside(), vec!["web_fetch".to_owned()]);
     assert!(child.operator_messages.read().unwrap().is_empty());
     assert!(child.root_chat.is_none());

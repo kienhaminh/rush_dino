@@ -274,7 +274,7 @@ async fn allowing_absolute_paths_edits_outside_workspace_when_unfenced_and_block
     assert!(env_err.contains("Access denied"), "{env_err}");
 
     let fenced_ctx = ToolContext {
-        workspace_fenced: true,
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-edit", home.path()),
         workspace_override: Some(home.path().to_path_buf()),
         ..Default::default()
     };

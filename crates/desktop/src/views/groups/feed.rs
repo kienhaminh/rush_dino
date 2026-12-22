@@ -215,6 +215,19 @@ impl GroupFeed {
         }
     }
 
+    /// The chat's file has a new path: what is written next goes to it there.
+    pub(crate) fn file_moved(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = &mut self.file else { return };
+        file.path = path.to_owned();
+        let scope = self
+            .app_state
+            .read(cx)
+            .file_draft_scope(&file.space_id, path);
+        self.composer.update(cx, |composer, cx| {
+            composer.set_draft_scope(scope, window, cx);
+        });
+    }
+
     pub(crate) fn members(&self) -> Vec<String> {
         self.group
             .iter()
@@ -353,7 +366,7 @@ impl GroupFeed {
     }
 
     /// The bots go on with the newest message by themselves.
-    fn working(&self) -> bool {
+    pub(crate) fn working(&self) -> bool {
         self.round.as_ref().is_some_and(GroupRound::live)
     }
 

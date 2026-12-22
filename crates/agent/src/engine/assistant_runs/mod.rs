@@ -140,7 +140,7 @@ pub(super) struct PreparedTurn {
     pub(super) opening_ids: Vec<String>,
     pub(super) user_msg_id: String,
     pub(super) session_ctx: Arc<crate::tool_registry::SessionToolContext>,
-    pub(super) project_folder: Option<std::path::PathBuf>,
+    pub(super) space_binding: crate::mission_folders::SpaceBinding,
     pub(super) turn: crate::caller::Turn,
     pub(super) desktop_turn: bool,
     pub(super) operator_chat_id: Option<String>,

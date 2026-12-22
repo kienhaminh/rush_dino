@@ -9,7 +9,7 @@ mod html;
 mod markdown;
 mod notion;
 mod outline;
-pub mod revision;
+pub mod readonly;
 mod round_trip;
 mod selection_bar;
 mod slash;
@@ -32,6 +32,7 @@ use markdown_editor::{
     EditorCommand, ImagePolicy, MarkKind, MarkState,
 };
 
+use super::buffer::FileBuffer;
 use super::header::notice_line;
 use super::{FilePage, spawn_api};
 use crate::models::spaces::FileKind;
@@ -56,12 +57,8 @@ pub(super) struct DocumentState {
     syncing_rich: bool,
     /// The text as last read or saved, to tell the user's edits from it.
     saved: Option<String>,
-    modified_at: Option<String>,
+    pub(super) buffer: FileBuffer,
     note: Option<String>,
-    error: Option<String>,
-    saving: bool,
-    /// The file changed on disk while the user had edits open.
-    stale: bool,
     source_mode: bool,
     preview: bool,
     rich_unavailable: bool,
@@ -107,11 +104,8 @@ impl DocumentState {
             block_menu_id: None,
             syncing_rich: false,
             saved: None,
-            modified_at: None,
+            buffer: FileBuffer::default(),
             note: None,
-            error: None,
-            saving: false,
-            stale: false,
             source_mode: false,
             preview: false,
             rich_unavailable: false,
@@ -262,11 +256,11 @@ impl DocumentState {
 
     /// When the text on screen was last saved, once it is read.
     pub fn saved_at(&self) -> Option<&str> {
-        self.modified_at.as_deref()
+        self.buffer.modified_at.as_deref()
     }
 
     pub fn is_saving(&self) -> bool {
-        self.saving
+        self.buffer.saving
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -284,6 +278,28 @@ impl DocumentState {
         match (&self.input, &self.saved) {
             (Some(input), Some(saved)) => input.read(cx).value().as_ref() != saved.as_str(),
             _ => false,
+        }
+    }
+
+    pub(super) fn has_conflict(&self) -> bool {
+        self.buffer.has_conflict()
+    }
+
+    pub(super) fn reset_for_retarget(
+        &mut self,
+        clear_revision: bool,
+        clear_saved: bool,
+        reset_mdx_mode: bool,
+    ) {
+        self.buffer.reset_for_retarget(clear_revision);
+        if clear_saved {
+            self.saved = None;
+        }
+        if reset_mdx_mode {
+            self.source_mode = false;
+            self.preview = false;
+            self.rich_unavailable = false;
+            self.format_note = None;
         }
     }
 }
@@ -724,25 +740,48 @@ impl FilePage {
     }
 
     pub(super) fn load_document(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        if self.document.saving {
+        if self.detached_reason.is_some() {
             return;
         }
+        let Some(api) = self.api(cx) else { return };
+        if self.document.buffer.saving || self.document.buffer.reading {
+            return;
+        }
+        self.document.buffer.reading = true;
+        let seq = self.document.buffer.next_read_seq();
+        let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_read_file(&id, &path).await },
-            |this, result, cx| {
+            move |this, result, cx| {
+                if this.path_epoch != path_epoch || !this.document.buffer.is_current_read(seq) {
+                    return;
+                }
+                this.document.buffer.reading = false;
+                if this.detached_reason.is_some() || this.document.buffer.saving {
+                    return;
+                }
                 let text = &mut this.document;
+                let discarding = text.buffer.reload_pending;
                 match result {
                     Ok(content) => {
-                        if content.file.modified_at.is_some()
-                            && content.file.modified_at == text.modified_at
+                        if !discarding
+                            && content.file.modified_at.is_some()
+                            && content.file.modified_at == text.buffer.modified_at
+                        {
+                            return;
+                        }
+                        if !discarding
+                            && content.file.modified_at.is_none()
+                            && text.buffer.modified_at.is_none()
+                            && content.file.content.as_deref() == text.saved.as_deref()
                         {
                             return;
                         }
                         if content.file.binary {
+                            text.buffer.take_pending_reload();
                             text.note = Some(
                                 "This file is not text, so it opens in its own app.".to_owned(),
                             );
@@ -755,8 +794,8 @@ impl FilePage {
                             text.preview = true;
                             text.source_mode = true;
                         }
-                        if text.dirty(cx) {
-                            text.stale = true;
+                        if !discarding && text.dirty(cx) {
+                            text.buffer.conflict = true;
                             return;
                         }
                         let body = content.file.content.unwrap_or_default();
@@ -768,10 +807,11 @@ impl FilePage {
                             changed.into_iter().collect(),
                             std::time::Instant::now(),
                         );
-                        text.modified_at = content.file.modified_at;
+                        text.buffer.take_pending_reload();
+                        text.buffer.modified_at = content.file.modified_at;
                         text.saved = Some(body.clone());
-                        text.stale = false;
-                        text.error = None;
+                        text.buffer.conflict = false;
+                        text.buffer.error = None;
                         if let Some(input) = text.input.clone() {
                             this.set_input_text(&input, body.clone(), cx);
                         }
@@ -781,7 +821,9 @@ impl FilePage {
                             this.set_rich_text(&rich, &body, cx);
                         }
                     }
-                    Err(err) => text.error = Some(err.message),
+                    Err(err) => {
+                        text.buffer.finish_read_err(err.message, false);
+                    }
                 }
             },
         );
@@ -889,7 +931,8 @@ impl FilePage {
                 self.document.source_mode = true;
                 self.document.preview = true;
                 self.document.rich_unavailable = true;
-                self.document.error = Some(format!("Could not open formatted editor: {err}"));
+                self.document.buffer.error =
+                    Some(format!("Could not open formatted editor: {err}"));
             }
             Ok(()) => {
                 let canonical = rich.read(cx).source();
@@ -912,6 +955,8 @@ impl FilePage {
                         blocks::join_markdown_blocks(&self.document.page_blocks);
                     self.document.active_block_id = self.document.page_blocks.first().map(|b| b.id);
                     self.document.block_menu_id = None;
+                    self.document.source_mode = false;
+                    self.document.preview = false;
                     self.document.rich_unavailable = false;
                     self.document.format_note = None;
                     self.load_active_block_into_rich(false, None, cx);
@@ -921,50 +966,114 @@ impl FilePage {
     }
 
     pub(super) fn save_document(&mut self, cx: &mut Context<Self>) {
+        self.write_document(false, cx);
+    }
+
+    fn write_document(&mut self, force: bool, cx: &mut Context<Self>) {
+        if self.detached_reason.is_some() {
+            return;
+        }
         let Some(input) = self.document.input.clone() else {
             return;
         };
-        if self.document.saving || !self.document.dirty(cx) || self.document.is_partial() {
+        if self.document.buffer.saving
+            || (!force && !self.document.dirty(cx))
+            || (!force && self.document.has_conflict())
+            || self.document.is_partial()
+        {
             return;
         }
         let Some(api) = self.api(cx) else { return };
         let content = input.read(cx).value().to_string();
-        let expected = self.document.modified_at.clone();
+        let Some((save_gen, expected)) = self.document.buffer.begin_save(true) else {
+            return;
+        };
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        self.document.saving = true;
+        let path_epoch = self.path_epoch;
         let saved = content.clone();
         spawn_api(
             &self.app_state,
             cx,
-            async move { api.space_write_file(&id, &path, content, expected).await },
+            async move {
+                if force {
+                    api.space_write_file_force(&id, &path, content).await
+                } else {
+                    api.space_write_file(&id, &path, content, expected).await
+                }
+            },
             move |this, result, cx| {
-                this.document.saving = false;
+                if this.path_epoch != path_epoch {
+                    return;
+                }
+                if this.detached_reason.is_some() {
+                    this.document.buffer.saving = false;
+                    this.stay();
+                    return;
+                }
                 match result {
                     Ok(answer) => {
-                        let text = &mut this.document;
-                        text.saved = Some(saved);
-                        text.modified_at = answer
+                        let next_modified_at = answer
                             .get("modifiedAt")
                             .and_then(|v| v.as_str())
                             .map(str::to_owned);
-                        text.stale = false;
-                        text.error = None;
-                        this.leave_if_saved(cx);
-                        // Typed on while it was saving: the page stays with those edits.
-                        this.stay();
+                        if this.document.buffer.reload_pending {
+                            this.document.buffer.saving = false;
+                            this.stay();
+                            if let Some(rev) = next_modified_at {
+                                this.document.buffer.modified_at = Some(rev);
+                            }
+                            this.load_document(cx);
+                            return;
+                        }
+                        this.document.saved = Some(saved);
+                        match this
+                            .document
+                            .buffer
+                            .finish_save_ok(save_gen, next_modified_at, true)
+                        {
+                            super::buffer::SaveOutcome::Clean => {
+                                this.leave_if_saved(cx);
+                            }
+                            super::buffer::SaveOutcome::RetrySave => {
+                                // Typed on while it was saving: the page stays with those edits.
+                                this.stay();
+                            }
+                            super::buffer::SaveOutcome::MissingRevision => {
+                                this.document.buffer.error = Some(
+                                    "Could not confirm the saved revision. Load the new version before saving again."
+                                        .to_owned(),
+                                );
+                                this.stay();
+                            }
+                            super::buffer::SaveOutcome::ReloadPending => {
+                                this.stay();
+                                this.load_document(cx);
+                            }
+                        }
                     }
-                    Err(err) if err.status_code == Some(409) => {
+                    Err(err) if !force && err.status_code == Some(409) => {
                         this.stay();
-                        let text = &mut this.document;
-                        text.stale = true;
-                        text.error = Some(
-                            "Someone changed this file since you opened it. Save again to keep your version."
-                                .to_owned(),
-                        );
+                        if this.document.buffer.reload_pending {
+                            this.document.buffer.saving = false;
+                            this.load_document(cx);
+                            return;
+                        }
+                        let message =
+                            "Someone changed this file since you opened it. Keep your version or load the new one."
+                                .to_owned();
+                        this.document.buffer.finish_save_conflict(message.clone());
+                        this.document.buffer.error = Some(message);
                     }
                     Err(err) => {
                         this.stay();
-                        this.document.error = Some(err.message);
+                        if this.document.buffer.reload_pending {
+                            this.document.buffer.saving = false;
+                            this.load_document(cx);
+                            return;
+                        }
+                        let message = err.message;
+                        this.document.buffer.finish_save_err(message.clone());
+                        this.document.buffer.error = Some(message);
                     }
                 }
             },
@@ -972,14 +1081,50 @@ impl FilePage {
     }
 
     fn discard_document(&mut self, cx: &mut Context<Self>) {
-        self.document.modified_at = None;
-        self.document.saved = None;
-        self.document.stale = false;
-        self.document.error = None;
-        if let Some(input) = self.document.input.clone() {
-            self.set_input_text(&input, String::new(), cx);
+        self.document.buffer.invalidate_reads();
+        self.document.buffer.conflict = false;
+        self.document.buffer.error = None;
+        self.document.buffer.save_error = None;
+        if self.document.buffer.request_reload() {
+            self.load_document(cx);
         }
-        self.load_document(cx);
+    }
+
+    pub(super) fn export_document_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.document.input.as_ref() else {
+            return;
+        };
+        let content = input.read(cx).value().to_string();
+        let dir = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
+        let original = crate::models::spaces::file_name(&self.path);
+        let name = match original.rsplit_once('.') {
+            Some((stem, ext)) => format!("{stem} (copy).{ext}"),
+            None => format!("{original} (copy)"),
+        };
+        let path_epoch = self.path_epoch;
+        let choice = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = choice.await else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    use std::io::Write as _;
+                    std::fs::File::create_new(path)?.write_all(content.as_bytes())
+                })
+                .await;
+            if let Err(err) = result {
+                let _ = this.update(cx, |view, cx| {
+                    if view.path_epoch != path_epoch {
+                        return;
+                    }
+                    view.document.buffer.error = Some(format!("Could not save copy: {err}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// What the text can be shown as, besides the editor, and Save for what was typed.
@@ -1035,7 +1180,7 @@ impl FilePage {
     ) -> Option<AnyElement> {
         let text = &self.document;
         let mut actions = Vec::new();
-        if text.stale {
+        if text.has_conflict() {
             actions.push(
                 ghost_button("file-text-reload")
                     .label("Load the new version")
@@ -1043,10 +1188,10 @@ impl FilePage {
                     .into_any_element(),
             );
         }
-        if let Some(error) = &text.error {
+        if let Some(error) = &text.buffer.error {
             return Some(notice_line(error.clone(), true, actions, &rush));
         }
-        if text.stale {
+        if text.has_conflict() {
             let changed = "This file changed while you were editing it.";
             return Some(notice_line(changed, false, actions, &rush));
         }
@@ -1100,7 +1245,7 @@ impl FilePage {
             .relative()
             .size_full()
             .when(
-                !loaded && self.document.note.is_none() && self.document.error.is_none(),
+                !loaded && self.document.note.is_none() && self.document.buffer.error.is_none(),
                 |this| this.child(document_skeleton(rush, cx)),
             )
             .when(preview && loaded, |this| {

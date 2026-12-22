@@ -161,7 +161,30 @@ fn resized_bounds(
 }
 
 impl FilePage {
+    pub(super) fn is_editing_canvas_field(&self, cx: &gpui::App) -> bool {
+        self.editing_canvas_field(cx)
+    }
+
+    pub(super) fn reset_canvas_for_retarget(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let layers_open = self.board.layers_open;
+        let raster_density = self.board.raster_density;
+        self.canvas = crate::models::canvas::CanvasState::default();
+        self.board = BoardState {
+            layers_open,
+            raster_density,
+            ..BoardState::default()
+        };
+        self.canvas_editor.reset_for_retarget();
+        self.inspector = Inspector::new(self.kind, window, cx);
+    }
     pub(super) fn load_canvas(&mut self, cx: &mut Context<Self>) {
+        if self.detached_reason.is_some() {
+            return;
+        }
         let Some(api) = self.api(cx) else { return };
         if self.canvas_editor.reading || self.canvas_editor.dirty() || self.editing_canvas_field(cx)
         {
@@ -169,14 +192,19 @@ impl FilePage {
         }
         self.canvas_editor.reading = true;
         let epoch = self.canvas_editor.epoch;
+        let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_canvas(&id, &path).await },
             move |this, result, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 this.canvas_editor.reading = false;
-                if this.canvas_editor.epoch != epoch
+                if this.detached_reason.is_some()
+                    || this.canvas_editor.epoch != epoch
                     || this.canvas_editor.dirty()
                     || this.editing_canvas_field(cx)
                 {
@@ -269,6 +297,7 @@ impl FilePage {
                 frame.path.clone(),
                 frame.kind,
             );
+            let path_epoch = self.path_epoch;
             spawn_api(
                 &self.app_state,
                 cx,
@@ -284,7 +313,9 @@ impl FilePage {
                     Ok::<_, ApiError>(frame)
                 },
                 move |this, result, cx| {
-                    if !matches!(this.canvas.frames.get(&key), Some(FrameContent::Loading)) {
+                    if this.path_epoch != path_epoch
+                        || !matches!(this.canvas.frames.get(&key), Some(FrameContent::Loading))
+                    {
                         return;
                     }
                     let content = match result {
@@ -337,9 +368,13 @@ impl FilePage {
             let scene = cx.background_executor().spawn(async move {
                 crate::models::canvas::vector::VectorScene::from_svg(&content).map(Arc::new)
             });
+            let path_epoch = self.path_epoch;
             cx.spawn(async move |this, cx| {
                 let scene = scene.await;
                 let _ = this.update(cx, |this, cx| {
+                    if this.path_epoch != path_epoch {
+                        return;
+                    }
                     let canvas = &mut this.canvas;
                     canvas.drawing = false;
                     if matches!(canvas.images.get(&key), Some(FrameImage::PreparingVector)) {
@@ -370,6 +405,7 @@ impl FilePage {
                 crate::frame_render::render_svg_at_scale(&content, size.width, size.height, scale)
             }
         };
+        let path_epoch = self.path_epoch;
         cx.spawn(async move |this, cx| {
             // A frame that never finishes drawing must not hold up the others.
             let timeout = cx.background_executor().timer(DRAW_TIMEOUT);
@@ -383,6 +419,9 @@ impl FilePage {
                 }
             };
             let _ = this.update(cx, |this, cx| {
+                if this.path_epoch != path_epoch {
+                    return;
+                }
                 let canvas = &mut this.canvas;
                 canvas.drawing = false;
                 if this.board.raster_generation == generation

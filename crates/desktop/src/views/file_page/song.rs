@@ -16,6 +16,7 @@ use gpui::{
 use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
+use super::buffer::{FileBuffer, ReadOutcome, SaveOutcome};
 use super::header::notice_line;
 use super::{FilePage, piece_id, spawn_api};
 use crate::models::song::changes::{changes, place};
@@ -51,14 +52,7 @@ impl SongTab {
 #[derive(Default)]
 pub(super) struct SongState {
     song: Option<Song>,
-    error: Option<String>,
-    modified_at: Option<String>,
-    revision: u64,
-    reading: bool,
-    saving: bool,
-    dirty: bool,
-    conflict: bool,
-    reload_requested: bool,
+    buffer: FileBuffer,
     tab: SongTab,
     subdivision: u8,
     /// The section the editor shows.
@@ -87,12 +81,16 @@ impl SongState {
         (self.tab.label().into(), self.song.clone())
     }
 
+    pub(super) fn has_song(&self) -> bool {
+        self.song.is_some()
+    }
+
     pub(super) fn has_conflict(&self) -> bool {
-        self.conflict
+        self.buffer.has_conflict()
     }
 
     pub(super) fn is_saving(&self) -> bool {
-        self.saving
+        self.buffer.saving
     }
 
     pub(super) fn stop(&mut self) {
@@ -100,7 +98,19 @@ impl SongState {
     }
 
     pub(super) fn dirty(&self) -> bool {
-        self.dirty
+        self.buffer.has_unsaved_edits()
+    }
+
+    pub(super) fn reset_for_retarget(&mut self) {
+        self.buffer.reset_for_retarget(false);
+        self.transport.exporting = false;
+    }
+
+    fn display_error(&self) -> Option<&str> {
+        self.buffer
+            .save_error
+            .as_deref()
+            .or(self.buffer.error.as_deref())
     }
 
     pub(super) fn selection_label(&self) -> Option<String> {
@@ -146,8 +156,7 @@ impl SongState {
     }
 
     fn changed(&mut self) {
-        self.dirty = true;
-        self.revision += 1;
+        self.buffer.mark_dirty();
         self.transport.stop();
     }
 
@@ -190,33 +199,46 @@ fn track_color(part: &str, rush: &RushTheme) -> Hsla {
 
 impl FilePage {
     pub(super) fn load_song(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api(cx) else { return };
-        let reload = self.song.reload_requested;
-        if self.song.reading || (self.song.dirty && !reload) || self.song.saving {
+        if self.detached_reason.is_some() {
+            self.song.buffer.take_pending_reload();
             return;
         }
-        self.song.reload_requested = false;
-        self.song.reading = true;
-        let revision = self.song.revision;
+        let Some(api) = self.api(cx) else { return };
+        let reload = self.song.buffer.reload_pending;
+        let Some((read_seq, revision)) = self.song.buffer.begin_read(reload) else {
+            return;
+        };
+        let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
         spawn_api(
             &self.app_state,
             cx,
             async move { api.space_read_file(&id, &path).await },
             move |this, result, cx| {
+                if this.path_epoch != path_epoch || !this.song.buffer.is_current_read(read_seq) {
+                    return;
+                }
                 let state = &mut this.song;
-                state.reading = false;
-                if revision != state.revision || (state.dirty && !reload) {
+                if this.detached_reason.is_some() {
+                    state.buffer.reading = false;
+                    return;
+                }
+                let effective_reload = reload || state.buffer.reload_pending;
+                if (!effective_reload && revision != state.buffer.generation)
+                    || (state.buffer.dirty && !effective_reload)
+                {
+                    state.buffer.reading = false;
                     return;
                 }
                 let mut changed = Vec::new();
                 match result {
                     Ok(content) => {
                         let file = content.file;
-                        if !reload
+                        if !effective_reload
                             && file.modified_at.is_some()
-                            && file.modified_at == state.modified_at
+                            && file.modified_at == state.buffer.modified_at
                         {
+                            state.buffer.reading = false;
                             return;
                         }
                         let song = if file.truncated || file.binary || file.modified_at.is_none() {
@@ -226,26 +248,32 @@ impl FilePage {
                         };
                         match song {
                             Ok(song) => {
-                                if let Some(old) = &state.song {
-                                    changed = changes(old, &song);
+                                let edits = state
+                                    .song
+                                    .as_ref()
+                                    .map(|old| changes(old, &song))
+                                    .unwrap_or_default();
+                                if state.buffer.finish_read_ok(
+                                    revision,
+                                    file.modified_at,
+                                    effective_reload,
+                                ) == ReadOutcome::Applied
+                                {
+                                    changed = edits;
+                                    state.accept_remote(song);
                                 }
-                                state.modified_at = file.modified_at;
-                                state.accept_remote(song);
-                                state.dirty = false;
-                                state.conflict = false;
-                                state.error = None;
                             }
                             Err(err) => {
-                                if !reload {
+                                if !effective_reload {
                                     state.transport.stop();
                                     state.song = None;
-                                    state.modified_at = file.modified_at;
+                                    state.buffer.modified_at = file.modified_at;
                                 }
-                                state.error = Some(err);
+                                state.buffer.finish_read_err(err, false);
                             }
                         }
                     }
-                    Err(err) => state.error = Some(err.message),
+                    Err(err) => state.buffer.finish_read_err(err.message, false),
                 }
                 this.cursors
                     .note_changes(&this.path, changed, std::time::Instant::now());
@@ -255,20 +283,21 @@ impl FilePage {
     }
 
     pub(super) fn save_song(&mut self, cx: &mut Context<Self>) {
-        if !self.song.dirty || self.song.saving || self.song.conflict {
+        if self.detached_reason.is_some() {
             return;
         }
-        let (Some(api), Some(song), Some(expected)) = (
-            self.api(cx),
-            self.song.song.as_ref(),
-            self.song.modified_at.clone(),
-        ) else {
+        let (Some(api), Some(song)) = (self.api(cx), self.song.song.as_ref()) else {
             return;
         };
+        if self.song.buffer.modified_at.is_none() {
+            return;
+        }
         let content = song.to_text();
-        let revision = self.song.revision;
+        let Some((revision, Some(expected))) = self.song.buffer.begin_save(false) else {
+            return;
+        };
+        let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
-        self.song.saving = true;
         spawn_api(
             &self.app_state,
             cx,
@@ -277,36 +306,58 @@ impl FilePage {
                     .await
             },
             move |this, result, cx| {
-                this.song.saving = false;
+                if this.path_epoch != path_epoch {
+                    return;
+                }
+                if this.detached_reason.is_some() {
+                    this.song.buffer.saving = false;
+                    this.stay();
+                    return;
+                }
                 match result {
                     Ok(answer) => {
-                        this.song.modified_at = answer
+                        let next_modified_at = answer
                             .get("modifiedAt")
                             .and_then(|v| v.as_str())
                             .map(str::to_owned);
-                        if this.song.modified_at.is_none() {
-                            this.song.conflict = true;
-                            this.song.error = Some(
-                                "Could not confirm the saved revision. Reload the shared song."
-                                    .into(),
-                            );
-                            this.stay();
-                        } else if revision != this.song.revision {
-                            this.save_song(cx);
-                        } else {
-                            this.song.dirty = false;
-                            this.song.error = None;
-                            this.leave_if_saved(cx);
+                        match this
+                            .song
+                            .buffer
+                            .finish_save_ok(revision, next_modified_at, false)
+                        {
+                            SaveOutcome::MissingRevision => {
+                                this.song.buffer.save_error = Some(
+                                    "Could not confirm the saved revision. Reload the shared song."
+                                        .into(),
+                                );
+                                this.stay();
+                            }
+                            SaveOutcome::RetrySave => {
+                                this.save_song(cx);
+                            }
+                            SaveOutcome::ReloadPending => {
+                                this.stay();
+                                this.load_song(cx);
+                            }
+                            SaveOutcome::Clean => {
+                                this.leave_if_saved(cx);
+                            }
                         }
                     }
                     Err(err) => {
                         this.stay();
-                        this.song.conflict = err.status_code == Some(409);
-                        this.song.error = Some(if this.song.conflict {
-                            "The shared song changed. Save a draft copy before loading the latest version.".into()
+                        if this.song.buffer.reload_pending {
+                            this.song.buffer.saving = false;
+                            this.load_song(cx);
+                            return;
+                        }
+                        if err.status_code == Some(409) {
+                            this.song.buffer.finish_save_conflict(
+                                "The shared song changed. Save a draft copy before loading the latest version.".into(),
+                            );
                         } else {
-                            err.message
-                        });
+                            this.song.buffer.finish_save_err(err.message);
+                        }
                     }
                 }
             },
@@ -397,7 +448,7 @@ impl FilePage {
             None => song.add_section(),
         };
         if let Err(err) = result {
-            self.song.error = Some(err);
+            self.song.buffer.error = Some(err);
             cx.notify();
             return;
         }
@@ -424,7 +475,7 @@ impl FilePage {
             return;
         }
         if let Err(err) = song.add_note(bar, beat, pitch) {
-            self.song.error = Some(err);
+            self.song.buffer.error = Some(err);
             cx.notify();
             return;
         }
@@ -442,7 +493,7 @@ impl FilePage {
             return;
         };
         if let Err(err) = song.transpose_note(ix, delta) {
-            self.song.error = Some(err);
+            self.song.buffer.error = Some(err);
             cx.notify();
             return;
         }
@@ -575,9 +626,9 @@ impl FilePage {
     ) -> Option<AnyElement> {
         // Without a song the page itself says what went wrong.
         self.song.song.as_ref()?;
-        let error = self.song.error.as_deref().or(self.song.transport.error())?;
+        let error = self.song.display_error().or(self.song.transport.error())?;
         let mut actions = Vec::new();
-        if self.song.conflict {
+        if self.song.has_conflict() {
             actions.extend([
                 ghost_button("studio-save-copy")
                     .label("Save draft copy")
@@ -586,12 +637,13 @@ impl FilePage {
                 ghost_button("studio-load-latest")
                     .label("Use latest")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.song.reload_requested = true;
-                        this.load_song(cx);
+                        if this.song.buffer.request_reload() {
+                            this.load_song(cx);
+                        }
                     }))
                     .into_any_element(),
             ]);
-        } else if self.song.dirty && !self.song.saving {
+        } else if self.song.dirty() && !self.song.buffer.saving {
             actions.push(
                 ghost_button("studio-retry-save")
                     .label("Retry save")
@@ -609,7 +661,7 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(song) = self.song.song.as_ref() else {
-            let said = match self.song.error.as_deref() {
+            let said = match self.song.display_error() {
                 Some(error) => crate::theme::error_line(error, &rush),
                 None => crate::theme::loading_line("Opening the song…", &rush),
             };

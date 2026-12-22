@@ -683,6 +683,7 @@ async fn drive_cli_headless(
             let response = turns
                 .conclude(response, outcome.presented, ui_widgets, &mut messages)
                 .await?;
+            let messages = completion_transcript(messages, Vec::new());
             return Ok((response, messages, all_timing));
         }
         // As in the native loop, the answer written before these messages is not shown.
@@ -714,7 +715,10 @@ async fn drive_cli_headless(
 fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
     if crate::channel_turn::channel_of_context(exec_ctx).is_some()
         || exec_ctx.telegram_card_dm_id.is_some()
-        || crate::mission_folders::desktop_mission(exec_ctx.mission_id.as_deref())
+        || matches!(
+            exec_ctx.space_binding,
+            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+        )
     {
         return CliSandbox::ChannelRestricted;
     }

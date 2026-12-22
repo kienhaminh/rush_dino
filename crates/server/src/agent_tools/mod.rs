@@ -14,7 +14,6 @@ mod channel_schedule;
 mod channel_send;
 pub mod channels;
 mod context_source;
-mod knowledge;
 mod preview_render;
 pub mod spaces;
 mod vision;
@@ -39,10 +38,6 @@ impl ToolContributor for ServerCoreToolContributor {
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = vec![
-            Arc::new(knowledge::KnowledgeTool::new(
-                crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
-                self.pool.clone(),
-            )),
             Arc::new(context_source::ContextSource {
                 pool: self.pool.clone(),
                 audio_transcriber: self.audio_transcriber.clone(),
@@ -111,7 +106,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<channel_schedule::ChannelScheduleTool>();
     check_schema::<channel_send::ChannelSendTool>();
     check_schema::<context_source::ContextSource>();
-    check_schema::<knowledge::KnowledgeTool>();
     check_schema::<vision::RenderPreview>();
     check_schema::<spaces::SpaceTool>();
     check_schema::<vision::ViewImage>();

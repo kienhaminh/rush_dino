@@ -206,3 +206,27 @@ fn a_call_still_running_keeps_its_bot_active() {
     assert_eq!(list[0].doing.as_ref().unwrap().action, CursorAction::Run);
     assert!(list[0].at.is_none());
 }
+
+#[test]
+fn blank_space_id_defaults_and_empty_folder_skips_server_paths() {
+    let now = Utc::now();
+    let blank = call(
+        1,
+        "space",
+        &[
+            ("action", "read_file"),
+            ("space_id", "   "),
+            ("path", "notes.md"),
+        ],
+        now,
+        true,
+    );
+    assert_eq!(
+        step(&blank, Path::new(""), "space-1").path.as_deref(),
+        Some("notes.md")
+    );
+    let server_read = call(2, "read", &[("path", "notes.md")], now, true);
+    assert_eq!(step(&server_read, Path::new(""), "space-1").path, None);
+    let server_glob = call(3, "glob", &[("path", "src")], now, true);
+    assert_eq!(step(&server_glob, Path::new(""), "space-1").path, None);
+}

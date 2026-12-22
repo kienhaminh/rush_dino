@@ -6,7 +6,10 @@ fn fenced(mission: Option<&str>, actor: &str) -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: actor.to_owned(),
         mission_id: mission.map(str::to_owned),
-        workspace_fenced: true,
+        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+            mission.unwrap_or_default(),
+            "/tmp/space",
+        ),
         ..ToolExecutionContext::default()
     }
 }
@@ -44,7 +47,7 @@ fn an_unfenced_turn_or_one_without_a_mission_is_not_recorded() {
     let log = ToolActivityLog::new();
     let args = json!({ "path": "a.md" });
     let mut open = fenced(Some("m1"), "main");
-    open.workspace_fenced = false;
+    open.space_binding = crate::mission_folders::SpaceBinding::None;
     assert!(log.started(&open, "c", "read", &args).is_none());
     assert!(log
         .started(&fenced(None, "main"), "c", "read", &args)

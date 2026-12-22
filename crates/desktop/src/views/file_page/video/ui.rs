@@ -45,7 +45,7 @@ impl FilePage {
     ) -> AnyElement {
         let v = &self.video;
         let Some(p) = v.project.as_ref() else {
-            if let Some(error) = &v.save_error {
+            if let Some(error) = &v.buffer.save_error {
                 return crate::theme::load_failed(
                     "video-retry",
                     "Couldn’t open video",
@@ -139,6 +139,7 @@ impl FilePage {
         let v = &self.video;
         v.project.as_ref()?;
         let error = v
+            .buffer
             .save_error
             .as_deref()
             .or(v.error.as_deref())
@@ -168,14 +169,14 @@ impl FilePage {
                     .into_any_element(),
             );
         }
-        if v.dirty && !v.saving && error.is_some() {
+        if v.dirty() && !v.buffer.saving && error.is_some() {
             actions.push(
                 ghost_button("video-draft")
                     .label("Save draft copy")
                     .on_click(cx.listener(|this, _, _, cx| this.export_video(Output::Draft, cx)))
                     .into_any_element(),
             );
-            actions.push(if v.conflict {
+            actions.push(if v.has_conflict() {
                 ghost_button("reload-video")
                     .label("Discard and reload")
                     .on_click(cx.listener(|this, _, window, cx| this.ask_reload(window, cx)))

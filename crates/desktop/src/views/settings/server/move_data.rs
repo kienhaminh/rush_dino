@@ -1,14 +1,13 @@
 //! Settings › Server › Move data: the dialog that moves one server's data to another, in place
-//! of the target's data or merged into it. It picks the two servers, the mode, what happens to
-//! the source and to each linked Space, then follows the move (`client::state_transfer`) and
-//! reports what arrived and what is left to do.
+//! of the target's data or merged into it. It picks the two servers, the mode and what happens to
+//! the source, then follows the move (`client::state_transfer`) and reports what arrived and what
+//! is left to do.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, WindowExt as _, h_flex,
@@ -19,15 +18,15 @@ use gpui_component::{
 
 use crate::client::ServerKind;
 use crate::client::state_transfer::{
-    self, LinkedMode, LinkedSpace, Manifest, MoveFailure, MoveOptions, MoveReport, Progress, Step,
+    self, Manifest, MoveFailure, MoveOptions, MoveReport, Progress, Step,
 };
 use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button,
-    detail_heading, detail_list, ghost_button, menu_button, primary_button, secondary_button,
-    segmented_control, toggle,
+    detail_list, ghost_button, menu_button, primary_button, secondary_button, segmented_control,
+    toggle,
 };
 
 use crate::theme::TypeScale as _;
@@ -56,11 +55,6 @@ pub(crate) struct MoveData {
     pub merge: bool,
     pub skip_traces: bool,
     pub leave_secrets: bool,
-    /// The source's linked Spaces: `None` while they load.
-    pub linked: Option<Result<Vec<LinkedSpace>, String>>,
-    pub linked_modes: BTreeMap<String, LinkedMode>,
-    /// The current load of `linked`, so a slower one for an earlier source is dropped.
-    linked_load: u64,
     /// Servers opened for this dialog, by key. A local server started for it stays up until the
     /// move ends or the dialog closes.
     opened: HashMap<String, OpenedServer>,
@@ -305,15 +299,11 @@ impl SettingsView {
             merge: copying_local,
             skip_traces: false,
             leave_secrets: copying_local,
-            linked: None,
-            linked_modes: BTreeMap::new(),
-            linked_load: 0,
             opened: HashMap::new(),
             background: false,
             show_details: false,
             phase: Phase::Choosing,
         });
-        self.load_linked_spaces(cx);
         cx.notify();
     }
 
@@ -350,7 +340,6 @@ impl SettingsView {
         if data.running() || index >= data.servers.len() {
             return;
         }
-        let before = data.from;
         let (mine, other) = if source {
             (&mut data.from, &mut data.to)
         } else {
@@ -360,67 +349,7 @@ impl SettingsView {
             *other = *mine;
         }
         *mine = index;
-        if data.from != before {
-            self.load_linked_spaces(cx);
-        }
         cx.notify();
-    }
-
-    /// Lists the source's linked Spaces, opening the source first if the app does not use it.
-    fn load_linked_spaces(&mut self, cx: &mut Context<Self>) {
-        let Some(data) = self.move_data.as_mut() else {
-            return;
-        };
-        data.linked = None;
-        data.linked_modes.clear();
-        data.linked_load += 1;
-        let load = data.linked_load;
-        let server = data.source().clone();
-        let cached = data.opened.get(&server.key).map(|o| o.api.clone());
-        let endpoint = match cached {
-            Some(_) => None,
-            None => match self.app_state.read(cx).transfer_endpoint(&server) {
-                Ok(endpoint) => Some(endpoint),
-                Err(err) => {
-                    data.linked = Some(Err(err));
-                    return;
-                }
-            },
-        };
-        self.spawn_api(
-            cx,
-            async move {
-                let (api, opened) = match (cached, endpoint) {
-                    (Some(api), _) => (api, None),
-                    (None, Some(endpoint)) => match endpoint.open().await {
-                        Ok(opened) => (opened.api.clone(), Some(opened)),
-                        Err(err) => return (None, Err(err)),
-                    },
-                    (None, None) => return (None, Err("Nothing to open.".to_owned())),
-                };
-                let listed = api.linked_spaces().await.map_err(|e| e.message);
-                (opened, listed)
-            },
-            move |view, (opened, listed), cx| {
-                let Some(data) = view.move_data.as_mut() else {
-                    view.close_opened(opened.into_iter().collect(), cx);
-                    return;
-                };
-                if let Some(opened) = opened {
-                    data.opened.insert(server.key.clone(), opened);
-                }
-                if data.linked_load != load {
-                    return;
-                }
-                if let Ok(spaces) = &listed {
-                    data.linked_modes = spaces
-                        .iter()
-                        .map(|space| (space.id.clone(), space.suggested))
-                        .collect();
-                }
-                data.linked = Some(listed);
-            },
-        );
     }
 
     pub(crate) fn start_move(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
@@ -438,7 +367,6 @@ impl SettingsView {
             secrets: !data.leave_secrets,
             traces: !data.skip_traces,
             hand_over,
-            linked: data.linked_modes.clone(),
             merge: data.merge,
         };
         let mut opened = std::mem::take(&mut data.opened);
@@ -576,7 +504,6 @@ impl SettingsView {
             && matches!(data.phase, Phase::Failed(_))
         {
             data.phase = Phase::Choosing;
-            self.load_linked_spaces(cx);
         }
         cx.notify();
     }
@@ -867,8 +794,6 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
             rush,
         ));
 
-    let linked = render_linked(data, &source_mid, rush, cx);
-
     let switch_row =
         |id: &'static str, label: &str, detail: String, on: bool, set: fn(&mut MoveData, bool)| {
             let settings = settings.clone();
@@ -919,7 +844,6 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
         .w_full()
         .gap_4()
         .child(servers)
-        .children(linked)
         .child(options)
         .child(
             div()
@@ -929,111 +853,6 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
                 .child("CLI sign-ins stay on each computer."),
         )
         .into_any_element()
-}
-
-fn render_linked(
-    data: &MoveData,
-    source: &str,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> Option<AnyElement> {
-    let rows: Vec<AnyElement> = match data.linked.as_ref() {
-        None => vec![dialog_row(
-            format!("Checking linked Spaces on {source}…"),
-            Vec::new(),
-            Vec::new(),
-            rush,
-        )],
-        Some(Err(err)) => vec![
-            div()
-                .py_3()
-                .child(note_line(
-                    &format!("Could not list linked Spaces: {err}"),
-                    true,
-                    rush,
-                ))
-                .into_any_element(),
-        ],
-        Some(Ok(spaces)) if spaces.is_empty() => return None,
-        Some(Ok(spaces)) => spaces
-            .iter()
-            .enumerate()
-            .map(|(index, space)| {
-                let mode = data
-                    .linked_modes
-                    .get(&space.id)
-                    .copied()
-                    .unwrap_or(space.suggested);
-                let mut details = vec![(
-                    if space.exists {
-                        format!("{} ({})", space.path, human_size(space.bytes))
-                    } else {
-                        space.path.clone()
-                    },
-                    false,
-                )];
-                if !space.exists {
-                    details.push((format!("This folder isn't on {source}."), true));
-                } else if mode == LinkedMode::Clone && space.dirty {
-                    details.push((
-                        "Uncommitted changes stay behind with Clone; Copy carries them.".to_owned(),
-                        true,
-                    ));
-                }
-                let settings = cx.entity();
-                let id = space.id.clone();
-                let on_pick = move |mode: LinkedMode, _: &mut gpui::Window, cx: &mut gpui::App| {
-                    let id = id.clone();
-                    settings.update(cx, |this, cx| {
-                        if let Some(data) = this.move_data.as_mut() {
-                            data.linked_modes.insert(id, mode);
-                        }
-                        cx.notify();
-                    });
-                };
-                let control = if space.remote.is_some() && space.exists {
-                    segmented_control(
-                        "move-linked-mode",
-                        &[
-                            (LinkedMode::Clone, "Clone"),
-                            (LinkedMode::Copy, "Copy"),
-                            (LinkedMode::Leave, "Leave out"),
-                        ],
-                        mode,
-                        rush,
-                        on_pick,
-                    )
-                } else if space.exists {
-                    segmented_control(
-                        "move-linked-mode",
-                        &[(LinkedMode::Copy, "Copy"), (LinkedMode::Leave, "Leave out")],
-                        mode,
-                        rush,
-                        on_pick,
-                    )
-                } else {
-                    div().into_any_element()
-                };
-                div()
-                    .id(("move-linked-space", index))
-                    .w_full()
-                    .child(dialog_row(space.name.clone(), details, vec![control], rush))
-                    .into_any_element()
-            })
-            .collect(),
-    };
-    Some(
-        v_flex()
-            .w_full()
-            .gap_2()
-            .child(
-                div()
-                    .px(px(2.0))
-                    .child(detail_heading("Linked Spaces", rush)),
-            )
-            .child(detail_list(rows, rush))
-            .into_any_element(),
-    )
 }
 
 fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> AnyElement {
@@ -1052,7 +871,7 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
                 destructive_button("move-data-start").label(format!("Replace data on {target}"))
             };
             start
-                .disabled(data.linked.is_none() || data.from == data.to)
+                .disabled(data.from == data.to)
                 .on_click(cx.listener(|this, _, window, cx| this.start_move(window, cx)))
         })
         .into_any_element()
@@ -1317,12 +1136,6 @@ pub(in crate::views::settings) fn from_fixture(
 ) -> MoveData {
     use crate::views::settings::snapshot::MoveDataShown;
     MoveData {
-        linked_modes: fixture
-            .linked
-            .iter()
-            .map(|space| (space.id.clone(), space.suggested))
-            .collect(),
-        linked: Some(Ok(fixture.linked)),
         servers: fixture.servers,
         from: 0,
         to: 1,
@@ -1330,7 +1143,6 @@ pub(in crate::views::settings) fn from_fixture(
         merge: fixture.merge,
         skip_traces: false,
         leave_secrets: false,
-        linked_load: 0,
         opened: HashMap::new(),
         background: fixture.background,
         show_details: false,

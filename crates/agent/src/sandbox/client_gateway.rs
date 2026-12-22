@@ -74,7 +74,12 @@ impl Tool for RemoteClientTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.channel_receipt_id.is_none() && !ctx.channel_group && ctx.telegram_card_dm_id.is_none()
+        crate::channel_turn::channel_of_context(ctx).is_none()
+            && ctx.telegram_card_dm_id.is_none()
+            && ctx.channel_receipt_id.is_none()
+            && !ctx.channel_group
+            && ctx.space_binding.allows_client_tool(&self.spec.name)
+            && ctx.turn != crate::caller::Turn::Background
     }
 
     fn metadata(&self) -> ToolMetadata {

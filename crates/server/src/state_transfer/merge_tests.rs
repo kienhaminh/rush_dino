@@ -633,12 +633,10 @@ fn the_notes_name_what_came_in_and_what_stayed() {
 async fn hub_merge_preserves_withdrawals_from_both_servers() {
     let live = [
         "INSERT INTO context_handoff_source_grants VALUES ('grant','file','bot','chat','operator','withdrawn')",
-        "INSERT INTO knowledge_share_withdrawals VALUES ('space','note.md','rev')",
     ];
     let incoming = [
         "INSERT INTO context_handoff_source_grants VALUES ('grant','file','bot','chat','operator',NULL)",
         "INSERT INTO context_handoff_source_grants VALUES ('new','other','bot','chat','operator','withdrawn')",
-        "INSERT INTO knowledge_shares VALUES ('space','note.md','rev')",
     ];
     let (_dir, pool, _) = merge(&live, &incoming).await;
     assert_eq!(
@@ -648,14 +646,6 @@ async fn hub_merge_preserves_withdrawals_from_both_servers() {
         )
         .await,
         0
-    );
-    assert_eq!(
-        number(&pool, "SELECT count(*) FROM knowledge_shares").await,
-        0
-    );
-    assert_eq!(
-        number(&pool, "SELECT count(*) FROM knowledge_share_withdrawals").await,
-        1
     );
 }
 
@@ -815,4 +805,127 @@ async fn merge_rejects_divergent_service_identity_for_the_same_bot() {
         error.contains("conflicting bot service identities"),
         "{error}"
     );
+}
+
+#[tokio::test]
+async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_file_chats() {
+    let target = [
+        "INSERT INTO spaces (id, name, path, managed) VALUES \
+         ('t-empty', 'Empty T', '', 0), \
+         ('t-space', 'Notes T', '/x/notes', 1)",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
+         ('c-file-t', 'File chat T', 'desktop', '2026-12-01', '2026-12-01')",
+        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
+         ('sf-t', 't-space', 'shared.md', 'c-file-t', 'm-t')",
+        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
+         ('r-t', 'memory', 'proj', 'stack', 'project', 'project:t-space', 'positive', 'Uses Rust', 'active', '2026-12-01', '2026-12-01')",
+        "INSERT INTO knowledge_revisions VALUES ('t-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
+    ];
+    let source = [
+        "INSERT INTO spaces (id, name, path, managed) VALUES \
+         ('s-empty', 'Empty S', '', 0), \
+         ('s-space', 'Notes S', '/x/notes', 1)",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
+         ('c-file-s', 'File chat S', 'desktop', '2026-12-02', '2026-12-02')",
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES \
+         ('m-file-s', 'c-file-s', 'user', 'merged into target file chat', '2026-12-02T01:00:00Z')",
+        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
+         ('sf-s', 's-space', 'shared.md', 'c-file-s', 'm-s')",
+        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
+         ('r-s-dup', 'memory', 'proj', 'stack', 'project', 'project:s-space', 'positive', 'Uses Rust', 'active', '2026-12-02', '2026-12-02'), \
+         ('r-s-new', 'memory', 'proj', 'lang', 'project', 'project:s-space', 'positive', 'Edition 2021', 'active', '2026-12-02', '2026-12-02')",
+        "INSERT INTO context_hub_sources (id, conversation_id, name, size, sha256, ready, updated_at) VALUES \
+         ('src-okf', 'okf-resource:s-space', 'doc.pdf', 0, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 1, 1)",
+        "INSERT INTO knowledge_revisions VALUES ('s-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body'), \
+         ('s-empty', 'orphan.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
+    ];
+    let (_dir, pool, _) = merge(&target, &source).await;
+
+    // Empty-path space is NOT matched to t-empty (and UNIQUE(spaces.path) keeps only target's row).
+    assert_eq!(
+        number(&pool, "SELECT COUNT(*) FROM spaces WHERE path = ''").await,
+        1
+    );
+    assert_eq!(
+        text(&pool, "SELECT id FROM spaces WHERE path = ''").await,
+        "t-empty"
+    );
+    assert_eq!(
+        number(&pool, "SELECT COUNT(*) FROM knowledge_revisions WHERE space_id = 't-empty' AND path = 'orphan.md'").await,
+        0
+    );
+    // Project memory scope remaps and deduplicates.
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT COUNT(*) FROM derived_records WHERE id = 'r-s-dup'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT memory_scope FROM derived_records WHERE id = 'r-s-new'"
+        )
+        .await,
+        "project:t-space"
+    );
+    // okf-resource conversation_id remaps to target space.
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT conversation_id FROM context_hub_sources WHERE id = 'src-okf'"
+        )
+        .await,
+        "okf-resource:t-space"
+    );
+    // Colliding space_files chat remaps messages onto target file chat without orphans.
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT COUNT(*) FROM conversations WHERE id = 'c-file-s'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT conversation_id FROM messages WHERE id = 'm-file-s'"
+        )
+        .await,
+        "c-file-t"
+    );
+}
+
+#[tokio::test]
+async fn hub_merge_rejects_conflicting_knowledge_revision_after_space_remap() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let src = dir.path().join("src.db");
+    database(
+        &main,
+        &[
+            "INSERT INTO spaces (id, name, path, managed) VALUES ('t-space', 'Notes', '/x/notes', 1)",
+            "INSERT INTO knowledge_revisions VALUES ('t-space', 'page.md', 'rev1', 'local body')",
+        ],
+    )
+    .await;
+    database(
+        &src,
+        &[
+            "INSERT INTO spaces (id, name, path, managed) VALUES ('s-space', 'Notes', '/x/notes', 1)",
+            "INSERT INTO knowledge_revisions VALUES ('s-space', 'page.md', 'rev1', 'other body')",
+        ],
+    )
+    .await;
+    let mut conn = open_copy(&main).await.unwrap();
+    sqlx::query("ATTACH DATABASE ?1 AS src")
+        .bind(src.to_string_lossy().into_owned())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let error = merge_database(&mut conn).await.unwrap_err().to_string();
+    assert!(error.contains("knowledge_revisions"), "{error}");
 }

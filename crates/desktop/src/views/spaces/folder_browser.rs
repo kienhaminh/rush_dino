@@ -183,15 +183,7 @@ impl SpacesView {
         let folder = entry.is_folder();
         let name = entry.name().to_owned();
         // With a type filter, files from subfolders say which folder they are in.
-        let place =
-            (!folder && self.filter != FileFilter::All && entry.parent() != parent).then(|| {
-                let folder = entry
-                    .parent()
-                    .strip_prefix(parent)
-                    .unwrap_or(entry.parent())
-                    .trim_start_matches('/');
-                display_local_path(folder)
-            });
+        let place = filtered_subfolder_label(folder, self.filter, entry.parent(), parent);
         let size = if folder {
             entry
                 .child_count
@@ -281,7 +273,8 @@ impl SpacesView {
                     .when_some(place, |row, place| {
                         row.child(
                             div()
-                                .flex_shrink_0()
+                                .min_w_0()
+                                .truncate()
                                 .type_size(TYPE_MICRO)
                                 .text_color(rush.text_subtle)
                                 .child(place),
@@ -305,7 +298,7 @@ impl SpacesView {
         self.entry_surface(body, space, entry, rush, cx)
     }
 
-    /// The inline editor for a new file, folder or Knowledge page, or a rename, atop the list.
+    /// The inline editor for a new file or folder, or a rename, atop the list.
     fn draft_row(&self, draft: &NewEntryDraft, rush: RushTheme) -> AnyElement {
         h_flex()
             .w_full()
@@ -636,6 +629,16 @@ pub(super) struct Columns {
     size: bool,
 }
 
+fn filtered_subfolder_label(
+    is_folder: bool,
+    filter: FileFilter,
+    entry_parent: &str,
+    current_parent: &str,
+) -> Option<String> {
+    (!is_folder && filter != FileFilter::All && entry_parent != current_parent)
+        .then(|| display_local_path(entry_parent))
+}
+
 /// A right-aligned trailing column of a file row.
 fn column(text: String, width: f32, rush: RushTheme) -> AnyElement {
     div()
@@ -682,5 +685,25 @@ mod tests {
     fn a_folder_reads_as_a_place_in_my_space() {
         assert_eq!(display_local_path(ROOT), MY_SPACE);
         assert_eq!(display_local_path("Photos/2026"), "My Space/Photos/2026");
+    }
+
+    #[test]
+    fn filtered_subfolder_label_keeps_full_parent_path() {
+        assert_eq!(
+            filtered_subfolder_label(false, FileFilter::Media, "Photos/2026", "Photos"),
+            Some("My Space/Photos/2026".into())
+        );
+        assert_eq!(
+            filtered_subfolder_label(false, FileFilter::Media, "Photos", "Photos"),
+            None
+        );
+        assert_eq!(
+            filtered_subfolder_label(false, FileFilter::All, "Photos/2026", "Photos"),
+            None
+        );
+        assert_eq!(
+            filtered_subfolder_label(true, FileFilter::Media, "Photos/2026", "Photos"),
+            None
+        );
     }
 }

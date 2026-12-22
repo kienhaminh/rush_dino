@@ -227,7 +227,33 @@ async fn start_with_mission(
     )
     .await?;
     overrides.selected_skills = selected_skills;
-    overrides.mission_id = mission_id.filter(|s| !s.trim().is_empty());
+    let mut mission_id = mission_id.filter(|s| !s.trim().is_empty());
+    let space_mission: Option<String> =
+        sqlx::query_scalar("SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1")
+            .bind(conversation_id)
+            .fetch_optional(state.pool().as_ref())
+            .await?;
+    if let Some(bound_mission) = space_mission.filter(|s| !s.trim().is_empty()) {
+        if mission_id.as_deref().is_some_and(|m| m != bound_mission) {
+            return Err(AppError::Validation(
+                "conversation belongs to a different Space mission".into(),
+            ));
+        }
+        let pinned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id = ?1)",
+        )
+        .bind(&bound_mission)
+        .fetch_one(state.pool().as_ref())
+        .await?;
+        if pinned {
+            return Err(AppError::forbidden(
+                "legacy_space_mission",
+                "This chat is pinned to a previous server folder",
+            ));
+        }
+        mission_id = Some(bound_mission);
+    }
+    overrides.mission_id = mission_id;
     let session_id = input
         .session_id
         .clone()
@@ -484,6 +510,39 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+pub(crate) async fn steer_http_run(
+    state: &AppState,
+    run_id: &str,
+    request_id: &str,
+    message: &str,
+) -> Result<RunSnapshot> {
+    let engine = state.engine()?;
+    let run = state.runtime.agent_runtime().get_run(run_id).await?;
+    if let Some(conv_id) = run.conversation_id.as_deref() {
+        let space_mission: Option<String> = sqlx::query_scalar(
+            "SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1",
+        )
+        .bind(conv_id)
+        .fetch_optional(state.pool().as_ref())
+        .await?;
+        if let Some(bound_mission) = space_mission.filter(|s| !s.trim().is_empty()) {
+            let pinned: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id = ?1)",
+            )
+            .bind(&bound_mission)
+            .fetch_one(state.pool().as_ref())
+            .await?;
+            if pinned {
+                return Err(AppError::forbidden(
+                    "legacy_space_mission",
+                    "This chat is pinned to a previous server folder",
+                ));
+            }
+        }
+    }
+    engine.steer_run(run_id, request_id, message).await
 }
 
 pub(crate) async fn list_runs(state: &AppState, filter: RunListFilter) -> Result<Vec<RunSnapshot>> {

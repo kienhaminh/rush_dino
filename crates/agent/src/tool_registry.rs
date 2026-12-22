@@ -331,9 +331,12 @@ pub(crate) fn is_workspace_work_tool(tool: &dyn Tool) -> bool {
 }
 
 /// File chats must never fall back to a bot's backend working directory.
-pub(crate) fn unavailable_in_space(mission: Option<&str>, name: &str) -> bool {
-    crate::mission_folders::desktop_mission(mission)
-        && matches!(
+pub(crate) fn unavailable_in_space(
+    space: &crate::mission_folders::SpaceBinding,
+    name: &str,
+) -> bool {
+    match space {
+        crate::mission_folders::SpaceBinding::DesktopSpace { .. } => matches!(
             name,
             "bash"
                 | "background_process"
@@ -344,7 +347,13 @@ pub(crate) fn unavailable_in_space(mission: Option<&str>, name: &str) -> bool {
                 | "build"
                 | "capabilities"
                 | "generate_image"
-        )
+                | "view_image"
+                | "render_preview"
+                | "runtime"
+        ),
+        crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. }
+        | crate::mission_folders::SpaceBinding::None => false,
+    }
 }
 
 pub(crate) fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
@@ -597,10 +606,13 @@ impl SessionToolContext {
 
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
-    pub fn active_prompt_guides(&self, mission: Option<&str>) -> Vec<String> {
+    pub fn active_prompt_guides(
+        &self,
+        space: &crate::mission_folders::SpaceBinding,
+    ) -> Vec<String> {
         let mut tools = dedup_tools(
             self.visible_tools()
-                .filter(|tool| !unavailable_in_space(mission, tool.name()))
+                .filter(|tool| !unavailable_in_space(space, tool.name()))
                 .filter(|tool| !self.workspace_catalog || !is_workspace_work_tool(tool.as_ref()))
                 .cloned(),
         );
@@ -657,7 +669,7 @@ impl SessionToolContext {
         {
             at_hand.push("group_chat");
         }
-        if crate::mission_folders::desktop_mission(ctx.mission_id.as_deref()) {
+        if ctx.is_desktop_space() {
             at_hand.push("space");
         }
         crate::tool_search::TurnTools::new(
@@ -674,7 +686,7 @@ impl SessionToolContext {
         let withheld: HashSet<String> = dedup_tools(self.visible_tools().cloned())
             .into_iter()
             .filter(|tool| {
-                !tool.offered(ctx) || unavailable_in_space(ctx.mission_id.as_deref(), tool.name())
+                !tool.offered(ctx) || unavailable_in_space(&ctx.space_binding, tool.name())
             })
             .map(|tool| tool.name().to_owned())
             .collect();

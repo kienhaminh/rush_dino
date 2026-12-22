@@ -94,7 +94,10 @@ pub(crate) async fn dispatch_tool_calls(
     for call in calls {
         let tool = registry.get(&call.name);
         let max_per_turn = tool.as_ref().and_then(|tool| tool.max_calls_per_turn());
-        if let Some(refusal) = guard.refusal(&call, max_per_turn) {
+        let is_status_poll = tool
+            .as_ref()
+            .is_some_and(|tool| tool.is_status_poll(&call.arguments));
+        if let Some(refusal) = guard.refusal(&call, max_per_turn, is_status_poll) {
             refused.push((call, refusal));
             continue;
         }

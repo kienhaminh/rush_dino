@@ -71,7 +71,7 @@ impl FilePage {
 
     /// The bots would work on a version without these edits.
     fn has_edits_to_save(&self) -> bool {
-        self.song.dirty() || self.video.dirty || self.canvas_editor.dirty()
+        self.song.dirty() || self.video.dirty() || self.canvas_editor.dirty()
     }
 
     pub(super) fn render_panel(

@@ -18,7 +18,7 @@ fn context() -> ToolExecutionContext {
         run_id: Some("run-1".into()),
         delegation_depth: 0,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: crate::mission_folders::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,

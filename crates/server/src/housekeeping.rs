@@ -89,7 +89,7 @@ async fn run_once_with_now(
     now: SystemTime,
     max_log_bytes: u64,
 ) -> HousekeepingReport {
-    let uploads_removed = uploads.sweep_home(home).await;
+    let uploads_removed = uploads.sweep_home_at(home, now).await;
     let home = home.to_path_buf();
     let db_path = db_path.to_path_buf();
     let export_running = transfers.has_running_kind("export");
@@ -253,6 +253,36 @@ fn is_legacy_root_db_backup(name: &str, active_db_name: &str) -> bool {
         || (base.starts_with("data-before-folder-spaces-") && base.ends_with(".db"))
 }
 
+/// Expires abandoned `waiting_for_device` / `running` jobs whose deadline has passed,
+/// then deletes terminal (`expired`, `completed`, `cancelled`, `invalidated`) `space_local_jobs`
+/// rows older than 7 days using a sargable `created_at` comparison.
+pub(crate) async fn prune_stale_local_jobs(
+    pool: &sqlx::SqlitePool,
+) -> rushdino_common::Result<u64> {
+    let expired: Vec<String> = sqlx::query_scalar(
+        "UPDATE space_local_jobs \
+         SET state = 'expired', lease_id = NULL \
+         WHERE state IN ('waiting_for_device', 'running') \
+           AND expires_at <= datetime('now') \
+         RETURNING id",
+    )
+    .fetch_all(pool)
+    .await?;
+    crate::spaces::local_jobs::forget_many(&expired);
+    if !expired.is_empty() {
+        crate::spaces::local_jobs::notify_change();
+    }
+
+    let result = sqlx::query(
+        "DELETE FROM space_local_jobs \
+         WHERE state IN ('expired', 'completed', 'cancelled', 'invalidated') \
+           AND created_at <= datetime('now', '-7 days')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 fn sweep_db_backups(home: &Path, db_path: &Path, now: SystemTime) -> usize {
     let mut removed = 0usize;
     let active_db_name = db_path
@@ -270,7 +300,7 @@ fn sweep_db_backups(home: &Path, db_path: &Path, now: SystemTime) -> usize {
     }
 
     // 2. Clean `backups/db/`: remove entries older than TTL, then cap remaining migration copies.
-    let mut live_migration_copies: Vec<(String, PathBuf)> = Vec::new();
+    let mut live_migration_copies: Vec<(u64, PathBuf)> = Vec::new();
     let migration_prefix = format!("{active_db_name}.pre-migrate-");
     for root in &roots {
         let backups_dir = root.join("backups/db");
@@ -295,8 +325,9 @@ fn sweep_db_backups(home: &Path, db_path: &Path, now: SystemTime) -> usize {
             if let Some(stamp) = name
                 .strip_prefix(&migration_prefix)
                 .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|s| s.parse::<u64>().ok())
             {
-                live_migration_copies.push((stamp.to_owned(), path));
+                live_migration_copies.push((stamp, path));
             }
         }
     }
@@ -909,3 +940,80 @@ fn rotate_server_log(home: &Path, max_log_bytes: u64) -> bool {
 #[cfg(test)]
 #[path = "housekeeping_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn sweep_db_backups_sorts_numeric_stamps_numerically() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let db_path = home.join("data.db");
+        let backups = home.join("backups/db");
+        fs::create_dir_all(&backups).unwrap();
+        for stamp in ["9", "10", "11", "12"] {
+            fs::write(backups.join(format!("data.db.pre-migrate-{stamp}")), b"db").unwrap();
+        }
+        let removed = sweep_db_backups(home, &db_path, SystemTime::now());
+        assert_eq!(removed, 1);
+        assert!(!backups.join("data.db.pre-migrate-9").exists());
+        assert!(backups.join("data.db.pre-migrate-10").is_file());
+        assert!(backups.join("data.db.pre-migrate-11").is_file());
+        assert!(backups.join("data.db.pre-migrate-12").is_file());
+    }
+
+    #[tokio::test]
+    async fn prune_stale_local_jobs_deletes_only_old_terminal_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = rushdino_common::db::open_and_migrate(&dir.path().join("data.db"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO spaces (id, name, path, managed) VALUES ('sp1', 'My Space', '', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, state, age, expires_offset) in [
+            ("old-exp", "expired", "-8 days", "-7 days"),
+            ("old-done", "completed", "-8 days", "-7 days"),
+            ("old-cancel", "cancelled", "-8 days", "-7 days"),
+            ("old-inv", "invalidated", "-8 days", "-7 days"),
+            ("old-wait", "waiting_for_device", "-8 days", "+1 days"),
+            ("old-wait-exp", "waiting_for_device", "-1 days", "-1 hours"),
+            ("old-run-exp", "running", "-1 days", "-1 hours"),
+            ("new-done", "completed", "-1 days", "+1 days"),
+        ] {
+            sqlx::query(
+                "INSERT INTO space_local_jobs (id, space_id, operation_id, local_id, path, size, modified_at, grant_hash, state, created_at, expires_at) \
+                 VALUES (?, 'sp1', ?, 'loc', 'a.md', 1, 'm', 'tok', ?, datetime('now', ?), datetime('now', ?))",
+            )
+            .bind(id)
+            .bind(id)
+            .bind(state)
+            .bind(age)
+            .bind(expires_offset)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let deleted = prune_stale_local_jobs(&pool).await.unwrap();
+        assert_eq!(deleted, 4);
+        let remaining: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, state FROM space_local_jobs ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            remaining,
+            vec![
+                ("new-done".to_owned(), "completed".to_owned()),
+                ("old-run-exp".to_owned(), "expired".to_owned()),
+                ("old-wait".to_owned(), "waiting_for_device".to_owned()),
+                ("old-wait-exp".to_owned(), "expired".to_owned()),
+            ]
+        );
+    }
+}

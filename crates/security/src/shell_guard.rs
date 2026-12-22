@@ -190,6 +190,16 @@ fn profile_inner(
                 "(allow file-write* (subpath {}))\n",
                 quoted(root)?
             ));
+            // Deny writes to `.git` metadata inside Space roots so a sandboxed command cannot
+            // rewrite hooks, config, or `gitdir:` pointers that brokered git/checkpoints read.
+            profile.push_str(&format!(
+                "(deny file-write* (subpath {}))\n",
+                quoted(&root.join(".git"))?
+            ));
+            profile.push_str(&format!(
+                "(deny file-write* (regex #\"^{}/(.+/)?\\.git(/|$)\"))\n",
+                regex_escape(&text(root)?)?
+            ));
         }
     } else if !fence.writes_anywhere() {
         profile.push_str("(deny file-write*)\n(allow file-write* (subpath \"/dev\"))\n");
@@ -302,3 +312,71 @@ fn regex_escape(text: &str) -> Result<String, String> {
 #[cfg(test)]
 #[path = "shell_guard_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod space_git_tests {
+    use super::*;
+
+    #[test]
+    fn space_profile_denies_writes_to_dot_git_subpaths() {
+        let runtime = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().canonicalize().unwrap().join("space");
+        std::fs::create_dir_all(work.join(".git")).unwrap();
+        std::fs::create_dir_all(work.join("nested/.git")).unwrap();
+
+        let profile =
+            profile_for_space(runtime.path(), None, std::slice::from_ref(&work), false).unwrap();
+        let allow = profile
+            .find(&format!(
+                "(allow file-write* (subpath \"{}\"))",
+                work.display()
+            ))
+            .unwrap();
+        let deny_git = profile
+            .find(&format!(
+                "(deny file-write* (subpath \"{}\"))",
+                work.join(".git").display()
+            ))
+            .unwrap();
+        let escaped = regex_escape(work.to_str().unwrap()).unwrap();
+        let deny_nested = profile
+            .find(&format!(
+                "(deny file-write* (regex #\"^{escaped}/(.+/)?\\.git(/|$)\"))"
+            ))
+            .unwrap();
+        assert!(allow < deny_git && allow < deny_nested, "{profile}");
+
+        #[cfg(target_os = "macos")]
+        {
+            for script in [
+                format!("echo x > {}/new-config", work.join(".git").display()),
+                format!("echo x > {}/nested/.git/config", work.display()),
+            ] {
+                let output = std::process::Command::new(crate::confinement::SANDBOX_EXEC)
+                    .arg("-p")
+                    .arg(&profile)
+                    .args(["/bin/sh", "-c", &script])
+                    .output()
+                    .unwrap();
+                assert!(!output.status.success(), "`{script}` must be denied");
+            }
+            for script in [
+                format!("echo ok > {}/notes.md", work.display()),
+                format!("echo ok > {}/.gitignore", work.display()),
+            ] {
+                let output = std::process::Command::new(crate::confinement::SANDBOX_EXEC)
+                    .arg("-p")
+                    .arg(&profile)
+                    .args(["/bin/sh", "-c", &script])
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "`{script}` must be allowed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
+    }
+}

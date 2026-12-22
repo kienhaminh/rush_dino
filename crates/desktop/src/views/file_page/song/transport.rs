@@ -17,7 +17,7 @@ pub(super) struct Transport {
     started: Option<Instant>,
     generation: u64,
     preparing: bool,
-    exporting: bool,
+    pub(super) exporting: bool,
     error: Option<String>,
 }
 
@@ -243,7 +243,7 @@ impl FilePage {
         cx.notify();
     }
 
-    pub(super) fn export_song(&mut self, draft: bool, cx: &mut Context<Self>) {
+    pub(in super::super) fn export_song(&mut self, draft: bool, cx: &mut Context<Self>) {
         if self.song.transport.exporting {
             return;
         }
@@ -262,6 +262,7 @@ impl FilePage {
         let dir = dirs::audio_dir()
             .or_else(dirs::document_dir)
             .unwrap_or_else(std::env::temp_dir);
+        let path_epoch = self.path_epoch;
         let prompt = cx.prompt_for_new_path(&dir, Some(&name));
         self.song.transport.exporting = true;
         self.song.transport.error = None;
@@ -276,6 +277,9 @@ impl FilePage {
                 Ok(Err(err)) => Err(err.to_string()),
             };
             let _ = this.update(cx, |view, cx| {
+                if view.path_epoch != path_epoch {
+                    return;
+                }
                 view.song.transport.exporting = false;
                 view.song.transport.error = result.err();
                 cx.notify();
@@ -304,21 +308,25 @@ fn export_to(mut path: PathBuf, song: &Song, draft: bool) -> Result<(), String> 
     } else {
         render_wav(song)?
     };
-    let temp = path.with_file_name(format!(".rushdino-{}.tmp", uuid::Uuid::new_v4()));
-    let mut staging = std::fs::File::create_new(&temp).map_err(|e| e.to_string())?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut staging = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Could not export {}: {e}", path.display()))?;
     use std::io::Write as _;
-    let result = staging
+    staging
         .write_all(&bytes)
-        .and_then(|()| staging.sync_all())
-        .and_then(|()| {
-            if draft {
-                std::fs::hard_link(&temp, &path)
-            } else {
-                std::fs::rename(&temp, &path)
-            }
-        });
-    let _ = std::fs::remove_file(temp);
-    result.map_err(|e| format!("Could not export {}: {e}", path.display()))
+        .and_then(|()| staging.as_file().sync_all())
+        .map_err(|e| format!("Could not export {}: {e}", path.display()))?;
+    let persisted = if draft {
+        staging.persist_noclobber(&path)
+    } else {
+        staging.persist(&path)
+    };
+    persisted
+        .map(|_| ())
+        .map_err(|e| format!("Could not export {}: {}", path.display(), e.error))
 }
 
 #[cfg(test)]

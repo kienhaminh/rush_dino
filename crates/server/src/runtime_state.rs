@@ -81,6 +81,8 @@ pub struct RuntimeState {
     channel_platforms: crate::channels::ChannelPlatformSlot,
     /// Bidirectional WSS/RPC gateway for connected Local Clients.
     client_gateway: Arc<crate::client_gateway::AxumClientGateway>,
+    /// Media object storage (`local` or `s3`).
+    blob_store: crate::blob_store::SharedBlobStore,
 }
 
 impl RuntimeState {
@@ -99,6 +101,18 @@ impl RuntimeState {
 
     pub(crate) fn client_gateway(&self) -> &Arc<crate::client_gateway::AxumClientGateway> {
         &self.client_gateway
+    }
+
+    pub(crate) fn with_blob_store(
+        mut self,
+        blob_store: crate::blob_store::SharedBlobStore,
+    ) -> Self {
+        self.blob_store = blob_store;
+        self
+    }
+
+    pub(crate) fn blob_store(&self) -> &crate::blob_store::SharedBlobStore {
+        &self.blob_store
     }
 
     pub fn safety(&self) -> &Arc<rushdino_agent::safety::Safety> {
@@ -128,6 +142,9 @@ impl RuntimeState {
             .as_deref()
             .and_then(ThinkingLevel::parse);
         let trusted_proxies = parse_trusted_proxies(&initial_config);
+        let default_blob_store = Arc::new(crate::blob_store::LocalBlobStore::new(
+            initial_config.data_dir.join("blobs"),
+        ));
         let catalogs = Arc::new(GatewayCatalogs::new(&initial_config));
         let snapshot = Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config: initial_config,
@@ -160,6 +177,7 @@ impl RuntimeState {
             system_broker,
             channel_platforms: crate::channels::ChannelPlatformSlot::default(),
             client_gateway: Arc::new(crate::client_gateway::AxumClientGateway::new()),
+            blob_store: default_blob_store,
             thinking_level_override: Arc::new(RwLock::new(initial_thinking)),
         }
     }
@@ -302,19 +320,15 @@ impl RuntimeState {
     }
 
     pub(crate) fn update_redactor(&self, credentials: &CredentialsConfig) {
-        update_redactor_secrets_if_changed(
-            &self.redactor,
-            &self.redactor_secrets,
-            credentials.clone().with_env_fallbacks().secret_values(),
-        );
+        let mut secrets = credentials.clone().with_env_fallbacks().secret_values();
+        secrets.extend(crate::blob_store::storage_env_secrets());
+        update_redactor_secrets_if_changed(&self.redactor, &self.redactor_secrets, secrets);
     }
 
     pub(crate) fn update_redactor_from_env_credentials(&self, credentials: &CredentialsConfig) {
-        update_redactor_secrets_if_changed(
-            &self.redactor,
-            &self.redactor_secrets,
-            credentials.secret_values(),
-        );
+        let mut secrets = credentials.secret_values();
+        secrets.extend(crate::blob_store::storage_env_secrets());
+        update_redactor_secrets_if_changed(&self.redactor, &self.redactor_secrets, secrets);
     }
 
     pub(crate) fn sync_thinking_level(&self, config: &AppConfig) {

@@ -26,6 +26,17 @@ impl Consolidator<'_> {
         let text = text_of(proposed, &record.kind)?;
         kept_qualifiers(&record.qualifiers, &text)?;
         let mut evidence = cited_optional(&proposed.evidence, labels)?;
+        if !evidence.is_empty() {
+            let inferred = self
+                .effective_memory_scope(&record.kind, record.target.as_deref(), &evidence)
+                .await?;
+            if inferred != record.memory_scope {
+                return Err(Stop::Drop(
+                    "a rephrase cannot attach observations from a different memory scope"
+                        .to_owned(),
+                ));
+            }
+        }
         if record.kind == "guidance" {
             supports_guidance(&evidence)?;
         }

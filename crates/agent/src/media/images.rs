@@ -81,6 +81,12 @@ impl GeneratedChannelImages {
     }
 }
 
+/// Optional durable sink that mirrors non-fenced generated images (e.g. to S3 object storage).
+#[async_trait::async_trait]
+pub trait ImageArtifactSink: Send + Sync {
+    async fn store_image(&self, key: &str, bytes: Vec<u8>) -> Result<()>;
+}
+
 pub struct ImageGenerator {
     api_key: Option<String>,
     images_dir: PathBuf,
@@ -88,6 +94,7 @@ pub struct ImageGenerator {
     endpoint: String,
     usage_store: Option<Arc<ServiceUsageStore>>,
     image_broker: Option<SharedImageGenerator>,
+    artifact_sink: Option<Arc<dyn ImageArtifactSink>>,
 }
 
 /// Longest one Gemini request may take.
@@ -103,7 +110,13 @@ impl ImageGenerator {
             endpoint: DEFAULT_ENDPOINT.to_owned(),
             usage_store: None,
             image_broker: None,
+            artifact_sink: None,
         }
+    }
+
+    pub fn with_artifact_sink(mut self, sink: Arc<dyn ImageArtifactSink>) -> Self {
+        self.artifact_sink = Some(sink);
+        self
     }
 
     pub fn with_runtime_home(mut self, home: PathBuf) -> Self {
@@ -180,12 +193,30 @@ impl ImageGenerator {
             aspect_ratio: aspect_ratio.map(str::to_owned),
             run_id: caller.and_then(|caller| caller.run.clone()),
         };
-        if provider == "auto" {
+        let result = if provider == "auto" {
             self.generate_auto(&request, name, &destination).await
         } else {
             self.generate_provider(provider, &request, name, &destination)
                 .await
+        }?;
+        if !destination.fenced {
+            if let Some(sink) = &self.artifact_sink {
+                if let Some(filename) = result.path.file_name().and_then(|n| n.to_str()) {
+                    match tokio::fs::read(&result.path).await {
+                        Ok(bytes) => {
+                            let key = format!("generated/{filename}");
+                            if let Err(err) = sink.store_image(&key, bytes).await {
+                                tracing::warn!(%key, %err, "failed to mirror generated image to object storage");
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(path = %result.path.display(), %err, "failed to read generated image for object storage mirror");
+                        }
+                    }
+                }
+            }
         }
+        Ok(result)
     }
 }
 

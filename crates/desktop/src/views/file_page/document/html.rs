@@ -39,14 +39,18 @@ impl FilePage {
         crate::frame_render::imp::with_rules(mtm, move |result| {
             let _ = tx.send(result);
         });
+        let path_epoch = self.path_epoch;
         cx.spawn(async move |this, cx| {
             let Ok(result) = rx.await else { return };
             let _ = this.update(cx, |this, cx| {
+                if this.path_epoch != path_epoch || this.detached_reason.is_some() {
+                    return;
+                }
                 match result {
                     Ok(rules) => {
                         this.document.html_window = Some(Preview::open(mtm, &title, &html, &rules))
                     }
-                    Err(error) => this.document.error = Some(error),
+                    Err(error) => this.document.buffer.error = Some(error),
                 }
                 cx.notify();
             });
