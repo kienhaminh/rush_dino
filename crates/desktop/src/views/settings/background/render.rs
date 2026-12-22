@@ -4,14 +4,14 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div,
     px,
 };
-use gpui_component::{Disableable as _, Sizable as _, h_flex, switch::Switch, v_flex};
+use gpui_component::{Disableable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::json;
 
 use crate::theme::TypeScale as _;
 use crate::theme::{
     RushTheme, TYPE_MICRO, TagTone, action_icon, disclosure_row, loading_line, reveal,
-    secondary_button, segmented, tag,
+    secondary_button, segmented, tag, toggle,
 };
 
 use super::super::components::{
@@ -400,11 +400,9 @@ fn render_attention_guard_group(
                     "Batch into digest",
                     None,
                     Some("Deliver quiet-hours notices together when the window ends.".to_owned()),
-                    [Switch::new("settings-batch-digest")
+                    [toggle("settings-batch-digest", rush)
                         .checked(policy.batch_digest_during_quiet_hours)
-                        .small()
                         .disabled(busy)
-                        .color(rush.accent)
                         .on_change(cx.listener(|this, checked: &bool, _, cx| {
                             this.patch_runtime_config(
                                 json!({ "notifications": { "batch_digest_during_quiet_hours": *checked } }),
@@ -519,11 +517,9 @@ fn render_heartbeat_controls(
                      No progress reports are sent."
                         .to_owned(),
                 ),
-                [Switch::new("settings-heartbeat-enabled")
+                [toggle("settings-heartbeat-enabled", rush)
                     .checked(settings.enabled)
-                    .small()
                     .disabled(busy)
-                    .color(rush.accent)
                     .on_change(cx.listener(|this, checked: &bool, _, cx| {
                         this.update_heartbeat_settings(json!({ "enabled": *checked }), cx);
                     }))
@@ -540,11 +536,9 @@ fn render_heartbeat_controls(
                      Uses zero model tokens when healthy."
                         .to_owned(),
                 ),
-                [Switch::new("settings-self-heal-enabled")
+                [toggle("settings-self-heal-enabled", rush)
                     .checked(settings.self_heal_enabled)
-                    .small()
                     .disabled(busy || !settings.enabled)
-                    .color(rush.accent)
                     .on_change(cx.listener(|this, checked: &bool, _, cx| {
                         this.update_heartbeat_settings(json!({ "selfHealEnabled": *checked }), cx);
                     }))

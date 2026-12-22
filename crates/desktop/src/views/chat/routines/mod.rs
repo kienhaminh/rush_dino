@@ -37,12 +37,11 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable as _, WindowExt as _,
+    Disableable, Icon, IconName, WindowExt as _,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -54,7 +53,7 @@ use crate::state::AppState;
 use crate::theme::error_line;
 use crate::theme::{
     ActiveRushTheme, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    detail_heading, detail_list, field_control, ghost_button, list_row, primary_button,
+    detail_heading, detail_list, field_control, ghost_button, list_row, primary_button, toggle,
 };
 use crate::theme::{
     DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
@@ -1001,10 +1000,8 @@ impl RoutinesDialog {
                 )
                 .child(
                     div().pl_2().child(
-                        Switch::new(("routine-enabled", ix))
+                        toggle(("routine-enabled", ix), rush)
                             .checked(enabled)
-                            .small()
-                            .color(rush.accent)
                             .disabled(busy)
                             .tooltip(if enabled {
                                 "Turn routine off"

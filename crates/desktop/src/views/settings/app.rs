@@ -5,11 +5,13 @@ use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
     PathPromptOptions, StatefulInteractiveElement as _, Styled, div,
 };
-use gpui_component::{Disableable, Sizable as _, switch::Switch, tooltip::Tooltip, v_flex};
+use gpui_component::{Disableable, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::AppState;
-use crate::theme::{AppearancePreference, RushTheme, detail_list, ghost_button, secondary_button};
+use crate::theme::{
+    AppearancePreference, RushTheme, detail_list, ghost_button, secondary_button, toggle,
+};
 use crate::updates::AppPhase;
 use crate::views::chat::message_row::operator_avatar_sized;
 
@@ -124,10 +126,8 @@ pub fn render_app_section(
         "Developer mode",
         None,
         Some("Show technical details, message traces and extra Usage tabs.".to_owned()),
-        [Switch::new("settings-developer-mode")
+        [toggle("settings-developer-mode", rush)
             .checked(developer_mode)
-            .small()
-            .color(rush.accent)
             .on_change(move |checked: &bool, _, cx| {
                 let on = *checked;
                 app_for_developer.update(cx, |s, cx| s.set_developer_mode(on, cx));

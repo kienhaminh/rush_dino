@@ -5,7 +5,7 @@ use crate::models::spaces::{
     parent_path,
 };
 use crate::theme::TypeScale as _;
-use crate::theme::{LIST_ROW_HEIGHT, RADIUS_MD, ghost_button, secondary_button};
+use crate::theme::{KeyboardStop as _, LIST_ROW_HEIGHT, RADIUS_MD, ghost_button, secondary_button};
 use gpui::Div;
 
 pub(super) const FOLDER_PAGE: usize = 12;
@@ -138,11 +138,11 @@ impl SpacesView {
         let app_state = self.app_state.clone();
         let entity = cx.entity().downgrade();
         body.id(SharedString::from(format!("space-entry-{id}/{path}")))
-            .tab_index(0)
+            .keyboard_stop_on(&self.focus_handle)
             .rounded(RADIUS_MD)
             .border_1()
             .border_color(gpui::transparent_black())
-            .focus_visible(move |s| s.border_color(rush.accent))
+            .focus_visible(move |s| s.border_color(rush.focus_edge()))
             .cursor_pointer()
             .smooth()
             .hover_bg(rush.fill)

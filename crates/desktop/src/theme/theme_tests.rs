@@ -825,10 +825,11 @@ fn a_choice_card_is_one_unfilled_frame_whose_rows_fill_only_when_ticked() {
 }
 
 // Failure cases: every column gets the same share however long its text, numbers sit on the
-// left, a word must break before the table scrolls, or the table is framed or filled.
+// left, a short cell wraps to make room for its neighbours, or a long one wraps into a sliver
+// before the table scrolls.
 #[test]
-fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
-    use super::{data_table, table_columns};
+fn a_table_sizes_columns_by_their_text() {
+    use super::table_columns;
     let owned = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
     let headers = owned(&["Hạng mục", "Kết quả", "Chi phí", "Bắt đầu"]);
     let rows = vec![
@@ -873,20 +874,44 @@ fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
     );
     assert!(link_only[0].max < gpui::px(60.0), "{:?}", link_only[0]);
 
-    for rush in [RushTheme::light(), RushTheme::dark()] {
-        let mut table = data_table("probe-table", &columns, Vec::new(), Vec::new(), &rush);
-        let style = table.style();
-        assert!(style.background.is_none(), "the table sits on the page");
-        assert!(style.border_color.is_none(), "the table has no frame");
-        assert_eq!(style.overflow.x, Some(gpui::Overflow::Scroll));
-        assert!(
-            matches!(
-                style.size.width,
-                Some(gpui::Length::Definite(gpui::DefiniteLength::Absolute(_)))
-            ),
-            "the table is as wide as its text, so what sits beside it sits next to it"
+    // Short text keeps its one line whatever its neighbours hold; a longer one wraps, but no
+    // tighter than a comfortable line.
+    for short in [0, 2, 3] {
+        assert_eq!(
+            columns[short].min, columns[short].max,
+            "{:?}",
+            columns[short]
         );
     }
+    assert!(columns[1].min >= gpui::px(200.0) && columns[1].min < columns[1].max);
+    // Only single words are held to one line outright.
+    assert_eq!(
+        columns.iter().map(|c| c.one_word).collect::<Vec<_>>(),
+        [false, false, false, false],
+        "each of these headers or cells holds a space"
+    );
+    let model = &table_columns(&owned(&["Model"]), &[owned(&["claude-opus-5-5"])])[0];
+    assert!(model.one_word && model.min == model.max);
+    // A path too long to hold its column open may break.
+    let path = &table_columns(
+        &owned(&["Path"]),
+        &[owned(&["a/very/long/".repeat(12).as_str()])],
+    )[0];
+    assert!(!path.one_word && path.min < path.max, "{path:?}");
+}
+
+#[test]
+fn a_table_fades_only_the_sides_that_hold_more() {
+    use super::tables::more_beside;
+    let (at, room) = (|x: f32| gpui::px(-x), gpui::px(120.0));
+    assert_eq!(
+        more_beside(at(0.0), gpui::px(0.0)),
+        (false, false),
+        "it fits"
+    );
+    assert_eq!(more_beside(at(0.0), room), (false, true));
+    assert_eq!(more_beside(at(60.0), room), (true, true));
+    assert_eq!(more_beside(at(120.0), room), (true, false));
 }
 
 #[test]
@@ -911,11 +936,6 @@ fn shadows_rise_from_lift_to_float_in_the_neutrals_tint() {
             assert!(shadow.offset.y >= px(0.0));
             assert!(shadow.color.a <= 0.4, "{shadow:?}");
         }
-        // Focus adds its halo to the lift and leaves the lift itself alone.
-        assert_eq!(rush.shadow_lift_focused(0.0), lift);
-        let focused = rush.shadow_lift_focused(1.0);
-        assert_eq!(focused[..lift.len()], lift[..]);
-        assert_eq!(focused.len(), lift.len() + 1);
     }
 }
 

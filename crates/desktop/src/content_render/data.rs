@@ -1,14 +1,16 @@
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::{Map, Value};
 
 use crate::fonts::mono_font;
-use crate::theme::{RADIUS_SM, RushTheme, TYPE_MICRO, TagTone, TypeScale as _, action_icon, tag};
+use crate::theme::{
+    RADIUS_SM, RushTheme, TYPE_MICRO, TagTone, TypeScale as _, action_icon, data_table,
+    table_columns, tag,
+};
 
 use super::{card_header, card_shell, render_mono_source};
 
@@ -278,73 +280,51 @@ impl RenderOnce for DataCardBubble {
     }
 }
 
+/// Records as the chat's own table, inside the card that names the data.
 fn render_structured_table(
     element_id: &str,
     headers: Vec<String>,
     rows: Vec<Vec<String>>,
     rush: RushTheme,
 ) -> AnyElement {
-    let col_count = headers.len().max(1);
-    let min_width = gpui::px((col_count as f32) * 116.0);
+    let columns = table_columns(&headers, &rows);
+    let header = headers
+        .into_iter()
+        .map(|head| div().child(head).into_any_element())
+        .collect();
+    let body = rows
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|cell| {
+                    let missing = cell.is_empty() || cell == "null";
+                    div()
+                        .tabular_nums()
+                        .when(missing, |d| d.text_color(rush.text_subtle))
+                        .child(if cell.is_empty() {
+                            "—".to_owned()
+                        } else {
+                            cell
+                        })
+                        .into_any_element()
+                })
+                .collect()
+        })
+        .collect();
     div()
-        .id(SharedString::from(format!("{element_id}-tbl-scroll")))
         .w_full()
-        .bg(rush.surface)
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
+        .px_3()
+        .pt_1()
+        .pb_2()
         .child(
-            v_flex()
-                .w_full()
-                .min_w(min_width)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .bg(rush.sunken)
-                        .border_b_1()
-                        .border_color(rush.border)
-                        .children(headers.into_iter().map(|head| {
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_3()
-                                .py_1p5()
-                                .truncate()
-                                .type_size(TYPE_MICRO)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rush.text_muted)
-                                .child(head)
-                        })),
-                )
-                .children(rows.into_iter().enumerate().map(|(ix, row)| {
-                    h_flex()
-                        .w_full()
-                        .when(ix > 0, |r| r.border_t_1().border_color(rush.hair))
-                        .hover(|s| s.bg(rush.fill.opacity(0.45)))
-                        .children(row.into_iter().map(|cell| {
-                            let is_null = cell == "null" || cell.is_empty();
-                            let is_num = !cell.is_empty() && cell.parse::<f64>().is_ok();
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_3()
-                                .py_1p5()
-                                .truncate()
-                                .type_size(TYPE_MICRO)
-                                .tabular_nums()
-                                .text_color(if is_null {
-                                    rush.text_subtle
-                                } else if is_num {
-                                    rush.accent_text
-                                } else {
-                                    rush.text
-                                })
-                                .child(if cell.is_empty() {
-                                    "—".to_owned()
-                                } else {
-                                    cell
-                                })
-                        }))
-                })),
+            data_table(
+                SharedString::from(format!("{element_id}-tbl-scroll")),
+                &columns,
+                header,
+                body,
+                &rush,
+            )
+            .on(rush.surface),
         )
         .into_any_element()
 }

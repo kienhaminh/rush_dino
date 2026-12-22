@@ -5,10 +5,10 @@ mod merge_confirm;
 mod overview;
 mod pull_request;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle,
-    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, WindowExt as _, h_flex,
@@ -33,9 +33,9 @@ use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    self, ActiveRushTheme as _, DotTone, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TagTone, ThemeButton,
-    field_area, field_control, ghost_button,
+    self, ActiveRushTheme as _, DotTone, ICON_MD, ICON_SM, KeyboardStop as _, RADIUS_MD,
+    RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    TagTone, ThemeButton, field_area, field_control, ghost_button,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::message_row::operator_avatar_sized;
@@ -550,8 +550,8 @@ impl BoardView {
             })
             .border_1()
             .border_color(if selected { rush.accent } else { rush.hair })
-            .tab_index(0)
-            .focus_visible(move |s| s.border_color(rush.accent))
+            .keyboard_stop_on(&self.focus_handle)
+            .focus_visible(move |s| s.border_color(rush.focus_edge()))
             .cursor_pointer()
             .smooth()
             .when(!selected, |this| {
@@ -1722,8 +1722,8 @@ impl BoardView {
                             .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.accent_text)
-                            .tab_index(0)
-                            .focus_visible(move |s| s.shadow(focus_halo(rush)))
+                            .keyboard_stop()
+                            .focus_visible(|s| s.underline())
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -2557,12 +2557,6 @@ fn open_task_dialog(board: Entity<BoardView>, window: &mut Window, cx: &mut App)
         })
         .child(div().w_full().h(height).child(body))
     });
-}
-
-/// The soft accent keyboard-focus halo.
-#[allow(clippy::disallowed_methods)] // Soft accent focus halo exception.
-fn focus_halo(rush: RushTheme) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.0), px(0.0), rush.accent.opacity(0.14)).spread_radius(px(4.0))]
 }
 
 fn avatar(id: &str, agents: &[AgentSummary], size: f32, cx: &App) -> AnyElement {

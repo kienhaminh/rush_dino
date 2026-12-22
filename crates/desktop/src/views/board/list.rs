@@ -261,7 +261,7 @@ impl BoardView {
                 );
             }
             for row in chunk {
-                body = body.child(Self::list_row(row, agents, rush, cx));
+                body = body.child(self.list_row(row, agents, rush, cx));
             }
         }
 
@@ -337,7 +337,7 @@ impl BoardView {
                     .text_color(if selected { rush.text } else { rush.text_muted })
                     .rounded(RADIUS_SM)
                     .cursor_pointer()
-                    .tab_index(0)
+                    .keyboard_stop_on(&self.focus_handle)
                     .focus_visible(move |s| s.bg(rush.accent_surface).text_color(rush.accent_text))
                     .smooth()
                     .hover_bg(rush.fill)
@@ -361,6 +361,7 @@ impl BoardView {
     }
 
     fn list_row(
+        &self,
         row: &Row<'_>,
         agents: &[AgentSummary],
         rush: RushTheme,
@@ -381,7 +382,7 @@ impl BoardView {
             .px_1()
             .rounded(RADIUS_SM)
             .cursor_pointer()
-            .tab_index(0)
+            .keyboard_stop_on(&self.focus_handle)
             .focus_visible(move |s| s.bg(rush.accent_surface).text_color(rush.accent_text))
             .type_size(TYPE_SECONDARY)
             .text_color(rush.text_muted)

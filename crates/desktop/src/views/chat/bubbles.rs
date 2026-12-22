@@ -721,6 +721,7 @@ fn with_part_menu(
         .id(id)
         .when(full_width, |d| d.w_full())
         .min_w_0()
+        .max_w_full()
         .child(content)
         .context_menu(move |menu, window, cx| build(menu.min_w(px(176.0)), window, cx))
         .into_any_element()

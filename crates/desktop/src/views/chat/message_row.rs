@@ -284,7 +284,7 @@ impl RenderOnce for SlackMessageRow {
         }
 
         let row_bg = SmoothColor(gpui::transparent_black())
-            .interpolate(&SmoothColor(rush.tonal.opacity(0.55)), progress)
+            .interpolate(&SmoothColor(rush.message_hover()), progress)
             .0;
         let has_actions = !actions.is_empty();
 
@@ -372,6 +372,7 @@ impl RenderOnce for SlackMessageRow {
         let toolbar_state = pointer;
         let row = div()
             .id(ElementId::Name(id.clone()))
+            .group(crate::theme::MESSAGE_GROUP)
             .relative()
             .w_full()
             .min_w_0()

@@ -982,7 +982,7 @@ impl ChannelsView {
             .border_1()
             // Keyboard focus shows on the selected row only, not around the whole list.
             .border_color(if is_selected && focused {
-                rush.accent
+                rush.focus_edge()
             } else {
                 gpui::transparent_black()
             });
@@ -1717,7 +1717,7 @@ impl Render for ChannelsView {
 
         let list = self.render_list(
             selected.as_ref().map(|c| c.id.as_str()),
-            self.list_focus.is_focused(window),
+            window.last_input_was_keyboard() && self.list_focus.is_focused(window),
             &rush,
             window,
             cx,

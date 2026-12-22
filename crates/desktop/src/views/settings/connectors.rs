@@ -31,8 +31,8 @@ use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
-    self, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, field_control, secondary_button,
+    self, KeyboardStop as _, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, secondary_button,
 };
 
 use super::components::{DotTone, inline_feedback, page_title_row};
@@ -1388,7 +1388,7 @@ impl RowView {
         rush: &RushTheme,
         cx: &mut Context<SettingsView>,
     ) -> AnyElement {
-        let accent = rush.accent;
+        let focus_edge = rush.focus_edge();
         let rest = if self.selected {
             rush.selection
         } else {
@@ -1416,8 +1416,8 @@ impl RowView {
                 rush.item
             };
             row = row
-                .tab_index(0)
-                .focus_visible(move |s| s.border_color(accent))
+                .keyboard_stop()
+                .focus_visible(move |s| s.border_color(focus_edge))
                 .hover_bg(hover)
                 .active_bg(rush.selection)
                 .cursor_pointer()

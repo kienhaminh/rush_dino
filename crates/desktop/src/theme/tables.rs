@@ -1,42 +1,61 @@
-//! The one table for a grid of data in a chat: a Markdown table in a bot's reply and a widget's
-//! table. It sits open on the page like the prose around it (no frame or fill), its columns take
-//! the room their content needs (a word never breaks while the chat has room), numbers line up on
-//! the right, and a table wider than the chat scrolls sideways.
+//! The one table for a grid of data in a chat: a Markdown table in a bot's reply, a widget's
+//! table, a CSV or JSON list of records. It sits open on the page like the prose around it (no
+//! frame or fill), its columns take the room their content needs, numbers line up on the right,
+//! and long text wraps no tighter than a comfortable line. A table wider than the chat scrolls
+//! sideways: it fades out on the side that holds more and shows a scrollbar under its last row.
 
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement as _, ParentElement as _, Pixels,
-    Stateful, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{
+    h_flex,
+    scroll::{Scrollbar, ScrollbarMode},
+    v_flex,
+};
 
 use super::{RushTheme, TYPE_SECONDARY, TypeScale as _};
+
+/// The group every chat message row is, for a part of it that answers the row's hover.
+pub const MESSAGE_GROUP: &str = "message-row";
 
 /// How much room one column takes and how its cells line up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableColumn {
-    /// Room for the column's longest word: any narrower would break words.
+    /// The narrowest the column gets: its longest cell on one line, or a comfortable line of a
+    /// longer text. Short of that the table scrolls.
     pub min: Pixels,
     /// Room for the column's longest cell on one line.
     pub max: Pixels,
     /// Every cell is a number, an amount, a share or a time, so cells line up on the right.
     pub numeric: bool,
+    /// Every cell is one word (`claude-opus-5-5`), so none wraps, not even at a hyphen.
+    pub one_word: bool,
 }
 
 /// Space between two columns' text, split over the two cells.
 const CELL_GAP: f32 = 16.0;
 /// Space above and below a cell's text.
 pub const TABLE_CELL_INSET: Pixels = px(6.0);
-/// The widest a column grows before its cells wrap.
-const MAX_COLUMN: f32 = 360.0;
-/// A glyph's average advance as a share of the font size, to size columns before layout.
-const GLYPH_SHARE: f32 = 0.53;
+/// The widest a column grows before its cells wrap: about seventy characters.
+const MAX_COLUMN: f32 = 480.0;
+/// The tightest a text wraps to make room for other columns: about thirty-five characters. Shorter
+/// cells keep their one line.
+const COMFORT_COLUMN: f32 = 260.0;
+/// The longest a single word (a path, an address) may hold its column open before it breaks.
+const MAX_WORD: f32 = 320.0;
 /// Headers are semibold, a little wider than body text.
-const HEADER_WIDTH: f32 = 1.06;
+const HEADER_WIDTH: f32 = 1.05;
+/// How far the fade at a cut-off side reaches in.
+const EDGE_FADE: Pixels = px(28.0);
+/// Room under the last row for the scrollbar.
+const SCROLLBAR_ROOM: Pixels = px(14.0);
 
 /// Sizes each column of a table from its header and cell text (Markdown markers left out), so a
 /// short column stays narrow and a long one takes the rest. Rows may be ragged.
 pub fn table_columns(headers: &[String], rows: &[Vec<String>]) -> Vec<TableColumn> {
-    let glyph = f32::from(TYPE_SECONDARY) * GLYPH_SHARE;
+    let size = f32::from(TYPE_SECONDARY);
     let count = rows.iter().map(Vec::len).fold(headers.len(), usize::max);
     (0..count)
         .map(|col| {
@@ -46,113 +65,254 @@ pub fn table_columns(headers: &[String], rows: &[Vec<String>]) -> Vec<TableColum
                 .filter_map(|row| row.get(col))
                 .map(|cell| plain_text(cell))
                 .collect();
-            let longest_word = cells
-                .iter()
-                .flat_map(|cell| cell.split_whitespace())
-                .map(|word| word.chars().count() as f32)
-                .chain(
-                    header
-                        .split_whitespace()
-                        .map(|word| word.chars().count() as f32 * HEADER_WIDTH),
-                )
-                .fold(1.0, f32::max);
-            let longest_cell = cells
-                .iter()
-                .map(|cell| cell.chars().count() as f32)
-                .chain(std::iter::once(
-                    header.chars().count() as f32 * HEADER_WIDTH,
-                ))
-                .fold(1.0, f32::max);
-            let min = (longest_word * glyph + CELL_GAP).min(MAX_COLUMN);
-            let max = (longest_cell * glyph + CELL_GAP).clamp(min, MAX_COLUMN.max(min));
+            let widest = |measure: fn(&str) -> f32| {
+                cells
+                    .iter()
+                    .map(|cell| measure(cell))
+                    .fold(measure(&header) * HEADER_WIDTH, f32::max)
+                    * size
+                    + CELL_GAP
+            };
+            let longest_word =
+                widest(|text| text.split_whitespace().map(text_ems).fold(0.0, f32::max));
+            let longest_cell = widest(text_ems);
+            let max = longest_cell.min(MAX_COLUMN);
+            let min = max.min(COMFORT_COLUMN.max(longest_word.min(MAX_WORD)));
             let filled: Vec<&String> = cells.iter().filter(|cell| !cell.is_empty()).collect();
             TableColumn {
-                min: px(min),
-                max: px(max),
+                min: px(min.ceil()),
+                max: px(max.ceil()),
                 numeric: !filled.is_empty() && filled.iter().all(|cell| is_numeric(cell)),
+                one_word: longest_cell <= longest_word && longest_cell <= max,
             }
         })
         .collect()
 }
 
+/// How wide a text runs in the interface font, in ems: an estimate per kind of glyph that errs
+/// a little wide, so a cell sized by it keeps its one line.
+fn text_ems(text: &str) -> f32 {
+    text.chars()
+        .map(|c| match c {
+            'i' | 'j' | 'l' | 'I' => 0.27,
+            ' ' | '.' | ',' | ':' | ';' | '\'' | '!' => 0.3,
+            'f' | 'r' | 't' | '(' | ')' | '|' | '/' | '\\' | '"' => 0.38,
+            '-' | '_' => 0.46,
+            'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.95,
+            '\u{0300}'..='\u{036f}' => 0.0,
+            c if c.is_uppercase() => 0.72,
+            c if c.is_ascii_digit() => 0.63,
+            // Arrows, CJK, emoji.
+            c if c as u32 > 0x2010 => 1.0,
+            _ => 0.6,
+        })
+        .sum()
+}
+
 /// A table of `columns` (from [`table_columns`]): a header row ruled off from the rows under it,
 /// a hairline between rows, the first column's text on the prose edge. It is as wide as its
-/// columns need, up to the chat's width, then scrolls sideways once its words no longer fit.
-/// Cells take their text size and colour from the table; pass each cell's content.
+/// columns need, up to the chat's width, then scrolls sideways once its text would wrap too
+/// tightly. Cells take their text size and colour from the table; pass each cell's content.
 pub fn data_table(
     id: impl Into<ElementId>,
     columns: &[TableColumn],
     header: Vec<AnyElement>,
     rows: Vec<Vec<AnyElement>>,
     rush: &RushTheme,
-) -> Stateful<Div> {
-    let least: f32 = columns.iter().map(|col| f32::from(col.min)).sum();
-    let most: f32 = columns.iter().map(|col| f32::from(col.max)).sum();
-    let count = columns.len();
-    let cell = move |ix: usize| {
+) -> DataTable {
+    DataTable {
+        id: id.into(),
+        columns: columns.to_vec(),
+        header,
+        rows,
+        surface: None,
+        rush: *rush,
+    }
+}
+
+/// See [`data_table`].
+#[derive(IntoElement)]
+pub struct DataTable {
+    id: ElementId,
+    columns: Vec<TableColumn>,
+    header: Vec<AnyElement>,
+    rows: Vec<Vec<AnyElement>>,
+    /// `None` on the page, whose message row tints under the pointer.
+    surface: Option<Hsla>,
+    rush: RushTheme,
+}
+
+/// What a table keeps between frames: how far it is scrolled, and how far it can be.
+#[derive(Default)]
+struct TableScroll {
+    handle: ScrollHandle,
+    room: Pixels,
+}
+
+/// Whether a part scrolled sideways by `offset` (0 at rest, negative once scrolled) out of
+/// `room` holds more on its left and on its right.
+pub(super) fn more_beside(offset: Pixels, room: Pixels) -> (bool, bool) {
+    let scrolled = -offset;
+    (scrolled >= px(1.0), room - scrolled >= px(1.0))
+}
+
+impl DataTable {
+    /// What the table sits on, for its fade; the page unless said otherwise.
+    pub fn on(mut self, surface: Hsla) -> Self {
+        self.surface = Some(surface);
+        self
+    }
+
+    /// Room for every column at its widest: the table's own width while the chat has it.
+    pub(super) fn width(&self) -> Pixels {
+        self.columns.iter().map(|col| col.max).sum()
+    }
+
+    /// One cell's box. Each column starts at its widest. Short of room, columns give it up in
+    /// proportion to the cube of what they could lose, so the longest text wraps first.
+    fn cell(columns: &[TableColumn], ix: usize) -> Div {
         let col = columns.get(ix).copied().unwrap_or(TableColumn {
             min: px(CELL_GAP),
             max: px(CELL_GAP),
             numeric: false,
+            one_word: false,
         });
-        // Each column starts at its widest. Short of room, columns give it up in proportion to
-        // the cube of what they could lose, so the longest text wraps first and short columns
-        // keep their one line.
-        let cell = div()
+        let mut cell = div()
             .flex_basis(col.max)
             .flex_grow_0()
             .min_w(col.min)
             .py(TABLE_CELL_INSET)
             .when(ix > 0, |d| d.pl(px(CELL_GAP / 2.0)))
-            .when(ix + 1 < count, |d| d.pr(px(CELL_GAP / 2.0)))
-            .when(col.numeric, |d| d.text_right());
+            .when(ix + 1 < columns.len(), |d| d.pr(px(CELL_GAP / 2.0)))
+            .when(col.numeric, |d| d.text_right())
+            .when(col.one_word, |d| d.whitespace_nowrap());
         let room = f32::from(col.max) - f32::from(col.min);
-        // A column of single words (`claude-opus-5-5`) never wraps, not even at a hyphen.
-        let mut cell = cell.when(room < 1.0, |d| d.whitespace_nowrap());
         cell.style().flex_shrink = Some(room.powi(3) / f32::from(col.max).max(1.0));
         cell
-    };
-    let header_row = h_flex()
-        .w_full()
-        .items_end()
-        .border_b_1()
-        .border_color(rush.border_strong)
-        .font_weight(FontWeight::SEMIBOLD)
-        .children(
-            header
+    }
+
+    /// The fade over a side that holds more.
+    fn fade(&self, left: bool) -> Div {
+        #[allow(clippy::disallowed_methods)] // The table's own fade; pages take it from here.
+        let over = move |surface: Hsla| {
+            gpui::linear_gradient(
+                if left { 90.0 } else { 270.0 },
+                gpui::linear_color_stop(surface, 0.0),
+                gpui::linear_color_stop(surface.opacity(0.0), 1.0),
+            )
+        };
+        let page = self.rush.canvas;
+        let hovered = page.blend(self.rush.message_hover());
+        div()
+            .absolute()
+            .top_0()
+            .bottom(SCROLLBAR_ROOM)
+            .w(EDGE_FADE)
+            .map(|d| if left { d.left_0() } else { d.right_0() })
+            .debug_selector(move || format!("table-more-{}", if left { "left" } else { "right" }))
+            .bg(over(self.surface.unwrap_or(page)))
+            .when(self.surface.is_none(), |d| {
+                d.group_hover(MESSAGE_GROUP, move |s| s.bg(over(hovered)))
+            })
+    }
+}
+
+impl RenderOnce for DataTable {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let rush = self.rush;
+        let width = self.width();
+        let least: Pixels = self.columns.iter().map(|col| col.min).sum();
+        let state = window.use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| {
+            TableScroll::default()
+        });
+        let (handle, room) = {
+            let scroll = state.read(cx);
+            (scroll.handle.clone(), scroll.room)
+        };
+        let overflows = room >= px(1.0);
+        let (more_left, more_right) = more_beside(handle.offset().x, room);
+
+        let columns = std::mem::take(&mut self.columns);
+        let row = |cells: Vec<AnyElement>| {
+            cells
                 .into_iter()
                 .enumerate()
-                .map(|(ix, content)| cell(ix).child(content)),
-        );
-    let body = rows.into_iter().enumerate().map(|(row_ix, row)| {
-        h_flex()
+                .map(|(ix, content)| Self::cell(&columns, ix).child(content))
+                .collect::<Vec<_>>()
+        };
+        let header = h_flex()
             .w_full()
-            .items_start()
-            .when(row_ix > 0, |r| r.border_t_1().border_color(rush.hair))
-            .children(
-                row.into_iter()
-                    .enumerate()
-                    .map(|(ix, content)| cell(ix).child(content)),
+            .items_end()
+            .border_b_1()
+            .border_color(rush.border_strong)
+            .font_weight(FontWeight::SEMIBOLD)
+            .children(row(std::mem::take(&mut self.header)));
+        let body: Vec<Div> = std::mem::take(&mut self.rows)
+            .into_iter()
+            .enumerate()
+            .map(|(ix, cells)| {
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .when(ix > 0, |r| r.border_t_1().border_color(rush.hair))
+                    .children(row(cells))
+            })
+            .collect();
+
+        // The box is as wide as its text, so whatever sits beside the table sits next to it.
+        div()
+            .relative()
+            .w(width)
+            .max_w_full()
+            .min_w_0()
+            .on_children_prepainted({
+                let handle = handle.clone();
+                move |_, window, cx| {
+                    let room = handle.max_offset().x;
+                    let changed = state.update(cx, |scroll, _| {
+                        let changed = (scroll.room - room).abs() >= px(1.0);
+                        scroll.room = room;
+                        changed
+                    });
+                    if changed {
+                        let state = state.clone();
+                        window.on_next_frame(move |_, cx| state.update(cx, |_, cx| cx.notify()));
+                    }
+                }
+            })
+            .child(
+                div()
+                    .id(self.id.clone())
+                    .w_full()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .when(overflows, |d| d.pb(SCROLLBAR_ROOM))
+                    .child(
+                        v_flex()
+                            .w(width)
+                            .max_w_full()
+                            .min_w(least)
+                            .type_size(TYPE_SECONDARY)
+                            .text_color(rush.text)
+                            .child(header)
+                            .children(body),
+                    ),
             )
-    });
-    // The box is as wide as its text, so whatever sits beside the table sits next to it.
-    div()
-        .id(id)
-        .w(px(most))
-        .max_w_full()
-        .min_w_0()
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
-        .child(
-            v_flex()
-                .w(px(most))
-                .max_w_full()
-                .min_w(px(least))
-                .type_size(TYPE_SECONDARY)
-                .text_color(rush.text)
-                .child(header_row)
-                .children(body),
-        )
+            .when(more_left, |d| d.child(self.fade(true)))
+            .when(more_right, |d| d.child(self.fade(false)))
+            // Always shown, so the table tells it scrolls sideways before anyone tries.
+            .when(overflows, |d| {
+                d.child(
+                    div().absolute().inset_0().child(
+                        Scrollbar::horizontal(&handle)
+                            .id((self.id.clone(), "scrollbar"))
+                            .mode(ScrollbarMode::Always)
+                            .viewport_from_layout(),
+                    ),
+                )
+            })
+    }
 }
 
 /// A cell's text as it reads: a link's label for the link, without emphasis or code markers.
@@ -192,4 +352,80 @@ fn is_numeric(cell: &str) -> bool {
         && (unit.is_empty()
             || unit == "%"
             || (unit.chars().count() <= 3 && unit.chars().all(char::is_alphabetic)))
+}
+
+#[cfg(all(test, feature = "visual-snapshot"))]
+mod tests {
+    use gpui::{
+        Context, Render, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+    };
+
+    use super::*;
+
+    struct Probe;
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let headers = ["Cách chạy", "Phù hợp khi", "Rủi ro"]
+                .map(String::from)
+                .to_vec();
+            let text = "Muốn chạy liên tục mà không phải tự quản một máy riêng cho việc đó";
+            let rows = vec![["Railway", text, text].map(String::from).to_vec()];
+            let columns = table_columns(&headers, &rows);
+            let cells = |row: &Vec<String>| {
+                row.iter()
+                    .map(|cell| div().child(cell.clone()).into_any_element())
+                    .collect::<Vec<_>>()
+            };
+            let table = data_table(
+                "probe",
+                &columns,
+                cells(&headers),
+                rows.iter().map(cells).collect(),
+                &RushTheme::light(),
+            );
+            div().w(px(400.0)).child(table)
+        }
+    }
+
+    // Failure cases: a cut-off table gives no sign that it goes on, the sign stays on a side
+    // with nothing more, or the table grows past the chat instead of scrolling.
+    #[gpui::test]
+    fn a_table_wider_than_the_chat_scrolls_and_says_so(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Probe);
+        let more = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            (
+                cx.debug_bounds("table-more-left").is_some(),
+                cx.debug_bounds("table-more-right"),
+            )
+        };
+        let (left, right) = more(cx);
+        assert!(!left, "nothing is hidden on the left yet");
+        let right = right.expect("the right side goes on");
+        assert_eq!(
+            right.right(),
+            px(400.0),
+            "the table stops at the chat's edge"
+        );
+
+        let scroll = |cx: &mut VisualTestContext, x: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(100.0), px(20.0)),
+                delta: ScrollDelta::Pixels(point(px(x), px(0.0))),
+                ..Default::default()
+            });
+            let (left, right) = more(cx);
+            (left, right.is_some())
+        };
+        assert_eq!(scroll(cx, -40.0), (true, true));
+        assert_eq!(scroll(cx, -4000.0), (true, false));
+        assert_eq!(scroll(cx, 4000.0), (false, true));
+    }
 }

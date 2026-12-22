@@ -13,8 +13,8 @@ use crate::models::AgentSummary;
 use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    self, RADIUS_SM, RushTheme, SmoothDiv, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    icon_button,
+    self, KeyboardStop as _, RADIUS_SM, RushTheme, SmoothDiv, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, icon_button,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
@@ -512,7 +512,7 @@ pub(super) fn avatar_stack(
         .into_any_element()
 }
 
-/// Makes a list row keyboard-reachable: a Tab stop with an `accent` ring when focused from the
+/// Makes a list row keyboard-reachable: a Tab stop with a ring when focused from the
 /// keyboard. GPUI turns Enter and Space on a focused element into its click. Rows keep a clear
 /// 1px border so the ring does not move them; take 1px off their padding.
 pub(super) fn activatable<T>(
@@ -524,10 +524,14 @@ pub(super) fn activatable<T>(
 where
     T: InteractiveElement + StatefulInteractiveElement + Styled,
 {
-    row.tab_index(0)
+    row.keyboard_stop()
+        // A press hands focus to the page, so Esc and `/` reach it and the search lets go.
+        .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+            window.focus(&this.focus_handle, cx);
+        }))
         .rounded(theme::RADIUS_MD)
         .border_1()
         .border_color(gpui::transparent_black())
-        .focus_visible(move |s| s.border_color(rush.accent))
+        .focus_visible(move |s| s.border_color(rush.focus_edge()))
         .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx)))
 }

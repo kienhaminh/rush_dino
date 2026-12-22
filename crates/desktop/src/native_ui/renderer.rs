@@ -11,7 +11,6 @@ use gpui_component::{
     Icon, h_flex,
     input::{Input, InputEvent, InputState},
     slider::{Slider, SliderEvent, SliderState, SliderValue},
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -29,7 +28,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
     SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    data_table, ghost_button, primary_button, secondary_button, table_columns,
+    data_table, ghost_button, primary_button, secondary_button, table_columns, toggle,
 };
 
 /// Sends a text as the user's next message: what a `send` button does.
@@ -873,15 +872,18 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                         }),
                 )
                 .child(
-                    Switch::new(SharedString::from(format!("{}-{path}-sw", ctx.root_id)))
-                        .checked(checked)
-                        .on_click(move |next, _, cx| {
-                            let val = *next;
-                            se.update(cx, |s, cx| {
-                                s.values.insert(sk.clone(), StateVal::Bool(val));
-                                cx.notify();
-                            });
-                        }),
+                    toggle(
+                        SharedString::from(format!("{}-{path}-sw", ctx.root_id)),
+                        &rush,
+                    )
+                    .checked(checked)
+                    .on_change(move |next, _, cx| {
+                        let val = *next;
+                        se.update(cx, |s, cx| {
+                            s.values.insert(sk.clone(), StateVal::Bool(val));
+                            cx.notify();
+                        });
+                    }),
                 )
                 .into_any_element()
         }
@@ -1163,7 +1165,15 @@ fn render_table(
             )
         })
         .child({
-            let column_sizes = table_columns(columns, &row_strings);
+            // A sortable header keeps room for its arrow, so sorting never moves a column.
+            let sized: Vec<String> = columns
+                .iter()
+                .map(|name| match sortable {
+                    true => format!("{name} ▲"),
+                    false => name.to_string(),
+                })
+                .collect();
+            let column_sizes = table_columns(&sized, &row_strings);
             let header = columns
                 .iter()
                 .enumerate()

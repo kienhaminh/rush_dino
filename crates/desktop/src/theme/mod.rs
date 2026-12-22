@@ -21,12 +21,14 @@ use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 mod animation;
 mod choices;
 mod dialogs;
+mod focus;
 mod motion;
 mod states;
 mod tables;
 pub use animation::*;
 pub use choices::*;
 pub use dialogs::*;
+pub use focus::*;
 pub use motion::*;
 pub use states::*;
 pub use tables::*;
@@ -589,20 +591,6 @@ impl RushTheme {
         ]
     }
 
-    /// [`Self::shadow_lift`] with a soft accent halo, `focus` (0 to 1) of the way in.
-    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
-    fn shadow_lift_focused(&self, focus: f32) -> Vec<BoxShadow> {
-        let mut shadows = self.shadow_lift();
-        if focus > 0.0 {
-            let halo = if self.is_dark { 0.22 } else { 0.12 };
-            shadows.push(
-                BoxShadow::new(px(0.0), px(0.0), self.accent.opacity(halo * focus))
-                    .spread_radius(px(3.0) * focus),
-            );
-        }
-        shadows
-    }
-
     /// The soft light a bot's portrait gives off in its own `color`, painted behind the portrait
     /// as the shadow of a shape a little smaller than it.
     #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
@@ -656,6 +644,22 @@ impl RushTheme {
         }
     }
 
+    /// The tint over the page behind the message under the pointer.
+    pub fn message_hover(&self) -> Hsla {
+        self.tonal.opacity(0.55)
+    }
+
+    /// Edge of whatever holds focus: a text field being typed in, or a control the keyboard is on.
+    /// A neutral just strong enough to read (3:1 on every surface), so typing in a field never
+    /// looks like a selection or an alert.
+    pub fn focus_edge(&self) -> Hsla {
+        if self.is_dark {
+            hex(0x787883)
+        } else {
+            hex(0x8B8B96)
+        }
+    }
+
     /// Fill of the window frame (header row, app sidebar): `chrome`, or its tint when
     /// macOS vibrancy is on. Only the shell root paints it, once.
     pub fn chrome_frame(&self) -> Hsla {
@@ -692,7 +696,7 @@ impl RushTheme {
         c.border = self.border;
         // Field ring is `hairStrong` (web `border-hair-strong`).
         c.input = self.hair2;
-        c.ring = self.accent_text;
+        c.ring = self.focus_edge();
         c.caret = self.primary;
         c.selection = self.accent.alpha(0.25);
 
@@ -1087,8 +1091,8 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
     }
 
     /// For a field that floats over the content it writes into (the chat box): it sits on
-    /// [`RushTheme::shadow_lift`], and focus fades in as a tinted edge with a soft halo instead
-    /// of a hard line, since this field holds focus most of the time.
+    /// [`RushTheme::shadow_lift`], and focus only firms up its edge, since this field holds focus
+    /// most of the time.
     pub fn floating(mut self, id: impl Into<ElementId>) -> Self {
         self.floating = Some(id.into());
         self
@@ -1103,16 +1107,16 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
             return self
                 .frame
                 .border_1()
-                .when(focused, |frame| frame.border_color(rush.accent_text));
+                .when(focused, |frame| frame.border_color(rush.focus_edge()));
         };
         let focus = transition_f32(id, if focused { 1.0 } else { 0.0 }, window, cx);
         let edge = SmoothColor(rush.hair2)
-            .interpolate(&SmoothColor(rush.accent_text.opacity(0.6)), focus)
+            .interpolate(&SmoothColor(rush.border_strong), focus)
             .0;
         self.frame
             .border_1()
             .border_color(edge)
-            .shadow(rush.shadow_lift_focused(focus))
+            .shadow(rush.shadow_lift())
     }
 }
 

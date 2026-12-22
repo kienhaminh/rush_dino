@@ -26,6 +26,13 @@ const LEGACY_DOT_PARSE_ALLOWLIST: &[&str] = &[
 /// Helpers only the theme defines; a copy elsewhere drifts (GĐ2 removed 11 such copies).
 const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loading_line("];
 
+/// Calls the theme wraps, with what to use instead: on their own they let a mouse press take
+/// focus, so the next key draws a focus outline nobody asked for.
+const THEME_ONLY_CALLS: &[(&str, &str)] = &[
+    ("Switch::new(", "theme::toggle"),
+    (".tab_index(", "theme::KeyboardStop"),
+];
+
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 struct TempDirGuard(PathBuf);
@@ -433,6 +440,13 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         let test_file = rel.ends_with("_tests.rs");
 
         if !theme_file {
+            for (call, instead) in THEME_ONLY_CALLS {
+                if text.contains(call) {
+                    errors.push(format!(
+                        "{rel}: `{call}..)` takes focus from a mouse press; use {instead}"
+                    ));
+                }
+            }
             for helper in THEME_ONLY_FNS {
                 if text.contains(helper) {
                     errors.push(format!(

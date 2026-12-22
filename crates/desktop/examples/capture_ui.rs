@@ -299,6 +299,11 @@ fn scenes() -> Vec<Scene> {
             ..click_scene("composer_long", setup_home, COMPOSER)
         },
         scene("home_table", setup_home_table, false),
+        scene("home_table_wide", setup_home_table_wide, false),
+        Scene {
+            final_hover: Some(|w, _| (w / 2.0, 420.0)),
+            ..scene("home_table_wide_hover", setup_home_table_wide, false)
+        },
         // A research reply: a two-column table, then sources as links on lines of their own.
         scene("home_sources", setup_home_sources, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
@@ -2465,6 +2470,36 @@ Các bot đang chạy:\n\n\
 | Architect | claude-opus-5-5 | 3 | 05:12 | 182,340 | 12,904 | $4.21 |\n\
 | Builder | gpt-5.5-codex | 7 | 05:20 | 96,118 | 30,552 | $1.87 |",
             "2026-12-13T05:40:20Z",
+        ),
+    ]);
+}
+
+/// A table with more text than the chat is wide: it scrolls sideways instead of squeezing its
+/// columns, and the same records as JSON in their data card.
+fn setup_home_table_wide(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "tw1",
+            ChatRole::User,
+            "so sánh giúp anh các gói triển khai server",
+            "2026-12-22T03:10:00Z",
+        ),
+        message(
+            "tw2",
+            ChatRole::Assistant,
+            "Đây là bốn cách chạy server, kèm việc phải làm và rủi ro chính:\n\n\
+| Cách chạy | Phù hợp khi | Cần chuẩn bị | Rủi ro chính | Chi phí tháng | Độ trễ |\n\
+| --- | --- | --- | --- | ---: | ---: |\n\
+| Máy cá nhân | Chỉ một người dùng, máy luôn bật | Không cần gì thêm, app tự chạy server | Tắt máy là bot dừng, việc theo lịch bị lỡ | $0 | 2 ms |\n\
+| Railway | Muốn chạy liên tục mà không tự quản máy | Token deploy, volume cho `data.db`, tên miền | Quên gắn volume thì mất dữ liệu sau mỗi lần deploy | $5.20 | 48 ms |\n\
+| VPS riêng | Cần toàn quyền với máy và mạng | Docker, HTTPS, sao lưu hằng ngày | Tự cập nhật bản vá, tự theo dõi ổ đĩa | $12.00 | 31 ms |\n\
+| Mac mini ở nhà | Có sẵn máy, cần chạy công cụ macOS | Tailscale hoặc mở cổng, chống ngủ | Mất điện hoặc mất mạng ở nhà | $3.10 | 9 ms |\n\n\
+Dữ liệu gốc:\n\n\
+```json\n\
+[{\"name\":\"Railway\",\"region\":\"asia-southeast1\",\"image\":\"ghcr.io/kienhaminh/dinobot:latest\",\"volume\":\"/data\",\"cpu\":2,\"memory_mb\":1024,\"last_deploy\":\"2026-12-22T02:41:09Z\"},\n\
+{\"name\":\"VPS\",\"region\":\"sgp1\",\"image\":\"ghcr.io/kienhaminh/dinobot:latest\",\"volume\":null,\"cpu\":4,\"memory_mb\":8192,\"last_deploy\":\"2026-12-20T11:05:44Z\"}]\n\
+```",
+            "2026-12-22T03:10:20Z",
         ),
     ]);
 }

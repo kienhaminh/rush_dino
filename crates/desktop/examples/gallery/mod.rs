@@ -9,7 +9,6 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState, TextareaState},
-    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -249,17 +248,17 @@ impl Gallery {
             .child(
                 row("Switch", r)
                     .child(
-                        Switch::new("switch")
-                            .label("Notifications")
+                        t::toggle("switch", r)
+                            .accessibility_label("Notifications")
                             .checked(self.enabled)
-                            .on_click(cx.listener(|this, v: &bool, _, cx| {
+                            .on_change(cx.listener(|this, v: &bool, _, cx| {
                                 this.enabled = *v;
                                 cx.notify();
                             })),
                     )
                     .child(
-                        Switch::new("locked-switch")
-                            .label("Disabled")
+                        t::toggle("locked-switch", r)
+                            .accessibility_label("Locked")
                             .checked(true)
                             .disabled(true),
                     ),
@@ -513,9 +512,9 @@ impl Gallery {
                 "Notifications",
                 None,
                 Some("Let me know when a task finishes.".into()),
-                [Switch::new("details-notifications")
+                [t::toggle("details-notifications", r)
                     .checked(self.enabled)
-                    .on_click(cx.listener(|this, v: &bool, _, cx| {
+                    .on_change(cx.listener(|this, v: &bool, _, cx| {
                         this.enabled = *v;
                         cx.notify();
                     }))
