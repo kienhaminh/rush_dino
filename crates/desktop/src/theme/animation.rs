@@ -148,9 +148,10 @@ pub fn sidebar_slide_eased(t: f32) -> f32 {
 }
 
 /// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
-/// layer mid-way) and never while the system asks to reduce motion.
+/// layer mid-way) and never while the system asks to reduce motion. Unit tests that draw a
+/// window need the screenshot build too, and step through the motion on the test clock.
 pub fn motion_allowed(cx: &App) -> bool {
-    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
+    (cfg!(test) || !cfg!(feature = "visual-snapshot")) && !cx.reduce_motion()
 }
 
 /// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
@@ -174,7 +175,7 @@ fn system_reduces_motion() -> bool {
 /// settle, skipped under Reduce Motion; none in screenshot builds, so captures never catch a
 /// dialog mid-entrance.
 pub fn dialog_entrance() -> DialogEntrance {
-    if cfg!(feature = "visual-snapshot") {
+    if cfg!(all(feature = "visual-snapshot", not(test))) {
         DialogEntrance::None
     } else {
         DialogEntrance::FadeSlide

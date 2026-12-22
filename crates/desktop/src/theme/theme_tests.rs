@@ -888,3 +888,113 @@ fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
         );
     }
 }
+
+#[test]
+fn shadows_rise_from_lift_to_float_in_the_neutrals_tint() {
+    let reach = |shadows: &[gpui::BoxShadow]| {
+        shadows
+            .iter()
+            .map(|shadow| f32::from(shadow.blur_radius))
+            .fold(0.0, f32::max)
+    };
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let (control, lift, float) = (
+            rush.shadow_control(),
+            rush.shadow_lift(),
+            rush.shadow_float(),
+        );
+        // The higher a layer floats, the wider its light falls.
+        assert!(reach(&control) < reach(&lift) && reach(&lift) < reach(&float));
+        // Light falls from above, never sideways, and stays soft.
+        for shadow in lift.iter().chain(&float) {
+            assert_eq!(shadow.offset.x, px(0.0));
+            assert!(shadow.offset.y >= px(0.0));
+            assert!(shadow.color.a <= 0.4, "{shadow:?}");
+        }
+        // Focus adds its halo to the lift and leaves the lift itself alone.
+        assert_eq!(rush.shadow_lift_focused(0.0), lift);
+        let focused = rush.shadow_lift_focused(1.0);
+        assert_eq!(focused[..lift.len()], lift[..]);
+        assert_eq!(focused.len(), lift.len() + 1);
+    }
+}
+
+#[test]
+fn a_dialog_stands_out_from_the_page_it_dims() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let dimmed = relative_luminance(over(rush.scrim(), rush.canvas));
+        assert!(dimmed < relative_luminance(rush.canvas));
+        assert!(dimmed < relative_luminance(rush.raised));
+        // The page stays there to come back to.
+        assert!(rush.scrim().a < 0.6);
+    }
+}
+
+#[test]
+fn a_portraits_light_stays_a_hint_of_its_colour() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let light = rush.aura(rush.accent);
+        assert!(light.iter().all(|shadow| shadow.color.a <= 0.25));
+        // No edge: every layer is blurred far wider than it is offset.
+        assert!(light.iter().all(|shadow| shadow.offset.y == px(0.0)));
+        assert!(light.iter().all(|shadow| shadow.blur_radius >= px(40.0)));
+    }
+}
+
+#[test]
+fn a_segments_thumb_knows_where_every_segment_sits() {
+    let segment = |x: f32, width: f32| gpui::Bounds {
+        origin: gpui::point(px(x), px(5.0)),
+        size: gpui::size(px(width), px(24.0)),
+    };
+    // The track sits anywhere in the window; spans count from its own left edge.
+    let spans = super::segment_spans(&[segment(102.0, 40.0), segment(144.0, 64.0)]);
+    let inset = f32::from(super::SEGMENT_INSET);
+    assert_eq!(spans, vec![(inset, 40.0), (inset + 42.0, 64.0)]);
+    assert!(super::segment_spans(&[]).is_empty());
+}
+
+#[test]
+fn a_side_panel_leaves_the_page_the_larger_part_and_never_reflows() {
+    use super::{side_panel, side_panel_width};
+    for page in [900.0, 1240.0, 1600.0, 2400.0] {
+        let width = side_panel_width(px(page));
+        assert!((px(340.0)..=px(400.0)).contains(&width));
+        assert!(width < px(page) / 2.0, "{page}: {width:?}");
+    }
+    let width = px(340.0);
+    assert!(side_panel(0.0, width, gpui::div()).is_none());
+    let shown = |share: f32| {
+        let mut panel = side_panel(share, width, gpui::div()).expect("a panel on screen");
+        let style = panel.style();
+        (style.size.width, style.overflow.x)
+    };
+    // Half way in, half its width is on screen and the rest is cut.
+    assert_eq!(
+        shown(0.5),
+        (
+            Some(gpui::Length::from(px(170.0))),
+            Some(gpui::Overflow::Hidden)
+        )
+    );
+    // At rest nothing is cut, so a panel over the page keeps its shadow.
+    assert_eq!(shown(1.0), (Some(gpui::Length::from(width)), None));
+}
+
+#[test]
+fn a_picked_row_is_told_by_its_fill() {
+    use gpui::InteractiveElement as _;
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let fill = |selected: bool| {
+            let mut row = super::pick_row(gpui::div().id("row"), selected, &rush);
+            let style = row.style();
+            assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+            style.background.as_ref().and_then(|fill| fill.color())
+        };
+        assert_eq!(fill(true), Some(rush.selection.into()));
+        assert_eq!(fill(false), Some(gpui::transparent_black().into()));
+        // Open and hovered rows stay apart from each other and from the page.
+        assert_ne!(rush.selection, rush.fill);
+        assert_ne!(rush.fill, rush.canvas);
+    }
+}

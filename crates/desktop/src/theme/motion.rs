@@ -15,7 +15,7 @@ use gpui::{
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_base::motion::{Interpolate, MotionReveal, TransitionId, transition};
+use gpui_base::motion::{Interpolate, TransitionId, transition};
 use gpui_component::{
     Colorize as _, Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
@@ -134,21 +134,29 @@ pub struct Reveal {
 
 impl RenderOnce for Reveal {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let share = reveal_share(
-            (ElementId::Name(self.id.clone()), "reveal"),
-            self.open,
-            window,
-            cx,
-        );
         let id = ElementId::Name(self.id);
-        let part = div().w_full().opacity(share).child(self.part);
-        if share <= 0.0 {
-            Empty.into_any_element()
-        } else if share >= 1.0 {
-            part.id(id).into_any_element()
-        } else {
-            MotionReveal::new(id, share, part.into_any_element()).into_any_element()
+        let share = reveal_share((id.clone(), "reveal"), self.open, window, cx);
+        if share <= 0.0 && !self.open {
+            return Empty.into_any_element();
         }
+        // The part is measured at rest too, so closing starts from the height it has. Until it
+        // has been measured once, an opening part takes no room.
+        let height = window.use_keyed_state((id.clone(), "height"), cx, |_, _| px(0.0));
+        let moving = share < 1.0;
+        let shown = *height.read(cx) * share;
+        div()
+            .on_children_prepainted(move |bounds, _, cx| {
+                if let Some(part) = bounds.first() {
+                    height.update(cx, |height, _| *height = part.size.height);
+                }
+            })
+            .id(id)
+            .w_full()
+            .when(moving, |this| {
+                this.flex_shrink_0().h(shown).overflow_hidden()
+            })
+            .child(div().w_full().opacity(share).child(self.part))
+            .into_any_element()
     }
 }
 
@@ -1114,8 +1122,8 @@ impl RenderOnce for ThemeButton {
 #[cfg(all(test, feature = "visual-snapshot"))]
 mod tests {
     use gpui::{
-        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-        TestAppContext, VisualTestContext, Window, div,
+        AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+        Styled as _, TestAppContext, VisualTestContext, Window, div,
     };
     use gpui_component::{
         Disableable as _, Root, button::ButtonCustomVariant, button::ButtonVariants as _,
@@ -1172,5 +1180,72 @@ mod tests {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
+    }
+
+    /// A disclosure as pages build it: a row, its part, and what sits under them.
+    struct RevealProbe {
+        open: bool,
+    }
+
+    impl Render for RevealProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(super::reveal(
+                    "part",
+                    self.open,
+                    div().h(gpui::px(100.0)).child("Part"),
+                ))
+                .child(div().debug_selector(|| "after".into()).h(gpui::px(10.0)))
+        }
+    }
+
+    // Failure cases: closing drops to no height for a frame before it shrinks, opening shows
+    // the whole part at once, or either ends somewhere else than its state.
+    #[gpui::test]
+    fn a_revealed_part_grows_and_shrinks_without_a_jump(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+        });
+        let (probe, cx) = cx.add_window_view(|_, _| RevealProbe { open: true });
+        let after = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            f32::from(cx.debug_bounds("after").expect("drawn").origin.y)
+        };
+        assert_eq!(
+            after(cx),
+            100.0,
+            "a part open from the start is simply there"
+        );
+
+        for open in [false, true] {
+            probe.update(cx, |probe, cx| {
+                probe.open = open;
+                cx.notify();
+            });
+            let mut heights = vec![after(cx)];
+            for _ in 0..30 {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(16));
+                heights.push(after(cx));
+            }
+            let end = if open { 100.0 } else { 0.0 };
+            assert_eq!(heights.last(), Some(&end), "{heights:?}");
+            assert!(
+                heights.iter().any(|y| *y > 0.0 && *y < 100.0),
+                "{heights:?}"
+            );
+            assert!(
+                heights.windows(2).all(|pair| if open {
+                    pair[0] <= pair[1]
+                } else {
+                    pair[0] >= pair[1]
+                }),
+                "{heights:?}"
+            );
+            assert!((heights[0] - (100.0 - end)).abs() < 1.0, "{heights:?}");
+        }
     }
 }

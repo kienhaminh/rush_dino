@@ -536,7 +536,32 @@ impl Gallery {
         if let Some(meta) = t::meta_row(["Dino", "1 task", "2 occurrences"], r) {
             group = group.child(meta);
         }
+        let open = self.checked;
         group
+            .child(
+                v_flex()
+                    .w_full()
+                    .child(
+                        t::disclosure_row("details-checks", "Checks", "3 passing", open, r)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.checked = !this.checked;
+                                cx.notify();
+                            })),
+                    )
+                    .child(t::reveal(
+                        "details-checks-part",
+                        open,
+                        div()
+                            .pl(t::DISCLOSURE_INSET)
+                            .py_1()
+                            .child(t::note("What the row opens unfolds from it.", r)),
+                    )),
+            )
+            .child(v_flex().w(px(320.)).children(
+                [("Release notes", true), ("Code review", false)].map(|(name, open)| {
+                    t::pick_row(h_flex().id(name).px_2().py_2(), open, r).child(name)
+                }),
+            ))
     }
 
     /// Every control at the one size, then the same size in a dialog, a row and a toolbar
@@ -606,6 +631,7 @@ impl Gallery {
                     .icon(IconName::ListFilter)
                     .label("Filters"),
             )
+            .child(t::menu_button("size-toolbar-menu", "All files", r))
             .child(t::segmented(
                 "size-toolbar-seg",
                 &choices,
@@ -658,7 +684,26 @@ impl Gallery {
             )
             .child(
                 row("Elevation", r)
+                    .child(
+                        div()
+                            .px_4()
+                            .py_3()
+                            .rounded(t::RADIUS_LG)
+                            .bg(r.surface)
+                            .border_1()
+                            .border_color(r.hair)
+                            .shadow(r.shadow_lift())
+                            .child("Lifted"),
+                    )
                     .child(t::floating_surface(div().px_4().py_3(), r).child("Floating surface")),
+            )
+            .child(
+                row("Portrait light", r).child(div().p_4().child(t::portrait_aura(
+                    div().size(px(72.)).rounded(t::RADIUS_PILL).bg(r.accent),
+                    px(72.),
+                    r.accent,
+                    r,
+                ))),
             )
     }
 }

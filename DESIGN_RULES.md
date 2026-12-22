@@ -19,9 +19,9 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 ## Visuals and motion
 
 - **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, and sparklines.
-- **Color**: Neutral surfaces; accent for state, focus, and one primary button per view; status color beside its word. One-sided stripes only for selection/status; shadows only on floating layers.
+- **Color**: Neutral surfaces; accent for state, focus, and one primary button per view; status color beside its word. A chosen row is told by its fill alone; one-sided stripes only for quotes and status; shadows only on floating layers.
 - **Icons**: App icon set for chrome, service logos for services (emoji for user content only); familiar glyphs (pencil, plus, chevron), text for ambiguous actions, icon tile only for a missing logo/picture.
-- **Motion**: Animate only for feedback, state change, or spatial origin; spinners only for noticeably slow work; respect reduced motion.
+- **Motion**: Animate only for feedback, state change, or spatial origin: a panel slides from its edge, a part unfolds from its row, a choice glides to the next; spinners only for noticeably slow work; respect reduced motion.
 
 ## Copy and inline separators
 
@@ -49,7 +49,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 ## Desktop (`crates/desktop/`)
 
 - **Theme**: List exports (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read doc comments, and add new components to `crates/desktop/src/theme/` with a test and `crates/desktop/examples/gallery/` entry.
-- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`.
+- **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `reveal()`, `side_panel()`, `pick_row()`, `menu_button()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`.
 - **Animation**: Define all durations, easings, and springs in `crates/desktop/src/theme/animation.rs`.
 - **Desktop specifics**: A chat message acts like a Slack message: on hover, one toolbar across its top-right edge (Copy, then More when the message has tables, code, data, images or widgets); right-click opens the same menu. Parts of a message show no buttons of their own: their actions open on right-click and from More. Links read as links (link colour, underline on hover), never a filled row. Chat inspector puts the click target and visible verb on the trailing control. Server switching connects in the dialog first (showing attempt and error) and switches the window only once the new server answers.
 - **Automated gates**: `crates/desktop/clippy.toml` and `crates/desktop/src/design_rules_tests.rs`.
