@@ -67,6 +67,8 @@ impl FilePage {
                 let selected = self.song.section == Some(sx) && self.song.line == Some(lx);
                 v_flex()
                     .id(piece_id(&format!("workbench-line-{sx}"), lx))
+                    .relative()
+                    .children(self.mark(place::line(sx, lx), format!("Lyrics, {}", section.name)))
                     .px_2()
                     .py_1()
                     .rounded(RADIUS_SM)

@@ -3,7 +3,10 @@ use std::path::Path;
 
 use gpui::{AppContext as _, Entity, VisualTestAppContext, px, size};
 use rushdino_desktop::{
-    models::{song::Song, spaces::FolderSpace},
+    models::{
+        song::{Song, changes::changes},
+        spaces::FolderSpace,
+    },
     state::AppState,
     theme::AppearancePreference,
     views::{
@@ -13,7 +16,7 @@ use rushdino_desktop::{
 };
 use serde_json::{Value, json};
 
-use super::{apply_base_fixture, file_page, settle};
+use super::{apply_base_fixture, click, file_page, settle};
 
 pub const SCENE: &str = "team_chat";
 const SPACE: &str = "space-1";
@@ -79,11 +82,23 @@ pub fn capture(
                 cx.notify();
             });
             snapshot::chat(&page, chat(stage), app);
+            if stage == Stage::Working {
+                let new = song();
+                let mut old = new.clone();
+                old.notes[1].syllable = None;
+                let bots = [("linh-nguyen", "lyrics"), ("reviewer", "chords")];
+                let cursors = file_page::at_work(PATH, &bots, changes(&old, &new));
+                snapshot::cursors(&page, cursors, app);
+            }
         });
         settle(cx);
         cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
             .expect("next frame");
         settle(cx);
+        if stage == Stage::Done {
+            // The chorus, picked in the arrangement, shows in the chat box.
+            click(cx, window, 700.0, 131.0);
+        }
         let file = format!("{SCENE}_file_{name}_{mode}.png");
         cx.capture_screenshot(window)
             .expect("capture the file's chat")
@@ -159,11 +174,12 @@ fn chat(stage: Stage) -> Value {
             "id": "m1", "state": "open", "listening": false,
             "parts": [
                 part("p1", "Lời cho verse và chorus", "in_progress", "linh-nguyen", &[]),
+                part("p3", "Hợp âm", "in_progress", "reviewer", &[]),
                 part("p2", "Trống", "todo", "builder", &["Lời cho verse và chorus"]),
             ],
             "working": [
                 {"botId": "linh-nguyen", "state": "processing"},
-                {"botId": "reviewer", "state": "pending"}
+                {"botId": "reviewer", "state": "processing"}
             ]
         }),
         Stage::Done => {
@@ -208,6 +224,7 @@ fn song() -> Song {
         "chords": [{"bar":1,"beat":1,"symbol":"Am"},{"bar":2,"beat":1,"symbol":"F"},{"bar":5,"beat":1,"symbol":"C"}],
         "tracks": [
             {"part": "vocal", "instrument": 0, "volume": 0.8, "mute": false, "solo": false},
+            {"part": "chords", "instrument": 2, "volume": 0.8, "mute": false, "solo": false},
             {"part": "drums", "instrument": 1, "volume": 0.8, "mute": false, "solo": false}
         ]
     }))

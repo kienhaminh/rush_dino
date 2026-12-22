@@ -3,11 +3,11 @@ use super::super::{apply_base_fixture, click, file_page, settle};
 use gpui::{AnyWindowHandle, Entity, Modifiers, VisualTestAppContext, point, px};
 use rushdino_desktop::{
     models::{
-        canvas::cursors::CursorBoard,
         canvas::{
             CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing,
             FrameImage, FrameKind, frame_key, parse_frame,
         },
+        cursors::CursorBoard,
         spaces::{FileDetail, FolderSpace},
     },
     state::AppState,

@@ -1,6 +1,6 @@
 //! The whole song at a glance: its sections across, its tracks down, and what each track plays.
 use super::*;
-use crate::models::song::audio::chord_pitches;
+use crate::models::song::{Part, audio::chord_pitches};
 use crate::theme::TypeScale as _;
 use gpui::{Bounds, fill, point, size};
 
@@ -14,34 +14,12 @@ const HEAD_HEIGHT: f32 = 46.0;
 /// A clip draws at most this many marks; a section longer than that shows its start.
 const MARKS_MAX: usize = 2048;
 
-/// What a track is heard as.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Melody,
-    Chords,
-    Bass,
-    Drums,
-    /// The player has no voice for it yet, so its lane stays empty.
-    Silent,
-}
-
-impl Part {
-    fn of(track: &Track) -> Self {
-        match track.part.to_ascii_lowercase().as_str() {
-            "melody" | "voice" | "vocal" | "vocals" => Self::Melody,
-            "chord" | "chords" | "accompaniment" => Self::Chords,
-            "bass" => Self::Bass,
-            "drum" | "drums" | "percussion" => Self::Drums,
-            _ => Self::Silent,
-        }
-    }
-
-    fn editor(self) -> SongTab {
-        match self {
-            Self::Drums => SongTab::Beats,
-            Self::Melody => SongTab::PianoRoll,
-            _ => SongTab::Lyrics,
-        }
+/// The editor that opens for a part picked in the arrangement.
+fn editor(part: Part) -> SongTab {
+    match part {
+        Part::Drums => SongTab::Beats,
+        Part::Melody => SongTab::PianoRoll,
+        _ => SongTab::Lyrics,
     }
 }
 
@@ -201,11 +179,13 @@ impl FilePage {
                 })
                 .cursor_pointer()
                 .child(section.name.clone())
+                .children(self.mark(place::section(ix), &section.name))
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_line(ix, None, cx)))
         });
         let names = song.tracks.iter().enumerate().map(|(ix, track)| {
             h_flex()
                 .id(piece_id("arrangement-track", ix))
+                .relative()
                 .h(px(LANE_HEIGHT))
                 .flex_shrink_0()
                 .pl_3()
@@ -244,7 +224,7 @@ impl FilePage {
                 })
         });
         let lanes = song.tracks.iter().enumerate().map(|(ix, track)| {
-            let part = Part::of(track);
+            let part = track.heard_as();
             let clips = song
                 .sections
                 .iter()
@@ -260,6 +240,7 @@ impl FilePage {
                 .border_b_1()
                 .border_color(rush.hair)
                 .when(self.song.track == Some(ix), |d| d.bg(rush.fill))
+                .children(self.mark(place::track(ix), part_label(&track.part)))
                 .children(clips)
         });
         let bars = numbered(total).map(|bar| {
@@ -416,11 +397,16 @@ impl FilePage {
                 .border_color(if selected { color } else { color.opacity(0.0) })
                 .child(paint)
                 .children(chords)
+                .children(self.mark(
+                    place::clip(ix, sx),
+                    format!("{}, {}", part_label(&track.part), section.name),
+                ))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pick_track(ix, cx);
                     this.song.section = Some(sx);
-                    this.song.tab = part.editor();
+                    this.song.picked = true;
+                    this.song.tab = editor(part);
                     this.sync_selection(cx);
                     cx.notify();
                 }))
@@ -481,6 +467,6 @@ mod tests {
         assert!(hook[0].top < melody[0].top, "a higher note sits higher");
         // The one-bar pattern repeats in every bar.
         assert_eq!(marks_in(&song, &song.tracks[1], Part::Drums, 1, 2).len(), 8);
-        assert!(marks_in(&song, &song.tracks[2], Part::of(&song.tracks[2]), 1, 2).is_empty());
+        assert!(marks_in(&song, &song.tracks[2], song.tracks[2].heard_as(), 1, 2).is_empty());
     }
 }

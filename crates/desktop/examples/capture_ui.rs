@@ -28,6 +28,7 @@ use rushdino_desktop::models::brain::{
     GuidanceEffect, LearningAgendaItem, PinnedInstruction, ResearchBrief, ResearchSource, SimEntry,
     SkillProposal, SkillRecord, SkillUser, UndoState,
 };
+use rushdino_desktop::models::cursors::{Change, ChangeVerb};
 use rushdino_desktop::models::{
     AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole,
     CliModelEntry, CliProviderStatus, CliSignInSession, ConversationRun, ConversationState,
@@ -40,7 +41,9 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind, TransferServer,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
-use rushdino_desktop::views::file_page::snapshot::Contents as FileContents;
+use rushdino_desktop::views::file_page::snapshot::{
+    self as page_snapshot, Contents as FileContents,
+};
 use rushdino_desktop::views::settings::snapshot::{
     self as settings_snapshot, ConnectorPanel, ExportChatsShown, MoveDataFixture, MoveDataShown,
     ServerAuth, SettingsFixture,
@@ -1790,6 +1793,7 @@ fn main() {
         }
         for (scene, path, kind) in [
             ("file_document_markdown", "Launch.md", "doc"),
+            ("file_document_cursors", "Launch.md", "doc"),
             ("file_document_plain_text", "notes.txt", "text"),
             ("file_document_revision", "Launch.md", "doc"),
             ("file_video_empty", "Launch.rdvideo", "video"),
@@ -1833,15 +1837,26 @@ fn main() {
                     FileContents::Document(body.to_owned())
                 };
                 let detail = serde_json::from_value(detail).expect("file detail");
-                file_page::open(
+                let (window, page) = file_page::open(
                     &mut cx,
                     &app_state,
                     ("studio", path),
                     (1240.0, 820.0),
                     Some(detail),
                     contents,
-                )
-                .0
+                );
+                if scene == "file_document_cursors" {
+                    let ticked = Change {
+                        verb: ChangeVerb::Editing,
+                        what: Some("“Review checklist”".into()),
+                        about: "Review checklist".into(),
+                        spots: vec!["block-3".into()],
+                    };
+                    let bots = [("architect", "review checklist"), ("main", "schedule")];
+                    let cursors = file_page::at_work(path, &bots, vec![ticked]);
+                    cx.update(|app| page_snapshot::cursors(&page, cursors, app));
+                }
+                window
             };
             settle(&mut cx);
             let file = format!("{scene}_{mode}.png");

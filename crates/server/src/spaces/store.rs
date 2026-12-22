@@ -1,4 +1,5 @@
 //! My Space stores a desktop catalog, file chats and presence.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use rushdino_agent::conversation::ConversationManager;
-use rushdino_agent::groups::{Groups, PostMessage};
+use rushdino_agent::groups::{working_areas, Groups, PostMessage};
 use rushdino_agent::team_hierarchy::OPERATOR;
 use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
 
@@ -419,12 +420,17 @@ impl SpaceStore {
         let calls = activity
             .map(|log| log.for_mission(&file.mission_id))
             .unwrap_or_default();
+        let areas = match &file.group_id {
+            Some(group) => working_areas(self.pool.as_ref(), group).await?,
+            None => HashMap::new(),
+        };
         Ok(super::cursors::file_cursors(
             Path::new(&space.path),
             &space.id,
             &file.path,
             calls,
             &working,
+            &areas,
             chrono::Utc::now(),
         ))
     }

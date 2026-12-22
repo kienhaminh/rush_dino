@@ -40,7 +40,15 @@ fn cursors(
         .map(|(bot, calls)| (bot.to_owned(), calls))
         .collect();
     let working: Vec<String> = working.iter().map(|b| (*b).to_owned()).collect();
-    file_cursors(Path::new(FOLDER), "space-1", CANVAS, calls, &working, now)
+    file_cursors(
+        Path::new(FOLDER),
+        "space-1",
+        CANVAS,
+        calls,
+        &working,
+        &HashMap::from([("pixel".to_owned(), "hero".to_owned())]),
+        now,
+    )
 }
 
 #[test]
@@ -170,6 +178,10 @@ fn a_bot_that_stopped_lingers_briefly_and_a_working_bot_without_calls_is_listed(
     let ids: Vec<(&str, bool)> = list.iter().map(|c| (c.bot_id.as_str(), c.active)).collect();
     assert_eq!(ids, vec![("main", true), ("pixel", false)]);
     assert!(list[0].doing.is_none() && list[0].at.is_none());
+    assert_eq!(
+        (list[0].area.as_deref(), list[1].area.as_deref()),
+        (None, Some("hero"))
+    );
 }
 
 #[test]

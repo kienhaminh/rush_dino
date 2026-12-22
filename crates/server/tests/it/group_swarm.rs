@@ -250,12 +250,19 @@ async fn jev_picks_who_speaks_and_who_takes_over_a_failed_part() {
     );
 
     let old = chat["round"]["id"].clone();
-    let held = env.llm.pause_request_containing("Do your part now");
+    // Only the bot's own work on the part fails, not the turn in which it took the part.
+    let fail = env.llm.fail_next_reply.clone();
+    let scripted = env.llm.tool_responder.lock().unwrap().clone().unwrap();
+    *env.llm.tool_responder.lock().unwrap() = Some(Arc::new(move |request| {
+        if turn(request)
+            .is_some_and(|(slug, prompt)| slug == "lyrics" && prompt.contains("Do your part now"))
+        {
+            fail.store(true, Ordering::SeqCst);
+        }
+        scripted(request)
+    }));
     api.post(&route, json!({"path":"Rain.song","message":"Other words"}))
         .await;
-    held.wait_for_request().await;
-    env.llm.fail_next_reply.store(true, Ordering::SeqCst);
-    held.release();
     let chat = crate::support::server::wait_until("the third round", || async {
         let chat = api.wait_group(group).await;
         (chat["round"]["id"] != old).then_some(chat)

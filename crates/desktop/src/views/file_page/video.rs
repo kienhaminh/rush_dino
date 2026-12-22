@@ -1,5 +1,6 @@
 //! Editable Space video documents. Commands operate on the same frame timeline as the
 //! Space tool. The player and encoder only ever see immutable snapshots.
+mod changes;
 mod jobs;
 mod ui;
 
@@ -44,6 +45,8 @@ pub(super) struct VideoState {
     input: Option<Entity<InputState>>,
     editing_cue: Option<String>,
     position: u64,
+    /// The user went to this place themselves, so it goes with a message to the team.
+    pub(super) picked: bool,
     player: playback::Player,
     ticking: bool,
     preview_requested: bool,
@@ -91,7 +94,7 @@ impl VideoState {
     }
 
     pub(super) fn selection_label(&self) -> Option<String> {
-        let index = self.selected()?;
+        let index = self.selected().filter(|_| self.picked)?;
         let project = self.project.as_ref()?;
         let clip = &project.clips[index];
         Some(format!(
@@ -246,6 +249,13 @@ impl FilePage {
                 }
                 match Project::parse(file.content.as_deref().unwrap_or("")) {
                     Ok(project) => {
+                        if let Some(old) = &state.project {
+                            this.cursors.note_changes(
+                                &this.path,
+                                changes::changes(old, &project),
+                                std::time::Instant::now(),
+                            );
+                        }
                         let preview = (1..=1800).contains(&project.frames());
                         state.project = Some(project);
                         state.modified_at = file.modified_at;
@@ -430,6 +440,7 @@ impl FilePage {
 
     fn seek_video(&mut self, position: u64, cx: &mut Context<Self>) {
         let Some(p) = &self.video.project else { return };
+        self.video.picked = true;
         self.video.position = position.min(p.frames().saturating_sub(1));
         self.video.player.seek(self.video.position);
         self.tick_video(cx);

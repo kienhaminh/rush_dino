@@ -61,7 +61,7 @@ This message used its {turns} turns, so the group stopped here. Do no more work.
 
 # File
 
-This chat belongs to one file: {path} in the Space {space} (Space ID {id}). Read and change it with the `space` tool; the desktop confirms each change.
+This chat belongs to one file: {path} in the Space {space} (Space ID {id}). Read and change it with the `space` tool; the desktop confirms each change. When you take a part, name the place in the file it works on in `area`.
 
 # Space
 

@@ -9,10 +9,13 @@ use std::{
 use gpui::{Entity, VisualTestAppContext};
 use image::{Rgba, RgbaImage};
 use rushdino_desktop::{
-    models::spaces::{FileDetail, FolderSpace, Load, SpaceTree},
+    models::{
+        cursors::{Change, ChangeVerb},
+        spaces::{FileDetail, FolderSpace, Load, SpaceTree},
+    },
     state::AppState,
     theme::AppearancePreference,
-    views::file_page::snapshot::Contents,
+    views::file_page::snapshot::{self, Contents},
 };
 use rushdino_video::{Aspect, Edit, Project};
 use serde_json::json;
@@ -22,7 +25,7 @@ use super::{apply_base_fixture, file_page, settle};
 const SPACE: &str = "space-film";
 
 /// (scene, file, how long its reading may take).
-const SCENES: [(&str, &str); 7] = [
+const SCENES: [(&str, &str); 8] = [
     ("file_picture", "Campaign/dunes.png"),
     ("file_picture_cutout", "Campaign/logo.svg"),
     ("file_sound", "Campaign/voice-over.wav"),
@@ -30,6 +33,7 @@ const SCENES: [(&str, &str); 7] = [
     ("file_footage", "Campaign/teaser.mp4"),
     ("file_pdf", "Campaign/brief.pdf"),
     ("file_edit", "Campaign/launch.rdvideo"),
+    ("file_edit_cursors", "Campaign/launch.rdvideo"),
 ];
 
 /// What the server says a file is, by its extension.
@@ -62,7 +66,7 @@ pub fn capture(
     let mut saved = Vec::new();
     for (scene, path) in wanted {
         let file = files.path().join(path.rsplit('/').next().unwrap());
-        if !file.exists() && *scene != "file_edit" {
+        if !file.exists() && kind_of(path) != "video" {
             println!("skipped {scene}: ffmpeg is needed to make its file");
             continue;
         }
@@ -88,18 +92,29 @@ pub fn capture(
                 "file": {"id": "media", "spaceId": SPACE, "path": path, "kind": kind_of(path), "conversationId": "chat", "groupId": "group"}
             }))
             .expect("file detail");
-            let (window, _) = file_page::open(
+            let (window, page) = file_page::open(
                 cx,
                 app_state,
                 (SPACE, path),
                 size,
                 Some(detail),
-                if *scene == "file_edit" {
+                if kind_of(path) == "video" {
                     edit(files.path())
                 } else {
                     Contents::File(file.clone())
                 },
             );
+            if *scene == "file_edit_cursors" {
+                let cut = Change {
+                    verb: ChangeVerb::Editing,
+                    what: Some("clip 2".into()),
+                    about: "clip 2".into(),
+                    spots: vec!["clip-1".into()],
+                };
+                let bots = [("builder", "clip 2"), ("linh-nguyen", "captions")];
+                let cursors = file_page::at_work(path, &bots, vec![cut]);
+                cx.update(|app| snapshot::cursors(&page, cursors, app));
+            }
             // Decoding runs on real threads, outside the test clock.
             let since = Instant::now();
             while since.elapsed() < Duration::from_secs(3) {

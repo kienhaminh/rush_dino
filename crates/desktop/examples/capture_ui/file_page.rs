@@ -2,6 +2,7 @@
 use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, px, size};
 use gpui_component::Root;
 use rushdino_desktop::{
+    models::cursors::{Change, CursorAction, CursorBoard, CursorStep, FileCursor},
     shell::RootShell,
     state::AppState,
     views::file_page::{FilePage, snapshot},
@@ -50,6 +51,31 @@ pub fn open(
         .expect("next frame");
     settle(cx);
     (window, page)
+}
+
+/// Bots at work in the file at `path`, each with the place it took on: the first one just made
+/// `changes`, the others have not touched the file yet.
+pub fn at_work(path: &str, bots: &[(&str, &str)], changes: Vec<Change>) -> CursorBoard {
+    let now = std::time::Instant::now();
+    let mut board = CursorBoard::default();
+    let cursor = |(ix, (bot, area)): (usize, &(&str, &str))| {
+        let wrote = (ix == 0).then(|| CursorStep {
+            seq: 1,
+            action: CursorAction::Edit,
+            path: Some(path.to_owned()),
+            ..CursorStep::default()
+        });
+        FileCursor {
+            bot_id: (*bot).to_owned(),
+            active: true,
+            doing: wrote.clone(),
+            at: wrote,
+            area: Some((*area).to_owned()),
+        }
+    };
+    board.apply(bots.iter().enumerate().map(cursor).collect(), now);
+    board.note_changes(path, changes, now);
+    board
 }
 
 /// Goes Back with the button in the page's header: the folder returns, with the app sidebar the

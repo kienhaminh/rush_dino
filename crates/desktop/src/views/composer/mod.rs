@@ -343,6 +343,14 @@ pub fn attached_text(text: &str, paths: &[String]) -> String {
     format!("{text}\n\nAttached:\n{}", list.join("\n"))
 }
 
+/// `text` with what the user has picked in the file, so "this" in it has a meaning.
+pub fn selected_text(text: &str, selection: Option<&str>) -> String {
+    match selection {
+        Some(selection) => format!("{text}\n\nSelected in the file: {selection}"),
+        None => text.to_owned(),
+    }
+}
+
 /// Source references occupy their own lines so the server can associate them with a turn.
 pub fn attached_source_text(text: &str, paths: &[String]) -> String {
     if paths.is_empty() {
@@ -354,6 +362,8 @@ pub fn attached_source_text(text: &str, paths: &[String]) -> String {
 pub enum ComposerEvent {
     Send(ComposerMessage),
     Stop,
+    /// The message goes without what is picked in the file.
+    DropSelection,
 }
 
 /// The @ picker while it is open: the list and which row Enter picks.
@@ -492,7 +502,7 @@ pub struct Composer {
     pub(crate) input: Entity<TextareaState>,
     pub(crate) has_text: bool,
     attachments: Vec<Attachment>,
-    /// A file page's selection, attached by itself ("Chorus, line 2").
+    /// What the user picked on the file's page ("Chorus, line 2"); it goes with the message.
     selection: Option<String>,
     /// The team works on the turn: an empty box offers Stop.
     working: bool,
@@ -951,6 +961,10 @@ impl Composer {
             self.working_label = label;
             cx.notify();
         }
+    }
+
+    pub fn selection(&self) -> Option<&str> {
+        self.selection.as_deref()
     }
 
     pub fn set_selection(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
@@ -2225,16 +2239,32 @@ impl Render for Composer {
                 this.child(
                     h_flex().child(
                         h_flex()
-                            .h(px(22.0))
-                            .px_2()
-                            .gap_1p5()
+                            .max_w_full()
+                            .pl_2()
+                            .pr_0p5()
+                            .py_0p5()
+                            .gap_1()
                             .items_center()
                             .rounded(RADIUS_SM)
                             .bg(rush.item)
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
-                            .child(Icon::new(KitIcon::MousePointer2).size(crate::theme::ICON_SM))
-                            .child(selection),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("Selected: {selection}")),
+                            )
+                            .child(
+                                crate::theme::corner_icon(
+                                    SharedString::from(format!("{}-selection-drop", self.id)),
+                                    KitIcon::X,
+                                    "Leave the selection out of the message",
+                                )
+                                .on_click(cx.listener(
+                                    |_, _, _, cx| cx.emit(ComposerEvent::DropSelection),
+                                )),
+                            ),
                     ),
                 )
             })

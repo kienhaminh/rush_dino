@@ -60,7 +60,7 @@ const LEVELS: &[(u32, &str)] = &[
     ),
     (
         7,
-        "ca32df429a50f37b74de8207d619fc94bc5f0425cd19d0c1195b19d6e7e1b84f",
+        "482856ca1b02510198331e1576f8a466e5aa9e55451aab8605e1790009c4b8bf",
     ),
 ];
 

@@ -108,49 +108,50 @@ impl FilePage {
                     ),
             );
         // Pictures, titles and captions keep one colour each, so a lane reads without its words.
-        let layer = |start: u64, end: u64, label: String, color: gpui::Hsla| {
-            div()
-                .absolute()
-                .left(fraction(start))
-                .w(fraction(end - start))
-                .h_full()
-                .flex()
-                .items_center()
-                .overflow_hidden()
-                .rounded(RADIUS_SM)
-                .bg(color.opacity(0.20))
-                .text_color(rush.text)
-                .px(px(6.))
-                .child(div().min_w_0().truncate().child(label))
-        };
+        let layer =
+            |start: u64, end: u64, label: String, color: gpui::Hsla, mark: Option<AnyElement>| {
+                div()
+                    .absolute()
+                    .left(fraction(start))
+                    .w(fraction(end - start))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .rounded(RADIUS_SM)
+                    .bg(color.opacity(0.20))
+                    .text_color(rush.text)
+                    .px(px(6.))
+                    .child(div().min_w_0().truncate().child(label))
+                    .children(mark)
+            };
         if !p.titles.is_empty() || !p.overlays.is_empty() {
             lanes = lanes.child(
                 div()
                     .relative()
                     .h(px(LAYER_HEIGHT))
-                    .children(p.overlays.iter().map(|o| {
+                    .children(p.overlays.iter().enumerate().map(|(i, o)| {
                         layer(
                             o.start,
                             o.end,
                             file_name(&o.path).to_owned(),
                             rush.series.magenta,
+                            self.mark(changes::picture(i), "Pictures"),
                         )
                     }))
-                    .children(
-                        p.titles
-                            .iter()
-                            .map(|t| layer(t.start, t.end, t.text.clone(), rush.series.indigo)),
-                    ),
+                    .children(p.titles.iter().enumerate().map(|(i, t)| {
+                        let mark = self.mark(changes::title(i), "Titles");
+                        layer(t.start, t.end, t.text.clone(), rush.series.indigo, mark)
+                    })),
             );
         }
         if !p.captions.is_empty() {
-            lanes = lanes.child(
-                div().relative().h(px(LAYER_HEIGHT)).children(
-                    p.captions
-                        .iter()
-                        .map(|c| layer(c.start, c.end, c.text.clone(), rush.series.green)),
-                ),
-            );
+            lanes = lanes.child(div().relative().h(px(LAYER_HEIGHT)).children(
+                p.captions.iter().enumerate().map(|(i, c)| {
+                    let mark = self.mark(changes::caption(i), "Captions");
+                    layer(c.start, c.end, c.text.clone(), rush.series.green, mark)
+                }),
+            ));
         }
         let lane_height = if short { 56. } else { 80. };
         let clip_track = div()
@@ -259,7 +260,7 @@ impl FilePage {
                         );
                     }
                 }
-                cell
+                cell.children(self.mark(changes::clip(i), format!("Clip {}", i + 1)))
             }));
         lanes = lanes.child(clip_track).child(
             div()

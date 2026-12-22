@@ -19,7 +19,7 @@ To update a group, click its name above the conversation and choose **Edit group
 
 ## What happens when you write
 
-1. **The right bots wake up.** A quick read of your message picks the bots whose role it concerns, at most four. The others stay silent. A question or a small change goes to one bot.
+1. **The right bots wake up.** A quick read of your message picks the bots whose role it concerns, at most four. The others stay silent. A question or a small change goes to one bot. When **TypeSafe (Jev)** is connected in **Settings → Providers**, Jev scores every bot against your message in one call. Otherwise the lead's fast model reads it.
 2. **Each takes a part.** The bots speak one at a time, best fit first, so each reads what the others took. A part has one owner.
 3. **They start at once.** Parts that do not depend on each other run side by side. A part that needs another one first starts by itself when that one is done.
 4. **They help each other.** A bot that needs something, or sees a mistake in a teammate's part, names that teammate with `@`. Only the owner changes a part.
@@ -34,7 +34,7 @@ The list above the chat box shows who holds which part and how far it is.
 - **Stop** ends every bot in this chat. Your next message starts afresh.
 - **A question for you** waits in the chat while the other parts go on.
 - **After 24 bot turns** for one message, the group stops, tells you what is unfinished and asks whether to go on.
-- **If a bot fails,** its part goes back on the list for another bot or the lead.
+- **If a bot fails,** its part goes to the next bot that fits, picked the same way, or to the lead.
 
 ## Good to know
 

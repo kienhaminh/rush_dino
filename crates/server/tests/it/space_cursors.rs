@@ -4,7 +4,8 @@
 //! Failure modes this guards:
 //! - a teammate's turn logs its calls in a registry the cursors route never reads;
 //! - a frame queued through Space is not placed on the canvas;
-//! - a bot that finished vanishes at once instead of lingering so its cursor can fade.
+//! - a bot that finished vanishes at once instead of lingering so its cursor can fade;
+//! - a bot at work on a part has no place to rest until its first change lands.
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -60,7 +61,7 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
         };
         let steps = [
             json!({"tool":"space", "args":{"action":"create_file", "parent":CANVAS, "kind":"svg_frame", "name":name}}),
-            json!({"tool":"group_chat", "args":{"action":"create_task", "title":name}}),
+            json!({"tool":"group_chat", "args":{"action":"create_task", "title":name, "area":format!("{name} frame")}}),
         ];
         let taken = messages[turn..]
             .iter()
@@ -68,6 +69,7 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
             .count();
         steps.get(taken).cloned()
     }));
+    let at_work = h.llm.pause_request_containing("Do your part now");
     let (status, sent) = h
         .api
         .call(
@@ -110,6 +112,17 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     let pixel = list.iter().find(|c| c["botId"] == pixel_id).unwrap();
     assert_eq!(pixel["at"]["path"], peer_frame, "{cursors}");
     assert_eq!(pixel["at"]["tool"], "space", "{cursors}");
+    at_work.wait_for_request().await;
+    let areas = h.api.get(&cursors_route).await;
+    assert!(
+        areas
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["botId"] == main_id && c["area"] == "home frame"),
+        "a bot at work rests where it said it works: {areas}"
+    );
+    at_work.release();
     let queued: Vec<String> = sqlx::query_scalar("SELECT path FROM space_local_jobs WHERE space_id=? AND state='waiting_for_device' ORDER BY path")
         .bind(&space_id).fetch_all(h.state.pool().as_ref()).await.unwrap();
     assert_eq!(queued, vec![frame, peer_frame]);

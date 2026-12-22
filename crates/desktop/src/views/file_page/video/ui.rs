@@ -22,7 +22,7 @@ use rushdino_video::{Aspect, Edge, Edit, Project};
 
 use super::super::{header::notice_line, piece_id};
 use super::{
-    FilePage, file_name,
+    FilePage, changes, file_name,
     jobs::{Output, footage, subtitle},
     time,
 };
@@ -247,6 +247,7 @@ impl FilePage {
                     .items_center()
                     .overflow_hidden()
                     .children(v.light().map(stage_light))
+                    .children(self.mark(changes::PREVIEW, "Preview"))
                     .when(empty, |stage| stage.child(stage_glow(&rush)))
                     .child(match image {
                         Some(image) => div()

@@ -29,7 +29,9 @@ use crate::{
         MESSAGE_GROUP_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button,
         message_clock_time, operator_avatar, should_group_consecutive,
     },
-    views::composer::{Composer, ComposerEvent, ComposerMessage, attached_source_text},
+    views::composer::{
+        Composer, ComposerEvent, ComposerMessage, attached_source_text, selected_text,
+    },
 };
 
 use super::round::{GroupRound, render_parts};
@@ -111,6 +113,8 @@ pub(crate) struct FileChat {
     pub ask: SharedString,
     /// Such as edits that are not saved yet.
     pub hold: Box<Hold>,
+    /// Clears what is picked in the file.
+    pub drop_selection: Box<dyn Fn(&mut App)>,
 }
 
 pub struct GroupFeed {
@@ -248,7 +252,12 @@ impl GroupFeed {
         );
     }
 
-    /// What the user has picked in the file, sent along so the team knows what "this" is.
+    #[cfg(all(test, feature = "visual-snapshot"))]
+    pub(crate) fn composer(&self) -> &Entity<Composer> {
+        &self.composer
+    }
+
+    /// What the user has picked in the file; it goes with the next message.
     pub(crate) fn set_selection(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.set_selection(selection, cx));
@@ -272,6 +281,11 @@ impl GroupFeed {
             |this, _, event: &ComposerEvent, cx| match event {
                 ComposerEvent::Send(message) => this.send(message.clone(), cx),
                 ComposerEvent::Stop => this.stop(cx),
+                ComposerEvent::DropSelection => {
+                    if let Some(file) = &this.file {
+                        (file.drop_selection)(cx);
+                    }
+                }
             },
         );
         let task_sub = cx.subscribe(&task_input, |this, input, event: &InputEvent, cx| {
@@ -536,7 +550,7 @@ impl GroupFeed {
             .filter(|(id, _)| id == &composer_id)
             .map(|(_, paths)| paths.clone());
         let paths = message.attachment_paths();
-        let text = message.text;
+        let text = selected_text(&message.text, self.composer.read(cx).selection());
         let sent_reply = self.reply.clone();
         let parent = sent_reply.clone();
 
@@ -594,8 +608,9 @@ impl GroupFeed {
 
     /// A file's attachments are kept on this computer until the server has them all, so a large
     /// one survives a lost connection or a restart.
-    fn stage(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
+    fn stage(&mut self, mut message: ComposerMessage, cx: &mut Context<Self>) {
         let Some(file) = &self.file else { return };
+        message.text = selected_text(&message.text, self.composer.read(cx).selection());
         let target = crate::client::source_drafts::DraftTarget::Space {
             space_id: file.space_id.clone(),
             path: file.path.clone(),
@@ -734,7 +749,7 @@ impl GroupFeed {
         bots.sort();
         bots.dedup();
         Some(match bots.as_slice() {
-            [] => "Choosing who answers".into(),
+            [] => "Reading your message".into(),
             [bot] => format!("{} is working", self.name(bot, cx)),
             more => format!("{} bots are working", more.len()),
         })

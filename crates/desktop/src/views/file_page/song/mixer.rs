@@ -106,6 +106,8 @@ impl FilePage {
         };
         v_flex()
             .id(piece_id("mixer-track", ix))
+            .relative()
+            .children(self.mark(place::strip(ix), format!("{name} mix")))
             .w(px(STRIP_WIDTH))
             .flex_shrink_0()
             .items_center()

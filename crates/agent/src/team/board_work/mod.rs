@@ -278,6 +278,7 @@ impl BoardTurn<'_> {
         title: String,
         description: String,
         owner: Option<&str>,
+        area: Option<String>,
     ) -> Result<BotTask> {
         let owner = match owner {
             Some(owner) => self.work.resolve_bot(owner)?,
@@ -292,6 +293,7 @@ impl BoardTurn<'_> {
                     description,
                     assigned_agent: Some(owner.clone()),
                     created_by: Some(self.actor.clone()),
+                    areas: area.into_iter().collect(),
                     ..Default::default()
                 },
                 Some(group),

@@ -3,6 +3,7 @@
 //! where the user writes and the bots split the work.
 
 mod canvas;
+mod cursors;
 pub mod document;
 mod header;
 mod leave;
@@ -27,7 +28,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use crate::models::canvas::CanvasState;
-use crate::models::canvas::cursors::CursorBoard;
+use crate::models::cursors::CursorBoard;
 use crate::models::spaces::{FileDetail, FileKind};
 use crate::state::AppState;
 use crate::theme::{ActiveRushTheme as _, RushTheme};
@@ -43,7 +44,7 @@ pub mod snapshot {
 
     use super::{AppState, FileKind, FilePage, FileRequest};
     use crate::models::canvas::CanvasState;
-    use crate::models::canvas::cursors::CursorBoard;
+    use crate::models::cursors::CursorBoard;
     use crate::models::song::Song;
     use crate::models::spaces::FileDetail;
 
@@ -105,6 +106,14 @@ pub mod snapshot {
                 }
             }
             view.sync_selection(cx);
+            cx.notify();
+        });
+    }
+
+    /// Puts bots at work on the page.
+    pub fn cursors(view: &Entity<FilePage>, cursors: CursorBoard, cx: &mut App) {
+        view.update(cx, |view, cx| {
+            view.cursors = cursors;
             cx.notify();
         });
     }
@@ -244,8 +253,9 @@ pub struct FilePage {
     board: canvas::BoardState,
     canvas_editor: canvas::CanvasEditorState,
     inspector: canvas::Inspector,
-    /// The bots' cursors on a canvas.
+    /// The bots' cursors on the file, and what they can rest on.
     cursors: CursorBoard,
+    marks: cursors::Marks,
     song: song::SongState,
     video: video::VideoState,
     document: document::DocumentState,
@@ -262,8 +272,8 @@ pub struct FilePage {
     /// The question about unsaved edits is up.
     asking: bool,
     _poll: Task<()>,
-    /// Asks where the bots are, on a canvas only.
-    _cursor_poll: Option<Task<()>>,
+    /// Asks where the bots are.
+    _cursor_poll: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -310,6 +320,7 @@ impl FilePage {
             canvas_editor: canvas::CanvasEditorState::default(),
             inspector: canvas::Inspector::new(kind, window, cx),
             cursors: CursorBoard::default(),
+            marks: cursors::Marks::default(),
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
             document,
@@ -321,7 +332,7 @@ impl FilePage {
             leaving: None,
             asking: false,
             _poll: poll,
-            _cursor_poll: (kind == FileKind::Canvas).then(|| Self::poll_cursors(cx)),
+            _cursor_poll: Self::poll_cursors(cx),
             _subscriptions: document_sub,
         };
         cx.on_release(|this, cx| {
@@ -418,6 +429,18 @@ impl FilePage {
             .update(cx, |team, cx| team.set_selection(selection, cx));
     }
 
+    /// Nothing is picked any more, whatever the editor goes on showing.
+    fn drop_selection(&mut self, cx: &mut Context<Self>) {
+        match self.kind {
+            FileKind::Canvas => self.canvas.select_frame(None),
+            FileKind::Song => self.song.unpick(),
+            FileKind::Video => self.video.picked = false,
+            _ => {}
+        }
+        self.sync_selection(cx);
+        cx.notify();
+    }
+
     /// What the user has picked in the editor, sent along so the team knows what "this" is.
     fn selection_label(&self) -> Option<String> {
         match self.kind {
@@ -463,7 +486,9 @@ impl Render for FilePage {
             0.0
         };
         let header = self.render_header(rush, &panel, window, cx);
+        self.marks.clear();
         let editor = self.render_editor(rush, self.width - taken, window, cx);
+        let cursors = self.cursor_layer(rush, cx);
         let side = (share > 0.0)
             .then(|| self.render_panel(rush, window, cx))
             .and_then(|side| crate::theme::side_panel(share, px(panel.width), side));
@@ -488,7 +513,15 @@ impl Render for FilePage {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(div().flex_1().min_w_0().h_full().child(editor))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(editor)
+                            .children(cursors),
+                    )
                     .when_some(side, |row, side| {
                         if panel.docked {
                             row.child(side)

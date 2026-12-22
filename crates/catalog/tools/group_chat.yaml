@@ -41,6 +41,13 @@ parameters:
       type:
         - array
         - 'null'
+    area:
+      description: >-
+        The place in the shared file this part works on, named as the file names it: a track, a section,
+        a heading, a frame, a clip (`create_task`). Your cursor rests there.
+      type:
+        - string
+        - 'null'
     assignee:
       description: >-
         A member's bot ID or slug, subject to normal board permissions. In a group turn, any member; you

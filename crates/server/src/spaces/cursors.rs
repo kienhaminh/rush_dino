@@ -73,6 +73,8 @@ pub struct FileCursor {
     pub doing: Option<CursorStep>,
     /// The latest call on this file (a frame, a page, the canvas): where the cursor rests.
     pub at: Option<CursorStep>,
+    /// The place in the file the bot named for its part of the work.
+    pub area: Option<String>,
 }
 
 /// The cursors of `file` (a Space-relative path; a canvas's folder) from each bot's recent calls
@@ -83,6 +85,7 @@ pub(crate) fn file_cursors(
     file: &str,
     calls: HashMap<String, Vec<ToolActivity>>,
     working: &[String],
+    areas: &HashMap<String, String>,
     now: DateTime<Utc>,
 ) -> Vec<FileCursor> {
     let mut cursors: Vec<FileCursor> = Vec::new();
@@ -107,6 +110,7 @@ pub(crate) fn file_cursors(
             .max_by_key(|s| s.seq)
             .cloned();
         cursors.push(FileCursor {
+            area: areas.get(&bot).cloned(),
             bot_id: bot,
             active: present,
             doing,
@@ -120,6 +124,7 @@ pub(crate) fn file_cursors(
                 active: true,
                 doing: None,
                 at: None,
+                area: areas.get(bot).cloned(),
             });
         }
     }

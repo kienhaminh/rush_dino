@@ -16,12 +16,12 @@ pub(super) fn capture(
     pref: AppearancePreference,
     path: &Path,
 ) {
-    use rushdino_desktop::models::canvas::cursors::{
-        ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
-    };
     use rushdino_desktop::models::canvas::{
         CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing, FrameImage,
         FrameKind, Layer, frame_key, parse_frame,
+    };
+    use rushdino_desktop::models::cursors::{
+        Change, ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor,
     };
     use rushdino_desktop::models::spaces::{FileDetail, FolderSpace};
     use rushdino_desktop::views::file_page::snapshot as file_page_snapshot;
@@ -145,6 +145,7 @@ pub(super) fn capture(
         active,
         doing: Some(doing.clone()),
         at: Some(at.clone()),
+        area: None,
     };
     let now = std::time::Instant::now();
     let mut cursors = CursorBoard::default();
@@ -179,26 +180,25 @@ pub(super) fn capture(
                     true,
                 )),
                 at: None,
+                area: None,
             },
         ],
         now,
     );
-    cursors.note_change(
-        hero_path,
-        FrameChange {
-            layer: layer_ids[0].0.clone(),
-            verb: ChangeVerb::Moving,
-        },
-        now,
+    let change = |verb, what: Option<&str>, spot: &Option<String>| Change {
+        verb,
+        what: what.map(str::to_owned),
+        about: String::new(),
+        spots: spot.iter().cloned().collect(),
+    };
+    let moved = change(
+        ChangeVerb::Moving,
+        Some("“Sign up button”"),
+        &layer_ids[0].0,
     );
-    cursors.note_change(
-        pricing_path,
-        FrameChange {
-            layer: layer_ids[1].1.clone(),
-            verb: ChangeVerb::Typing,
-        },
-        now,
-    );
+    cursors.note_changes(hero_path, vec![moved], now);
+    let typed = change(ChangeVerb::Typing, Some("“$29 / month”"), &layer_ids[1].1);
+    cursors.note_changes(pricing_path, vec![typed], now);
 
     let detail: FileDetail = serde_json::from_value(json!({
         "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1", "groupId": "file-group" }

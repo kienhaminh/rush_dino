@@ -408,6 +408,15 @@ pub fn file_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+/// A file's name without its extension; a name that is all extension stays whole.
+pub fn file_stem(path: &str) -> &str {
+    let name = file_name(path);
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
+}
+
 /// Everything before the last segment; empty at the Space root.
 pub fn parent_path(path: &str) -> &str {
     path.trim_end_matches('/')

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
-use crate::models::canvas::cursors::FileCursor;
+use crate::models::cursors::FileCursor;
 use crate::models::spaces::{
     FileContent, FileDetail, FileMessageRequest, FolderSpace, KnowledgePage, NewFileKind,
     SpacePresence, SpaceTree,

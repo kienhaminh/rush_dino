@@ -47,6 +47,7 @@ impl FilePage {
             "Ask the team…"
         };
         let page = cx.entity().downgrade();
+        let picked = page.clone();
         let file = FileChat {
             space_id: space.to_owned(),
             path: path.to_owned(),
@@ -56,6 +57,13 @@ impl FilePage {
                     .read_with(cx, |page, _| page.has_edits_to_save())
                     .unwrap_or_default();
                 edits.then(|| "Save your edits before sending them to the team.".into())
+            }),
+            drop_selection: Box::new(move |cx| {
+                let page = picked.clone();
+                // The page tells the chat what is picked, and the chat is still busy here.
+                cx.defer(move |cx| {
+                    let _ = page.update(cx, |page, cx| page.drop_selection(cx));
+                });
             }),
         };
         cx.new(|cx| GroupFeed::for_file(app_state.clone(), file, prompt, window, cx))
@@ -230,5 +238,58 @@ impl FilePage {
                 Err(err) => this.error = Some(err.message),
             },
         );
+    }
+}
+
+#[cfg(all(test, feature = "visual-snapshot"))]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::views::composer::{Composer, ComposerEvent};
+
+    // Failure cases: a message carries a section the user never picked, only because the editor
+    // opens on one; or dismissing it in the chat box leaves it on the page's side and it returns.
+    #[gpui::test]
+    fn only_what_the_user_picked_goes_with_a_message(cx: &mut TestAppContext) {
+        let app_state = cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+            cx.new(|_| AppState::new_idle())
+        });
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            let kind = FileKind::Song;
+            FilePage::new(
+                app_state,
+                "space".into(),
+                "Rain.song".into(),
+                kind,
+                window,
+                cx,
+            )
+        });
+        let composer: Entity<Composer> =
+            page.read_with(cx, |page, cx| page.team.read(cx).composer().clone());
+        let selected = |cx: &gpui::VisualTestContext| {
+            composer.read_with(cx, |c, _| c.selection().map(str::to_owned))
+        };
+        page.update(cx, |page, cx| {
+            let song = serde_json::json!({"format": "rushdino.song", "version": 1, "title": "Rain",
+                "key": "Am", "meter": "4/4", "tempo": 84, "notes": [], "chords": [], "tracks": [],
+                "sections": [{"name": "Verse", "startBar": 1, "bars": 4}]});
+            page.song
+                .load_fixture(serde_json::from_value(song).unwrap());
+            page.sync_selection(cx);
+        });
+        assert_eq!(selected(cx), None);
+
+        page.update(cx, |page, cx| page.pick_line(0, None, cx));
+        assert_eq!(selected(cx).as_deref(), Some("Verse, bars 1–4"));
+
+        composer.update(cx, |_, cx| cx.emit(ComposerEvent::DropSelection));
+        cx.run_until_parked();
+        assert_eq!(selected(cx), None);
+        page.update(cx, |page, cx| page.sync_selection(cx));
+        assert_eq!(selected(cx), None);
     }
 }

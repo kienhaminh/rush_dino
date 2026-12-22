@@ -1,5 +1,5 @@
 //! The parts of a round: board tasks with one owner each, started by the round itself.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rushdino_common::{error::RefusalKind, AppError, Result};
 use sqlx::{Row, SqliteConnection, SqlitePool};
@@ -168,6 +168,21 @@ pub(crate) async fn under_way(
     .fetch_all(pool)
     .await?;
     Ok(open.into_iter().next())
+}
+
+/// Where each bot at work on a part said it works, by bot ID.
+pub async fn working_areas(pool: &SqlitePool, group: &str) -> Result<HashMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT t.assigned_agent,json_extract(t.areas_json,'$[0]') FROM group_parts p \
+         JOIN group_rounds r ON r.id=p.round_id JOIN bot_tasks t ON t.id=p.task_id \
+         WHERE r.group_id=? AND r.state IN ('open','pausing') AND t.status='in_progress' \
+           AND t.assigned_agent IS NOT NULL AND json_array_length(t.areas_json)>0 \
+         ORDER BY p.position",
+    )
+    .bind(group)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Bots holding a part that is started and not done.

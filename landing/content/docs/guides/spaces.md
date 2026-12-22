@@ -23,7 +23,8 @@ If you leave a page with edits that aren't saved yet, RushDino asks what to do w
 
 Every file in a Space has its own group chat. Click the chat button in the page header to show it beside the file. Say what you want done, and the bots whose role it touches take a part each, work on the file and report back in one message. [Groups](groups.md) describes how they split the work.
 
-- What you selected in the file goes with your message, so *"make this louder"* reaches the right bot with the right notes.
+- What you select in a song, a video or a canvas goes with your message, so the bots know what *"make this louder"* is about. The chat box shows it as **Selected**. Click its **×** to leave it out.
+- Each bot at work has a named cursor on the page. It rests on the place the bot took on, such as *Drums* or a heading, and moves to what the bot just changed.
 - All your bots are in the chat. Click the faces at the top of it to take a bot out of this file, or to bring it back.
 - Bots that work on the same file save in turn, and each reads the newest version before it saves.
 

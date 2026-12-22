@@ -45,6 +45,9 @@ pub struct GroupChatArgs {
     assignee: Option<String>,
     /// IDs of parts that must be done before this one starts (`create_task` in a group turn).
     after: Option<Vec<String>>,
+    /// The place in the shared file this part works on, named as the file names it: a track, a
+    /// section, a heading, a frame, a clip (`create_task`). Your cursor rests there.
+    area: Option<String>,
     /// Your part to complete, when you hold several.
     task_id: Option<String>,
     /// Bot managing membership and group settings. Defaults to the creator.
@@ -301,6 +304,7 @@ impl TypedTool for GroupChatTool {
                                 title,
                                 args.description.unwrap_or_default(),
                                 args.assignee.as_deref(),
+                                args.area,
                             )
                             .await?;
                         parts::add(self.groups.pool(), &group, &task.id, &after).await?;
