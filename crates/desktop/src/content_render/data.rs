@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -9,7 +11,7 @@ use serde_json::{Map, Value};
 use crate::fonts::mono_font;
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TableCells, TagTone, TypeScale as _, action_icon, data_table,
-    table_columns, tag,
+    table_columns, table_text, tag,
 };
 
 use super::{card_header, card_shell, render_mono_source};
@@ -288,7 +290,10 @@ fn render_structured_table(
     rush: RushTheme,
 ) -> AnyElement {
     let columns = table_columns(&headers, &rows);
+    let table = Rc::new((headers, rows));
+    let contents = table.clone();
     let cells = move || -> TableCells {
+        let (headers, rows) = &*table;
         let header = headers
             .iter()
             .map(|head| div().child(head.clone()).into_any_element())
@@ -329,7 +334,8 @@ fn render_structured_table(
                 &rush,
             )
             .on(rush.surface)
-            .viewable(cells),
+            .viewable(cells)
+            .copyable(move || table_text(&contents.0, &contents.1)),
         )
         .into_any_element()
 }

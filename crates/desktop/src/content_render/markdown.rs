@@ -594,6 +594,33 @@ pub fn render_markdown(
 
 /// Renders single-paragraph inline Markdown (bold, italic, inline code, links) for table cells
 /// and compact cards with mouse drag text selection.
+/// What a line of Markdown reads as once drawn: a link's label, code without its backticks, no
+/// emphasis markers. Text that only looks like a list or a heading keeps its first characters.
+pub fn inline_text(source: &str) -> String {
+    if !source.contains(['*', '`', '[', '_', '~', '<', '\\', '&']) {
+        return source.to_owned();
+    }
+    let options = markdown::ParseOptions {
+        constructs: markdown::Constructs {
+            block_quote: false,
+            code_fenced: false,
+            code_indented: false,
+            definition: false,
+            heading_atx: false,
+            heading_setext: false,
+            html_flow: false,
+            list_item: false,
+            thematic_break: false,
+            ..markdown::Constructs::gfm()
+        },
+        ..markdown::ParseOptions::gfm()
+    };
+    match markdown::to_mdast(source, &options) {
+        Ok(tree) => tree.to_string(),
+        Err(_) => source.to_owned(),
+    }
+}
+
 pub fn render_inline_markdown(
     element_id: SharedString,
     source: &str,
@@ -661,6 +688,23 @@ pub fn render_selectable_operator_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Failure cases: a copied cell keeps its markers or its link's address, or loses characters
+    // that only look like Markdown.
+    #[test]
+    fn a_line_copies_as_it_reads() {
+        for (source, read) in [
+            ("**Railway** or `data.db`", "Railway or data.db"),
+            ("[the docs](https://example.com/a_b)", "the docs"),
+            ("volume_name and a * b", "volume_name and a * b"),
+            ("`a|b`, items[0], ~5 min", "a|b, items[0], ~5 min"),
+            ("1. _First_", "1. First"),
+            ("# 3 `x`", "# 3 x"),
+            ("$4.21", "$4.21"),
+        ] {
+            assert_eq!(inline_text(source), read);
+        }
+    }
 
     #[test]
     fn web_images_become_links_and_local_images_stay() {

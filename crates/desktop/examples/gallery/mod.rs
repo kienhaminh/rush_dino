@@ -306,6 +306,7 @@ impl Gallery {
                 .map(|row| row.map(String::from).to_vec())
                 .to_vec();
                 let columns = t::table_columns(&headers, &rows);
+                let text = t::table_text(&headers, &rows);
                 let cell = |text: &String| gpui::div().child(text.clone()).into_any_element();
                 t::data_table(
                     "table",
@@ -316,6 +317,7 @@ impl Gallery {
                         .collect(),
                     r,
                 )
+                .copyable(move || text.clone())
             }))
             .child(row("Table too wide to fit", r).child({
                 let headers: Vec<String> = ["Host", "Good for", "What to prepare", "Main risk"]
@@ -338,6 +340,7 @@ impl Gallery {
                 .map(|row| row.map(String::from).to_vec())
                 .to_vec();
                 let columns = t::table_columns(&headers, &rows);
+                let text = t::table_text(&headers, &rows);
                 let cells = move || {
                     let draw = |row: &Vec<String>| {
                         row.iter()
@@ -347,7 +350,9 @@ impl Gallery {
                     (draw(&headers), rows.iter().map(draw).collect())
                 };
                 let (header, body) = cells();
-                t::data_table("wide-table", &columns, header, body, r).viewable(cells)
+                t::data_table("wide-table", &columns, header, body, r)
+                    .viewable(cells)
+                    .copyable(move || text.clone())
             }))
             .child(
                 row("Pick several", r).child(

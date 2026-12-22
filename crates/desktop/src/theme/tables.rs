@@ -3,7 +3,8 @@
 //! frame or fill), its columns take the room their content needs, numbers line up on the right,
 //! and text never wraps into a sliver. A table that would need slivers to fit the chat opens up
 //! and scrolls sideways instead: it fades out on the side that holds more and shows a scrollbar
-//! under its last row, and a button at its top right opens the whole table in a dialog.
+//! under its last row. At its top right, one button copies its contents and, on a table that is
+//! cut off, another opens it whole in a dialog.
 
 use std::rc::Rc;
 
@@ -13,7 +14,9 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    WindowExt as _, h_flex,
+    WindowExt as _,
+    clipboard::Clipboard,
+    h_flex,
     scroll::{Scrollbar, ScrollbarMode},
     v_flex,
 };
@@ -62,8 +65,10 @@ const EDGE_FADE: Pixels = px(28.0);
 /// Room a scrollbar takes beside what it scrolls.
 const SCROLLBAR_ROOM: Pixels = px(14.0);
 
-/// Room at the end of a cut-off table's header for the button that opens it whole.
-const VIEW_ROOM: Pixels = px(28.0);
+/// Space between a table's buttons.
+const BUTTON_GAP: Pixels = px(4.0);
+/// One of a table's buttons and the space before it.
+const BUTTON_ROOM: Pixels = px(24.0);
 /// What the dialog around a whole table takes from the window: its margins, padding and title.
 const VIEW_FRAME: gpui::Size<Pixels> = gpui::size(px(90.0), px(168.0));
 /// The dialog's own padding and edge on both sides of the table.
@@ -71,6 +76,26 @@ const VIEW_PADDING: Pixels = px(42.0);
 
 /// A table's cells, header first.
 pub type TableCells = (Vec<AnyElement>, Vec<Vec<AnyElement>>);
+
+/// A table's contents as text, header first: tabs between cells and a line per row, so it
+/// pastes into a spreadsheet as cells. Rows may be ragged.
+pub fn table_text(headers: &[String], rows: &[Vec<String>]) -> String {
+    let line = |cells: &[String]| {
+        (0..headers.len())
+            .map(|ix| {
+                cells
+                    .get(ix)
+                    .map(|cell| cell.replace(['\t', '\r', '\n'], " "))
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join("\t")
+    };
+    std::iter::once(line(headers))
+        .chain(rows.iter().map(|row| line(row)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// Sizes each column of a table from its header and cell text (Markdown markers left out), so a
 /// short column stays narrow and a long one takes the rest. Rows may be ragged.
@@ -148,6 +173,7 @@ pub fn data_table(
         header,
         rows,
         whole: None,
+        text: None,
         surface: None,
         rush: *rush,
     }
@@ -162,6 +188,8 @@ pub struct DataTable {
     rows: Vec<Vec<AnyElement>>,
     /// Draws the cells again for the dialog that shows the whole table.
     whole: Option<Rc<dyn Fn() -> TableCells>>,
+    /// What the copy button puts on the clipboard.
+    text: Option<Rc<dyn Fn() -> String>>,
     /// `None` on the page, whose message row tints under the pointer.
     surface: Option<Hsla>,
     rush: RushTheme,
@@ -194,6 +222,13 @@ impl DataTable {
     /// `cells` draws its cells again there.
     pub fn viewable(mut self, cells: impl Fn() -> TableCells + 'static) -> Self {
         self.whole = Some(Rc::new(cells));
+        self
+    }
+
+    /// Lets the table be copied from a button at its top right, here and in its dialog. `text`
+    /// is what the button copies (see [`table_text`]).
+    pub fn copyable(mut self, text: impl Fn() -> String + 'static) -> Self {
+        self.text = Some(Rc::new(text));
         self
     }
 
@@ -310,6 +345,14 @@ fn side_fade(left: bool, surface: Option<Hsla>, rush: &RushTheme) -> Div {
         .debug_selector(move || format!("table-more-{}", if left { "left" } else { "right" }))
 }
 
+/// The button that copies a table, which shows a check for a moment once it has.
+fn copy_button(id: impl Into<ElementId>, text: Rc<dyn Fn() -> String>) -> Clipboard {
+    Clipboard::new(id)
+        .value_fn(move |_, _| text().into())
+        .tooltip("Copy table")
+        .accessibility_label("Copy table")
+}
+
 /// Keeps `state` up to date once its scrolling part has been laid out, and draws again when the
 /// room to scroll or the part that shows has changed.
 fn measure(
@@ -338,7 +381,7 @@ impl RenderOnce for DataTable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rush = self.rush;
         let surface = self.surface;
-        let width = self.width();
+        let widest = self.width();
         let state = window.use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| {
             TableScroll::default()
         });
@@ -347,20 +390,44 @@ impl RenderOnce for DataTable {
             (scroll.handle.clone(), scroll.shown, scroll.room.x)
         };
         // Fit the chat while that leaves readable columns; past that, scroll, and open them up.
-        let least: Pixels = self.columns.iter().map(|col| col.min).sum();
-        let roomy = shown > px(0.0) && least > shown;
-        // A cut-off table's rows end short of its edge, so the button never hides the last column.
-        let whole = self.whole.filter(|_| roomy);
-        let end = if whole.is_some() { VIEW_ROOM } else { px(0.0) };
-        let least = if roomy {
-            self.columns.iter().map(|col| col.roomy).sum::<Pixels>() + end
-        } else {
-            least
+        // Rows end short of the table's edge, so its buttons never hide the last column.
+        let room_for = |buttons: usize| match buttons {
+            0 => px(0.0),
+            buttons => BUTTON_ROOM * buttons as f32 + BUTTON_GAP,
         };
+        let copies = usize::from(self.text.is_some());
+        let least: Pixels = self.columns.iter().map(|col| col.min).sum();
+        let roomy = shown > px(0.0) && least + room_for(copies) > shown;
+        let whole = self.whole.filter(|_| roomy);
+        let end = room_for(copies + usize::from(whole.is_some()));
+        let least = end
+            + if roomy {
+                self.columns.iter().map(|col| col.roomy).sum()
+            } else {
+                least
+            };
+        let width = widest + end;
         let (more_left, more_right) = more_beside(handle.offset().x, room);
 
+        let copy = self.text.clone().map(|text| {
+            div()
+                .debug_selector(|| "table-copy".into())
+                .child(copy_button((self.id.clone(), "copy"), text))
+        });
         let view = whole.map(|cells| {
             let columns = self.columns.clone();
+            let text = self.text.clone();
+            div().debug_selector(|| "table-view".into()).child(
+                icon_button_xs((self.id.clone(), "view"))
+                    .icon(gpui_kit_assets::IconName::Maximize2)
+                    .tooltip("View full table")
+                    .accessibility_label("View full table")
+                    .on_click(move |_, window, cx| {
+                        view_table(columns.clone(), cells.clone(), text.clone(), window, cx);
+                    }),
+            )
+        });
+        let buttons = (end > px(0.0)).then(|| {
             h_flex()
                 .absolute()
                 .top_0()
@@ -372,18 +439,11 @@ impl RenderOnce for DataTable {
                 .child(
                     on_surface(h_flex(), surface, &rush, Into::into)
                         .h_full()
-                        .w(VIEW_ROOM)
+                        .w(end)
                         .justify_end()
-                        .debug_selector(|| "table-view".into())
-                        .child(
-                            icon_button_xs((self.id.clone(), "view"))
-                                .icon(gpui_kit_assets::IconName::Maximize2)
-                                .tooltip("View full table")
-                                .accessibility_label("View full table")
-                                .on_click(move |_, window, cx| {
-                                    view_table(columns.clone(), cells.clone(), window, cx);
-                                }),
-                        ),
+                        .gap(BUTTON_GAP)
+                        .children(copy)
+                        .children(view),
                 )
         });
 
@@ -430,7 +490,7 @@ impl RenderOnce for DataTable {
                     ),
                 )
             })
-            .children(view)
+            .children(buttons)
     }
 }
 
@@ -438,6 +498,7 @@ impl RenderOnce for DataTable {
 fn view_table(
     columns: Vec<TableColumn>,
     cells: Rc<dyn Fn() -> TableCells>,
+    text: Option<Rc<dyn Fn() -> String>>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -461,9 +522,17 @@ fn view_table(
             dialog_frame(dialog, DialogWidth::Viewer(width + VIEW_PADDING), cx),
             h_flex()
                 .gap_2()
-                .items_baseline()
-                .child(dialog_title("Table"))
-                .child(note(size, &rush).font_weight(FontWeight::NORMAL)),
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_baseline()
+                        .child(dialog_title("Table"))
+                        .child(note(size, &rush).font_weight(FontWeight::NORMAL)),
+                )
+                .children(
+                    text.clone()
+                        .map(|text| copy_button("whole-table-copy", text)),
+                ),
         )
         .child(WholeTable {
             columns: columns.clone(),
@@ -646,8 +715,10 @@ mod tests {
                 (draw(&headers), rows.iter().map(draw).collect())
             };
             let (header, body) = cells();
-            let table = data_table("probe", &columns, header, body, &RushTheme::light());
-            div().w(px(self.0)).child(table.viewable(cells))
+            let table = data_table("probe", &columns, header, body, &RushTheme::light())
+                .viewable(cells)
+                .copyable(|| "the contents".to_owned());
+            div().w(px(self.0)).child(table)
         }
     }
 
@@ -692,8 +763,8 @@ mod tests {
         assert_eq!(scroll(cx, 4000.0), (false, true));
     }
 
-    // Failure cases: a table that fits still offers to open, the button opens nothing, or the
-    // whole table opens past the window with no way to reach the rest of it.
+    // Failure cases: a table that fits still offers to open, a button does nothing or covers
+    // another, or the whole table opens past the window with no way to reach the rest of it.
     #[gpui::test]
     fn only_a_cut_off_table_opens_whole_and_within_the_window(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -715,6 +786,10 @@ mod tests {
             cx.debug_bounds("table-view").is_none(),
             "nothing is hidden, so there is nothing to open"
         );
+        let copy = cx.debug_bounds("table-copy").expect("any table copies");
+        cx.simulate_click(copy.center(), Default::default());
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), Some("the contents"));
 
         probe.update(cx, |probe, cx| {
             probe.0 = 400.0;
@@ -723,6 +798,8 @@ mod tests {
         draw(cx);
         let button = cx.debug_bounds("table-view").expect("the table is cut off");
         assert_eq!(button.right(), px(400.0), "it sits at the top right");
+        let copy = cx.debug_bounds("table-copy").expect("it still copies");
+        assert!(copy.right() < button.left(), "the two sit side by side");
         cx.simulate_click(button.center(), Default::default());
         draw(cx);
         let whole = cx.debug_bounds("whole-table").expect("the table opened");
