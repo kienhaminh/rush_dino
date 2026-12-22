@@ -15,6 +15,18 @@ fn octave(pitch: i32) -> i32 {
     pitch.div_euclid(12) - 1
 }
 
+/// The lowest and highest keys drawn: a few around the notes, then as many more on each side as
+/// `room` holds, so the keyboard fills a tall page.
+fn key_range(low: i32, high: i32, room: gpui::Pixels) -> (i32, i32) {
+    let (low, high) = ((low - 6).max(0), (high + 6).min(127));
+    let spare = ((f32::from(room) / KEY_HEIGHT) as i32 - (high - low + 1)).max(0);
+    let top = (high + spare / 2).min(127);
+    // What one end of the keyboard has no keys for goes to the other.
+    let bottom = (low - (spare - (top - high))).max(0);
+    let left = spare - (top - high) - (low - bottom);
+    (bottom, (top + left).min(127))
+}
+
 impl FilePage {
     pub(super) fn render_piano(
         &self,
@@ -45,8 +57,18 @@ impl FilePage {
         let pitches = relevant.iter().map(|(_, _, pitch)| *pitch);
         let low = pitches.clone().min().unwrap_or(60).clamp(0, 60);
         let high = pitches.max().unwrap_or(72).clamp(72, 127);
-        let low = (low - 6).max(0);
-        let high = (high + 6).min(127);
+        let (low, high) = key_range(low, high, self.song.piano_room.get());
+        let room = self.song.piano_room.clone();
+        let measure = gpui::canvas(
+            move |area, window, _| {
+                if room.replace(area.size.height) != area.size.height {
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
         // Short phrases fill the editor. Longer sections keep a readable beat width and scroll.
         let beat_width =
             ((editor_width - GRID_MARGIN - KEYS_WIDTH) / count.max(1) as f32).max(32.0);
@@ -167,75 +189,77 @@ impl FilePage {
             .gap_2()
             .child(self.piano_tools(song, selected, &section.name, rush, cx))
             .child(
-                div()
-                    .id("piano-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_x_scroll()
-                    .overflow_y_scroll()
-                    .rounded(RADIUS_SM)
-                    .child(
-                        h_flex()
-                            .w(px(KEYS_WIDTH + count as f32 * beat_width))
-                            .child(v_flex().children(keys))
-                            .child(
-                                div()
-                                    .w(width)
-                                    .h(height)
-                                    .relative()
-                                    .bg(rush.sunken)
-                                    .id("piano-grid")
-                                    .debug_selector(|| "song-piano-grid".into())
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        move |this, event: &gpui::ClickEvent, _, cx| {
-                                            let rect = bounds.get();
-                                            let x: f32 =
-                                                (event.position().x - rect.origin.x).into();
-                                            let y: f32 =
-                                                (event.position().y - rect.origin.y).into();
-                                            if x < 0.0 || y < 0.0 {
-                                                return;
-                                            }
-                                            let snapped = (x / beat_width * f32::from(subdivision))
+                div().relative().flex_1().min_h_0().child(measure).child(
+                    div()
+                        .id("piano-scroll")
+                        .size_full()
+                        .overflow_x_scroll()
+                        .overflow_y_scroll()
+                        .rounded(RADIUS_SM)
+                        .child(
+                            h_flex()
+                                .w(px(KEYS_WIDTH + count as f32 * beat_width))
+                                .child(v_flex().children(keys))
+                                .child(
+                                    div()
+                                        .w(width)
+                                        .h(height)
+                                        .relative()
+                                        .bg(rush.sunken)
+                                        .id("piano-grid")
+                                        .debug_selector(|| "song-piano-grid".into())
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(
+                                            move |this, event: &gpui::ClickEvent, _, cx| {
+                                                let rect = bounds.get();
+                                                let x: f32 =
+                                                    (event.position().x - rect.origin.x).into();
+                                                let y: f32 =
+                                                    (event.position().y - rect.origin.y).into();
+                                                if x < 0.0 || y < 0.0 {
+                                                    return;
+                                                }
+                                                let snapped = (x / beat_width
+                                                    * f32::from(subdivision))
                                                 .floor()
-                                                / f32::from(subdivision);
-                                            let step = snapped.floor() as u32;
-                                            let pitch = high - (y / KEY_HEIGHT).floor() as i32;
-                                            if step < count && pitch >= low && pitch <= high {
-                                                this.toggle_note(
-                                                    start_bar.saturating_add(step / beats),
-                                                    f64::from(
-                                                        snapped - (step / beats * beats) as f32
-                                                            + 1.0,
-                                                    ),
-                                                    pitch,
-                                                    cx,
-                                                );
-                                            }
-                                        },
-                                    ))
-                                    .child(probe)
-                                    .children(rows)
-                                    .children(octaves)
-                                    .children(lines)
-                                    .children(notes)
-                                    .children(playhead)
-                                    .when(is_empty, |grid| {
-                                        grid.child(
-                                            div()
-                                                .absolute()
-                                                .inset_0()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .type_size(TYPE_SECONDARY)
-                                                .text_color(rush.text_muted)
-                                                .child("Click the grid to add a note."),
-                                        )
-                                    }),
-                            ),
-                    ),
+                                                    / f32::from(subdivision);
+                                                let step = snapped.floor() as u32;
+                                                let pitch = high - (y / KEY_HEIGHT).floor() as i32;
+                                                if step < count && pitch >= low && pitch <= high {
+                                                    this.toggle_note(
+                                                        start_bar.saturating_add(step / beats),
+                                                        f64::from(
+                                                            snapped - (step / beats * beats) as f32
+                                                                + 1.0,
+                                                        ),
+                                                        pitch,
+                                                        cx,
+                                                    );
+                                                }
+                                            },
+                                        ))
+                                        .child(probe)
+                                        .children(rows)
+                                        .children(octaves)
+                                        .children(lines)
+                                        .children(notes)
+                                        .children(playhead)
+                                        .when(is_empty, |grid| {
+                                            grid.child(
+                                                div()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .type_size(TYPE_SECONDARY)
+                                                    .text_color(rush.text_muted)
+                                                    .child("Click the grid to add a note."),
+                                            )
+                                        }),
+                                ),
+                        ),
+                ),
             )
             .into_any_element()
     }
@@ -405,4 +429,35 @@ fn piano_key(pitch: i32, lit: bool, rush: &RushTheme) -> gpui::Div {
                     .child(format!("C{}", octave(pitch))),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Failure cases: a tall page leaves a strip without keys, a short one gets keys it can't
+    // show, or the range runs off either end of the keyboard.
+    #[test]
+    fn the_keyboard_fills_the_room_it_has() {
+        assert_eq!(
+            key_range(60, 72, px(0.0)),
+            (54, 78),
+            "before it is measured"
+        );
+        assert_eq!(key_range(60, 72, px(300.0)), (54, 78), "short: it scrolls");
+        let (low, high) = key_range(60, 72, px(815.0));
+        assert_eq!(high - low + 1, 40, "whole keys only");
+        assert!(low < 54 && high > 78, "on both sides of the notes");
+        assert_eq!(
+            key_range(2, 72, px(2000.0)),
+            (0, 99),
+            "the low end is reached"
+        );
+        assert_eq!(
+            key_range(60, 126, px(2000.0)),
+            (28, 127),
+            "the high end is reached"
+        );
+        assert_eq!(key_range(0, 127, px(9000.0)), (0, 127));
+    }
 }

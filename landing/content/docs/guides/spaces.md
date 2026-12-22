@@ -12,7 +12,7 @@ A **Space** is a workspace folder for collaborating with your bot team on real f
 
 ## Open a file
 
-Click a file to open it as a page in the same window. The path in the page header and the back arrow take you back to the folder.
+Click a file to open it in the same window. The file takes the whole window: the sidebar steps aside while you work on it and comes back when you leave. The back arrow and `⌘W` take you back to where you were, and the path in the page header opens the folders above the file.
 
 - **Documents, canvases, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
 - **Pictures, audio, video, and PDFs** open in a viewer: zoom and pan pictures, scrub audio and video, and page through PDFs.
@@ -21,7 +21,7 @@ If you leave a page with edits that aren't saved yet, RushDino asks what to do w
 
 ## Per-file team chat
 
-Every file in a Space has its own conversation thread attached to it. When you open a draft and ask a teammate *"Which finding has the weakest evidence?"*, that discussion stays with the file rather than cluttering your main chat with Dino.
+Every file in a Space has its own conversation thread attached to it. Click the chat button in the page header to show it beside the file. When you open a draft and ask a teammate *"Which finding has the weakest evidence?"*, that discussion stays with the file rather than cluttering your main chat with Dino.
 
 ## Document reviews
 

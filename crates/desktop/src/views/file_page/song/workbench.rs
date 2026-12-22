@@ -43,7 +43,7 @@ impl FilePage {
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(self.render_arrangement(song, rush, cx))
+            .child(self.render_arrangement(song, rush, editor_width, cx))
             .child(
                 div()
                     .flex_shrink_0()

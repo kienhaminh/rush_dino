@@ -66,6 +66,8 @@ pub(super) struct SongState {
     note: Option<usize>,
     /// The track whose fader is held, and the level it is at.
     fader: Option<(usize, f64)>,
+    /// The height the piano roll had in the last frame, for as many keys as it holds.
+    piano_room: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     transport: Transport,
     history: history::History,
 }

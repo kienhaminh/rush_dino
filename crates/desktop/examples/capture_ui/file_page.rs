@@ -8,7 +8,7 @@ use rushdino_desktop::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-use super::settle;
+use super::{click, settle};
 use rushdino_desktop::models::spaces::FileDetail;
 
 /// The app's window on the page of `path` in `space`, and that page.
@@ -45,7 +45,26 @@ pub fn open(
     })
     .expect("fill the page");
     settle(cx);
+    // What the page measured in that frame shows in the next one.
+    cx.update_window(window, |_, window, app| window.simulate_next_frame(app))
+        .expect("next frame");
+    settle(cx);
     (window, page)
+}
+
+/// Goes Back with the button in the page's header: the folder returns, with the app sidebar the
+/// file had covered.
+pub fn back(cx: &mut VisualTestAppContext, app_state: &Entity<AppState>, window: AnyWindowHandle) {
+    let sidebar = |cx: &mut VisualTestAppContext| {
+        cx.update(|app| {
+            let state = app_state.read(app);
+            (state.file_page.is_some(), state.sidebar.visible())
+        })
+    };
+    assert_eq!(sidebar(cx), (true, false), "a file has the whole window");
+    // Just past the traffic lights, where the sidebar's own button would be.
+    click(cx, window, 106.0, 22.0);
+    assert_eq!(sidebar(cx), (false, true), "Back brings the sidebar");
 }
 
 /// Closes the window and leaves no file open for the next scene.
@@ -56,7 +75,8 @@ pub fn close(cx: &mut VisualTestAppContext, app_state: &Entity<AppState>, window
         app_state.update(app, |state, _| {
             state.file_page = None;
             state.file_request = None;
-            state.file_panel = None;
+            state.file_panel = false;
+            state.sidebar.cover(false, None);
         });
     });
     cx.run_until_parked();

@@ -4,8 +4,8 @@ use crate::models::song::audio::chord_pitches;
 use crate::theme::TypeScale as _;
 use gpui::{Bounds, fill, point, size};
 
-/// How wide one bar is drawn.
-const BAR_WIDTH: f32 = 96.0;
+/// The narrowest a bar is drawn: a longer song scrolls.
+const BAR_MIN_WIDTH: f32 = 96.0;
 /// The column that names the tracks.
 const NAMES_WIDTH: f32 = 132.0;
 const LANE_HEIGHT: f32 = 36.0;
@@ -141,6 +141,11 @@ fn marks_in(song: &Song, track: &Track, part: Part, start_bar: u32, bars: u32) -
     }
 }
 
+/// How wide one bar is drawn: a short song spreads over the whole page.
+fn bar_width(total: u32, page: f32) -> f32 {
+    ((page - NAMES_WIDTH) / total.max(1) as f32).max(BAR_MIN_WIDTH)
+}
+
 /// The bars that carry a number, so a very long song still draws a readable ruler.
 fn numbered(total: u32) -> impl Iterator<Item = u32> {
     (0..=total).step_by((total as usize / 256).max(1))
@@ -151,11 +156,13 @@ impl FilePage {
         &self,
         song: &Song,
         rush: RushTheme,
+        editor_width: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         let total = song.total_bars().max(1);
-        let width = px(total as f32 * BAR_WIDTH);
-        let bar_x = |bar: u32| px(bar as f32 * BAR_WIDTH);
+        let bar_width = bar_width(total, editor_width);
+        let width = px(total as f32 * bar_width);
+        let bar_x = |bar: u32| px(bar as f32 * bar_width);
         let ruler = numbered(total).filter(|bar| *bar < total).map(|bar| {
             div()
                 .absolute()
@@ -173,7 +180,7 @@ impl FilePage {
                 .top_0()
                 .bottom(px(2.0))
                 .left(bar_x(section.start_bar.saturating_sub(1)) + px(1.0))
-                .w(px(section.bars as f32 * BAR_WIDTH - 2.0))
+                .w(px(section.bars as f32 * bar_width - 2.0))
                 .px(px(6.0))
                 .flex()
                 .items_center()
@@ -243,7 +250,7 @@ impl FilePage {
                 .iter()
                 .enumerate()
                 .filter_map(|(sx, section)| {
-                    self.render_clip(song, (ix, track, part), (sx, section), rush, cx)
+                    self.render_clip(song, (ix, track, part), (sx, section), bar_width, rush, cx)
                 });
             div()
                 .w(width)
@@ -333,6 +340,7 @@ impl FilePage {
         song: &Song,
         (ix, track, part): (usize, &Track, Part),
         (sx, section): (usize, &crate::models::song::Section),
+        bar_width: f32,
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -354,10 +362,10 @@ impl FilePage {
                 for mark in &marks {
                     let thick = px(3.0);
                     let at = point(
-                        area.left() + px(mark.at * BAR_WIDTH),
+                        area.left() + px(mark.at * bar_width),
                         area.top() + (area.size.height - thick) * mark.top,
                     );
-                    let wide = px((mark.bars * BAR_WIDTH - 1.0).max(3.0));
+                    let wide = px((mark.bars * bar_width - 1.0).max(3.0));
                     window.paint_quad(
                         fill(Bounds::new(at, size(wide, thick)), color.opacity(strength))
                             .corner_radii(px(1.5)),
@@ -375,8 +383,8 @@ impl FilePage {
                 .absolute()
                 .top(px(4.0))
                 .bottom(px(4.0))
-                .left(px(at * BAR_WIDTH + 3.0))
-                .w(px(((until - at) * BAR_WIDTH - 6.0).max(2.0)))
+                .left(px(at * bar_width + 3.0))
+                .w(px(((until - at) * bar_width - 6.0).max(2.0)))
                 .px_1()
                 .rounded(RADIUS_SM)
                 .overflow_hidden()
@@ -398,9 +406,9 @@ impl FilePage {
                 .top(px(3.0))
                 .bottom(px(3.0))
                 .left(px(
-                    section.start_bar.saturating_sub(1) as f32 * BAR_WIDTH + 1.0
+                    section.start_bar.saturating_sub(1) as f32 * bar_width + 1.0
                 ))
-                .w(px(section.bars as f32 * BAR_WIDTH - 2.0))
+                .w(px(section.bars as f32 * bar_width - 2.0))
                 .rounded(RADIUS_SM)
                 .overflow_hidden()
                 .bg(color.opacity(0.14 * strength))
@@ -424,6 +432,19 @@ impl FilePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Failure cases: a short song leaves the end of a wide page empty, or a long one is
+    // squeezed until its bars can't be read.
+    #[test]
+    fn a_short_song_fills_the_page_and_a_long_one_scrolls() {
+        assert_eq!(NAMES_WIDTH + 12.0 * bar_width(12, 1728.0), 1728.0);
+        assert_eq!(bar_width(200, 1728.0), BAR_MIN_WIDTH);
+        assert_eq!(
+            bar_width(12, 0.0),
+            BAR_MIN_WIDTH,
+            "before the page is measured"
+        );
+    }
 
     fn song() -> Song {
         serde_json::from_value(serde_json::json!({

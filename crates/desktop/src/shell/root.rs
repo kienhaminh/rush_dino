@@ -275,7 +275,16 @@ impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let now = std::time::Instant::now();
-        let (active_section, open_in_space, server_status, show_connect, shown, sliding, gated) = {
+        let (
+            active_section,
+            open_in_space,
+            server_status,
+            show_connect,
+            shown,
+            sliding,
+            covered,
+            gated,
+        ) = {
             let s = self.app_state.read(cx);
             (
                 s.active_section,
@@ -287,6 +296,7 @@ impl Render for RootShell {
                 s.connection_chooser_visible(),
                 s.sidebar.shown(now),
                 s.sidebar.sliding(now),
+                s.sidebar.covered(),
                 // A server behind the app: one page covers the window, and nothing else of
                 // the app (sidebar, pages, shortcuts) answers until it updates.
                 s.server_gated(),
@@ -335,6 +345,7 @@ impl Render for RootShell {
         });
         let notch_el = (!is_unconfigured
             && !gated
+            && !covered
             && super::notch_shows(shown, super::traffic_lights_hidden(window)))
         .then(|| notch::show_sidebar_notch(window));
         // The connection state owns this dialog. A successful connection, a
@@ -391,9 +402,6 @@ impl Render for RootShell {
                     this.ensure_chat_view(window, cx)
                         .update(cx, |chat, cx| chat.create_new_chat(cx));
                 }))
-                .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                    this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
-                }))
                 .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(NavSection::Chat, cx)))
                 .on_action(cx.listener(|this, _: &GoBrain, _, cx| this.go(NavSection::Brain, cx)))
                 .on_action(cx.listener(|this, _: &GoBoard, _, cx| this.go(NavSection::Board, cx)))
@@ -401,6 +409,12 @@ impl Render for RootShell {
                     cx.listener(|this, _: &GoChannels, _, cx| this.go(NavSection::Channels, cx)),
                 )
                 .on_action(cx.listener(|this, _: &GoSpaces, _, cx| this.go(NavSection::Spaces, cx)))
+            })
+            // A file's page has no sidebar to toggle: its menu item greys out there.
+            .when(!gated && !covered, |root| {
+                root.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                    this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
+                }))
             })
             // The one `chrome` layer: the app sidebar and page sidebars show it through, so a
             // vibrant tint is never stacked twice.

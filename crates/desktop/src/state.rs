@@ -367,8 +367,7 @@ pub struct AppState {
     pub(crate) board_task_action_error: Option<(String, String)>,
     pub(crate) deleting_task: Option<String>,
     pub(crate) task_delete_error: Option<(String, String)>,
-    /// Pages whose sidebar is hidden (⌘\), for this session only.
-    /// Whether the app sidebar shows (window-wide, every page).
+    /// Whether the app sidebar shows (every page but an open file's), for this session only.
     pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
@@ -376,9 +375,9 @@ pub struct AppState {
     pub file_page: Option<crate::views::file_page::FilePlace>,
     /// What was asked of My Space's page; the page takes it.
     pub file_request: Option<crate::views::file_page::FileRequest>,
-    /// The file page's side panel as the operator last left it; `None` leaves it to the room
-    /// the page has. For this session only.
-    pub file_panel: Option<bool>,
+    /// The team chat beside an open file, as the operator last left it. It starts closed, so a
+    /// file opens with the whole window. For this session only.
+    pub file_panel: bool,
     /// Telegram status per bot id, for the inspector's Communication row.
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
@@ -829,7 +828,7 @@ impl AppState {
             brain: Default::default(),
             file_page: None,
             file_request: None,
-            file_panel: None,
+            file_panel: false,
             telegram_status: HashMap::new(),
             hand_over: None,
             server_gate_waived: None,
@@ -1597,6 +1596,7 @@ impl AppState {
                 self.settings_return = self.active_section;
             }
             self.active_section = section;
+            self.cover_sidebar(cx);
             #[cfg(target_os = "macos")]
             if section != NavSection::Settings
                 && matches!(self.server_status, ServerStatus::Unconfigured)
@@ -1644,6 +1644,16 @@ impl AppState {
         let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
         self.sidebar.toggle(slide_from);
         cx.notify();
+    }
+
+    /// An open file's page has the whole window, without the app sidebar. Called wherever a
+    /// file opens or closes, or the section changes.
+    pub(crate) fn cover_sidebar(&mut self, cx: &mut Context<Self>) {
+        let covered = self.active_section == NavSection::Spaces && self.file_page.is_some();
+        let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
+        if self.sidebar.cover(covered, slide_from) {
+            cx.notify();
+        }
     }
 
     /// The window's width changed: the sidebar hides itself in a narrow window.

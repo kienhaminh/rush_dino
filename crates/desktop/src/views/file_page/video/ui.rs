@@ -246,8 +246,8 @@ impl FilePage {
                     .justify_center()
                     .items_center()
                     .overflow_hidden()
-                    .children(v.light().map(|light| stage_light(light, px(0.))))
-                    .when(empty, |stage| stage.child(stage_glow(px(0.), &rush)))
+                    .children(v.light().map(stage_light))
+                    .when(empty, |stage| stage.child(stage_glow(&rush)))
                     .child(match image {
                         Some(image) => div()
                             .relative()

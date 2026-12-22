@@ -147,11 +147,7 @@ pub mod snapshot {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<FilePage> {
-        app_state.update(cx, |state, _| {
-            if state.sidebar.visible() {
-                state.sidebar.toggle(None);
-            }
-        });
+        app_state.update(cx, |state, _| state.sidebar.cover(true, None));
         cx.new(|cx| {
             FilePage::new(
                 app_state.clone(),
@@ -164,8 +160,8 @@ pub mod snapshot {
         })
     }
 
-    /// Shows the side panel, or hides it; `None` leaves it to the page's width.
-    pub fn show_panel(view: &Entity<FilePage>, open: Option<bool>, cx: &mut App) {
+    /// Shows the team chat, or hides it.
+    pub fn show_panel(view: &Entity<FilePage>, open: bool, cx: &mut App) {
         let app_state = view.read(cx).app_state.clone();
         app_state.update(cx, |state, cx| {
             state.file_panel = open;
@@ -255,7 +251,8 @@ pub struct FilePage {
     document: document::DocumentState,
     focus: FocusHandle,
     viewer: viewer::ViewerState,
-    /// The page's width beside the app sidebar, as of the frame being drawn.
+    /// The page's width, as of the frame being drawn: the window's, once the app sidebar has
+    /// slid away.
     width: f32,
     window_handle: gpui::AnyWindowHandle,
     /// The server connection the page opened on.

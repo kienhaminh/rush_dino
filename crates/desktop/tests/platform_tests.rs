@@ -48,6 +48,17 @@ fn a_file_opens_as_a_page_of_the_main_window(cx: &mut gpui::TestAppContext) {
             ..place
         }))
     );
+    // The file has the window without the sidebar, which every other page keeps.
+    cx.update(|app| {
+        state.update(app, |state, cx| {
+            state.navigate(NavSection::Chat, cx);
+            assert!(state.sidebar.visible());
+            state.navigate(NavSection::Spaces, cx);
+            assert!(!state.sidebar.visible());
+            state.navigate(NavSection::Chat, cx);
+            assert!(state.sidebar.visible());
+        })
+    });
     // A path that leaves the Space opens nothing.
     assert_eq!(asked(cx, "../secrets.md"), None);
 }

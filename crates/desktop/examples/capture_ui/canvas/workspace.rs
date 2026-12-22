@@ -135,17 +135,6 @@ pub(super) fn capture(
             Some(detail),
             file_page_snapshot::Contents::Canvas(Box::new(canvas), CursorBoard::default()),
         );
-        // Without the sidebar the page is as wide as the window, which is what this scene steps
-        // through.
-        cx.update(|app| {
-            app_state.update(app, |state, cx| {
-                if state.sidebar.visible() {
-                    state.sidebar.toggle(None);
-                    cx.notify();
-                }
-            })
-        });
-        settle(cx);
         let state = |cx: &mut VisualTestAppContext| {
             cx.update(|app| file_page_snapshot::canvas_state(&view, app))
         };

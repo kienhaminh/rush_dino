@@ -20,8 +20,8 @@ use super::{FileKind, FilePage};
 use crate::models::media;
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    RADIUS_WORK, RushTheme, action_icon, dock_number, loading_line, notice, secondary_button,
-    stage_glow, stage_light,
+    RushTheme, action_icon, dock_number, loading_line, notice, secondary_button, stage_glow,
+    stage_light,
 };
 
 /// The file on disk as it was last read: a poll reads it again only once this changes.
@@ -232,12 +232,12 @@ impl FilePage {
             Shown::Picture(view) => Some(view.light()),
             Shown::Sound(view) => match view.light() {
                 Some(cover) => Some(cover),
-                None => return Some(stage_glow(RADIUS_WORK, &rush).into_any_element()),
+                None => return Some(stage_glow(&rush).into_any_element()),
             },
             Shown::Footage(view) => view.player.light(),
             _ => None,
         };
-        light.map(|light| stage_light(light, RADIUS_WORK).into_any_element())
+        light.map(|light| stage_light(light).into_any_element())
     }
 
     pub(super) fn render_viewer(

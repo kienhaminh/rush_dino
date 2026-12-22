@@ -14,6 +14,9 @@ use super::{RushTheme, TYPE_MICRO, TypeScale as _, floating_surface};
 /// The room a dock takes from the bottom of its stage: its own height and a gap on each side.
 pub const DOCK_CLEARANCE: gpui::Pixels = px(72.0);
 
+/// How far [`stage_light`] runs past its stage, more than the faded border of its picture.
+const LIGHT_BLEED: gpui::Pixels = px(24.0);
+
 /// How much of a stage's own colours reaches the page behind it.
 pub(super) const STAGE_LIGHT: f32 = 0.22;
 
@@ -57,20 +60,16 @@ pub fn dock_number(text: String, width: f32, rush: &RushTheme) -> gpui::AnyEleme
 }
 
 /// The light of a stage whose content has no colours of its own (a recording): the app's own,
-/// rising from the bottom. `corner` rounds its left corners, as in [`stage_light`].
+/// rising from the bottom.
 #[allow(clippy::disallowed_methods)] // The one glow behind a stage; pages take it from here.
-pub fn stage_glow(corner: gpui::Pixels, rush: &RushTheme) -> Div {
+pub fn stage_glow(rush: &RushTheme) -> Div {
     let strength = if rush.is_dark { 1.4 } else { 1.0 };
     let rise = |angle: f32, color: gpui::Hsla, strong: f32| {
-        div()
-            .absolute()
-            .inset_0()
-            .rounded_l(corner)
-            .bg(gpui::linear_gradient(
-                angle,
-                gpui::linear_color_stop(color.opacity(strong * strength), 0.0),
-                gpui::linear_color_stop(color.opacity(0.0), 0.7),
-            ))
+        div().absolute().inset_0().bg(gpui::linear_gradient(
+            angle,
+            gpui::linear_color_stop(color.opacity(strong * strength), 0.0),
+            gpui::linear_color_stop(color.opacity(0.0), 0.7),
+        ))
     };
     div()
         .absolute()
@@ -81,14 +80,15 @@ pub fn stage_glow(corner: gpui::Pixels, rush: &RushTheme) -> Div {
 
 /// The page behind a stage, lit by the colours of what the stage shows (`light` is that
 /// picture blurred past recognition): strong enough to feel, faint enough that the header's
-/// text keeps its contrast. `corner` rounds its left corners: a stage that is the whole page
-/// follows the page's own edge against the sidebar.
-pub fn stage_light(light: Arc<RenderImage>, corner: gpui::Pixels) -> Div {
-    div().absolute().inset_0().child(
-        img(gpui::ImageSource::Render(light))
-            .size_full()
-            .rounded_l(corner)
-            .object_fit(ObjectFit::Fill)
-            .opacity(STAGE_LIGHT),
+/// text keeps its contrast. A stretched picture fades out along its own border, so it runs
+/// past the stage's edges by [`LIGHT_BLEED`].
+pub fn stage_light(light: Arc<RenderImage>) -> Div {
+    div().absolute().inset_0().overflow_hidden().child(
+        div().absolute().inset(-LIGHT_BLEED).child(
+            img(gpui::ImageSource::Render(light))
+                .size_full()
+                .object_fit(ObjectFit::Fill)
+                .opacity(STAGE_LIGHT),
+        ),
     )
 }

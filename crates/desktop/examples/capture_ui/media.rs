@@ -115,6 +115,9 @@ pub fn capture(
                 .expect("save the viewer");
             println!("captured {name}");
             saved.push(name);
+            if *scene == "file_picture" && suffix.is_empty() {
+                file_page::back(cx, app_state, window);
+            }
             file_page::close(cx, app_state, window);
         }
     }

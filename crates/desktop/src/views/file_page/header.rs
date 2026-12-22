@@ -35,15 +35,13 @@ pub(super) struct SidePanel {
     pub width: f32,
 }
 
-/// How much page a kind needs before the team chat opens by itself, and what its editor keeps
-/// when the chat docks beside it.
-fn room(kind: FileKind) -> (f32, f32) {
+/// What a kind's editor keeps when the team chat docks beside it; with less, the chat floats
+/// over it.
+fn room(kind: FileKind) -> f32 {
     match kind {
-        FileKind::Doc | FileKind::Text => (960.0, 560.0),
-        FileKind::Song => (1240.0, 700.0),
-        // The picture is the page: its chat waits for a click.
-        FileKind::Video => (f32::MAX, 700.0),
-        _ => (f32::MAX, 520.0),
+        FileKind::Doc | FileKind::Text => 560.0,
+        FileKind::Song | FileKind::Video => 700.0,
+        _ => 520.0,
     }
 }
 
@@ -57,14 +55,9 @@ impl FilePage {
                 width: self.canvas_editor.panel.width(),
             };
         }
-        let (alone, beside) = room(self.kind);
         SidePanel {
-            open: self
-                .app_state
-                .read(cx)
-                .file_panel
-                .unwrap_or(self.width >= alone),
-            docked: self.width - super::team::TEAM_WIDTH >= beside,
+            open: self.app_state.read(cx).file_panel,
+            docked: self.width - super::team::TEAM_WIDTH >= room(self.kind),
             width: super::team::TEAM_WIDTH,
         }
     }
@@ -251,7 +244,7 @@ impl FilePage {
             .toggled(open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.app_state.update(cx, |state, cx| {
-                    state.file_panel = Some(!open);
+                    state.file_panel = !open;
                     cx.notify();
                 });
             }))

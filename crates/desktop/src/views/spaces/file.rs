@@ -64,8 +64,9 @@ impl SpacesView {
             Leave::Quit => cx.quit(),
             Leave::Gone => {}
         }
-        // The folder may have changed while the file covered it.
         self.app_state.update(cx, |state, cx| {
+            state.cover_sidebar(cx);
+            // The folder may have changed while the file covered it.
             if state.active_section == NavSection::Spaces && state.file_page.is_none() {
                 state.refresh_spaces(cx);
             }

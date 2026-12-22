@@ -738,7 +738,7 @@ impl Gallery {
                         .relative()
                         .w(px(360.))
                         .h(px(140.))
-                        .child(t::stage_glow(t::RADIUS_LG, r))
+                        .child(t::stage_glow(r))
                         .child(t::dock(
                             [
                                 t::action_icon("dock-out", IconName::Minus, "Zoom out")
