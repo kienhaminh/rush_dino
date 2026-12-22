@@ -1,0 +1,123 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: rgb(236, 236, 240); }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  iframe { position: absolute; border: 0; background: #fff; box-shadow: 0 1px 4px #0003; }
+  #glass { position: absolute; inset: 0; }
+  #ring { position: absolute; border: 2px solid #4f46e5; pointer-events: none; display: none; box-sizing: border-box; }
+</style>
+<div id="world"></div><div id="glass"></div><div id="ring"></div>
+<script>
+const SVGS = /*SVGS*/[];
+const app = (kind, data) => window.webkit?.messageHandlers?.board?.postMessage(JSON.stringify({ kind, ...data }));
+
+// Frames about as heavy as the user's own mocks (30 to 100 KB of HTML each).
+function screen(n) {
+  const hue = (n * 47) % 360, rows = 34 + (n % 5) * 16;
+  const icon = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8c0-3.3 2.7-6 6-6s6 2.7 6 6-2.7 6-6 6"/><circle cx="8" cy="8" r="2.4"/></svg>`;
+  const css = Array.from({ length: 90 }, (_, i) => `.u${i}{padding:${i % 12}px;letter-spacing:.0${i % 9}em;border-radius:${i % 14}px}`).join("\n");
+  const row = (i) => `<div class="row" style="display:flex;align-items:center;gap:12px;height:44px;padding:0 16px;border-bottom:1px solid hsl(${hue} 20% 92%)"><span class="ico" style="color:hsl(${hue} 60% 45%)">${icon}</span><b style="width:220px;font-weight:600">Mục số ${i + 1} của khung ${n}</b><span style="flex:1;color:#667;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Một dòng mô tả dài vừa phải để chữ phải được dàn và cắt đúng chỗ</span><i style="font-style:normal;padding:3px 10px;border-radius:99px;background:hsl(${(hue + i * 9) % 360} 80% 93%);box-shadow:0 1px 2px #0001">Đang chạy</i><time style="color:#99a">${i % 24}:0${i % 10}</time></div>`;
+  return `<!doctype html><meta charset="utf-8"><style>${css}
+body{margin:0;font:14px -apple-system,sans-serif;color:#223;background:linear-gradient(160deg,hsl(${hue} 60% 98%),#fff)}
+.side{position:absolute;left:0;top:0;bottom:0;width:240px;background:hsl(${hue} 30% 96%);backdrop-filter:blur(6px)}
+.main{position:absolute;left:240px;right:0;top:0;bottom:0;overflow:hidden}
+.card{margin:20px;border-radius:14px;background:#fff;box-shadow:0 8px 30px #0001,0 1px 3px #0002}
+.dot{animation:p 1.2s infinite alternate}@keyframes p{to{opacity:.3}}</style>
+<div class="side">${Array.from({ length: 18 }, (_, i) => `<div style="display:flex;gap:10px;padding:9px 16px" class="u${i}">${icon}<span>Mục ${i}</span></div>`).join("")}</div>
+<div class="main"><h1 style="margin:24px 24px 0;font-size:28px">Màn hình ${n}</h1><div class="card">${Array.from({ length: rows }, (_, i) => row(i)).join("")}</div></div>
+<script>/* a frame's own code */ window.mine = 1;${n === 9 ? "try{parent.document.title;window.reach='READ'}catch(e){window.reach='blocked'}parent.postMessage({mine:{reach:window.reach,bridge:!!(window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.rush),board:!!(window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.board)}},'*');try{webkit.messageHandlers.board.postMessage('{\"kind\":\"forged\"}')}catch(e){}" : ""}<\/script>`;
+}
+const W = 1440, H = 900, GAP = 120, COLS = 6;
+const board = {
+  frames: [], x: 0, y: 0, z: 1, waiting: new Map(), next: 0, mine: null, wheels: 0, gestures: 0, bytes: 0, picks: 0,
+  async build(count) {
+    const t = performance.now(), loads = [];
+    for (let i = 0; i < count; i++) {
+      const s = SVGS[i], f = document.createElement("iframe");
+      const src = s ? `<!doctype html><meta charset="utf-8"><style>body{margin:0}svg{display:block}</style>${s.src}` : screen(i);
+      const box = { x: (i % COLS) * (W + GAP), y: Math.floor(i / COLS) * (H + GAP), w: s ? s.w : W, h: s ? s.h : H };
+      f.sandbox = "allow-scripts";
+      f.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px`;
+      loads.push(new Promise((r) => (f.onload = r)));
+      f.srcdoc = src;
+      world.append(f);
+      this.bytes += src.length;
+      this.frames.push({ ...box, el: f });
+    }
+    await Promise.all(loads);
+    return { ms: Math.round(performance.now() - t), kb: Math.round(this.bytes / 1024), frames: count };
+  },
+  view(x, y, z) {
+    Object.assign(this, { x, y, z });
+    world.style.transform = `translate(${x}px,${y}px) scale(${z})`;
+  },
+  fit(pad = 40) {
+    const w = Math.max(...this.frames.map((f) => f.x + f.w)), h = Math.max(...this.frames.map((f) => f.y + f.h));
+    const z = Math.min((innerWidth - pad * 2) / w, (innerHeight - pad * 2) / h);
+    this.view(pad, pad, z);
+    return z;
+  },
+  look(i, z) { const f = this.frames[i]; this.view(40 - f.x * z, 40 - f.y * z, z); },
+  ask(i, ask, args) {
+    const id = ++this.next;
+    return new Promise((r) => { this.waiting.set(id, r); this.frames[i].el.contentWindow.postMessage({ ask, id, args }, "*"); });
+  },
+  at(px, py) {
+    const x = (px - this.x) / this.z, y = (py - this.y) / this.z;
+    const i = this.frames.findIndex((f) => x >= f.x && y >= f.y && x < f.x + f.w && y < f.y + f.h);
+    return i < 0 ? null : { i, x: x - this.frames[i].x, y: y - this.frames[i].y };
+  },
+  async pick(px, py) {
+    const hit = this.at(px, py);
+    if (!hit) return null;
+    const el = await this.ask(hit.i, "pick", hit), f = this.frames[hit.i];
+    if (!el) return null;
+    ring.style.cssText = `display:block;left:${this.x + (f.x + el.box[0]) * this.z}px;top:${this.y + (f.y + el.box[1]) * this.z}px;width:${el.box[2] * this.z}px;height:${el.box[3] * this.z}px`;
+    return { frame: hit.i, ...el };
+  },
+  // Moves the board every frame for `ms` and reports how evenly the frames came.
+  run(kind, ms, hint) {
+    world.style.willChange = hint ? "transform" : "";
+    const z0 = this.z, x0 = this.x, y0 = this.y, gaps = [], work = [];
+    return new Promise((done) => {
+      const start = performance.now();
+      let last = start;
+      const step = (now) => {
+        const p = (now - start) / ms;
+        if (now > start) gaps.push(now - last);
+        last = now;
+        if (p >= 1) {
+          world.style.willChange = "";
+          this.view(x0, y0, z0);
+          gaps.shift();
+          const s = [...gaps].sort((a, b) => a - b), q = (k) => +(s[Math.min(s.length - 1, Math.floor(s.length * k))] || 0).toFixed(1);
+          return done({ fps: Math.round((1000 * gaps.length) / gaps.reduce((a, b) => a + b, 0)), median: q(0.5), p95: q(0.95), worst: q(1), over25: gaps.filter((g) => g > 25).length, over50: gaps.filter((g) => g > 50).length, n: gaps.length });
+        }
+        const a = p * Math.PI * 4;
+        if (kind === "pan") this.view(x0 + Math.sin(a) * 700, y0 + Math.cos(a) * 400 - 400, z0);
+        if (kind === "zoom") { const z = z0 * Math.pow(6, (1 - Math.cos(a)) / 2), k = z / z0; this.view(innerWidth / 2 - (innerWidth / 2 - x0) * k, innerHeight / 2 - (innerHeight / 2 - y0) * k, z); }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  },
+};
+addEventListener("message", (e) => {
+  if (e.data?.mine) return void (board.mine = e.data.mine);
+  const r = board.waiting.get(e.data?.id);
+  if (r) { board.waiting.delete(e.data.id); r(e.data.reply); }
+});
+glass.addEventListener("click", async (e) => {
+  board.picks++;
+  app("picked", { hit: await board.pick(e.clientX, e.clientY), sent: e.timeStamp });
+});
+addEventListener("wheel", (e) => {
+  e.preventDefault();
+  board.wheels++;
+  if (e.ctrlKey || e.metaKey) return;
+  board.view(board.x - e.deltaX, board.y - e.deltaY, board.z);
+  app("view", { at: Date.now() });
+}, { passive: false });
+for (const t of ["gesturestart", "gesturechange", "gestureend"]) addEventListener(t, (e) => { e.preventDefault(); board.gestures++; });
+</script>
