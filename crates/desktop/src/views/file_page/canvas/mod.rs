@@ -16,7 +16,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img,
     prelude::FluentBuilder as _, px, white,
 };
-use gpui_component::{Disableable as _, Icon, h_flex, v_flex};
+use gpui_component::{Disableable as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{FilePage, piece_id, spawn_api};
@@ -1161,6 +1161,7 @@ impl FilePage {
                     "Show layers"
                 },
             )
+            .selected(layers_open)
             .toggled(layers_open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.board.layers_open = Some(!layers_open);

@@ -347,6 +347,7 @@ impl FilePage {
                                         },
                                     )
                                     .disabled(empty)
+                                    .selected(v.theater)
                                     .toggled(v.theater)
                                     .on_click(cx.listener(
                                         |this, _, _, cx| {

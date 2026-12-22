@@ -7,7 +7,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, h_flex,
+    Icon, Selectable as _, h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -216,6 +216,7 @@ impl FilePage {
                     let shown = panel.open && self.canvas_editor.panel == which;
                     let label = format!("{} {name}", if shown { "Hide" } else { "Show" });
                     action_icon(id, icon, label)
+                        .selected(shown)
                         .toggled(shown)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.canvas_editor.open = Some(!shown);
@@ -241,6 +242,7 @@ impl FilePage {
                     "Show team chat"
                 },
             )
+            .selected(open)
             .toggled(open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.app_state.update(cx, |state, cx| {
