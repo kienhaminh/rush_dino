@@ -28,7 +28,7 @@ mod native {
     };
 
     use crate::my_space::MySpace;
-    use crate::web::{Listener, reaching_out, turn};
+    use crate::web::{Listener, page_processes, reaching_out, turn};
 
     fn look(
         space: &MySpace,
@@ -177,12 +177,22 @@ fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new E
         let _ = look(&space, "out.html", (400, 300), 0);
         assert_eq!(outside.heard(), 0, "the page reached outside");
 
-        // A page that never ends does not hold the bot.
+        // A page that never ends does not hold the bot, and is not left running.
+        let before = page_processes();
         write("stuck.html", "<script>for (;;) {}</script>");
         let started = Instant::now();
         let stuck = look(&space, "stuck.html", (400, 300), 0).unwrap_err();
         println!("stuck: {stuck}");
         assert!(started.elapsed() < Duration::from_secs(12));
+        let busy = || {
+            let mut now = page_processes().into_iter();
+            now.any(|(pid, share)| share > 50. && !before.contains_key(&pid))
+        };
+        assert!(busy(), "the page never ran");
+        while busy() {
+            turn();
+            assert!(started.elapsed() < Duration::from_secs(20), "still running");
+        }
 
         // The file page runs it, and a bot's save loads it again where the user was.
         let scrolling = |note: &str| {

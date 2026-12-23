@@ -2045,6 +2045,7 @@ pub fn kind_icon(kind: FileKind) -> KitIcon {
     match kind {
         FileKind::Folder => KitIcon::Folder,
         FileKind::Canvas => KitIcon::PanelsTopLeft,
+        FileKind::Slides => KitIcon::Presentation,
         FileKind::Song => KitIcon::Music,
         FileKind::Video | FileKind::Footage => KitIcon::Play,
         FileKind::Doc | FileKind::Text | FileKind::Pdf | FileKind::Office => KitIcon::FileText,

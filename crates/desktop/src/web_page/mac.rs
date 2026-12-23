@@ -6,20 +6,21 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use dispatch2::{DispatchQueue, MainThreadBound};
+use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use futures::channel::oneshot;
 use gpui::{App, NativeView, Window};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
     AllocAnyThread as _, DefinedClass, MainThreadMarker, MainThreadOnly, Message as _,
-    define_class, msg_send,
+    define_class, msg_send, sel,
 };
 use objc2_app_kit::{NSAppearance, NSAppearanceCustomization as _, NSImage};
 use objc2_foundation::{
     NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNumber, NSObject, NSObjectProtocol,
     NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, ns_string,
 };
+use objc2_pdf_kit::PDFDocument;
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
@@ -53,6 +54,8 @@ const OFFICE: &str = include_str!("office.js");
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
 /// And this long for what the page asked the app for.
 const LOOK_ANSWERS: Duration = Duration::from_secs(6);
+/// A page that is closed has this long to say that it can hear it.
+const CLOSING_LIMIT: Duration = Duration::from_secs(2);
 
 /// What a page may do, said to the page itself: its own scripts and files, no more.
 const POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; \
@@ -817,10 +820,7 @@ impl WebPage {
         let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
             let result = match unsafe { image.as_ref() } {
                 Some(image) => imp::png(image),
-                None => Err(unsafe { error.as_ref() }.map_or_else(
-                    || "The page could not be drawn".to_owned(),
-                    |e| e.localizedDescription().to_string(),
-                )),
+                None => Err(undrawn(error)),
             };
             if let Some(then) = then.take() {
                 then(result);
@@ -833,6 +833,48 @@ impl WebPage {
     }
 }
 
+impl WebPage {
+    /// The view's area as a page of a PDF, with its text as text.
+    fn print(&self, then: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+        let then = Cell::new(Some(then));
+        let done = RcBlock::new(move |pdf: *mut NSData, error: *mut NSError| {
+            let result = match unsafe { pdf.as_ref() } {
+                Some(pdf) => Ok(pdf.to_vec()),
+                None => Err(undrawn(error)),
+            };
+            if let Some(then) = then.take() {
+                then(result);
+            }
+        });
+        unsafe {
+            self.view
+                .createPDFWithConfiguration_completionHandler(None, &done)
+        };
+    }
+}
+
+/// Why WebKit drew nothing.
+fn undrawn(error: *mut NSError) -> String {
+    unsafe { error.as_ref() }.map_or_else(
+        || "The page could not be drawn".to_owned(),
+        |e| e.localizedDescription().to_string(),
+    )
+}
+
+pub(super) fn bind(pages: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    let bound = unsafe { PDFDocument::new() };
+    for page in pages {
+        let page = NSData::with_bytes(page);
+        let page = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &page) }
+            .and_then(|document| unsafe { document.pageAtIndex(0) })
+            .ok_or("A page of the PDF could not be read")?;
+        unsafe { bound.insertPage_atIndex(&page, bound.pageCount()) };
+    }
+    unsafe { bound.dataRepresentation() }
+        .map(|pdf| pdf.to_vec())
+        .ok_or_else(|| "The PDF could not be written".to_owned())
+}
+
 impl Drop for WebPage {
     fn drop(&mut self) {
         unsafe {
@@ -843,7 +885,37 @@ impl Drop for WebPage {
             controller.removeAllUserScripts();
         }
         self.bridge.ivars().open.borrow_mut().clear();
+        close(self.view.clone());
     }
+}
+
+thread_local! {
+    /// Views of closed pages that have not answered yet.
+    static CLOSING: RefCell<HashMap<uuid::Uuid, Retained<WKWebView>>> = RefCell::default();
+}
+
+/// Lets go of a page's view. A page one of whose scripts never ends does not hear that it was
+/// closed, and would keep a processor busy for as long as the app runs, so its process is ended.
+fn close(view: Retained<WKWebView>) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let id = uuid::Uuid::new_v4();
+    let take = move || CLOSING.with_borrow_mut(|closing| closing.remove(&id));
+    call(&view, "return ''", mtm, move |_| {
+        // Once WebKit's callback has returned.
+        DispatchQueue::main().exec_async(move || drop(take()));
+    });
+    CLOSING.with_borrow_mut(|closing| closing.insert(id, view));
+    let late = move || {
+        let Some(view) = take() else { return };
+        // WebKit has no public way to end a page's process.
+        if view.respondsToSelector(sel!(_killWebContentProcessAndResetState)) {
+            let _: () = unsafe { msg_send![&view, _killWebContentProcessAndResetState] };
+        }
+    };
+    let limit = DispatchTime::try_from(CLOSING_LIMIT).unwrap_or(DispatchTime::NOW);
+    let _ = DispatchQueue::main().after(limit, late);
 }
 
 /// A page out of sight, kept until its picture is taken.
@@ -932,7 +1004,8 @@ fn begin_look(
     });
 }
 
-/// Lets the page's fonts and first scripts finish, then takes its picture.
+/// Lets the page's fonts and first scripts finish, then takes its picture. Time stands still for
+/// the animations of a page out of sight, so it is drawn as they leave it.
 fn settle(id: uuid::Uuid) {
     LOOKS.with(|looks| {
         let looks = looks.borrow();
@@ -941,10 +1014,18 @@ fn settle(id: uuid::Uuid) {
         };
         let body = format!(
             "const pause = (ms) => new Promise((done) => setTimeout(done, ms));\
+             const still = () => {{\
+               for (const one of document.getAnimations()) {{\
+                 if (one.playState !== 'running' || one.timeline !== document.timeline) continue;\
+                 try {{ one.finish() }} catch {{ /* It never ends. */ }}\
+               }}\
+             }};\
              if (document.fonts) await Promise.race([document.fonts.ready, pause(1500)]);\
              await pause({});\
+             still();\
              scrollTo(0, {});\
              await pause(200);\
+             still();\
              const root = document.scrollingElement || document.documentElement;\
              return String(root.scrollHeight);",
             looking.at.settle.as_millis(),
@@ -977,19 +1058,22 @@ fn picture(id: uuid::Uuid, page_height: u32) {
             return;
         };
         let problems = looking.problems.clone();
-        looking
-            .page
-            .snapshot(looking.at.across(), mtm, move |picture| {
-                let problems = problems.borrow().clone();
-                finish(
-                    id,
-                    picture.map(|picture| Seen {
-                        picture,
-                        page_height,
-                        problems,
-                    }),
-                );
-            });
+        let drawn = move |picture: Result<Vec<u8>, String>| {
+            let problems = problems.borrow().clone();
+            finish(
+                id,
+                picture.map(|picture| Seen {
+                    picture,
+                    page_height,
+                    problems,
+                }),
+            );
+        };
+        if looking.at.pdf {
+            looking.page.print(drawn);
+        } else {
+            looking.page.snapshot(looking.at.across(), mtm, drawn);
+        }
     });
 }
 

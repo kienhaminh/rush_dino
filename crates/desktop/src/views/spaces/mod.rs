@@ -362,6 +362,10 @@ impl SpacesView {
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Canvas, cx))),
                     )
                     .item(
+                        item("Slides", KitIcon::Presentation, "")
+                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Slides, cx))),
+                    )
+                    .item(
                         item("Video", KitIcon::Play, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Video, cx))),
                     )
@@ -736,7 +740,7 @@ fn skeleton_files(rush: &RushTheme, cx: &gpui::App) -> AnyElement {
 fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
     use crate::models::spaces::FileKind;
     match kind {
-        FileKind::Canvas => "drawing",
+        FileKind::Canvas | FileKind::Slides => "drawing",
         FileKind::Video => "editing",
         FileKind::Song | FileKind::Doc | FileKind::Text => "writing",
         _ => "working",

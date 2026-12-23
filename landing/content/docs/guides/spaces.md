@@ -13,7 +13,7 @@ A **Space** is a workspace folder for collaborating with your bot team on real f
 
 Click a file to open it in the same window. The file takes the whole window: the sidebar steps aside while you work on it and comes back when you leave. The back arrow and `⌘W` take you back to where you were, and the path in the page header opens the folders above the file.
 
-- **Documents, canvases, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
+- **Documents, canvases, slides, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
 - **Web pages** (`.html`) open running. See [Pages](#pages).
 - **Pictures, audio, video, and PDFs** open in a viewer: zoom and pan pictures, scrub audio and video, and page through PDFs.
 - **Word, Excel and PowerPoint files** open for reading in the macOS app, as do `.rtf` and `.odt`. Page through the slides, switch between a workbook's sheets, and zoom, from the tools at the bottom. A file saved again in its own app shows its new content where you were. To change it, choose **Open in default app** from the menu in the page header. A line under the header says what can't be shown, such as a workbook's charts. On Windows and Linux a click shows the file in its folder.
@@ -77,11 +77,29 @@ A canvas is a folder that ends in `.canvas`. Its frames are ordinary `.html` and
 Frames run in the macOS app. On Windows and Linux they show as pictures, and simple shapes of SVG frames can be edited.
 </Note>
 
+## Slides
+
+Ask your bots for a presentation, or choose **New › Slides** in My Space. The slides are listed on the left, the one you work on is in the middle, and your speaker notes are under it. Each slide is a web page or an SVG drawing, so it can hold live charts, animations and buttons.
+
+- **Change a slide** the way you change a frame of a canvas: click an element to drag it or set its colors and text beside the slide, double-click a text to write in it, and share colors and text styles between slides.
+- **Arrange the deck.** Drag a slide in the list to another place. Right-click it to add, duplicate or delete a slide, or choose **Skip when presenting** to keep it out of the talk. `⌘Z` undoes all of this.
+- **Write notes** for what you want to say. Only you see them, never your audience.
+- **Present** from the slide you are on. The slides fill the screen, and when a second display is connected they go there, while your notes stay on this one. Turn slides with the arrow keys, space, a clicker or a click, and end with `esc`. A slide you click in the list is shown next.
+- **Export** the deck as a PDF, or one slide as a PNG at twice its size, from the menu in the page header. Skipped slides are left out of the PDF.
+
+What your audience sees is the deck as it was when you clicked **Present**. Changes you make meanwhile show the next time you present.
+
+A deck is a folder that ends in `.slides`. Its slides are ordinary `.html` and `.svg` files of 1920 by 1080, and `slides.json` keeps their order, your notes and which ones are skipped.
+
+<Note>
+Slides run, present and export in the macOS app. On Windows and Linux they show as pictures, and you can still arrange them and write notes.
+</Note>
+
 ## Per-file team chat
 
 Every file in a Space has its own group chat. Click the chat button in the page header to show it beside the file. Say what you want done, and the bots whose role it touches take a part each, work on the file and report back in one message. [Groups](groups.md) describes how they split the work.
 
-- What you select in a song, a video or a canvas goes with your message, so the bots know what *"make this louder"* is about. The chat box shows it as **Selected**. Click its **×** to leave it out.
+- What you select in a song, a video, a canvas or a slide goes with your message, so the bots know what *"make this louder"* is about. The chat box shows it as **Selected**. Click its **×** to leave it out.
 - Each bot at work has a named cursor on the page. It rests on the place the bot took on, such as *Drums* or a heading, and moves to what the bot just changed.
 - All your bots are in the chat. Click the faces at the top of it to take a bot out of this file, or to bring it back.
 - Bots that work on the same file save in turn, and each reads the newest version before it saves.

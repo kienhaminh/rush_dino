@@ -21,6 +21,7 @@ use gpui_kit_assets::IconName;
 use serde_json::json;
 
 use super::FilePage;
+use super::deck::Notes;
 use super::styles::{NamedColor, Reach, SharedFields, color_control, named_colors};
 use crate::models::canvas::board::{Arrange, Field, Put};
 use crate::models::canvas::{FrameContent, FrameKind, PlacedFrame, frame_key, index};
@@ -59,6 +60,8 @@ pub(in super::super) struct Fields {
     pub(super) reach: Reach,
     /// What the frames share, shown while nothing is picked.
     pub(super) shared: SharedFields,
+    /// What the speaker says, on a deck.
+    pub(super) notes: Option<Notes>,
     pub(super) error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -71,7 +74,7 @@ impl Fields {
     ) -> Self {
         let mut controls = Vec::new();
         let mut subscriptions = Vec::new();
-        let wanted: &[Field] = if kind == FileKind::Canvas {
+        let wanted: &[Field] = if kind.holds_frames() {
             &Field::ALL
         } else {
             &[]
@@ -126,6 +129,7 @@ impl Fields {
             shown: HashMap::new(),
             reach: Reach::default(),
             shared: SharedFields::default(),
+            notes: Notes::new(kind, window, cx),
             error: None,
             _subscriptions: subscriptions,
         }
@@ -289,9 +293,13 @@ impl FilePage {
             };
             return (Some(target), values);
         }
+        // A slide has no place, and the size of its deck.
         let [frame] = picked else {
             return (None, HashMap::new());
         };
+        if self.is_deck() {
+            return (None, HashMap::new());
+        }
         let short = |value: f64| ((value * 10.0).round() / 10.0).to_string();
         let mut values = HashMap::from([(Field::X, short(frame.x)), (Field::Y, short(frame.y))]);
         // A drawing is as large as it says.
@@ -378,7 +386,7 @@ impl FilePage {
                 .text_color(rush.danger)
                 .child(error.clone())
         };
-        if picked.is_empty() {
+        if picked.is_empty() || (self.is_deck() && self.live.element().is_none()) {
             let shared = self.render_shared_styles(&rush, window, cx);
             return panel
                 .children(shared)

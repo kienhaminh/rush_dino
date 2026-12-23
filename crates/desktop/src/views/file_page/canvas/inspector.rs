@@ -53,11 +53,7 @@ impl Inspector {
     ) -> Self {
         let mut inputs = Vec::new();
         let mut subscriptions = Vec::new();
-        for index in 0..if kind == FileKind::Canvas {
-            LABELS.len()
-        } else {
-            0
-        } {
+        for index in 0..if kind.holds_frames() { LABELS.len() } else { 0 } {
             let input = cx.new(|cx| InputState::new(window, cx));
             subscriptions.push(cx.subscribe_in(
                 &input,

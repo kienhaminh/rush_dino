@@ -8,6 +8,7 @@ use gpui::Context;
 use super::editor::Snapshot;
 use super::{FilePage, spawn_api};
 use crate::models::canvas::board::{self, Arrange, Put};
+use crate::models::canvas::deck::Slide;
 use crate::models::canvas::index::{self, Place};
 use crate::models::canvas::{
     FRAME_GAP, FrameContent, FrameKind, PlacedFrame, frame_key, markup, parts, shared,
@@ -48,6 +49,8 @@ pub(super) enum Step {
     },
     /// Where frames were, by their names in the index.
     Places(BTreeMap<String, Option<Place>>),
+    /// The list of a deck's slides goes from the one to the other.
+    Slides { from: Vec<Slide>, to: Vec<Slide> },
     /// A frame was made: take it away.
     Made { path: String },
     /// A frame was taken away: make it again.
@@ -61,7 +64,7 @@ impl Step {
             | Self::Shared { path, .. }
             | Self::Made { path }
             | Self::Gone { path, .. } => path == frame,
-            Self::Places(_) => false,
+            Self::Places(_) | Self::Slides { .. } => false,
         }
     }
 
@@ -171,7 +174,7 @@ impl History {
 }
 
 /// `App.canvas/Home/Login.html`, or the first `Login 2.html` that is free.
-fn free_name(path: &str, taken: &HashSet<String>) -> String {
+pub(super) fn free_name(path: &str, taken: &HashSet<String>) -> String {
     let (folder, file) = (parent_path(path), file_name(path));
     let (stem, kind) = file.rsplit_once('.').unwrap_or((file, ""));
     // A copy of "Login 2" is "Login 3", not "Login 2 2".
@@ -198,7 +201,7 @@ impl FilePage {
     }
 
     /// The names in use on the canvas, as a case-blind disk sees them.
-    fn frame_names(&self) -> HashSet<String> {
+    pub(super) fn frame_names(&self) -> HashSet<String> {
         let pages = self.canvas.detail.iter().flat_map(|detail| &detail.pages);
         pages
             .flat_map(|page| &page.frames)
@@ -257,6 +260,10 @@ impl FilePage {
             // The board already shows them moved.
             self.live.resync();
             cx.notify();
+            return BTreeMap::new();
+        }
+        if detail.deck.is_some() {
+            // Slides lie nowhere, they follow each other.
             return BTreeMap::new();
         }
         let mut before = BTreeMap::new();
@@ -327,6 +334,9 @@ impl FilePage {
     }
 
     pub(super) fn create_canvas_frame(&mut self, cx: &mut Context<Self>) {
+        if self.canvas.deck().is_some() {
+            return self.create_slide(cx);
+        }
         let folder = self
             .canvas
             .page()
@@ -342,16 +352,26 @@ impl FilePage {
         } else {
             ("svg", NEW_DRAWING.to_owned())
         };
-        let taken = self.frame_names();
-        let path = (1..)
-            .map(|n| format!("{parent}/Frame {n}.{kind}"))
-            .find(|path| !taken.contains(&path.to_lowercase()))
-            .expect("the names never run out");
+        let path = self.free_number(&format!("{parent}/Frame"), kind);
         self.make_frames(vec![(path, text, None)], cx);
+    }
+
+    /// `Frame 1.html`, or the first number that is free.
+    pub(super) fn free_number(&self, name: &str, kind: &str) -> String {
+        let taken = self.frame_names();
+        (1..)
+            .map(|n| format!("{name} {n}.{kind}"))
+            .find(|path| !taken.contains(&path.to_lowercase()))
+            .expect("the names never run out")
     }
 
     /// An empty page with what the frames beside it share.
     fn new_page(&self) -> String {
+        self.with_shared_links(NEW_PAGE)
+    }
+
+    /// The page with the links that the frames beside it have in common.
+    pub(super) fn with_shared_links(&self, page: &str) -> String {
         let frames = self.canvas.page().map(|page| page.frames.as_slice());
         let links: Vec<_> = frames
             .unwrap_or_default()
@@ -365,7 +385,7 @@ impl FilePage {
             .iter()
             .map(|tag| format!("{tag}\n"))
             .collect();
-        NEW_PAGE.replace("</head>", &format!("{tags}</head>"))
+        page.replace("</head>", &format!("{tags}</head>"))
     }
 
     /// Makes copies of frames where the user dropped them.
@@ -390,6 +410,9 @@ impl FilePage {
 
     /// Copies the picked frames to the first free room at their right.
     fn duplicate_frames(&mut self, cx: &mut Context<Self>) {
+        if self.canvas.deck().is_some() {
+            return self.duplicate_slide(cx);
+        }
         let picked = self.canvas.picked_frames();
         let shown = self.canvas.placed();
         let left = picked.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
@@ -460,7 +483,7 @@ impl FilePage {
 
     /// Makes the files, then picks them on the board. `steps` go back over it; there are none
     /// when that is already known.
-    fn write_frames(
+    pub(super) fn write_frames(
         &mut self,
         files: Vec<(String, String)>,
         steps: Vec<Step>,
@@ -505,7 +528,7 @@ impl FilePage {
     }
 
     /// Takes frames off the canvas. `Undo` puts them back.
-    fn remove_frames(&mut self, paths: &[String], cx: &mut Context<Self>) -> Vec<Step> {
+    pub(super) fn remove_frames(&mut self, paths: &[String], cx: &mut Context<Self>) -> Vec<Step> {
         let Some(api) = self.api(cx) else {
             return Vec::new();
         };
@@ -548,12 +571,22 @@ impl FilePage {
         for path in &gone {
             places.insert(self.index_key(path).to_owned(), None);
         }
-        let before = self.set_places(places, cx);
-        steps.push(Step::Places(before));
+        if self.canvas.deck().is_some() {
+            steps.extend(self.unlist_slides(&gone, cx));
+        } else {
+            let before = self.set_places(places, cx);
+            steps.push(Step::Places(before));
+        }
+        let was = self.canvas.slide_number();
         for page in self.canvas.detail.iter_mut().flat_map(|d| &mut d.pages) {
             page.frames.retain(|frame| !gone.contains(&frame.path));
         }
         self.canvas.select_frame(None);
+        self.canvas.stay_on_a_slide(was);
+        if self.canvas.slide.is_some() {
+            self.canvas.select_frame(self.canvas.slide.clone());
+        }
+        self.live.let_go();
         self.canvas_editor.creating = true;
         self.canvas_editor.epoch += 1;
         let (space, epoch) = (self.space_id.clone(), self.path_epoch);
@@ -711,6 +744,7 @@ impl FilePage {
                     let before = self.set_places(places, cx);
                     back.push(Step::Places(before));
                 }
+                Step::Slides { from, to } => back.extend(self.change_slides(&from, &to, cx)),
                 Step::Made { path } => remove.push(path),
                 Step::Gone { path, source } => {
                     back.push(Step::Made { path: path.clone() });

@@ -1,7 +1,9 @@
 //! An owner grant is local to this credential, server and Space. Only the explicitly
 //! constructed catalog request (never the binding itself) crosses the network.
 use super::{ApiClient, ApiError, local_disk, local_versions, page_data};
-use crate::models::spaces::{FileKind, FolderSpace, SavedBy, SpaceTree, SyncStatus, TreeEntry};
+use crate::models::spaces::{
+    FileKind, FolderSpace, SavedBy, SpaceTree, SyncStatus, TreeEntry, board_root,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -38,12 +40,7 @@ fn chunk_entries(entries: &[Value], max_bytes: usize, max_entries: usize) -> Vec
 }
 
 pub(super) fn is_canvas_child(path: &str) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    parts.len() > 1
-        && parts[..parts.len() - 1].iter().any(|part| {
-            let lower = part.to_ascii_lowercase();
-            lower.len() > ".canvas".len() && lower.ends_with(".canvas")
-        })
+    board_root(path).is_some_and(|root| root != path)
 }
 
 fn sync_status_for_error(err: &ApiError) -> SyncStatus {
@@ -564,13 +561,8 @@ impl ApiClient {
                 for item in local_disk::scan(root)? {
                     let mut entry: TreeEntry =
                         serde_json::from_value(item).map_err(|e| e.to_string())?;
-                    // The scan names kinds as servers know them, and to them an Office file is
-                    // any other file: its name tells.
-                    if entry.kind == FileKind::Other
-                        && FileKind::from_name(&entry.path) == FileKind::Office
-                    {
-                        entry.kind = FileKind::Office;
-                    }
+                    // The scan names kinds as servers know them.
+                    entry.kind = entry.kind.of(&entry.path);
                     entries.push(entry);
                 }
                 let mut child_counts = HashMap::<String, u64>::new();
@@ -1122,9 +1114,10 @@ mod tests {
         Json(json!({"ok":true}))
     }
     // Failure cases: an Office file listed in My Space comes back as a file no page shows, so a
-    // click only reveals it in Finder; a file that merely ends in .canvas turns into a board.
+    // click only reveals it in Finder; a deck opens as a canvas; a file that merely ends in
+    // .canvas turns into a board.
     #[tokio::test]
-    async fn office_files_keep_their_kind_in_the_folder_list() {
+    async fn office_files_and_decks_keep_their_kind_in_the_folder_list() {
         use crate::models::spaces::FileKind;
         let api = ApiClient::new("http://127.0.0.1:1", &"48".repeat(32)).unwrap();
         let space = api.personal_space().await.unwrap();
@@ -1138,11 +1131,16 @@ mod tests {
         ] {
             fs::write(root.join(name), "x").unwrap();
         }
+        for name in ["Talk.slides", "App.canvas"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
         let tree = api.space_tree(&space.id).await.unwrap();
         let kind = |name: &str| tree.entries.iter().find(|e| e.path == name).unwrap().kind;
         for name in ["Plan.pptx", "letter.DOCX", "costs.xlsx"] {
             assert_eq!(kind(name), FileKind::Office, "{name}");
         }
+        assert_eq!(kind("Talk.slides"), FileKind::Slides);
+        assert_eq!(kind("App.canvas"), FileKind::Canvas);
         assert_eq!(kind("archive.zip"), FileKind::Other);
         assert_eq!(kind("fake.canvas"), FileKind::Other);
     }

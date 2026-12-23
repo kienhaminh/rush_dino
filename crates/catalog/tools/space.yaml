@@ -31,6 +31,15 @@ description: >-
   (<nav-bar>) that set innerHTML to a template literal, without shadow DOM. Link both by relative
   address from every frame, and write colors as var(--name). Keep them in the canvas folder, or
   beside it when pages share them too.
+  A deck (*.slides) is a folder where each .html file (or .svg) is one slide, a screen of 1920 by 1080
+  that never scrolls. The operator goes through it, edits it, presents it full screen and exports it as
+  PDF. Read <deck>/slides.json for the order: {"slides": [{"file": "Intro.html", "notes": "what the
+  speaker says", "skip": true}]}, where skip leaves a slide out of the show and size {"w", "h"} beside
+  slides changes the screen. Files it does not name follow in the order of their names. Give the slides
+  one design the way you do for a canvas, with files that are no slide in a subfolder. One idea a slide,
+  text of 32px or more, details in the notes, and real pictures, charts or diagrams where they say more
+  than a list. Look at each slide with view_page at width 1920 and height 1080: nothing may overlap or
+  run past the edge.
   After changing a page or a frame, look at it with view_page and fix the problems it reports before you say it is done. Link files as [name](<link>) using the returned link field, or
   [name](rushdino://space/<space_id>/<url-encoded path>).
 parameters:
@@ -65,7 +74,7 @@ parameters:
           type: string
         - const: list_files
           description: 'The Space''s tree: folders and files with kinds (a `*.canvas` folder is one
-            canvas).'
+            canvas, a `*.slides` folder one deck).'
           type: string
         - const: read_file
           description: >-
@@ -93,8 +102,8 @@ parameters:
           description: Make a folder.
           type: string
         - const: create_file
-          description: Make an empty named file or initialize a canvas, svg_frame, song or doc from
-            its template.
+          description: Make an empty named file or initialize a canvas, slides, svg_frame, song or
+            doc from its template.
           type: string
     content:
       description: |-
@@ -155,6 +164,7 @@ parameters:
           oneOf:
             - enum:
                 - canvas
+                - slides
                 - svg_frame
                 - song
                 - video
@@ -165,7 +175,8 @@ parameters:
               type: string
         - type: 'null'
       description: >-
-        file (exact filename), canvas, svg_frame (inside a canvas or page), song, video or doc (create_file)
+        file (exact filename), canvas, slides, svg_frame (inside a canvas or page), song, video or doc
+        (create_file)
     limit:
       description: Maximum number of lines to read (read_file; default as many as fit in 32 KiB)
       format: uint64
@@ -241,7 +252,7 @@ discovery:
     - space files
     - space documents
   keywords: >-
-    space files project folders canvas frames video timeline editing song text documents draft
+    space files project folders canvas frames slides deck presentation video timeline editing song text documents draft
     save import export web page html dashboard app artifact
   examples:
     - edit a passage of a page and look at it

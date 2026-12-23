@@ -27,7 +27,6 @@ const MOST_STOPS: u32 = 3;
 /// Pictures of frames drawn at once, and how large beside the frame: they are seen from far.
 const PICTURES_AT_ONCE: usize = 2;
 const PICTURE_SCALE: f64 = 0.4;
-const PICTURE_SETTLE: Duration = Duration::from_millis(150);
 
 /// A frame as the board runs it.
 struct Run {
@@ -187,6 +186,7 @@ impl Live {
             return;
         };
         text.clone_into(&mut run.text);
+        run.look += 1;
         let host = run.host.clone();
         self.put(&host, path, markup::running(text, kind).as_bytes());
     }
@@ -293,6 +293,12 @@ impl Live {
         self.stuck.insert(path.to_owned(), text.unwrap_or_default());
     }
 
+    /// The page of a frame, and how often it has looked different.
+    pub(super) fn look_of(&self, path: &str) -> Option<(String, u64)> {
+        let run = self.runs.get(path)?;
+        Some((run.host.clone(), run.look))
+    }
+
     pub(super) fn text_of(&self, path: &str) -> Option<&str> {
         self.runs.get(path).map(|run| run.text.as_str())
     }
@@ -370,6 +376,7 @@ impl FilePage {
         };
         let placed = self.canvas.placed();
         self.read_shared(&placed, cx);
+        let deck = self.is_deck();
         let mut frames = Vec::new();
         for placed in &placed {
             let frame = &placed.frame;
@@ -386,7 +393,12 @@ impl FilePage {
                 let text = earlier.unwrap_or(content);
                 self.live.serve(&frame.path, frame.kind, text);
             }
+            if deck && self.canvas.slide.as_ref() != Some(&frame.path) {
+                // It has its text for its picture, and waits for its turn on the stage.
+                continue;
+            }
             let run = self.live.runs.get(&frame.path);
+            let note = note.map(|note| self.said(note));
             frames.push(json!({
                 "path": frame.path,
                 "name": frame.name,
@@ -405,10 +417,14 @@ impl FilePage {
             }));
         }
         // The first look at a page shows all of it, once its frames are as large as they get.
+        let on_board = self.canvas.on_board();
         let fit = self.live.fitted.as_ref() != Some(&page)
-            && !placed.is_empty()
-            && placed.iter().all(|placed| self.is_frame_read(placed));
-        let list = json!({ "frames": frames, "fit": fit });
+            && !on_board.is_empty()
+            && on_board.iter().all(|placed| self.is_frame_read(placed));
+        let mut list = json!({ "frames": frames, "fit": fit });
+        if deck {
+            list["as"] = json!("stage");
+        }
         let said = format!("{page}{list}");
         if fit || self.live.told != said {
             if fit {
@@ -419,7 +435,10 @@ impl FilePage {
         }
         if std::mem::take(&mut self.live.pick) {
             let reveal = std::mem::take(&mut self.live.reveal);
-            self.tell_pick(reveal);
+            self.tell_pick(reveal && !deck);
+        }
+        if deck {
+            self.draw_slides(cx);
         }
     }
 
@@ -490,6 +509,10 @@ impl FilePage {
                 Command::Delete => self.delete_picked(cx),
                 Command::Duplicate => self.duplicate_picked(cx),
                 Command::StopUsing => self.use_frames(false, cx),
+                Command::Next | Command::Previous | Command::First | Command::Last => {
+                    self.turn_slide(name, cx)
+                }
+                Command::End => {}
             },
             Said::Boxes { path, boxes } => {
                 for (node, bounds) in boxes {
@@ -523,6 +546,14 @@ impl FilePage {
         info: Option<Info>,
         cx: &mut Context<Self>,
     ) {
+        if self.is_deck()
+            && frames
+                .first()
+                .is_some_and(|f| self.canvas.slide.as_ref() != Some(f))
+        {
+            // Said of the slide before, while the app went on to another.
+            return;
+        }
         self.canvas.select_frames(frames);
         self.live.element = path.zip(info);
         self.canvas.selected_layer = self.live.element().and_then(|(path, info)| {
@@ -710,7 +741,8 @@ impl FilePage {
             else {
                 continue;
             };
-            let Some(drawn) = self.draw_frame(&path, PICTURE_SCALE, PICTURE_SETTLE, cx) else {
+            let at = LookAt::picture(PICTURE_SCALE);
+            let Some(drawn) = self.draw_frame(&path, at, cx) else {
                 continue;
             };
             self.live.pictures.drawing.insert(path.clone());
@@ -740,14 +772,13 @@ impl FilePage {
         }
     }
 
-    /// Draws what a frame shows as a PNG, out of sight.
-    fn draw_frame(
+    /// Draws what a frame shows, out of sight. `at` says how, whatever its size.
+    pub(super) fn draw_frame(
         &self,
         path: &str,
-        scale: f64,
-        settle: Duration,
+        at: LookAt,
         cx: &gpui::App,
-    ) -> Option<impl Future<Output = Result<Vec<u8>, String>> + Send + 'static> {
+    ) -> Option<impl Future<Output = Result<Vec<u8>, String>> + Send + use<>> {
         let api = self.api(cx)?;
         let frame = self
             .canvas
@@ -764,61 +795,13 @@ impl FilePage {
         let at = LookAt {
             width: frame.size.width.round().max(1.0) as u32,
             height: frame.size.height.round().max(1.0) as u32,
-            top: 0,
-            scale,
-            settle,
+            ..at
         };
         Some(async move {
             let files = files.map_err(|error| error.message)?;
             let frame = PageSource::frame(files, name);
             Ok(web_page::look(frame, text, at).await?.picture)
         })
-    }
-
-    /// Saves what the picked frame shows as a picture, twice as large as the frame.
-    pub(super) fn export_frame(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        let Some(path) = self.canvas.selected_frame.clone() else {
-            return;
-        };
-        // A look is as sharp as the screen it is taken on.
-        let scale = 2.0 / f64::from(window.scale_factor());
-        let settle = LookAt::window(1, 1, 0).settle;
-        let Some(drawn) = self.draw_frame(&path, scale, settle, cx) else {
-            return;
-        };
-        self.canvas_editor.exporting = true;
-        let folder = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
-        let name = format!("{}.png", crate::models::spaces::file_stem(&path));
-        let choice = cx.prompt_for_new_path(&folder, Some(&name));
-        let (send, picture) = futures::channel::oneshot::channel();
-        spawn_api(&self.app_state, cx, drawn, move |_, picture, _| {
-            let _ = send.send(picture);
-        });
-        cx.spawn(async move |this, cx| {
-            let saved = async {
-                let Ok(Ok(Some(file))) = choice.await else {
-                    return Ok(());
-                };
-                let picture = picture
-                    .await
-                    .map_err(|_| "The app is closing.".to_owned())??;
-                cx.background_executor()
-                    .spawn(async move { std::fs::write(file, picture) })
-                    .await
-                    .map_err(|error| error.to_string())
-            }
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                this.canvas_editor.exporting = false;
-                if let Err(error) = saved {
-                    this.canvas_editor.error =
-                        Some(format!("The frame could not be exported: {error}"));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 }
 

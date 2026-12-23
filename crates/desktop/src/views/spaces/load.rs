@@ -181,8 +181,7 @@ impl AppState {
             }
             SpaceEvent::FileMutated { space_id, path } => {
                 let canonical = crate::models::spaces::canonical_space_id(&space_id);
-                let target_path =
-                    crate::views::file_page::canvas_root(&path).unwrap_or(path.as_str());
+                let target_path = crate::models::spaces::board_root(&path).unwrap_or(path.as_str());
                 let (Some(open), Some(page)) = (&self.file_page, self.open_file_page.clone())
                 else {
                     return;

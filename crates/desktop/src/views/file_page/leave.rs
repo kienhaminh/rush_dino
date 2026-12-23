@@ -52,7 +52,7 @@ impl FilePage {
         match self.kind {
             FileKind::Song => self.song.has_conflict(),
             FileKind::Video => self.video.has_conflict(),
-            FileKind::Canvas => self.canvas_editor.conflict(),
+            FileKind::Canvas | FileKind::Slides => self.canvas_editor.conflict(),
             _ => false,
         }
     }

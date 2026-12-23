@@ -25,9 +25,13 @@ actions!(
         GoSpaces,
         Hide,
         HideOthers,
-        ShowAll
+        ShowAll,
+        EndShow
     ]
 );
+
+/// The key context of the window that shows a deck.
+pub const SHOW: &str = "DeckShow";
 
 /// Window-independent shortcuts. Window actions are handled by the root shell.
 pub fn key_bindings() -> Vec<KeyBinding> {
@@ -97,6 +101,8 @@ pub fn app_menus() -> Vec<Menu> {
 /// last window closes (single-window app).
 pub fn init(cx: &mut App) {
     cx.bind_keys(key_bindings());
+    // Ends a show of slides, whatever the slide does with its keys. No menu is in sight then.
+    cx.bind_keys([KeyBinding::new("escape", EndShow, Some(SHOW))]);
     cx.on_action(|_: &About, _| crate::macos_app::show_about_panel());
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());

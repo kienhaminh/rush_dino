@@ -189,9 +189,7 @@ impl SpacesView {
                 .unwrap_or_default()
         } else {
             match entry.size {
-                Some(size) if entry.kind != crate::models::spaces::FileKind::Canvas => {
-                    human_size(size)
-                }
+                Some(size) if !entry.kind.holds_frames() => human_size(size),
                 _ => String::new(),
             }
         };

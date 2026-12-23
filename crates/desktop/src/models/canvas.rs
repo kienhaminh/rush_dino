@@ -6,6 +6,7 @@
 
 pub mod board;
 pub mod cursors;
+pub mod deck;
 pub mod edit;
 pub mod index;
 pub mod markup;
@@ -16,6 +17,8 @@ pub mod vector;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+
+use super::spaces::file_name;
 
 /// A frame without a declared size.
 pub const DEFAULT_FRAME_SIZE: FrameSize = FrameSize {
@@ -79,6 +82,28 @@ pub struct CanvasDetail {
     pub pages: Vec<CanvasPage>,
     /// Where the frames lie on the board.
     pub index: index::CanvasIndex,
+    /// The order and the notes of its slides, when it is a deck.
+    pub deck: Option<deck::Deck>,
+}
+
+impl CanvasDetail {
+    /// Puts the slides of a deck in their order. One its list does not name, as it is about to
+    /// go, stays behind the slide it followed.
+    pub fn sort_slides(&mut self) {
+        let Some(deck) = &self.deck else { return };
+        for page in &mut self.pages {
+            let mut before = None;
+            let slides = std::mem::take(&mut page.frames).into_iter();
+            let mut placed: Vec<_> = slides
+                .map(|frame| {
+                    before = deck.place(file_name(&frame.path)).or(before);
+                    (before, frame)
+                })
+                .collect();
+            placed.sort_by_key(|(place, _)| *place);
+            page.frames = placed.into_iter().map(|(_, frame)| frame).collect();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -931,6 +956,8 @@ pub struct CanvasState {
     /// A frame is being drawn; frames are drawn one at a time.
     pub drawing: bool,
     pub selected_page: Option<String>,
+    /// The slide of a deck on the screen. The others wait for their turn.
+    pub slide: Option<String>,
     pub selected_frame: Option<String>,
     /// Frames picked beside that one.
     pub more_frames: Vec<String>,
@@ -995,9 +1022,42 @@ impl CanvasState {
             }
             None => Vec::new(),
         };
+        let was = self.slide_number();
         self.detail = Some(detail);
         self.error = None;
+        self.stay_on_a_slide(was);
         added
+    }
+
+    pub fn deck(&self) -> Option<&deck::Deck> {
+        self.detail.as_ref()?.deck.as_ref()
+    }
+
+    /// The slides of the deck, in their order.
+    pub fn slides(&self) -> &[CanvasFrame] {
+        match self.page() {
+            Some(page) if self.deck().is_some() => &page.frames,
+            _ => &[],
+        }
+    }
+
+    /// The place of the slide on the screen, from 0.
+    pub fn slide_number(&self) -> Option<usize> {
+        let slide = self.slide.as_ref()?;
+        self.slides().iter().position(|one| one.path == *slide)
+    }
+
+    /// When the slide on the screen is gone, the one that has its place now is shown.
+    pub fn stay_on_a_slide(&mut self, was: Option<usize>) {
+        if self.slide_number().is_some() {
+            return;
+        }
+        let slides = self.slides();
+        let at = was.unwrap_or(0).min(slides.len().saturating_sub(1));
+        self.slide = slides.get(at).map(|slide| slide.path.clone());
+        if self.deck().is_some() {
+            self.select_frame(self.slide.clone());
+        }
     }
 
     pub fn zoom(&self) -> f64 {
@@ -1066,11 +1126,33 @@ impl CanvasState {
         Some((b.x?, b.y?, b.width?, b.height?))
     }
 
-    /// The page's frames placed on the canvas.
+    /// The frames the board shows: of a deck the slide on the screen.
+    pub fn on_board(&self) -> Vec<PlacedFrame> {
+        let mut placed = self.placed();
+        if self.deck().is_some() {
+            placed.retain(|placed| self.slide.as_ref() == Some(&placed.frame.path));
+        }
+        placed
+    }
+
+    /// The page's frames placed on the canvas. Slides all lie at the same place.
     pub fn placed(&self) -> Vec<PlacedFrame> {
         let (Some(detail), Some(page)) = (&self.detail, self.page()) else {
             return Vec::new();
         };
+        if let Some(deck) = &detail.deck {
+            let slides = page.frames.iter().map(|frame| {
+                // A drawing is as large as it says.
+                let drawing = self.parsed(frame).filter(|_| frame.kind == FrameKind::Svg);
+                PlacedFrame {
+                    frame: frame.clone(),
+                    x: 0.0,
+                    y: 0.0,
+                    size: drawing.map_or(deck.size, |parsed| parsed.size),
+                }
+            });
+            return slides.collect();
+        }
         let sizes = page
             .frames
             .iter()
@@ -1084,7 +1166,11 @@ impl CanvasState {
         self.select_frame(None);
     }
 
+    /// Of a deck, the picked slide is the one on the screen.
     pub fn select_frame(&mut self, path: Option<String>) {
+        if path.is_some() && self.deck().is_some() {
+            self.slide.clone_from(&path);
+        }
         self.selected_frame = path;
         self.selected_layer = None;
         self.more_frames.clear();

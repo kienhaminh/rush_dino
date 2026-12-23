@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FileKind {
-    /// A plain folder of the tree (never a `*.canvas` bundle, which is [`FileKind::Canvas`]).
+    /// A plain folder of the tree (never a bundle, which is [`FileKind::Canvas`]).
     Folder,
+    /// A folder of frames: a `*.canvas`, or a deck of slides (`*.slides`).
     Canvas,
     Song,
     Video,
@@ -46,6 +47,7 @@ pub enum NewFileKind {
     /// An empty file with the operator's exact filename.
     File,
     Canvas,
+    Slides,
     #[serde(rename = "svg_frame")]
     SvgFrame,
     Song,
@@ -58,6 +60,7 @@ impl NewFileKind {
         match self {
             Self::File => None,
             Self::Canvas => Some("canvas"),
+            Self::Slides => Some("slides"),
             Self::SvgFrame => Some("svg"),
             Self::Song => Some("song"),
             Self::Video => Some("rdvideo"),
@@ -66,22 +69,25 @@ impl NewFileKind {
     }
 }
 
-pub const CANVAS_EXTENSION: &str = ".canvas";
+/// The folders that open as one file: a canvas, and a deck of slides.
+const CANVAS_EXTENSIONS: [&str; 2] = [".canvas", ".slides"];
 
 pub fn is_canvas_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.len() > CANVAS_EXTENSION.len() && lower.ends_with(CANVAS_EXTENSION)
+    CANVAS_EXTENSIONS
+        .iter()
+        .any(|ext| lower.len() > ext.len() && lower.ends_with(ext))
 }
 
-/// The `*.canvas` bundle `path` (relative, `/`-separated) is or sits in, as a relative path.
+/// The bundle `path` (relative, `/`-separated) is or sits in, as a relative path.
 pub fn canvas_root(path: &str) -> Option<String> {
     let parts: Vec<&str> = path.split('/').collect();
     let index = parts.iter().position(|part| is_canvas_name(part))?;
     Some(parts[..=index].join("/"))
 }
 
-/// The kind of the file at `path` (relative, `/`-separated), from its extension. A `*.canvas`
-/// folder, and every file inside one, is a canvas.
+/// The kind of the file at `path` (relative, `/`-separated), from its extension. A bundle,
+/// and every file inside one, is a canvas.
 pub fn kind_of(path: &str) -> FileKind {
     if canvas_root(path).is_some() {
         return FileKind::Canvas;

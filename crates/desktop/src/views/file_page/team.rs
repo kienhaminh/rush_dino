@@ -37,6 +37,9 @@ impl FilePage {
         let ask = match kind {
             FileKind::Song => "Select a note, lyric or section and ask the team to change it.",
             FileKind::Canvas => "Select a layer and ask the team to change it.",
+            FileKind::Slides => {
+                "Tell the team what to say, or pick something on a slide to change."
+            }
             FileKind::Video => "Ask the team to cut, caption or title this video.",
             FileKind::Doc | FileKind::Text => "Ask the team to write, edit or check this file.",
             _ => "Ask the team about this file, or to make something from it.",
@@ -80,13 +83,12 @@ impl FilePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let content =
-            if self.kind == FileKind::Canvas && self.canvas_editor.panel == Panel::Properties {
-                self.render_canvas_inspector(rush, window, cx)
-                    .into_any_element()
-            } else {
-                self.render_team(rush, cx)
-            };
+        let content = if self.kind.holds_frames() && self.canvas_editor.panel == Panel::Properties {
+            self.render_canvas_inspector(rush, window, cx)
+                .into_any_element()
+        } else {
+            self.render_team(rush, cx)
+        };
         div()
             .size_full()
             .border_l_1()

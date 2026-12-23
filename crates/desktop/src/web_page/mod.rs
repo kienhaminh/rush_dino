@@ -80,6 +80,8 @@ pub struct LookAt {
     pub scale: f64,
     /// What the page gets to draw itself after it has loaded.
     pub settle: std::time::Duration,
+    /// Drawn as a page of a PDF instead of a picture.
+    pub pdf: bool,
 }
 
 impl LookAt {
@@ -91,6 +93,16 @@ impl LookAt {
             top,
             scale: 1.0,
             settle: std::time::Duration::from_millis(500),
+            pdf: false,
+        }
+    }
+
+    /// For a small picture among others, which is soon followed by another.
+    pub fn picture(scale: f64) -> Self {
+        Self {
+            scale,
+            settle: std::time::Duration::from_millis(150),
+            ..Self::window(1, 1, 0)
         }
     }
 
@@ -129,7 +141,7 @@ pub fn css(color: gpui::Hsla) -> String {
 /// What a bot saw.
 #[derive(Debug, Clone)]
 pub struct Seen {
-    /// A PNG of the window.
+    /// A PNG of the window, or a PDF.
     pub picture: Vec<u8>,
     pub page_height: u32,
     pub problems: Vec<String>,
@@ -147,6 +159,17 @@ pub async fn look(source: PageSource, text: String, at: LookAt) -> Result<Seen, 
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (source.files, source.name, source.host, text, at);
+        Err("Pages run only in the macOS app".to_owned())
+    }
+}
+
+/// Binds PDFs of a page each into one.
+pub fn bind(pages: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "macos")]
+    return mac::bind(&pages);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pages;
         Err("Pages run only in the macOS app".to_owned())
     }
 }

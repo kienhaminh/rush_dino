@@ -7,6 +7,7 @@ use gpui_component::{Disableable as _, Selectable as _};
 use gpui_kit_assets::IconName;
 use serde_json::json;
 
+use super::deck::turn_by;
 use super::{FilePage, Panel};
 use crate::models::canvas::edit::ShapeKind;
 use crate::models::canvas::{
@@ -106,6 +107,11 @@ impl FilePage {
     /// Keys nothing on the page took while the app has them, not the board.
     pub(in super::super) fn canvas_key(&mut self, keys: &gpui::Keystroke, cx: &mut Context<Self>) {
         let command = keys.modifiers.platform;
+        let turn = turn_by(&keys.key).filter(|_| self.is_deck());
+        if let Some(to) = turn {
+            self.turn_slide(to, cx);
+            return cx.stop_propagation();
+        }
         match keys.key.as_str() {
             "z" if command => self.canvas_undo(keys.modifiers.shift, cx),
             "d" if command && self.live.runs() => self.duplicate_picked(cx),
@@ -170,7 +176,11 @@ impl FilePage {
                     cx.notify();
                 }))
                 .into_any_element();
-            return Some(notice_line(failed.clone(), true, vec![again], rush));
+            return Some(notice_line(self.said(failed), true, vec![again], rush));
+        }
+        if let Some(problem) = self.canvas.deck().and_then(|deck| deck.problem.as_ref()) {
+            let said = format!("The slides are in the order of their names: {problem}");
+            return Some(notice_line(said, true, Vec::new(), rush));
         }
         let index = self.canvas.detail.as_ref().map(|detail| &detail.index);
         if let Some(problem) = index.and_then(|index| index.problem.as_ref()) {
@@ -180,15 +190,17 @@ impl FilePage {
         let problems = self.live.problems();
         let first = problems.first()?;
         let said = match problems.len() {
-            1 => format!("Something in a frame failed. {first}"),
-            count => format!("{count} things in these frames failed. First: {first}"),
+            1 => self.said("Something in a frame failed.") + " " + first,
+            count => {
+                format!("{count} ") + &self.said("things in these frames failed. First: ") + first
+            }
         };
         let actions = vec![
             ghost_button("canvas-problems-ask")
                 .label("Ask the team to fix it")
                 .on_click(cx.listener(|this, _, window, cx| {
                     let problems = this.live.problems().join("\n");
-                    let text = format!("Fix what fails in these frames:\n{problems}");
+                    let text = this.said("Fix what fails in these frames:") + "\n" + &problems;
                     this.team
                         .update(cx, |team, cx| team.suggest(text, window, cx));
                     this.canvas_editor.panel = Panel::Team;
@@ -217,6 +229,10 @@ impl FilePage {
         let busy = self.canvas_is_creating() || using;
         let can_draw =
             matches!(picked.as_slice(), [frame] if self.canvas_source(&frame.frame.path).is_ok());
+        let deck = self.is_deck();
+        // On a deck these are for what is on the slide. Slides have the list, where nobody deletes
+        // one for having thought something on it was picked.
+        let nothing = picked.is_empty() || (deck && self.live.element().is_none());
         let layers = self.layers_toggle(layers_open, cx);
         let shape = |id: &'static str, icon, label: &'static str, kind: ShapeKind| {
             action_icon(id, icon, label)
@@ -232,7 +248,7 @@ impl FilePage {
         vec![
             layers,
             dock_gap(rush).into_any_element(),
-            action_icon("canvas-add-frame", IconName::PanelsTopLeft, "New frame")
+            self.new_frame_button()
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.create_canvas_frame(cx)))
                 .into_any_element(),
@@ -255,11 +271,11 @@ impl FilePage {
                 ShapeKind::Text,
             ),
             action_icon("canvas-duplicate", IconName::Copy, "Duplicate  ⌘D")
-                .disabled(busy || picked.is_empty())
+                .disabled(busy || nothing)
                 .on_click(cx.listener(|this, _, _, cx| this.duplicate_picked(cx)))
                 .into_any_element(),
             action_icon("canvas-delete", IconName::Trash, "Delete  ⌫")
-                .disabled(busy || picked.is_empty())
+                .disabled(busy || nothing)
                 .on_click(cx.listener(|this, _, _, cx| this.delete_picked(cx)))
                 .into_any_element(),
             dock_gap(rush).into_any_element(),
@@ -268,6 +284,8 @@ impl FilePage {
                 IconName::Play,
                 if using {
                     "Back to editing  esc"
+                } else if deck {
+                    "Try the slide"
                 } else {
                     "Try the frames"
                 },
@@ -297,7 +315,11 @@ impl FilePage {
             zoom(
                 "canvas-fit",
                 IconName::Scan,
-                "Fit canvas  ⌘1",
+                if deck {
+                    "Fit slide  ⌘1"
+                } else {
+                    "Fit canvas  ⌘1"
+                },
                 json!({ "fit": true }),
             ),
         ]

@@ -6,6 +6,9 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground); cursor: default; }
   body { font: 11px -apple-system, "SF Pro Text", system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
   #dots { position: absolute; inset: 0; background: radial-gradient(circle at 1px 1px, var(--dots) 1px, transparent 1.2px) 0 0 / 24px 24px; }
+  .stage #dots, .show #dots { display: none; }
+  .show { background: #000; }
+  .show .frame { box-shadow: none; }
   #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .frame { position: absolute; background: var(--paper); box-shadow: 0 0 0 var(--px, 1px) var(--dots); }
   .frame iframe, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }

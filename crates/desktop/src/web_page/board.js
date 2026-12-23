@@ -1,6 +1,9 @@
 // The canvas board: frames that run side by side, and everything the pointer does to them. It
 // lives in the app's own world of the board's page. What it changes it tells the app, which
 // writes the files; what the app or a bot changed comes back through `board.sync`.
+//
+// The board of a deck is a stage: it holds one slide, and what is picked is always on it. In the
+// show the slide is all there is.
 (() => {
   if (window !== top) return;
   const KEY = "%KEY%";
@@ -9,7 +12,12 @@
   const NEAREST = 0.02, FARTHEST = 16;
   const SNAP = 6, SLOP = 3;
   // Room the board leaves around what it shows, for the dock and the labels.
-  const PAD = { left: 48, right: 48, top: 56, bottom: 96 };
+  const PADS = {
+    board: { left: 48, right: 48, top: 56, bottom: 96 },
+    stage: { left: 32, right: 32, top: 28, bottom: 76 },
+    show: { left: 0, right: 0, top: 0, bottom: 0 },
+  };
+  let PAD = PADS.board;
   // Zoomed out over more frames than this, the board shows their pictures.
   const MOST_LIVE = 12, PICTURE_ZOOM = 0.35;
   const STEPS = [0.1, 0.25, 0.4, 0.5, 0.75, 1, 1.5, 2, 4, 8];
@@ -20,6 +28,8 @@
   let element = null; // { path, info }
   let hover = null, drag = null, guides = [], line = null, sweep = null;
   let using = false, writing = null, space = false, shown = false;
+  // The slide before stays in sight until the one that takes its place has loaded.
+  let stage = false, presenting = false, fitted = false, leaving = null;
   let world, glass, over, dots;
 
   const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
@@ -56,6 +66,12 @@
       return;
     }
     if (data.said === "ready") return ran(frame);
+    if (presenting) {
+      if (data.said === "key") turn(data);
+      else if (data.said === "click") say("command", { name: "next" });
+      else if (data.said === "link") say(...(data.url ? ["link", { url: data.url }] : ["open", { path: data.file }]));
+      return;
+    }
     if (data.said === "writing") {
       if (writing && writing.path === frame.path) { writing.box = data.box; draw(); }
     } else if (data.said === "written") {
@@ -135,6 +151,7 @@
     soon(() => {
       next.style.visibility = "";
       if (el) el.remove();
+      leave();
       if (frame.el === next) again(frame).then(() => { if (frame.then) frame.then(); frame.then = null; });
     });
     Object.assign(frame, {
@@ -146,6 +163,10 @@
       if (LOOKS.includes(what)) ask(frame, what, args).then(answer);
       else answer(null);
     }
+  };
+  const leave = () => {
+    if (leaving) leaving.remove();
+    leaving = null;
   };
   // After a reload the picked element is looked up again by its place in the file.
   const again = async (frame) => {
@@ -159,9 +180,10 @@
   // ---- The view ----
   let telling = false, asked = "";
   const settle = () => {
+    const [across, down] = (stage && keepIn()) || [view.z, view.z];
     // One pixel of the screen, for what must stay a hairline however far away.
     world.style.setProperty("--px", `${1 / view.z}px`);
-    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${across}, ${down})`;
     dots.style.backgroundPosition = `${view.x}px ${view.y}px`;
     draw();
     if (telling) return;
@@ -197,7 +219,22 @@
     asked = list;
     load();
   };
+  // A slide that fits stays in the middle, and one that does not covers the stage. Its edges lie
+  // on whole pixels of the screen, or the paper behind it would show along them: answers the
+  // scale across and down for that, less than a pixel off the view's.
+  const keepIn = () => {
+    const [slide] = frames.values();
+    if (!slide) return null;
+    const whole = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio;
+    const [, , w, h] = onScreen(slide);
+    const held = (at, size, before, room) => size <= room ? before + (room - size) / 2
+      : clamp(at, before + room - size, before);
+    view.x = whole(held(view.x + slide.x * view.z, w, PAD.left, innerWidth - PAD.left - PAD.right)) - slide.x * view.z;
+    view.y = whole(held(view.y + slide.y * view.z, h, PAD.top, innerHeight - PAD.top - PAD.bottom)) - slide.y * view.z;
+    return [whole(w) / slide.w, whole(h) / slide.h];
+  };
   const zoomTo = (z, x = innerWidth / 2, y = innerHeight / 2) => {
+    fitted = false;
     z = clamp(z, NEAREST, FARTHEST);
     const [wx, wy] = toWorld(x, y);
     Object.assign(view, { x: x - wx * z, y: y - wy * z, z });
@@ -207,9 +244,10 @@
     const step = (mode === 1 ? dy * 16 : dy) * (pinch ? 0.01 : 0.004);
     zoomTo(view.z * Math.exp(-clamp(step, -0.6, 0.6)), x, y);
   };
-  const show = (list, closest = 1) => {
+  const show = (list, closest = stage ? FARTHEST : 1) => {
     const all = around(list.map(rectOf));
     if (!all) return;
+    fitted = true;
     const w = Math.max(80, innerWidth - PAD.left - PAD.right);
     const h = Math.max(80, innerHeight - PAD.top - PAD.bottom);
     const z = clamp(Math.min(w / all.w, h / all.h), NEAREST, closest);
@@ -236,6 +274,7 @@
   });
   const choose = (paths) => {
     if (writing) stopWriting();
+    if (stage) paths = [...frames.keys()];
     const same = !element && paths.length === picked.length && paths.every((p) => picked.includes(p));
     picked = paths;
     element = null;
@@ -296,7 +335,7 @@
   const sidesOf = (info) => !info.sizable ? "" : info.way === "free" && !info.svg ? "nsew" : "se";
   const draw = () => {
     over.replaceChildren();
-    for (const f of frames.values()) {
+    for (const f of stage ? [] : frames.values()) {
       const [x, y, w] = onScreen(f);
       if (x > innerWidth || y > innerHeight + 20 || x + w < 0 || y + f.h * view.z < 0 || w < 24) continue;
       const label = place("label" + (picked.includes(f.path) ? " on" : ""), x, y - 19, null, null, f.name);
@@ -320,7 +359,7 @@
         ring(box, element.info.box[2], element.info.box[3]);
         if (!using) handles(box, sidesOf(element.info));
       }
-    } else if (picked.length) {
+    } else if (picked.length && !stage) {
       const chosen = picked.map((path) => frames.get(path)).filter(Boolean);
       for (const f of chosen.length > 1 ? chosen : []) place("ring", ...onScreen(f)).style.borderWidth = "1px";
       const all = around(chosen.map(rectOf));
@@ -535,6 +574,11 @@
       press.start = element ? () => grabElement(event, f, element.info, dir) : () => stretchFrame(f, dir);
       return;
     }
+    if (stage) {
+      press.then = () => frame ? pick(frame, event.clientX, event.clientY) : choose([]);
+      press.start = () => frame && grabAt(event, frame);
+      return;
+    }
     if (!frame) {
       if (!event.shiftKey) choose([]);
       press.start = () => sweepOver(event);
@@ -563,6 +607,14 @@
     } else press.then = () => choose([path]);
     press.start = inside ? () => grabElement(event, frame, element.info)
       : () => { if (element) choose([path]); grabFrames(event, picked); };
+  };
+  // On a stage a drag takes hold of what lies under the pointer, picked before or not.
+  const grabAt = async (event, frame) => {
+    const held = press, box = element?.path === frame.path && element.info?.way && element.info.box;
+    const { x, y } = within(frame, event.clientX, event.clientY);
+    const inside = box && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3];
+    const info = inside ? element.info : await pick(frame, event.clientX, event.clientY);
+    if (press === held && info && info.way) grabElement(event, frame, info);
   };
   const moved = (event) => {
     // The button came up where nobody told the board.
@@ -600,7 +652,7 @@
     const frame = event.target.dataset.dir ? null : frameAt(event.clientX, event.clientY);
     pointing = frame;
     const inside = frame && !event.target.dataset.path &&
-      (event.metaKey || (picked.length === 1 && picked[0] === frame.path));
+      (stage || event.metaKey || (picked.length === 1 && picked[0] === frame.path));
     if (inside && frame.port) return outline({ frame, x: event.clientX, y: event.clientY });
     const next = frame && !picked.includes(frame.path) ? { path: frame.path } : null;
     if (JSON.stringify(next) === JSON.stringify(hover)) return;
@@ -609,11 +661,11 @@
   };
 
   const letUse = () => {
-    glass.classList.toggle("open", using || Boolean(writing));
+    glass.classList.toggle("open", using || presenting || Boolean(writing));
     for (const f of frames.values()) {
-      f.box.classList.toggle("open", using || (writing !== null && writing.path === f.path));
+      f.box.classList.toggle("open", using || presenting || (writing !== null && writing.path === f.path));
     }
-    over.style.display = using ? "none" : "";
+    over.style.display = using || presenting ? "none" : "";
   };
   const write = async (frame, info, x, y) => {
     if (writing) return;
@@ -636,7 +688,22 @@
     if (frame) ask(frame, "stop", { keep: true });
   };
 
+  const TURNS = {
+    ArrowRight: "next", ArrowDown: "next", PageDown: "next", " ": "next", Enter: "next",
+    ArrowLeft: "previous", ArrowUp: "previous", PageUp: "previous", Backspace: "previous",
+    Home: "first", End: "last", Escape: "end",
+  };
+  const turn = ({ key, shift, meta }) => {
+    const name = key === " " && shift ? "previous" : TURNS[key];
+    if (name && (!meta || name === "end")) say("command", { name });
+    return Boolean(name);
+  };
   const keys = (event) => {
+    if (presenting) {
+      const { key, shiftKey: shift } = event, meta = event.metaKey || event.ctrlKey || event.altKey;
+      if (event.type === "keydown" && turn({ key, shift, meta })) event.preventDefault();
+      return;
+    }
     if (event.key === " ") { space = event.type === "keydown"; glass.style.cursor = space ? "grab" : ""; }
     if (event.type === "keyup") return;
     const meta = event.metaKey || event.ctrlKey;
@@ -657,11 +724,14 @@
       else choose([]);
     } else if (event.key === "Enter" && element && element.info) {
       write(frames.get(element.path), element.info);
-    } else if (event.key === "Backspace" || event.key === "Delete") name = "delete";
+    } else if (event.key === "Backspace" || event.key === "Delete") {
+      // A slide goes from the list of them, not with what was thought to be picked on it.
+      if (!stage || element) name = "delete";
+    } else if (stage && (event.key.startsWith("Page") || (arrow && !element))) name = TURNS[event.key];
     else if (arrow) nudge(...arrow);
     else if (event.key !== " ") return;
     event.preventDefault();
-    if (name === "all") choose([...frames.keys()]);
+    if (name === "all") { if (!stage) choose([...frames.keys()]); }
     else if (name) say("command", { name });
   };
   // Escape goes out one element at a time, then to the frame.
@@ -691,11 +761,20 @@
       for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(`--${name}`, value);
     },
     // The shown page's frames, whole each time. `fit` shows them all, on a page's first show.
-    sync({ frames: list, picked: paths, node, fit }) {
+    // `as` is what the board is of a deck: its "stage", or its "show".
+    sync({ frames: list, picked: paths, node, fit, as }) {
+      stage = Boolean(as);
+      presenting = as === "show";
+      PAD = PADS[as || "board"];
+      document.body.className = as || "";
       const kept = new Set(list.map((f) => f.path));
       for (const [path, f] of [...frames]) {
         if (kept.has(path)) continue;
-        f.box.remove();
+        if (stage && list.length && f.el) {
+          leave();
+          leaving = f.box;
+          leaving.style.zIndex = 1000;
+        } else f.box.remove();
         if (writing && writing.path === path) { writing = null; letUse(); }
         if (loading === f) { clearTimeout(f.timer); loading = null; }
         frames.delete(path);
@@ -727,6 +806,7 @@
             f.noted.className = "note";
             f.noted.textContent = next.note;
             f.box.append(f.noted);
+            leave();
           }
         }
         reposition(f);
@@ -734,7 +814,8 @@
       picked = picked.filter((path) => frames.has(path));
       if (element && !frames.has(element.path)) element = null;
       if (paths) board.select({ frames: paths, node });
-      if (fit) show([...frames.values()]);
+      if (stage) letUse();
+      if (fit || (stage && fitted)) show([...frames.values()]);
       settle();
     },
     // From the app's lists. An element is asked for by its place in the file.
@@ -811,7 +892,12 @@
       img.src = url;
     },
     focus() { glass.focus({ preventScroll: true }); },
-    ping() { say("alive"); },
+    // In the show the slide has to answer too: WebKit may run it in a process of its own.
+    async ping() {
+      const [slide] = presenting ? frames.values() : [];
+      if (slide && !slide.note && loading !== slide && !(await ask(slide, "here"))) return;
+      say("alive");
+    },
   };
   globalThis.board = board;
 
@@ -833,7 +919,11 @@
       if (press && press.id === event.pointerId) release(true);
     });
     addEventListener("pointercancel", () => press && release(false));
-    // While someone writes the glass is open, and a click beside the frame lands here.
+    // While someone writes the glass is open, and a click beside the frame lands here. In the
+    // show it is open too, and beside the slide a click means what it does on it.
+    document.body.addEventListener("click", (event) => {
+      if (presenting && event.button === 0) say("command", { name: "next" });
+    });
     document.body.addEventListener("pointerdown", (event) => {
       if (writing && !glass.contains(event.target) && !over.contains(event.target)) stopWriting();
     });
@@ -843,6 +933,7 @@
     addEventListener("blur", () => { space = false; glass.style.cursor = ""; });
     addEventListener("wheel", (event) => {
       event.preventDefault();
+      if (presenting) return;
       if (event.ctrlKey || event.metaKey) {
         return zoomBy({ dy: event.deltaY, mode: event.deltaMode, pinch: event.ctrlKey }, event.clientX, event.clientY);
       }
@@ -856,11 +947,11 @@
     addEventListener("gesturestart", (event) => { event.preventDefault(); pinched = view.z; }, { passive: false });
     addEventListener("gesturechange", (event) => {
       event.preventDefault();
-      zoomTo(pinched * event.scale, event.clientX, event.clientY);
+      if (!presenting) zoomTo(pinched * event.scale, event.clientX, event.clientY);
     }, { passive: false });
     addEventListener("gestureend", (event) => event.preventDefault(), { passive: false });
     addEventListener("contextmenu", (event) => event.preventDefault());
-    addEventListener("resize", () => settle());
+    addEventListener("resize", () => stage && fitted ? show([...frames.values()]) : settle());
     say("ready");
   };
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", begin, { once: true });

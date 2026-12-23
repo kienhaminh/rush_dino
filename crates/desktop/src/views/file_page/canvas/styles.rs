@@ -403,7 +403,12 @@ impl FilePage {
         if sheets.is_empty() {
             let mut out = vec![
                 heading("Properties"),
-                muted("Pick a frame to change it, or an element in it.").into_any_element(),
+                muted(if self.is_deck() {
+                    "Pick something on the slide to change it."
+                } else {
+                    "Pick a frame to change it, or an element in it."
+                })
+                .into_any_element(),
             ];
             let placed = self.canvas.placed();
             if placed.iter().any(|one| one.frame.kind == FrameKind::Html) {
@@ -412,7 +417,14 @@ impl FilePage {
             return out;
         }
         let mut out = vec![heading("Shared styles")];
-        out.push(muted("A change here shows in every frame that uses it.").into_any_element());
+        out.push(
+            muted(if self.is_deck() {
+                "A change here shows on every slide that uses it."
+            } else {
+                "A change here shows in every frame that uses it."
+            })
+            .into_any_element(),
+        );
         let tokens: Vec<Token> = sheets.iter().flat_map(|(_, s)| s.tokens.clone()).collect();
         for (ix, (file, sheet)) in sheets.iter().enumerate() {
             out.extend(self.render_sheet(ix, file, sheet, &tokens, rush, window, cx));
@@ -430,10 +442,10 @@ impl FilePage {
                 div()
                     .type_size(TYPE_MICRO)
                     .text_color(rush.text_muted)
-                    .child(
+                    .child(self.said(
                         "With the colors and text styles of these frames in one file, a change \
                          to it shows in every frame.",
-                    ),
+                    )),
             )
             .child(
                 secondary_button("canvas-ask-styles")
