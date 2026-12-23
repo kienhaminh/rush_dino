@@ -50,6 +50,8 @@ fn content_type(path: &str) -> Option<&'static str> {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "json" => "application/json; charset=utf-8",
         "csv" => "text/csv; charset=utf-8",
+        "md" | "markdown" => "text/markdown; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
         "svg" => "image/svg+xml; charset=utf-8",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -85,7 +87,8 @@ mod tests {
             ("site/plan.html", "<h1>Plan</h1>"),
             ("site/app.js", "let a = 1"),
             ("site/img/logo.svg", "<svg/>"),
-            ("site/notes.md", "private notes"),
+            ("site/notes.md", "# Notes"),
+            ("site/setup.sh", "echo hello"),
             ("site/keys.json", "api_key=sk-live-123456789"),
             ("above.css", "body{}"),
         ] {
@@ -98,8 +101,9 @@ mod tests {
             (&b"let a = 1"[..], "text/javascript; charset=utf-8")
         );
         assert!(files.read("img/logo.svg").is_some());
+        assert_eq!(files.read("notes.md").unwrap().0, b"# Notes");
         for refused in [
-            "notes.md",
+            "setup.sh",
             "keys.json",
             "../above.css",
             "missing.png",

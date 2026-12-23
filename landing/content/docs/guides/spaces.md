@@ -28,7 +28,7 @@ Ask your bots for a dashboard, a report, a small tool or a prototype, and they w
 - **Every save is kept.** The history button lists the versions with who saved each one. Pick one to look at it, then click **Restore this version** to bring it back. The versions after it stay in the list.
 - **Bots see what you see.** They look at the page as it runs, at the size of a computer or a phone, and read its errors before they tell you it is done. If something in a page fails, a line above it says what, and you can ask the team to fix it from there.
 
-A page runs offline: it can load the files beside it in the same folder and nothing else, from the web or from your computer. Links to websites open in your browser.
+A page runs offline: it can load the files beside it in the same folder and nothing else, from the web or from your computer. That includes Markdown files, so a page can show the text of your documents. A link to a file beside the page opens it in RushDino, ready to read or edit, and links to websites open in your browser.
 
 <Note>
 Pages run in the macOS app. On Windows and Linux a page opens as its source, with its history.

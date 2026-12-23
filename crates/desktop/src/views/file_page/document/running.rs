@@ -11,7 +11,7 @@ use objc2_web_kit::WKContentRuleList;
 use super::super::FilePage;
 use crate::app_menu::{CloseWindow, Hide, Minimize, Quit};
 use crate::client::PageFiles;
-use crate::models::spaces::{file_name, is_page, parent_path};
+use crate::models::spaces::file_name;
 use crate::theme::ActiveRushTheme as _;
 use crate::web_page::{self, PageEvent, WebPage};
 
@@ -154,10 +154,8 @@ impl FilePage {
         match event {
             PageEvent::Loaded => {}
             PageEvent::Problem(problem) => {
-                if !state.problems.contains(&problem) {
-                    state.problems.push(problem);
-                    cx.notify();
-                }
+                state.told(problem);
+                cx.notify();
             }
             PageEvent::Stopped => {
                 state.running = None;
@@ -165,22 +163,7 @@ impl FilePage {
                 cx.notify();
             }
             PageEvent::Link(url) => crate::views::links::open_message_link(&url, cx),
-            PageEvent::Page(path) => {
-                let folder = parent_path(&self.path);
-                let path = match folder {
-                    "" => path,
-                    folder => format!("{folder}/{path}"),
-                };
-                let there = self
-                    .api(cx)
-                    .and_then(|api| api.local_space_path(&self.space_id, &path).ok())
-                    .is_some_and(|file| file.is_file());
-                if there && is_page(&path) {
-                    let space_id = self.space_id.clone();
-                    self.app_state
-                        .update(cx, |state, cx| state.open_file(&space_id, &path, cx));
-                }
-            }
+            PageEvent::File(path) => self.open_beside(&path, cx),
         }
     }
 }

@@ -29,7 +29,7 @@ pub enum PageEvent {
     /// The user followed a link out of it.
     Link(String),
     /// The user followed a link to another file beside it.
-    Page(String),
+    File(String),
     /// Its process stopped, so it shows nothing any more.
     Stopped,
 }

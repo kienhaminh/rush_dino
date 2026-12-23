@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::super::header::notice_line;
 use super::super::{FilePage, spawn_api};
-use crate::models::spaces::{PageVersion, SavedBy, ago, is_page};
+use crate::models::spaces::{PageVersion, SavedBy, ago, is_page, parent_path};
 use crate::theme::{RushTheme, action_icon, ghost_button};
 use crate::web_page::RUNS;
 
@@ -50,6 +50,14 @@ pub(super) struct Earlier {
 impl PageState {
     fn shows_running(&self) -> bool {
         RUNS && !self.source && self.failed.is_none()
+    }
+
+    /// Keeps what went wrong, once.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn told(&mut self, problem: String) {
+        if !self.problems.contains(&problem) {
+            self.problems.push(problem);
+        }
     }
 
     #[cfg(feature = "visual-snapshot")]
@@ -333,6 +341,28 @@ impl FilePage {
         Some(notice_line(said, false, actions, rush))
     }
 
+    /// Opens the file a link of the page leads to; `path` starts at the page's folder.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn open_beside(&mut self, path: &str, cx: &mut Context<Self>) {
+        let full = match parent_path(&self.path) {
+            "" => path.to_owned(),
+            folder => format!("{folder}/{path}"),
+        };
+        let there = self
+            .api(cx)
+            .and_then(|api| api.local_space_path(&self.space_id, &full).ok())
+            .is_some_and(|file| file.is_file());
+        if there {
+            let space_id = self.space_id.clone();
+            self.app_state
+                .update(cx, |state, cx| state.open_file(&space_id, &full, cx));
+        } else {
+            let problem = format!("A link leads to ./{path}, which is not there");
+            self.document.page.told(problem);
+            cx.notify();
+        }
+    }
+
     /// Opens the team chat with the problems written out, for the user to send.
     fn ask_for_a_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let problems = &self.document.page.problems;
@@ -385,6 +415,7 @@ mod tests {
     use crate::client::ApiClient;
     use crate::models::spaces::FileKind;
     use crate::state::AppState;
+    use crate::views::file_page::FileRequest;
     use std::time::{Duration, Instant};
 
     /// Runs the page until `ready`: its reads and saves happen on the app's own threads.
@@ -403,6 +434,49 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[gpui::test]
+    fn a_link_of_the_page_opens_the_file_beside_it(cx: &mut gpui::TestAppContext) {
+        let api = ApiClient::new("http://127.0.0.1:1", &"55".repeat(32)).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let space = runtime.block_on(async {
+            let space = api.personal_space().await.unwrap().id;
+            let folder = api.local_space_path(&space, "").unwrap().join("handbook");
+            std::fs::create_dir_all(folder.join("docs")).unwrap();
+            std::fs::write(folder.join("index.html"), "<a href=docs/setup.md>").unwrap();
+            std::fs::write(folder.join("docs/setup.md"), "# Setup").unwrap();
+            space
+        });
+        cx.executor().allow_parking();
+        let state = cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+            cx.new(|_| {
+                let mut state = AppState::new_idle();
+                state.api = Some(std::sync::Arc::new(api));
+                state
+            })
+        });
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            let path = "handbook/index.html".into();
+            FilePage::new(state.clone(), space, path, FileKind::Text, window, cx)
+        });
+        page.update(cx, |page, cx| page.open_beside("docs/gone.md", cx));
+        page.read_with(cx, |page, _| {
+            let problems = &page.document.page.problems;
+            assert_eq!(
+                problems,
+                &["A link leads to ./docs/gone.md, which is not there"]
+            );
+        });
+        assert!(state.read_with(cx, |state, _| state.file_request.is_none()));
+
+        page.update(cx, |page, cx| page.open_beside("docs/setup.md", cx));
+        state.read_with(cx, |state, _| match &state.file_request {
+            Some(FileRequest::Open(place)) => assert_eq!(place.path, "handbook/docs/setup.md"),
+            other => panic!("{other:?}"),
+        });
     }
 
     #[gpui::test]

@@ -11,7 +11,8 @@ description: >-
   write_file supply expected_modified_at from the completed local_job_status modified_at field to
   replace (for canvas children, the enqueue response leaves modified_at empty), or omit it to create
   exclusively. A .html file is a page that runs on the operator's screen, offline: keep its scripts,
-  styles and data in it or in files beside it, never on a CDN. After changing a page, look at it with
+  styles and data in it or in files beside it, never on a CDN. It can fetch a Markdown file beside it
+  to show its text, and a relative link to another file opens that file in the app. After changing a page, look at it with
   view_page and fix the problems it reports before you say it is done. Link files as [name](<link>) using the returned link field, or
   [name](rushdino://space/<space_id>/<url-encoded path>).
 parameters:

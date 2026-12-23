@@ -126,7 +126,7 @@ define_class!(
                     }
                 }
                 "link" => (ivars.told)(PageEvent::Link(said.to_owned())),
-                "page" => (ivars.told)(PageEvent::Page(said.to_owned())),
+                "file" => (ivars.told)(PageEvent::File(said.to_owned())),
                 _ => {}
             }
         }
@@ -530,7 +530,7 @@ fn begin_look(
             PageEvent::Loaded => settle(id),
             PageEvent::Problem(problem) => heard.borrow_mut().push(problem),
             PageEvent::Stopped => finish(id, Err("The page's process stopped".to_owned())),
-            PageEvent::Link(_) | PageEvent::Page(_) => {}
+            PageEvent::Link(_) | PageEvent::File(_) => {}
         },
         mtm,
     );

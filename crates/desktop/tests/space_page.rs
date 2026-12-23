@@ -101,11 +101,13 @@ document.getElementById("data").textContent = months.join(", ");
 document.body.classList.add(months.length === 3 ? "ready" : "broken");
 throw new Error("boom {note}");
 </script><script src="https://cdn.example.com/chart.js"></script>
-<script>setTimeout(() => Promise.reject(new Error("at " + scrollY)), 700)</script>"#
+<script>setTimeout(() => Promise.reject(new Error("at " + scrollY)), 700);
+fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new Error("read " + text) }})</script>"#
             )
         };
         write("site/plan.html", &page_text("one"));
         write("site/data.js", "const months = ['Jan', 'Feb', 'Mar'];");
+        write("site/docs/notes.md", "# Ghi chú");
         write(
             "site/look.css",
             "* { margin: 0 } body { height: 3000px; background: #c00 } body.ready { background: #0a0 }",
@@ -122,6 +124,7 @@ throw new Error("boom {note}");
         let told = |what: &str| seen.problems.iter().any(|problem| problem.contains(what));
         assert!(told("boom one") && told("line 7"), "{:?}", seen.problems);
         assert!(told("cdn.example.com"), "{:?}", seen.problems);
+        assert!(told("read # Ghi chú"), "{:?}", seen.problems);
         let further = look(&space, "site/plan.html", (390, 844), 1200).unwrap();
         shot("phone.png", &further);
 

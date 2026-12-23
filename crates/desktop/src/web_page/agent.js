@@ -53,7 +53,7 @@
     if (link.host === location.host && link.protocol === location.protocol) {
       if (link.pathname === location.pathname) return;
       event.preventDefault();
-      say("page", name(link.href));
+      say("file", name(link.href));
       return;
     }
     if (!/^(https?|mailto):$/.test(link.protocol)) return;
